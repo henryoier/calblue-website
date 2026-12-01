@@ -80,11 +80,11 @@ export function feesView(mainEl, { service, context = {}, today = sessionClubTod
             : "No fee."}</p>
           ${upcoming.map((row) => html`<p data-fee-upcoming>From ${feeDateText(row.effective_from)}: ${feeText(row.amount).toLowerCase() === "no fee"
             ? "no fee" : feeText(row.amount)}.</p>`)}
-          <form data-fee-form="${type}" class="app-sessions-actions">
-            <label for="fee-${type}-amount">New fee, in dollars</label>
-            <input id="fee-${type}-amount" name="amount" type="text" inputmode="decimal" autocomplete="off" maxlength="8">
-            <label for="fee-${type}-from">From</label>
-            <input id="fee-${type}-from" name="from" type="date" value="${today}">
+          <form data-fee-form="${type}" class="app-sessions-fields">
+            <div class="app-sessions-field"><label for="fee-${type}-amount">New fee, in dollars</label>
+              <input id="fee-${type}-amount" name="amount" type="text" inputmode="decimal" autocomplete="off" maxlength="8"></div>
+            <div class="app-sessions-field"><label for="fee-${type}-from">From</label>
+              <input id="fee-${type}-from" name="from" type="date" value="${today}"></div>
             <button type="submit" class="app-button">Set the ${label.toLowerCase()} fee</button>
           </form>
         </section>`;
@@ -161,9 +161,11 @@ export function attendanceView(mainEl, { service, context = {}, today = sessionC
         <p>Who came to pickup and training between two dates. A session counts once it is open for sign-up;
           its numbers are final once it is finished.</p>
       </header>
-      <form data-report-form class="app-sessions-actions">
-        <label for="report-from">From</label><input id="report-from" name="from" type="date" value="${quarter.from}">
-        <label for="report-to">To</label><input id="report-to" name="to" type="date" value="${quarter.to}">
+      <form data-report-form class="app-sessions-fields">
+        <div class="app-sessions-field"><label for="report-from">From</label>
+          <input id="report-from" name="from" type="date" value="${quarter.from}"></div>
+        <div class="app-sessions-field"><label for="report-to">To</label>
+          <input id="report-to" name="to" type="date" value="${quarter.to}"></div>
         <button type="submit" class="app-button">Show</button>
       </form>
       <p data-sessions-status role="status" aria-live="polite" tabindex="-1"></p>
@@ -193,7 +195,7 @@ export function attendanceView(mainEl, { service, context = {}, today = sessionC
       <h2>By player</h2>
       ${report.players.length ? html`<div class="app-sessions-scroll"><table class="app-sessions-table" data-report-players>
         <thead><tr><th scope="col">Player</th><th scope="col">Pickup</th><th scope="col">Training</th>
-          <th scope="col">Absent</th><th scope="col">Excused</th><th scope="col">Late cancellations</th></tr></thead>
+          <th scope="col">Absent</th><th scope="col">Excused</th><th scope="col">Late cancels</th></tr></thead>
         <tbody>${report.players.map((player) => html`<tr><th scope="row">${player.display_name.trim() || "Unnamed player"}</th>
           <td>${player.pickup}</td><td>${player.training}</td><td>${player.absent}</td><td>${player.excused}</td>
           <td>${player.late_cancels}</td></tr>`)}</tbody></table></div>` : html`<p>Nobody attended or missed a session in these dates.</p>`}

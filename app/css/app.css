@@ -413,13 +413,20 @@ body {
 .app-sessions { display: grid; gap: 1rem; min-width: 0; }
 .app-sessions [hidden] { display: none; }
 .app-sessions h1, .app-sessions h2, .app-sessions h3 { margin-top: 0; }
+.app-sessions h2 { margin-bottom: 0.6rem; }
+.app-sessions h3 { margin: 1rem 0 0.4rem; }
+.app-sessions .app-state > .app-sessions-actions { margin-block: 0.75rem; }
+.app-sessions-fields { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: end; }
+.app-sessions-field { display: grid; gap: 0.3rem; min-width: 0; }
+.app-sessions-found { list-style: none; margin: 0.5rem 0; padding: 0; }
+.app-sessions-found li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.75rem; padding-block: 0.35rem; border-bottom: 1px solid #e2e8f0; }
 .app-sessions p, .app-sessions h1, .app-sessions h2, .app-sessions h3, .app-sessions li { overflow-wrap: anywhere; }
 .app-sessions-actions { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; }
 .app-sessions-day { margin: 1rem 0 0; font-size: 1.2rem; }
 .app-sessions-rows { list-style: none; margin: 0; padding: 0; }
 .app-sessions-row { min-width: 0; padding-block: 1rem; border-bottom: 1px solid #cbd5e1; }
 .app-sessions-row p { margin-block: 0.4rem; }
-.app-sessions-row h3 { margin-bottom: 0.25rem; }
+.app-sessions-row h3 { margin: 0 0 0.25rem; }
 .app-sessions-type { margin: 0; font-size: 0.8rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--app-muted); }
 .app-sessions-player { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; margin-block: 0.6rem; }
 .app-sessions-player p { margin: 0; font-weight: 700; }
@@ -436,7 +443,11 @@ body {
 .app-sessions-admin input { font: inherit; padding: 0.5rem 0.65rem; border: 1px solid #94a3b8; border-radius: 0.4rem; min-width: 0; max-width: 100%; }
 .app-sessions-admin label { font-weight: 700; }
 .app-sessions-scroll { overflow-x: auto; }
+/* Whole words only: a narrow screen scrolls the table sideways instead of breaking "Pickup" in two. */
 .app-sessions-table { border-collapse: collapse; width: 100%; }
-.app-sessions-table th, .app-sessions-table td { padding: 0.4rem 0.6rem; border-bottom: 1px solid #cbd5e1; text-align: right; }
+.app-sessions-table th, .app-sessions-table td { padding: 0.4rem 0.6rem; border-bottom: 1px solid #cbd5e1; text-align: right;
+  overflow-wrap: normal; word-break: normal; white-space: nowrap; }
 .app-sessions-table th[scope="row"], .app-sessions-table th:first-child, .app-sessions-table td:first-child { text-align: left; }
+.app-sessions-table th[scope="row"] { white-space: normal; min-width: 9rem; }
+.app-sessions-admin [data-report-body] h2 { margin-top: 1.25rem; }
 .app-sessions-table thead th { font-size: 0.85rem; }

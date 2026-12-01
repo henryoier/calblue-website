@@ -162,18 +162,18 @@ export function sessionCheckInView(mainEl, { service, people = null, context = {
       <section class="app-state" aria-labelledby="walkin-title">
         <h2 id="walkin-title">Add someone who turned up</h2>
         <p>They get a place and are marked present. If the session is full, its limit goes up by one, so nobody loses a place.</p>
-        <form data-walkin-search class="app-sessions-actions">
-          <label for="walkin-q">Find a player by name</label>
-          <input id="walkin-q" name="q" type="search" autocomplete="off" maxlength="80">
+        <form data-walkin-search class="app-sessions-fields">
+          <div class="app-sessions-field"><label for="walkin-q">Find a player by name</label>
+            <input id="walkin-q" name="q" type="search" autocomplete="off" maxlength="80"></div>
           <button type="submit" class="app-button">Search</button>
         </form>
         ${found === null ? null : found.length === 0 ? html`<p data-walkin-none>No player has that name.</p>`
-          : html`<ul class="app-sessions-people" data-walkin-results>${found.map((person) => html`<li>${runName(person)}
+          : html`<ul class="app-sessions-found" data-walkin-results>${found.map((person) => html`<li>${runName(person)}
             ${taken.has(person.id) ? html`<span class="app-muted">already signed up</span>`
               : html`<button type="button" class="app-button" data-walkin-add="${person.id}">Add ${runName(person)}</button>`}</li>`)}</ul>`}
-        <form data-walkin-guest class="app-sessions-actions">
-          <label for="walkin-guest">Or add a guest who has no account</label>
-          <input id="walkin-guest" name="name" type="text" autocomplete="off" maxlength="120">
+        <form data-walkin-guest class="app-sessions-fields">
+          <div class="app-sessions-field"><label for="walkin-guest">Or add a guest who has no account</label>
+            <input id="walkin-guest" name="name" type="text" autocomplete="off" maxlength="120"></div>
           <button type="submit" class="app-button">Add guest</button>
         </form>
         <p class="app-muted">A guest's fee is recorded under their name but reaches nobody's bill. Collect it in person.</p>
