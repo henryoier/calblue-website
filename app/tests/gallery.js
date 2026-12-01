@@ -23,6 +23,10 @@ function answering(functions = {}, tables = {}) {
 try {
   const { samples: S, facts } = await (await fetch("./gallery-samples.json")).json();
   const shot = new URLSearchParams(location.search).get("shot") || "list";
+  // A browser window cannot be narrower than 500 px, but a photograph can. Lay the page out at the
+  // photograph's width, so the height measured in a window is the height the photograph needs.
+  const wide = Number(new URLSearchParams(location.search).get("w"));
+  if (wide > 0) document.documentElement.style.maxWidth = `${wide}px`;
   const sessions = (functions) => createSessionService({ client: answering(functions) });
   const nothingDue = { sessions: [] };
   const admin = ["admin"];

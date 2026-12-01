@@ -69,7 +69,7 @@ def main():
     failed = 0
     with browser_tests.serve(ROOT) as (server, base), tempfile.TemporaryDirectory() as profile:
         for shot, width in SHOTS:
-            url = f"{base}app/tests/gallery.html?shot={shot}"
+            url = f"{base}app/tests/gallery.html?shot={shot}&w={width}"
             dom = chrome(browser, url, profile, f"--window-size={width},900", "--dump-dom").stdout
             title = re.search(r"<title>(.*?)</title>", dom or "", re.S)
             state = title.group(1).strip() if title else "no page"
