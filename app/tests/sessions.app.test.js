@@ -8,6 +8,7 @@ import { sessionRunTestService, sessionRunTestPeople } from "./session-run.test.
 import { feeTestService, reportTestService } from "./session-admin.test.js";
 import { pickupTestService, pickupTestRow } from "./pickup.test.js";
 import { adminTestService } from "./admins.test.js";
+import { draftTestService } from "./session-drafts.test.js";
 
 const SESSION_APP_ACCOUNT_A = "c0340000-0000-4000-8000-000000000701";
 const SESSION_APP_ACCOUNT_B = "c0340000-0000-4000-8000-000000000702";
@@ -42,7 +43,7 @@ function sessionAppFactory() {
 }
 function sessionAppFixture({ hash = "#/sessions", session = sessionAppSession(), factory = sessionAppFactory(),
   client = {}, enabled = true, peopleFactory = null, feeFactory = null, pickupFactory = null, preview = null,
-  adminFactory = null } = {}) {
+  adminFactory = null, loadFixtures = null } = {}) {
   const originalUrl = location.href; const originalTitle = document.title; const previousFocus = document.activeElement;
   history.replaceState(null, "", hash);
   const root = document.createElement("div");
@@ -62,6 +63,8 @@ function sessionAppFixture({ hash = "#/sessions", session = sessionAppSession(),
   if (pickupFactory) options.createPickup = pickupFactory;
   if (preview) options.preview = preview;
   if (adminFactory) options.createAdmins = adminFactory;
+  // The tests never fetch the public site's schedule files.
+  options.loadFixtures = loadFixtures || (async () => ({ fixtures: [], failed: [] }));
   // The tests never touch this browser's real storage for names added without an account.
   options.sessionDevice = { get: () => null, ensure: () => "t".repeat(64) };
   // "shipped" leaves the switch out, which proves what app/config.js does on its own.
@@ -356,4 +359,36 @@ testAsync("[sessions app] the Admins page is for admins only and knows which acc
     t.equal(admin.main.querySelector("[data-admin-self]").textContent, "you");
     t.equal(admin.main.querySelectorAll("[data-admin-remove]").length, 0, "nobody removes their own admin role");
   } finally { admin.dispose(); }
+});
+
+testAsync("[sessions app] drafts from the schedule need a sign-in, exist only when sessions are on, and use the management service", async (t) => {
+  const signedOut = sessionAppFixture({ hash: "#/manage/drafts" });
+  try {
+    await signedOut.app.start(); await sessionTestSettle();
+    t.equal(signedOut.main.querySelector("h1").textContent, "Sign in required");
+  } finally { signedOut.dispose(); }
+  const off = sessionAppFixture({ hash: "#/manage/drafts", enabled: false, session: sessionAppSession({ authenticated: true }) });
+  try {
+    await off.app.start(); await sessionTestSettle();
+    t.equal(off.main.querySelector("h1").textContent, "Page not found");
+  } finally { off.dispose(); }
+  const scopes = [];
+  const asked = [];
+  const view = sessionAppFixture({ hash: "#/manage/drafts", session: sessionAppSession({ authenticated: true }),
+    pickupFactory: (scope) => { scopes.push(scope); return draftTestService(); },
+    loadFixtures: async (request) => { asked.push(request); return { fixtures: [], failed: [] }; } });
+  try {
+    await view.app.start(); await sessionTestSettle();
+    t.equal(view.main.querySelector("h1").textContent, "Drafts from the schedule");
+    t.equal(scopes.length, 1);
+    t.equal(scopes[0].sessions, true, "the management service is built for every type of session");
+    t.equal(scopes[0].isCurrent(), true);
+    t.equal(asked.length, 1, "the schedule is read once");
+    // The invented sessions are years ahead of today's date, so nothing is missing in the next eight days.
+    t.assert(view.main.querySelector("[data-drafts-none]"), view.main.textContent.replace(/\s+/g, " ").slice(0, 300));
+    t.equal(document.title.startsWith("Drafts from the schedule"), true, document.title);
+    view.session.set({ accountId: SESSION_APP_ACCOUNT_B });
+    await sessionTestSettle();
+    t.equal(scopes[0].isCurrent(), false, "another account never receives this account's answers");
+  } finally { view.dispose(); }
 });

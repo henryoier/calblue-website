@@ -28,7 +28,9 @@ testAsync("[manage sessions] with sessions on, the screen names both types and s
     t.equal(view.button("new").textContent, "Create a session");
     t.equal([...view.main.querySelectorAll("[data-pickup-type]")].map((label) => label.textContent).join(), "Pickup,Training");
     t.equal(view.main.querySelectorAll('[data-pickup-action="copy"]').length, 2);
-    t.assert(view.main.textContent.includes("Pickup and training sessions are managed here."));
+    t.assert(view.main.textContent.includes("Training, pickup and games are managed here."));
+    t.equal(view.main.querySelector("[data-pickup-drafts]").getAttribute("href"), "#/manage/drafts");
+    t.equal(view.main.querySelector("[data-pickup-drafts]").textContent, "Drafts from the schedule");
   });
 });
 
@@ -38,6 +40,7 @@ testAsync("[manage sessions] without the switch the screen is the pickup screen,
     t.equal(view.button("new").textContent, "Create pickup");
     t.equal(view.main.querySelector("[data-pickup-type]"), null);
     t.equal(view.button("copy"), null);
+    t.equal(view.main.querySelector("[data-pickup-drafts]"), null);
     view.button("new").click();
     t.equal(view.field("game_type"), null);
   });

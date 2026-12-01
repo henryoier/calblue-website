@@ -82,6 +82,7 @@ app/
     device.js       This browser's secret for names added to a list without an account
     admins.js       Who is an admin, and making another account one
     notice.js       The message bar the session screens share
+    drafts.js       Which sessions to suggest next, from past sessions and the league schedules
     dom.js          Escaping template helper
     router.js       Hash routing, access checks, abort/cleanup and focus
     session.js      Session/JWT state and profile lifecycle
