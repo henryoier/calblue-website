@@ -35,6 +35,8 @@ SUITES = [
     (APP / "js" / "identity.js", APP / "tests" / "identity.logic.js", "identityLogicTests"),
     (APP / "js" / "verification.js", APP / "tests" / "verification.logic.js", "verificationLogicTests"),
     (APP / "js" / "pickup.js", APP / "tests" / "pickup.logic.js", "pickupLogicTests"),
+    (APP / "js" / "sessions.js", APP / "tests" / "sessions.logic.js", "sessionLogicTests"),
+    (APP / "js" / "device.js", APP / "tests" / "device.logic.js", "deviceLogicTests"),
 ]
 
 HARNESS = """

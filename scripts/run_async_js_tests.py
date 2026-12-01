@@ -32,6 +32,9 @@ SOURCES = [
     "app/js/pickup.js",
     "app/tests/pickup.logic.js",
     "app/tests/pickup.data.test.js",
+    "app/js/sessions.js",
+    "app/tests/sessions.logic.js",
+    "app/tests/sessions.data.test.js",
 ]
 
 HARNESS = """
@@ -55,6 +58,14 @@ verificationDataTests(verification, { testAsync });
 const pickup = { createPickupService, validatePickupDetails, pickupLocalInput, pickupLocalToInstant, PICKUP_LIMITS };
 pickupLogicTests(pickup, { test, assert, equal });
 pickupDataTests(pickup, { testAsync });
+const sessions = { SESSION_LIMITS, createSessionPeopleService, createSessionService, sessionActionLabel,
+  sessionAttendanceLabel, sessionChargeText, sessionChoice, sessionCleanDetail, sessionCleanList,
+  sessionCleanPreview, sessionCleanReport, sessionCleanToFinish, sessionClockText, sessionClubToday,
+  sessionDate, sessionDayText, sessionFeeText, sessionGuestName, sessionId, sessionListName, sessionNamePattern,
+  sessionNotChargedText, sessionPlacesText, sessionProblemText, sessionQuarter, sessionReportCsv,
+  sessionResultText, sessionSafeUrl, sessionStateText, sessionTypeLabel };
+sessionLogicTests(sessions, { test, assert, equal });
+sessionDataTests(sessions, { testAsync });
 (async () => {
   const records = [];
   for (const item of tests) {
