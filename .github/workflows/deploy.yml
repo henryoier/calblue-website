@@ -14,6 +14,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
   pages: write
   id-token: write
 
@@ -25,7 +26,7 @@ jobs:
   deploy:
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page_url || steps.deployment_retry.outputs.page_url }}
     runs-on: ubuntu-latest
     steps:
       - name: Check out source
@@ -46,6 +47,7 @@ jobs:
           node tests/test_homepage_schedule.js
           node tests/test_matchday_poster.js
           node tests/test_news_feed.js
+          node tests/test_pages_artifact_wait.js
       - name: Sync official SWPL schedule
         run: |
           curl --fail --silent --show-error --location \
@@ -89,14 +91,46 @@ jobs:
             || echo "::warning::Instagram sync failed; keeping the committed data/instagram.json"
       - name: Build club news feed
         run: python3 scripts/build_news.py
+      - name: Build current homepage match center
+        run: python3 scripts/build_homepage_schedule.py
       - name: Validate site
         run: python3 scripts/check_site.py
       - name: Configure Pages
         uses: actions/configure-pages@v5
       - name: Upload static site
+        id: pages_artifact
         uses: actions/upload-pages-artifact@v3
         with:
           path: .
+      - name: Wait for uploaded Pages artifact to become visible
+        timeout-minutes: 3
+        uses: actions/github-script@v8
+        env:
+          PAGES_ARTIFACT_ID: ${{ steps.pages_artifact.outputs.artifact_id }}
+        with:
+          script: |
+            const waitForPagesArtifact = require('./.github/scripts/wait-for-pages-artifact.cjs');
+            const listInternalArtifacts = waitForPagesArtifact.createInternalArtifactLister();
+            await waitForPagesArtifact({
+              github, core, context,
+              expectedArtifactId: process.env.PAGES_ARTIFACT_ID,
+              listInternalArtifacts,
+            });
       - name: Deploy
         id: deployment
+        # A failure here is not final: the two steps below try once more. On 2026-11-25 the check
+        # above saw the upload and this action, one second later, listed no artifact.
+        continue-on-error: true
         uses: actions/deploy-pages@v4
+      - name: Wait before a second deploy attempt
+        if: steps.deployment.outcome == 'failure'
+        run: |
+          echo "::warning::The first deploy attempt failed. Trying once more in 30 seconds, with the same upload."
+          sleep 30
+      - name: Deploy (second attempt)
+        id: deployment_retry
+        if: steps.deployment.outcome == 'failure'
+        uses: actions/deploy-pages@v4
+      - name: Verify the public homepage match details
+        timeout-minutes: 3
+        run: python3 scripts/verify_public_homepage.py
