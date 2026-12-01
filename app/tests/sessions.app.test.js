@@ -5,6 +5,7 @@ import { html, mount } from "../js/dom.js";
 import { testAsync } from "./runner.js";
 import { sessionTestService, sessionTestSettle, sessionTestId, SESSION_TEST_ME } from "./sessions.test.js";
 import { sessionRunTestService, sessionRunTestPeople } from "./session-run.test.js";
+import { feeTestService, reportTestService } from "./session-admin.test.js";
 
 const SESSION_APP_ACCOUNT_A = "c0340000-0000-4000-8000-000000000701";
 const SESSION_APP_ACCOUNT_B = "c0340000-0000-4000-8000-000000000702";
@@ -38,7 +39,7 @@ function sessionAppFactory() {
   return factory;
 }
 function sessionAppFixture({ hash = "#/sessions", session = sessionAppSession(), factory = sessionAppFactory(),
-  client = {}, enabled = true, peopleFactory = null } = {}) {
+  client = {}, enabled = true, peopleFactory = null, feeFactory = null } = {}) {
   const originalUrl = location.href; const originalTitle = document.title; const previousFocus = document.activeElement;
   history.replaceState(null, "", hash);
   const root = document.createElement("div");
@@ -54,6 +55,7 @@ function sessionAppFixture({ hash = "#/sessions", session = sessionAppSession(),
       requestLink: async () => { throw new Error("This test must not request an email link."); } },
     createSessions: factory };
   if (peopleFactory) options.createSessionPeople = peopleFactory;
+  if (feeFactory) options.createFees = feeFactory;
   // "shipped" leaves the switch out, which proves what app/config.js does on its own.
   if (enabled !== "shipped") options.sessionsEnabled = enabled;
   const app = createApp(options);
@@ -218,4 +220,51 @@ testAsync("[sessions app] check-in still works when the walk-in helper cannot be
     t.equal(view.main.querySelectorAll("[data-checkin-row]").length, 3);
     t.equal(view.main.querySelector("#walkin-title"), null);
   } finally { view.dispose(); }
+});
+
+testAsync("[sessions app] Fees and Attendance are admin screens, in the navigation for admins only", async (t) => {
+  for (const hash of ["#/admin/fees", "#/admin/attendance"]) {
+    const signedOut = sessionAppFixture({ hash });
+    try {
+      await signedOut.app.start(); await sessionTestSettle();
+      t.equal(signedOut.main.querySelector("h1").textContent, "Sign in required", hash);
+    } finally { signedOut.dispose(); }
+    const member = sessionAppFixture({ hash, session: sessionAppSession({ authenticated: true }) });
+    try {
+      await member.app.start(); await sessionTestSettle();
+      t.equal(member.main.querySelector("h1").textContent, "You do not have access", hash);
+      t.equal(member.factory.instances.length, 0, hash);
+      t.assert(!member.nav().includes("Fees") && !member.nav().includes("Attendance"), member.nav().join(","));
+    } finally { member.dispose(); }
+    const off = sessionAppFixture({ hash, enabled: false, session: sessionAppSession({ authenticated: true, roles: ["admin"] }) });
+    try {
+      await off.app.start(); await sessionTestSettle();
+      t.equal(off.main.querySelector("h1").textContent, "Page not found", hash);
+      t.assert(!off.nav().includes("Fees") && !off.nav().includes("Attendance") && !off.nav().includes("Run sessions"), off.nav().join(","));
+    } finally { off.dispose(); }
+  }
+  const admin = () => sessionAppSession({ authenticated: true, roles: ["admin"] });
+  const fees = [];
+  const feeScreen = sessionAppFixture({ hash: "#/admin/fees", session: admin(),
+    feeFactory: (scope) => { const service = feeTestService(); fees.push({ scope, service }); return service; } });
+  try {
+    await feeScreen.app.start(); await sessionTestSettle();
+    t.equal(feeScreen.main.querySelector("h1").textContent, "Fees");
+    t.equal(fees.length, 1);
+    t.equal(fees[0].scope.isCurrent(), true);
+    t.assert(["Run sessions", "Attendance", "Fees"].every((label) => feeScreen.nav().includes(label)), feeScreen.nav().join(","));
+    feeScreen.session.set({ roles: [] });
+    await sessionTestSettle();
+    t.equal(fees[0].scope.isCurrent(), false, "the screen stops being current when the admin role goes");
+    t.equal(feeScreen.main.querySelector("h1").textContent, "You do not have access");
+  } finally { feeScreen.dispose(); }
+  const reports = [];
+  const reportScreen = sessionAppFixture({ hash: "#/admin/attendance", session: admin(),
+    factory: (scope) => { const service = reportTestService(); reports.push({ scope, service }); return service; } });
+  try {
+    await reportScreen.app.start(); await sessionTestSettle();
+    t.equal(reportScreen.main.querySelector("h1").textContent, "Attendance");
+    t.equal(reports[0].service.calls.report.length, 1);
+    t.equal(reportScreen.root.querySelector('#app-nav a[href="#/admin/attendance"]').getAttribute("aria-current"), "page");
+  } finally { reportScreen.dispose(); }
 });

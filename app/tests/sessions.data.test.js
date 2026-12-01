@@ -267,6 +267,26 @@ export function sessionDataTests(sessions, t) {
     for (const [response, code] of cases) await rejects(service(database(response)).finish(one, 1, 5), code, a);
   });
 
+  t.testAsync("[sessions data] the report is asked for two dates at most a year apart", async (a) => {
+    const answer = { from: "2026-10-01", to: "2026-12-31", sessions: [], players: [] };
+    const client = database(result(answer), result({ ...answer, to: "2026-12-30" }), result({ ...answer, sessions: "x" }));
+    const report = await service(client).report("2026-10-01", "2026-12-31");
+    a.equal(client.calls[0].name, "attendance_report");
+    a.equal(JSON.stringify(client.calls[0].parameters), JSON.stringify({ p_from: "2026-10-01", p_to: "2026-12-31" }));
+    a.equal(report.sessions.length, 0);
+    await rejects(service(client).report("2026-10-01", "2026-12-31"), "load_failed", a);
+    await rejects(service(client).report("2026-10-01", "2026-12-31"), "load_failed", a);
+    const idle = database();
+    for (const [from, to] of [["2026-12-31", "2026-10-01"], ["2026-10-01", ""], ["soon", "2026-12-31"],
+      ["2025-01-01", "2026-12-31"], [null, null]]) {
+      await rejects(service(idle).report(from, to), "invalid_range", a);
+    }
+    a.equal(idle.calls.length, 0);
+    a.equal((await service(database(result({ from: "2026-01-01", to: "2027-01-02", sessions: [], players: [] })))
+      .report("2026-01-01", "2027-01-02")).to, "2027-01-02");
+    await rejects(service(database(refused("42501", "session_forbidden"))).report("2026-10-01", "2026-12-31"), "access_denied", a);
+  });
+
   // A stand-in for the table query builder: records every step, answers once awaited.
   function table(response) {
     const steps = [];

@@ -35,6 +35,9 @@ SOURCES = [
     "app/js/sessions.js",
     "app/tests/sessions.logic.js",
     "app/tests/sessions.data.test.js",
+    "app/js/fees.js",
+    "app/tests/fees.logic.js",
+    "app/tests/fees.data.test.js",
 ]
 
 HARNESS = """
@@ -60,11 +63,15 @@ pickupLogicTests(pickup, { test, assert, equal });
 pickupDataTests(pickup, { testAsync });
 const sessions = { SESSION_LIMITS, createSessionPeopleService, createSessionService, sessionActionLabel,
   sessionAttendanceLabel, sessionChargeText, sessionChoice, sessionCleanDetail, sessionCleanList,
-  sessionCleanPreview, sessionCleanToFinish, sessionClockText, sessionDayText, sessionFeeText,
-  sessionGuestName, sessionId, sessionNamePattern, sessionNotChargedText, sessionPlacesText,
-  sessionProblemText, sessionResultText, sessionSafeUrl, sessionStateText, sessionTypeLabel };
+  sessionCleanPreview, sessionCleanReport, sessionCleanToFinish, sessionClockText, sessionClubToday,
+  sessionDate, sessionDayText, sessionFeeText, sessionGuestName, sessionId, sessionNamePattern,
+  sessionNotChargedText, sessionPlacesText, sessionProblemText, sessionQuarter, sessionReportCsv,
+  sessionResultText, sessionSafeUrl, sessionStateText, sessionTypeLabel };
 sessionLogicTests(sessions, { test, assert, equal });
 sessionDataTests(sessions, { testAsync });
+const fees = { FEE_LIMITS, FEE_TYPES, createFeeService, feeAmount, feeDate, feeDateText, feeInForce, feeText, feeUpcoming };
+feeLogicTests(fees, { test, assert, equal });
+feeDataTests(fees, { testAsync });
 (async () => {
   const records = [];
   for (const item of tests) {

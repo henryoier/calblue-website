@@ -317,6 +317,81 @@ export function sessionCleanPreview(source) {
     finished: source.finished, charged, notCharged, players: source.players, total: source.total };
 }
 
+/** A calendar date typed into a date field, "2026-12-31", or null. */
+export function sessionDate(value) {
+  if (typeof value !== "string" || !SESSION_DATE.test(value)) return null;
+  const [year, month, day] = value.split("-").map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return year >= 2000 && year <= 2999 && date.getUTCMonth() === month - 1 && date.getUTCDate() === day ? value : null;
+}
+
+/** The calendar quarter that holds a date: { from: "2026-10-01", to: "2026-12-31" }. */
+export function sessionQuarter(today) {
+  const date = sessionDate(today);
+  if (!date) return null;
+  const [year, month] = date.split("-").map(Number);
+  const first = Math.floor((month - 1) / 3) * 3 + 1;
+  const last = new Date(Date.UTC(year, first + 2, 0)).getUTCDate();
+  const two = (value) => String(value).padStart(2, "0");
+  return { from: `${year}-${two(first)}-01`, to: `${year}-${two(first + 2)}-${two(last)}` };
+}
+
+/** Today's date at the club, whatever the timezone of the device. */
+export function sessionClubToday(now = Date.now()) {
+  const parts = sessionFormatter("America/Los_Angeles", { year: "numeric", month: "2-digit", day: "2-digit" })
+    .formatToParts(new Date(now));
+  const part = (type) => parts.find((entry) => entry.type === type)?.value;
+  return `${part("year")}-${part("month")}-${part("day")}`;
+}
+
+/** The attendance report as the database returned it, or null when anything is not as expected. */
+export function sessionCleanReport(source) {
+  if (!sessionObject(source) || !sessionDate(source.from) || !sessionDate(source.to)
+      || !Array.isArray(source.sessions) || !Array.isArray(source.players)
+      || source.sessions.length > 2000 || source.players.length > 5000) return null;
+  const sessions = [];
+  for (const item of source.sessions) {
+    const id = sessionObject(item) ? sessionId(item.id) : null;
+    const title = id ? sessionText(item.title) : { ok: false };
+    if (!id || !title.ok || !SESSION_TYPES.includes(item.game_type) || !sessionDate(item.game_date)
+        || !["published", "reg_closed", "completed", "locked"].includes(item.status)
+        || !["signed_up", "present", "absent", "excused", "unmarked", "late_cancels"].every((key) => sessionCount(item[key]))) return null;
+    sessions.push({ id, title: title.value, game_type: item.game_type, game_date: item.game_date, status: item.status,
+      signed_up: item.signed_up, present: item.present, absent: item.absent, excused: item.excused,
+      unmarked: item.unmarked, late_cancels: item.late_cancels });
+  }
+  const players = [];
+  for (const item of source.players) {
+    const id = sessionObject(item) ? sessionId(item.player_id) : null;
+    const name = id ? sessionText(item.display_name, { maximum: 400 }) : { ok: false };
+    if (!id || !name.ok
+        || !["pickup", "training", "absent", "excused", "late_cancels"].every((key) => sessionCount(item[key]))) return null;
+    players.push({ player_id: id, display_name: name.value, pickup: item.pickup, training: item.training,
+      absent: item.absent, excused: item.excused, late_cancels: item.late_cancels });
+  }
+  return { from: source.from, to: source.to, sessions, players };
+}
+
+// A spreadsheet treats a cell that starts with = + - or @ as a formula. Names come from members.
+function sessionCsvCell(value) {
+  let text = String(value);
+  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+/** The report's two tables as CSV text: one row per player, or one row per session. */
+export function sessionReportCsv(report, table) {
+  const rows = table === "sessions"
+    ? [["Date", "Session", "Type", "Finished", "Signed up", "Present", "Absent", "Excused", "Not marked", "Late cancellations"],
+      ...report.sessions.map((session) => [session.game_date, session.title, sessionTypeLabel(session.game_type),
+        session.status === "locked" ? "yes" : "no", session.signed_up, session.present, session.absent, session.excused,
+        session.unmarked, session.late_cancels])]
+    : [["Player", "Pickup sessions", "Training sessions", "Absent", "Excused", "Late cancellations"],
+      ...report.players.map((player) => [player.display_name, player.pickup, player.training, player.absent,
+        player.excused, player.late_cancels])];
+  return rows.map((row) => row.map(sessionCsvCell).join(",")).join("\r\n") + "\r\n";
+}
+
 export function sessionAttendanceLabel(attendance) {
   return { present: "Present", absent: "Absent", excused: "Excused", unknown: "Not marked" }[attendance] || "Not marked";
 }
@@ -426,6 +501,7 @@ export function sessionProblemText(code, reading = false) {
     case "period_closed": return "This session's date is in a quarter that is already closed, so it can no longer be finished.";
     case "guest_unconfirmed": return "We could not confirm that the guest was added. Search for the name before adding it again, so the guest is not recorded twice.";
     case "guest_not_added": return "The guest was recorded but could not be added to this session. Find them by name above and add them; do not record them again.";
+    case "invalid_range": return "Choose a start date and an end date, at most a year apart.";
     case "invalid_session": return "That did not work. Reload and try again.";
     case "unconfirmed": return "We could not confirm that change. Reload to see where the sign-up stands. Trying again is safe.";
     default: return reading
@@ -539,6 +615,16 @@ export function createSessionService({ client, isCurrent = () => true }) {
     async toFinish({ signal } = {}) {
       const clean = sessionCleanToFinish(await call("list_sessions_to_finish", {}, signal, false));
       if (!clean) throw sessionError("load_failed");
+      return clean;
+    },
+
+    /** Attendance between two dates, counted by the database. Admins only. */
+    async report(from, to, { signal } = {}) {
+      const start = sessionDate(from);
+      const end = sessionDate(to);
+      if (!start || !end || end < start || (Date.parse(end) - Date.parse(start)) / 86400000 > 366) throw sessionError("invalid_range");
+      const clean = sessionCleanReport(await call("attendance_report", { p_from: start, p_to: end }, signal, false));
+      if (!clean || clean.from !== start || clean.to !== end) throw sessionError("load_failed");
       return clean;
     },
 

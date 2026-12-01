@@ -228,6 +228,61 @@ export function sessionLogicTests(sessions, t) {
     t.assert(sessions.sessionProblemText("period_closed").includes("already closed"));
   });
 
+  const reported = (values = {}) => ({ from: "2026-10-01", to: "2026-12-31",
+    sessions: [{ id: one, title: "Saturday pickup", game_type: "pickup", game_date: "2026-12-05", status: "locked",
+      signed_up: 16, present: 14, absent: 1, excused: 1, unmarked: 0, late_cancels: 2 }],
+    players: [{ player_id: me.id, display_name: "Sam Example", pickup: 9, training: 6, absent: 1, excused: 0, late_cancels: 0 }],
+    ...values });
+
+  t.test("report dates are real calendar dates, and the default range is the club's current quarter", () => {
+    t.equal(sessions.sessionDate("2026-12-31"), "2026-12-31");
+    for (const bad of ["2026-02-30", "2026-00-10", "12/31/2026", "", null, "1999-01-01", "2026-12-31T00:00"]) {
+      t.equal(sessions.sessionDate(bad), null, String(bad));
+    }
+    t.equal(JSON.stringify(sessions.sessionQuarter("2026-11-30")), JSON.stringify({ from: "2026-10-01", to: "2026-12-31" }));
+    t.equal(JSON.stringify(sessions.sessionQuarter("2026-01-01")), JSON.stringify({ from: "2026-01-01", to: "2026-03-31" }));
+    t.equal(JSON.stringify(sessions.sessionQuarter("2028-05-15")), JSON.stringify({ from: "2028-04-01", to: "2028-06-30" }));
+    t.equal(JSON.stringify(sessions.sessionQuarter("2026-09-30")), JSON.stringify({ from: "2026-07-01", to: "2026-09-30" }));
+    t.equal(sessions.sessionQuarter("soon"), null);
+    // 05:00 UTC on 1 December is still 30 November in California.
+    t.equal(sessions.sessionClubToday(Date.parse("2026-12-01T05:00:00Z")), "2026-11-30");
+    t.equal(sessions.sessionClubToday(Date.parse("2026-12-01T09:00:00Z")), "2026-12-01");
+  });
+
+  t.test("the attendance report is copied field by field or refused whole", () => {
+    const clean = sessions.sessionCleanReport(reported());
+    t.equal(clean.sessions[0].present, 14);
+    t.equal(clean.players[0].training, 6);
+    t.equal(clean.from, "2026-10-01");
+    t.equal(sessions.sessionCleanReport(reported({ sessions: [], players: [] })).players.length, 0);
+    const session = reported().sessions[0];
+    const player = reported().players[0];
+    const bad = {
+      "not an object": null, "bad start": reported({ from: "October" }), "sessions missing": reported({ sessions: null }),
+      "cancelled session": reported({ sessions: [{ ...session, status: "cancelled" }] }),
+      "league session": reported({ sessions: [{ ...session, game_type: "league" }] }),
+      "negative count": reported({ sessions: [{ ...session, present: -1 }] }),
+      "count missing": reported({ players: [{ ...player, excused: undefined }] }),
+      "player without id": reported({ players: [{ ...player, player_id: "x" }] }),
+      "name not text": reported({ players: [{ ...player, display_name: null }] }),
+    };
+    for (const [label, value] of Object.entries(bad)) t.equal(sessions.sessionCleanReport(value), null, label);
+  });
+
+  t.test("the report downloads as CSV that a spreadsheet cannot mistake for a formula", () => {
+    const report = sessions.sessionCleanReport(reported({ players: [
+      { player_id: me.id, display_name: 'Sam "Sammy" Example, Jr', pickup: 9, training: 6, absent: 1, excused: 0, late_cancels: 0 },
+      { player_id: child.id, display_name: "=HYPERLINK(1)", pickup: 1, training: 0, absent: 0, excused: 0, late_cancels: 1 },
+      { player_id: one, display_name: "-Dash", pickup: 0, training: 2, absent: 0, excused: 1, late_cancels: 0 }] }));
+    t.equal(sessions.sessionReportCsv(report, "players"), [
+      "Player,Pickup sessions,Training sessions,Absent,Excused,Late cancellations",
+      '"Sam ""Sammy"" Example, Jr",9,6,1,0,0', "'=HYPERLINK(1),1,0,0,0,1", "'-Dash,0,2,0,1,0", ""].join("\r\n"));
+    t.equal(sessions.sessionReportCsv(report, "sessions"), [
+      "Date,Session,Type,Finished,Signed up,Present,Absent,Excused,Not marked,Late cancellations",
+      "2026-12-05,Saturday pickup,Pickup,yes,16,14,1,1,0,2", ""].join("\r\n"));
+    t.equal(sessions.sessionProblemText("invalid_range"), "Choose a start date and an end date, at most a year apart.");
+  });
+
   t.test("a typed name becomes a pattern that matches that text and nothing wider", () => {
     t.equal(sessions.sessionNamePattern("  Sam   Ex "), "%Sam Ex%");
     t.equal(sessions.sessionNamePattern("100%_real\\name"), "%100\\%\\_real\\\\name%");

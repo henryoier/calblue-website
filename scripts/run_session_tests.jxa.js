@@ -91,11 +91,20 @@ function run(argv) {
   evaluate(`
     var sessions = { SESSION_LIMITS, createSessionPeopleService, createSessionService, sessionActionLabel,
       sessionAttendanceLabel, sessionChargeText, sessionChoice, sessionCleanDetail, sessionCleanList,
-      sessionCleanPreview, sessionCleanToFinish, sessionClockText, sessionDayText, sessionFeeText,
-      sessionGuestName, sessionId, sessionNamePattern, sessionNotChargedText, sessionPlacesText,
-      sessionProblemText, sessionResultText, sessionSafeUrl, sessionStateText, sessionTypeLabel };
+      sessionCleanPreview, sessionCleanReport, sessionCleanToFinish, sessionClockText, sessionClubToday,
+      sessionDate, sessionDayText, sessionFeeText, sessionGuestName, sessionId, sessionNamePattern,
+      sessionNotChargedText, sessionPlacesText, sessionProblemText, sessionQuarter, sessionReportCsv,
+      sessionResultText, sessionSafeUrl, sessionStateText, sessionTypeLabel };
     sessionLogicTests(sessions, { test, assert, equal });
     sessionDataTests(sessions, { testAsync });
+  `);
+  evaluate(source("app/js/fees.js"));
+  evaluate(source("app/tests/fees.logic.js"));
+  evaluate(source("app/tests/fees.data.test.js"));
+  evaluate(`
+    var fees = { FEE_LIMITS, FEE_TYPES, createFeeService, feeAmount, feeDate, feeDateText, feeInForce, feeText, feeUpcoming };
+    feeLogicTests(fees, { test, assert, equal });
+    feeDataTests(fees, { testAsync });
   `);
 
   evaluate(`

@@ -6,6 +6,7 @@ import { createIdentityService } from "./identity.js";
 import { createVerificationService } from "./verification.js";
 import { createPickupService } from "./pickup.js";
 import { createSessionService, createSessionPeopleService } from "./sessions.js";
+import { createFeeService } from "./fees.js";
 import { SESSIONS_ENABLED } from "../config.js";
 import * as defaultSession from "./session.js";
 import { createRouter, navigate, buildHash } from "./router.js";
@@ -18,13 +19,14 @@ import { verificationView } from "../views/verification.js";
 import { pickupView } from "../views/pickup.js";
 import { sessionsView, sessionDetailView } from "../views/sessions.js";
 import { sessionsRunView, sessionCheckInView } from "../views/session-run.js";
+import { feesView, attendanceView } from "../views/session-admin.js";
 import { placeholderView } from "../views/placeholder.js";
 
 export function createApp({ root = document, session = defaultSession, loadClient = getClient,
   configured = isConfigured, authFlow = createAuthFlow(), createIdentity = createIdentityService,
   createVerification = createVerificationService, createPickup = createPickupService,
   createSessions = createSessionService, createSessionPeople = createSessionPeopleService,
-  sessionsEnabled = SESSIONS_ENABLED } = {}) {
+  createFees = createFeeService, sessionsEnabled = SESSIONS_ENABLED } = {}) {
   // Creating the flow captures and removes callback credentials BEFORE getClient.
   // auth-js 2.65.0 can auto-exchange PKCE even with detectSessionInUrl: false.
   const headerEl = root.querySelector("#app-header");
@@ -144,6 +146,20 @@ export function createApp({ root = document, session = defaultSession, loadClien
     return { session: params.session, people };
   }, context);
 
+  // Admin screens: bound to this account while it holds the admin role, like player verification.
+  function sessionAdminScreen(view, build, context) {
+    const accountId = session.getSession()?.user?.id;
+    const adminClient = client;
+    const adminContext = { ...context, isCurrent: () => context.isCurrent() && client === adminClient
+      && session.isAuthenticated() && session.getSession()?.user?.id === accountId
+      && session.getRoles().includes("admin") };
+    let service = null;
+    if (adminClient) { try { service = build({ client: adminClient, isCurrent: adminContext.isCurrent }); } catch { service = null; } }
+    return view(mainEl, { service, context: adminContext });
+  }
+  const renderAttendance = (_params, _query, context) => sessionAdminScreen(attendanceView, createSessions, context);
+  const renderFees = (_params, _query, context) => sessionAdminScreen(feesView, createFees, context);
+
   const routes = [
     { pattern: "/", title: "Home", view: () => homeView(mainEl, {
       profile: session.getProfile(), roles: session.getRoles(),
@@ -178,6 +194,8 @@ export function createApp({ root = document, session = defaultSession, loadClien
       { pattern: "/sessions/run", title: "Sessions to finish", auth: true, view: renderSessionsRun },
       { pattern: "/sessions/:session", title: "Session", view: renderSession },
       { pattern: "/sessions/:session/check-in", title: "Check-in", auth: true, view: renderCheckIn },
+      { pattern: "/admin/attendance", title: "Attendance", auth: true, roles: ["admin"], view: renderAttendance },
+      { pattern: "/admin/fees", title: "Fees", auth: true, roles: ["admin"], view: renderFees },
       { pattern: "/games", title: "Sessions", view: renderSessions },
     ] : [
       { pattern: "/games", title: "Games", view: placeholder({
