@@ -67,6 +67,10 @@ const { open, played, cancelled, sam, pat, lee, guest, from, to } = FACTS;
     "signed in with two players": (list) => list.signedIn === true && list.players.length === 2,
     "full with one waiting": (list) => list.sessions[0].places_taken === 2 && list.sessions[0].waiting === 1,
   });
+  await accepted("detail.parent", (data) => sessions("session_detail", data).detail(open), {
+    "the parent has a place and the child is first in the queue": (detail) => detail.signUps.length === 2 && detail.players.length === 2,
+    "numbers only for an unverified parent": (detail) => detail.viewer.namesVisible === false && detail.attendees === null,
+  });
   await accepted("detail.names", (data) => sessions("session_detail", data).detail(open), {
     "names for a verified member": (detail) => detail.viewer.namesVisible === true
       && detail.attendees.length === 2 && detail.waitlist.length === 1,
@@ -91,6 +95,11 @@ const { open, played, cancelled, sam, pat, lee, guest, from, to } = FACTS;
   await accepted("walk_in", (data) => sessions("add_walk_in", data).addWalkIn(played, guest), {
     "the guest has a place and is present": (counts) => counts.signed_up === 4 && counts.present === 3 && counts.capacity === null,
   });
+  await accepted("detail.marked", (data) => sessions("session_detail", data).detail(played), {
+    "the roster after check-in": (detail) => detail.roster.length === 4
+      && detail.roster.filter((row) => row.attendance === "present").length === 3,
+    "the guest cannot be billed": (detail) => detail.roster.some((row) => row.player_id === guest && row.billable === false),
+  });
   await accepted("to_finish", (data) => sessions("list_sessions_to_finish", data).toFinish(), {
     "one session to finish, with its counts": (due) => due.sessions.length === 1 && due.sessions[0].id === played
       && due.sessions[0].counts.present === 3,
@@ -112,6 +121,10 @@ const { open, played, cancelled, sam, pat, lee, guest, from, to } = FACTS;
   await accepted("preview.finished", (data) => sessions("preview_session_charges", data).preview(played), {
     "what was charged": (preview) => preview.finished === true && preview.players === 3 && preview.total === 10.5,
     "the unmarked player was recorded as absent": (preview) => preview.notCharged.length === 1 && preview.notCharged[0].reason === "absent",
+  });
+  await accepted("detail.finished", (data) => sessions("session_detail", data).detail(played), {
+    "a finished session": (detail) => detail.session.status === "locked" && detail.roster.length === 4,
+    "the unmarked player is recorded as absent": (detail) => detail.roster.filter((row) => row.attendance === "absent").length === 1,
   });
   await accepted("report", (data) => sessions("attendance_report", data).report(from, to), {
     "the open and the finished session, not the cancelled one": (report) => report.sessions.length === 2,

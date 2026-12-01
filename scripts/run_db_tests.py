@@ -175,6 +175,7 @@ def contract_calls(today):
         ("sign_up.parent", 33, [], sign_up(33)),
         ("sign_up.waitlist", 33, [], sign_up(34)),
         ("list.member", 33, [], answer("public.list_sessions(0)")),
+        ("detail.parent", 33, [], answer(f"public.session_detail('{CONTRACT_OPEN}')")),
         ("detail.names", 32, [], answer(f"public.session_detail('{CONTRACT_OPEN}')")),
         ("detail.no_names", 36, [], answer(f"public.session_detail('{CONTRACT_OPEN}')")),
         ("cancel", 32, [], answer(f"public.cancel_session_sign_up('{CONTRACT_OPEN}','{player(32)}')")),
@@ -183,11 +184,13 @@ def contract_calls(today):
         ("mark", 31, admin, answer(f"public.mark_session_attendance('{CONTRACT_PLAYED}', "
                                    f"array['{player(32)}','{player(34)}']::uuid[], 'present')")),
         ("walk_in", 31, admin, answer(f"public.add_walk_in('{CONTRACT_PLAYED}','{player(35)}')")),
+        ("detail.marked", 31, admin, answer(f"public.session_detail('{CONTRACT_PLAYED}')")),
         ("to_finish", 31, admin, answer("public.list_sessions_to_finish()")),
         ("preview", 31, admin, answer(f"public.preview_session_charges('{CONTRACT_PLAYED}')")),
         ("finish", 31, admin, answer(f"public.finalise_session('{CONTRACT_PLAYED}', 3, 10.5)")),
         ("finish.again", 31, admin, answer(f"public.finalise_session('{CONTRACT_PLAYED}', 3, 10.5)")),
         ("preview.finished", 31, admin, answer(f"public.preview_session_charges('{CONTRACT_PLAYED}')")),
+        ("detail.finished", 31, admin, answer(f"public.session_detail('{CONTRACT_PLAYED}')")),
         ("report", 31, admin, answer(f"public.attendance_report(date '{start}', date '{end}')")),
         ("managed", 31, admin, rows("select * from public.list_managed_sessions(0)")),
         ("options", 31, admin, answer("public.pickup_game_options()")),
@@ -482,7 +485,7 @@ def run_race(database, root, say):
             f"the one free place; {RACE_FINISHES} simultaneous finishes charged once")
 
 
-def run_contract(database, root, say, node="node"):
+def run_contract(database, root, say, node="node", save=None):
     require_empty(database)
     ordered = migrations(root)
     for _, migration in ordered:
@@ -504,6 +507,9 @@ def run_contract(database, root, say, node="node"):
         except ValueError:
             raise Failure(f"contract call {name} did not return JSON\n{tail(answers[0])}")
     say(f"  ok    {len(samples)} calls answered by the database, as signed out, a member, a parent and an admin")
+    if save:
+        pathlib.Path(save).write_text(json.dumps({"samples": samples, "facts": {**contract_facts(today), "today": str(today)}},
+                                                 indent=1), encoding="utf-8")
 
     script = "\n".join([
         *(strip_modules((pathlib.Path(root) / name).read_text(encoding="utf-8")) for name in CONTRACT_SOURCES),
@@ -543,6 +549,7 @@ def main(argv=None, out=None, run=subprocess.run):
     parser.add_argument("--psql", default="psql", help="psql executable (default: psql)")
     parser.add_argument("--root", default=str(ROOT), help="repository root (default: this repository)")
     parser.add_argument("--node", default="node", help="Node executable for the contract command (default: node)")
+    parser.add_argument("--save", help="contract only: also write the database's answers to this JSON file")
     args = parser.parse_args(argv)
 
     def say(line=""):
@@ -551,7 +558,7 @@ def main(argv=None, out=None, run=subprocess.run):
     try:
         database = Database(args.db_url, args.psql, run)
         if args.command == "contract":
-            summary = run_contract(database, args.root, say, args.node)
+            summary = run_contract(database, args.root, say, args.node, args.save)
         else:
             command = {"smoke": run_smoke, "seed": run_seed, "race": run_race}[args.command]
             summary = command(database, args.root, say)

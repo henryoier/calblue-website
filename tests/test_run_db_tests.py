@@ -375,11 +375,24 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(code, 0, text)
         self.assertEqual(scratch.log[:5], ["apply 0001_core.sql", "apply 0002_money.sql", "apply 0003_rls.sql",
                                            "apply 0004_player_verification.sql", "contract fixtures"])
-        self.assertEqual(scratch.log[5:], ["contract call"] * 26)
-        self.assertIn("ok    26 calls answered by the database, as signed out, a member, a parent and an admin", text)
-        self.assertIn("ok    25 answers accepted and read correctly by the code the screens use", text)
-        self.assertIn("run_db_tests: ok — contract: 4 migrations applied; 26 database answers, "
+        self.assertEqual(scratch.log[5:], ["contract call"] * 29)
+        self.assertIn("ok    29 calls answered by the database, as signed out, a member, a parent and an admin", text)
+        self.assertIn("ok    28 answers accepted and read correctly by the code the screens use", text)
+        self.assertIn("run_db_tests: ok — contract: 4 migrations applied; 29 database answers, "
                       "each accepted by the screens' own code", text)
+
+    def test_contract_can_save_the_answers_it_was_given(self):
+        scratch = self.scratch()
+        saved = scratch.root / "answers.json"
+        out = io.StringIO()
+        code = main(["contract", "--db-url", LOCAL, "--psql", str(scratch.psql), "--root", str(scratch.root),
+                     "--node", str(scratch.node), "--save", str(saved)], out=out)
+        self.assertEqual(code, 0, out.getvalue())
+        written = json.loads(saved.read_text(encoding="utf-8"))
+        self.assertEqual(len(written["samples"]), 29)
+        self.assertEqual(written["samples"]["list.signed_out"], {"answered": True})
+        self.assertEqual(written["facts"]["today"], "2026-12-01")
+        self.assertEqual(written["facts"]["open"], race_id(3001))
 
     def test_contract_fails_when_the_database_refuses_a_call(self):
         code, text = self.scratch("contract call fails").run("contract")
@@ -398,7 +411,7 @@ class RunnerTests(unittest.TestCase):
     def test_contract_fails_when_the_screens_refuse_or_misread_an_answer(self):
         code, text = self.scratch("contract screen refuses", "contract misread").run("contract")
         self.assertEqual(code, 1)
-        self.assertIn("2 of 25 database answers are not what the screens accept", text)
+        self.assertIn("2 of 28 database answers are not what the screens accept", text)
         self.assertIn("    list.signed_out: the screen code refused the answer (load_failed)", text)
         self.assertIn("    detail.signed_out: read wrongly: no names for a signed-out visitor", text)
 
@@ -435,8 +448,8 @@ class RunnerTests(unittest.TestCase):
         for call in (signed_out, admin):
             self.assertTrue(call.startswith("begin; ") and call.endswith(" commit;"), call)
         calls = contract_calls(datetime.date(2026, 12, 1))
-        self.assertEqual(len(calls), 26)
-        self.assertEqual(len({name for name, *_ in calls}), 26)
+        self.assertEqual(len(calls), 29)
+        self.assertEqual(len({name for name, *_ in calls}), 29)
         for name, account, roles, statement in calls:
             self.assertEqual(statement.count(f"'{CONTRACT_MARK}' ||"), 1, name)
             # One line per answer: raw line breaks are removed from the JSON text.
