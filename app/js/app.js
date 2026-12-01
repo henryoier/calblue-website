@@ -5,6 +5,9 @@ import { createAuthFlow, safeReturnTo } from "./auth.js";
 import { createIdentityService } from "./identity.js";
 import { createVerificationService } from "./verification.js";
 import { createPickupService } from "./pickup.js";
+import { createSessionService } from "./sessions.js";
+import { sessionDeviceFromPage } from "./device.js";
+import { SESSIONS_ENABLED } from "../config.js";
 import * as defaultSession from "./session.js";
 import { createRouter, navigate, buildHash } from "./router.js";
 import { renderLayout, renderLoading, renderError, renderAccessDenied, renderConnectionStatus } from "./layout.js";
@@ -14,11 +17,18 @@ import { signInView } from "../views/sign-in.js";
 import { identityView } from "../views/identity.js";
 import { verificationView } from "../views/verification.js";
 import { pickupView } from "../views/pickup.js";
+import { sessionsView, sessionDetailView } from "../views/sessions.js";
 import { placeholderView } from "../views/placeholder.js";
 
 export function createApp({ root = document, session = defaultSession, loadClient = getClient,
   configured = isConfigured, authFlow = createAuthFlow(), createIdentity = createIdentityService,
-  createVerification = createVerificationService, createPickup = createPickupService } = {}) {
+  createVerification = createVerificationService, createPickup = createPickupService,
+  createSessions = createSessionService, sessionsEnabled: sessionsForEveryone = SESSIONS_ENABLED, preview = null,
+  sessionDevice = sessionDeviceFromPage() } = {}) {
+  // The session screens are shown when they are switched on for everyone, or when this browser
+  // asked to preview them (js/preview.js). Either way the database decides what an account may do.
+  const previewing = sessionsForEveryone !== true && preview?.on === true;
+  const sessionsEnabled = sessionsForEveryone === true || previewing;
   // Creating the flow captures and removes callback credentials BEFORE getClient.
   // auth-js 2.65.0 can auto-exchange PKCE even with detectSessionInUrl: false.
   const headerEl = root.querySelector("#app-header");
@@ -112,6 +122,21 @@ export function createApp({ root = document, session = defaultSession, loadClien
     return cleanup;
   }
 
+  // Sessions are public to read. The service is bound to the account that opened the screen,
+  // so an answer that arrives after a sign-in, sign-out or account switch is dropped.
+  function sessionScreen(view, extra, context) {
+    const accountId = session.getSession()?.user?.id || null;
+    const sessionsClient = client;
+    const sessionsContext = { ...context, isCurrent: () => context.isCurrent() && client === sessionsClient
+      && (session.getSession()?.user?.id || null) === accountId };
+    const service = sessionsClient
+      ? createSessions({ client: sessionsClient, isCurrent: sessionsContext.isCurrent, device: sessionDevice }) : null;
+    const options = typeof extra === "function" ? extra(sessionsClient, sessionsContext) : extra;
+    return view(mainEl, { service, context: sessionsContext, signInHref: signInHref(), ...options });
+  }
+  const renderSessions = (_params, _query, context) => sessionScreen(sessionsView, {}, context);
+  const renderSession = (params, _query, context) => sessionScreen(sessionDetailView, { session: params.session }, context);
+
   const routes = [
     { pattern: "/", title: "Home", view: () => homeView(mainEl, {
       profile: session.getProfile(), roles: session.getRoles(),
@@ -140,9 +165,16 @@ export function createApp({ root = document, session = defaultSession, loadClien
         }
       } finally { signingOut = false; signOutRequest = null; }
     } },
-    { pattern: "/games", title: "Games", view: placeholder({
-      eyebrow: "Schedule", title: "Games", description: "Published fixtures and pickup sessions will live here.", issue: 34,
-    }) },
+    // With sessions switched on, the old Games address shows the session list too.
+    ...(sessionsEnabled === true ? [
+      { pattern: "/sessions", title: "Sessions", view: renderSessions },
+      { pattern: "/sessions/:session", title: "Session", view: renderSession },
+      { pattern: "/games", title: "Sessions", view: renderSessions },
+    ] : [
+      { pattern: "/games", title: "Games", view: placeholder({
+        eyebrow: "Schedule", title: "Games", description: "Published fixtures and pickup sessions will live here.", issue: 34,
+      }) },
+    ]),
     { pattern: "/identity", title: "My identity", auth: true, view: renderIdentity },
     // Scoped organizers are not global JWT admins; the pickup RPCs authorize
     // their exact team grants. The signed-in entry is not an access grant.
@@ -168,7 +200,8 @@ export function createApp({ root = document, session = defaultSession, loadClien
       authenticated: session.isAuthenticated(), roles: session.getRoles(),
       profile: session.getProfile(), session: session.getSession(), supabaseConfigured: configured(),
       signInHref: signInHref(), refreshing, refreshMessage, refreshFailed,
-      onRefreshAccess: () => { void refreshAccess(); },
+      onRefreshAccess: () => { void refreshAccess(); }, sessionsEnabled, previewing,
+      onEndPreview: () => { if (typeof preview?.end === "function") preview.end(); },
     });
     renderConnectionStatus(statusEl, {
       error: startupError || session.getSessionError(), busy,

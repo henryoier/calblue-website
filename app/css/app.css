@@ -408,3 +408,33 @@ body {
 .app-pickup [aria-invalid="true"] { border: 2px solid #991b1b; }
 .app-pickup-notes, .app-pickup-reason { white-space: pre-wrap; }
 @media (min-width: 640px) { .app-pickup-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Sessions: the member list and one session. */
+/* One column that never grows past the screen: a wide table scrolls inside it instead. */
+.app-sessions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; min-width: 0; }
+.app-sessions [hidden] { display: none; }
+.app-sessions h1, .app-sessions h2, .app-sessions h3 { margin-top: 0; }
+.app-sessions h2 { margin-bottom: 0.6rem; }
+.app-sessions h3 { margin: 1rem 0 0.4rem; }
+.app-sessions .app-state > .app-sessions-actions { margin-block: 0.75rem; }
+.app-sessions-fields { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: end; }
+.app-sessions-field { display: grid; gap: 0.3rem; min-width: 0; }
+.app-sessions p, .app-sessions h1, .app-sessions h2, .app-sessions h3, .app-sessions li { overflow-wrap: anywhere; }
+.app-sessions-actions { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; }
+.app-sessions-day { margin: 1rem 0 0; font-size: 1.2rem; }
+.app-sessions-rows { list-style: none; margin: 0; padding: 0; }
+.app-sessions-row { min-width: 0; padding-block: 1rem; border-bottom: 1px solid #cbd5e1; }
+.app-sessions-row p { margin-block: 0.4rem; }
+.app-sessions-row h3 { margin: 0 0 0.25rem; }
+.app-sessions-type { margin: 0; font-size: 0.8rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--app-muted); }
+.app-sessions-player { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; margin-block: 0.6rem; }
+.app-sessions-player p { margin: 0; font-weight: 700; }
+.app-sessions-people { margin: 0; padding-left: 1.4rem; line-height: 1.7; }
+.app-sessions-number { font-weight: 700; }
+.app-sessions-notes { white-space: pre-wrap; }
+.app-sessions [data-sessions-status] { margin: 0; }
+.app-sessions button:disabled { cursor: not-allowed; background: #e2e8f0; color: #475569; border-color: #94a3b8; }
+.app-sessions-detail input[type="text"], .app-sessions-detail select {
+  font: inherit; padding: 0.5rem 0.65rem; border: 1px solid #94a3b8; border-radius: 0.4rem; min-width: 0; max-width: 100%; background: #fff; }
+.app-sessions-detail label { font-weight: 700; }
+.app-sessions [data-sessions-status]:focus { outline: 2px solid var(--blue, #1268e8); outline-offset: 0.3rem; border-radius: 0.2rem; }

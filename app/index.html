@@ -22,8 +22,9 @@
   <script type="module">
     // Report module-load failures too; do not leave a permanent loading screen.
     try {
-      const { createApp } = await import("./js/app.js");
-      await createApp().start();
+      const [{ createApp }, { sessionsPreviewFromPage }] = await Promise.all([
+        import("./js/app.js"), import("./js/preview.js")]);
+      await createApp({ preview: sessionsPreviewFromPage() }).start();
     } catch (_) {
       const main = document.getElementById("app");
       main.textContent = "The member app could not start. Please reload the page.";

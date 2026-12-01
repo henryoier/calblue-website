@@ -15,10 +15,15 @@ export const NAV_ITEMS = [
   { href: "#/admin/clubs", path: "/admin/clubs", label: "Clubs & teams", roles: ["admin"] },
 ];
 
-export function visibleNavItems({ authenticated = false, roles = [] } = {}) {
+// Shown in place of the "Games" placeholder once session sign-up is switched on.
+export const SESSIONS_NAV_ITEM = { href: "#/sessions", path: "/sessions", label: "Sessions" };
+
+export function visibleNavItems({ authenticated = false, roles = [], sessionsEnabled = false } = {}) {
   // Match the exact, typed JWT role array accepted by migration 0003.
   const available = new Set(Array.isArray(roles) && roles.every((role) => typeof role === "string") ? roles : []);
-  return NAV_ITEMS.filter((item) => {
+  const items = sessionsEnabled === true
+    ? NAV_ITEMS.flatMap((item) => item.path === "/games" ? [SESSIONS_NAV_ITEM] : [item]) : NAV_ITEMS;
+  return items.filter((item) => {
     if (item.auth && !authenticated) return false;
     if (!item.roles || item.roles.length === 0) return true;
     return authenticated && item.roles.some((role) => available.has(role));
@@ -40,8 +45,11 @@ export function renderLayout({
   refreshMessage = "",
   refreshFailed = false,
   onRefreshAccess,
+  sessionsEnabled = false,
+  previewing = false,
+  onEndPreview,
 }) {
-  const items = visibleNavItems({ authenticated, roles });
+  const items = visibleNavItems({ authenticated, roles, sessionsEnabled });
   const displayName = profile?.displayName
     || profile?.email
     || session?.user?.email
@@ -63,7 +71,15 @@ export function renderLayout({
           no demo login or private data is provided.
         </div>`
       : null}
+    ${previewing
+      ? html`<div class="app-banner" role="status" data-preview-banner>
+          Preview: the session screens are switched on in this browser only. Members do not see them yet.
+          <button class="app-button" type="button" data-preview-end>Turn the preview off</button>
+        </div>`
+      : null}
   `);
+  const endPreview = headerEl.querySelector("[data-preview-end]");
+  if (endPreview && onEndPreview) endPreview.addEventListener("click", onEndPreview);
 
   mount(navEl, html`
     <ul class="app-nav-list">
@@ -78,7 +94,7 @@ export function renderLayout({
     ${!authenticated
       ? html`<p class="app-nav-hint">
           You are signed out. <a href="${signInHref}">Sign in with an email link</a>.
-          Games and registration currently have placeholder screens.
+          ${sessionsEnabled === true ? null : "Games and registration currently have placeholder screens."}
         </p>`
       : html`<div class="app-nav-hint">
           <p>Role changes take effect when your access token refreshes. If an administrator changed your roles, refresh here.</p>
