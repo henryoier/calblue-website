@@ -78,7 +78,7 @@ def main():
                 failed += 1
                 print(f"SHOT {shot}@{width} FAILED: {state[:200]}")
                 continue
-            height = min(int(ready.group(1)) + 8, 6000)
+            height = min(int(ready.group(1)) + 40, 6000)
             path = out / f"{shot}-{width}.png"
             chrome(browser, url, profile, f"--window-size={width},{height}", f"--screenshot={path}")
             ok = path.is_file() and path.stat().st_size > 2000

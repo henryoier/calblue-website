@@ -84,8 +84,9 @@ network call is made. The database side is tested separately against a real Post
 
 One CI check joins the two sides: `python3 scripts/run_db_tests.py contract` asks the real
 database everything a screen asks and passes each answer through `js/sessions.js`, `js/fees.js`
-and `js/pickup.js`. If a function's answer and its reader ever drift apart, that check fails
-instead of a member seeing "Sessions could not be loaded".
+and `js/pickup.js`. It also compares the parameter names each call sends with the names the
+database function has. If a function and the code that calls it ever drift apart, that check
+fails instead of a member seeing "Sessions could not be loaded".
 
 Not covered by any automated test: real Auth sessions, the Supabase client library on the wire,
 and the screens on real phones. That is what the pass by hand is for.

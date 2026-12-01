@@ -81,9 +81,17 @@ try {
   screen.render();
   await settle();
   if (screen.after) { await screen.after(); await settle(); }
-  // Measure the page only after its fonts are in: text wraps differently before that.
-  await document.fonts.ready;
-  await settle();
+  // Measure the page only after its fonts are in: text wraps differently before that. Reading the
+  // height lays the page out, which is what starts a font download, so read, wait and read again
+  // until the fonts are loaded and the height has stopped changing.
+  let height = 0;
+  for (let round = 0; round < 60; round += 1) {
+    const measured = document.documentElement.scrollHeight;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    await document.fonts.ready;
+    if (document.fonts.status === "loaded" && measured === height) break;
+    height = measured;
+  }
   const failure = main.querySelector("[data-sessions-error]:not([hidden]), [data-pickup-status][role='alert']");
   document.body.dataset.shot = shot;
   document.title = `READY ${document.documentElement.scrollHeight} ${failure ? "ERROR " + failure.textContent.trim().slice(0, 120) : "OK"}`;
