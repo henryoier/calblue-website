@@ -28,9 +28,40 @@ def chrome(browser, url, profile, *extra):
     return subprocess.run(command, capture_output=True, text=True, timeout=120)
 
 
+SHEETS = [
+    ("sheet-1-members", "What members see", [("list", "Session list"), ("session", "A session, as a verified member"),
+                                             ("session-parent", "A session, as a parent"),
+                                             ("session-signed-out", "A session, signed out")]),
+    ("sheet-2-running", "Running a session (admins and captains)", [("run", "Sessions to finish"), ("check-in", "Check-in"),
+                                                                    ("finish", "Finish: who will be charged"),
+                                                                    ("finished", "After finishing")]),
+    ("sheet-3-admin", "Admin screens", [("fees", "Fees"), ("attendance", "Attendance"), ("manage", "Manage sessions"),
+                                        ("list-signed-out", "Session list, signed out")]),
+]
+
+
+def sheets(browser, out, heights, profile):
+    """One wide picture per group: four phone screens side by side, each with a caption."""
+    for name, title, screens in SHEETS:
+        tallest = max(heights.get(shot, 0) for shot, _ in screens)
+        cells = "".join(f'<figure><figcaption>{caption}</figcaption><img src="{shot}-{PHONE}.png" width="{PHONE}"></figure>'
+                        for shot, caption in screens)
+        page = out / f"{name}.html"
+        page.write_text(f"""<!doctype html><meta charset="utf-8"><title>{title}</title>
+<style>body{{margin:0;padding:20px 24px;background:#e8ecf3;font:600 20px/1.3 -apple-system,'Helvetica Neue',Arial,sans-serif;color:#0b1730}}
+h1{{font-size:28px;margin:0 0 16px}}main{{display:flex;gap:24px;align-items:flex-start}}
+figure{{margin:0}}figcaption{{margin:0 0 8px}}img{{display:block;border:1px solid #94a3b8;border-radius:10px}}</style>
+<h1>{title}</h1><main>{cells}</main>""", encoding="utf-8")
+        width, height = len(screens) * PHONE + (len(screens) + 1) * 24, tallest + 130
+        path = out / f"{name}.png"
+        chrome(browser, page.resolve().as_uri(), profile, f"--window-size={width},{height}", f"--screenshot={path}")
+        print(f"SHEET {name} {'saved' if path.is_file() else 'NOT SAVED'} {width}x{height}")
+
+
 def main():
     out = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "shots")
     out.mkdir(parents=True, exist_ok=True)
+    heights = {}
     browser = browser_tests.find_browser()
     if not browser:
         print("dev_screenshots: no Chrome found")
@@ -51,10 +82,13 @@ def main():
             path = out / f"{shot}-{width}.png"
             chrome(browser, url, profile, f"--window-size={width},{height}", f"--screenshot={path}")
             ok = path.is_file() and path.stat().st_size > 2000
+            if width == PHONE:
+                heights[shot] = height
             failed += 0 if ok and ready.group(2) == "OK" else 1
             print(f"SHOT {shot}@{width} {'saved' if ok else 'NOT SAVED'} height={height} page={ready.group(2)}")
         if server.misses:
             print("missing files:", sorted(set(server.misses))[:10])
+        sheets(browser, out, heights, profile)
     print(f"dev_screenshots: {len(SHOTS) - failed}/{len(SHOTS)} screens photographed")
     return 0
 
