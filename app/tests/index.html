@@ -8,6 +8,8 @@
 <link rel="stylesheet" href="../../styles.css">
 <link rel="stylesheet" href="../css/app.css">
 <style>
+  /* The site scrolls smoothly. Here a scroll has to have happened by the time a test looks. */
+  html { scroll-behavior: auto; }
   body { font: 15px/1.5 -apple-system, "Helvetica Neue", Arial, sans-serif; margin: 2rem auto; max-width: 52rem; color: #0b1730; }
   h1 { font-size: 1.3rem; }
   .summary { font-weight: 700; padding: .6rem .9rem; border-radius: .4rem; }
@@ -54,6 +56,7 @@
       await import("./admins.suites.test.js");
       await import("./session-admin.test.js");
       await import("./admins.test.js");
+      await import("./notice.test.js");
       await import("./sessions.app.test.js");
       await import("./app.test.js");
       await report(document.getElementById("out"));

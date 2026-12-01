@@ -2,6 +2,7 @@
 // finishing. The database decides who may use them; these screens only ask and show the answer.
 // All wording here is new copy.
 import { html, mount, raw } from "../js/dom.js";
+import { createNotice } from "../js/notice.js";
 import { sessionId, sessionAttendanceLabel, sessionChargeText, sessionClockText, sessionDayText, sessionFeeText,
   sessionGuestName, sessionNotChargedText, sessionProblemText, sessionTypeLabel } from "../js/sessions.js";
 
@@ -12,19 +13,13 @@ const runCounts = (counts) => `Signed up ${counts.signed_up} · Present ${counts
 
 function runScreen(mainEl, section, context) {
   let disposed = false;
-  const status = section.querySelector("[data-sessions-status]");
-  const failure = section.querySelector("[data-sessions-error]");
+  const notice = createNotice(section.querySelector("[data-sessions-status]"), section.querySelector("[data-sessions-error]"));
   const routeCurrent = () => !disposed && !context.signal?.aborted
     && (typeof context.isCurrent !== "function" || context.isCurrent());
   return {
     current: () => routeCurrent() && mainEl.contains(section),
-    dispose: () => { disposed = true; },
-    say(message = "", error = false, focus = false) {
-      status.textContent = error ? "" : message;
-      failure.textContent = error ? message : "";
-      failure.hidden = !error;
-      if (focus && message) (error ? failure : status).focus();
-    },
+    dispose: () => { disposed = true; notice.dispose(); },
+    say: notice.say,
   };
 }
 

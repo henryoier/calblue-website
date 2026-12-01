@@ -1,6 +1,7 @@
 // The Admins page: who is an admin, and making another signed-up account one.
 // All wording here is new copy.
 import { html, mount } from "../js/dom.js";
+import { createNotice } from "../js/notice.js";
 
 function adminProblem(code) {
   switch (code) {
@@ -41,8 +42,8 @@ export function adminsView(mainEl, { service, context = {}, self = null } = {}) 
   const section = mainEl.querySelector(".app-sessions");
   const list = section.querySelector("[data-admins-list]");
   const foundEl = section.querySelector("[data-admins-found]");
-  const status = section.querySelector("[data-sessions-status]");
-  const failure = section.querySelector("[data-sessions-error]");
+  const notice = createNotice(section.querySelector("[data-sessions-status]"), section.querySelector("[data-sessions-error]"));
+  const say = notice.say;
   const available = ["list", "find", "setAdmin"].every((name) => typeof service?.[name] === "function");
   const controllers = new Set();
   let disposed = false;
@@ -53,12 +54,6 @@ export function adminsView(mainEl, { service, context = {}, self = null } = {}) 
   const current = () => !disposed && !context.signal?.aborted && mainEl.contains(section)
     && (typeof context.isCurrent !== "function" || context.isCurrent());
   const signal = () => { const controller = new AbortController(); controllers.add(controller); return controller.signal; };
-  function say(message = "", error = false, focus = false) {
-    status.textContent = error ? "" : message;
-    failure.textContent = error ? message : "";
-    failure.hidden = !error;
-    if (focus && message) (error ? failure : status).focus();
-  }
   function controls() {
     for (const control of section.querySelectorAll("button, input")) control.disabled = busy || !available;
     list.setAttribute("aria-busy", busy ? "true" : "false");
@@ -133,5 +128,5 @@ export function adminsView(mainEl, { service, context = {}, self = null } = {}) 
   });
   if (!available) say(adminProblem("load_failed"), true);
   else void load();
-  return () => { disposed = true; generation += 1; for (const controller of controllers) controller.abort(); };
+  return () => { disposed = true; notice.dispose(); generation += 1; for (const controller of controllers) controller.abort(); };
 }

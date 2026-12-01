@@ -3,6 +3,7 @@
 // without one; a session may have teams to join.
 // All wording here is new copy.
 import { html, mount } from "../js/dom.js";
+import { createNotice } from "../js/notice.js";
 import { SESSION_LIMITS, sessionId, sessionActionLabel, sessionChoice, sessionClockText, sessionDayText,
   sessionFeeText, sessionListName, sessionPlacesText, sessionProblemText, sessionResultText, sessionStateText,
   sessionTypeLabel } from "../js/sessions.js";
@@ -50,19 +51,13 @@ function playerLines(session, players, signUps, { buttons, teams = false }) {
 // Shared by both screens: one status line, one error box, and a guard against stale work.
 function screen(mainEl, section, context) {
   let disposed = false;
-  const status = section.querySelector("[data-sessions-status]");
-  const failure = section.querySelector("[data-sessions-error]");
+  const notice = createNotice(section.querySelector("[data-sessions-status]"), section.querySelector("[data-sessions-error]"));
   const routeCurrent = () => !disposed && !context.signal?.aborted
     && (typeof context.isCurrent !== "function" || context.isCurrent());
   return {
     current: () => routeCurrent() && mainEl.contains(section),
-    dispose: () => { disposed = true; },
-    say(message = "", error = false, focus = false) {
-      status.textContent = error ? "" : message;
-      failure.textContent = error ? message : "";
-      failure.hidden = !error;
-      if (focus && message) (error ? failure : status).focus();
-    },
+    dispose: () => { disposed = true; notice.dispose(); },
+    say: notice.say,
   };
 }
 

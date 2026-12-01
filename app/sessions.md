@@ -29,6 +29,7 @@ reviewed.
 | `js/fees.js` | The fee list |
 | `js/admins.js` | Account rows, for the Admins page |
 | `js/preview.js` | The preview link |
+| `js/notice.js` | Nothing: the status line and error box every session screen shares |
 
 Each module checks every field of every answer and refuses an answer that is not exactly as
 expected, so a screen never shows half-understood data.
@@ -74,6 +75,10 @@ placeholder, and "Manage pickup" with pickup games only.
   confirmed, so a lost answer never adds the name twice.
 - **Teams.** A team that is full is not offered. When every team is full the button joins the
   waitlist. A player in a team can move to another team that has room while sign-up is open.
+- **Messages stay in view.** A result or a problem is a bar at the bottom edge of the screen, so it
+  is seen wherever a long page is scrolled to, and showing it never moves the page. A
+  confirmation leaves after eight seconds; a problem stays until the next action. A tap
+  dismisses either (`js/notice.js`).
 - **Unclear answers are not retried blindly.** When a change may or may not have reached the
   database, the screen says it could not confirm and reads the current state again.
 - **Organisers.** On the roster page an admin adds a member or a guest (ticking "they are here

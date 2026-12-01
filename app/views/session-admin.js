@@ -1,25 +1,20 @@
 // Admin screens for sessions: the fee list, and the attendance report.
 // All wording here is new copy.
 import { html, mount } from "../js/dom.js";
+import { createNotice } from "../js/notice.js";
 import { FEE_TYPES, feeDate, feeDateText, feeInForce, feeText, feeUpcoming } from "../js/fees.js";
 import { sessionClubToday, sessionDate, sessionProblemText, sessionQuarter, sessionReportCsv,
   sessionTypeLabel } from "../js/sessions.js";
 
 function adminScreen(mainEl, section, context) {
   let disposed = false;
-  const status = section.querySelector("[data-sessions-status]");
-  const failure = section.querySelector("[data-sessions-error]");
+  const notice = createNotice(section.querySelector("[data-sessions-status]"), section.querySelector("[data-sessions-error]"));
   const routeCurrent = () => !disposed && !context.signal?.aborted
     && (typeof context.isCurrent !== "function" || context.isCurrent());
   return {
     current: () => routeCurrent() && mainEl.contains(section),
-    dispose: () => { disposed = true; },
-    say(message = "", error = false, focus = false) {
-      status.textContent = error ? "" : message;
-      failure.textContent = error ? message : "";
-      failure.hidden = !error;
-      if (focus && message) (error ? failure : status).focus();
-    },
+    dispose: () => { disposed = true; notice.dispose(); },
+    say: notice.say,
   };
 }
 
