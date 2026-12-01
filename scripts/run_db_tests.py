@@ -23,12 +23,19 @@ race   Apply every migration, then make real simultaneous calls from separate co
        place and nineteen must queue, each in a position of their own. Five callers finish one
        played session at the same moment: its charges must be written once. The fixtures stay in
        the database afterwards, so give this command a database of its own.
+contract  Apply every migration, add a few sessions and accounts, and make every call a screen
+       makes: signed out, as a member, as a parent and as an admin. Each real answer is then
+       handed to the app's own code (app/js/sessions.js, fees.js, pickup.js), which refuses any
+       answer that is not exactly what it expects. This is the only check that joins the two
+       halves: the SQL checks never run the screens' code, and the screens' tests use invented
+       answers. Needs Node as well as psql. The fixtures stay in the database afterwards.
 
-Needs `psql` and nothing else. No hosted project is ever contacted.
+Needs `psql` and, for `contract`, Node. No hosted project is ever contacted.
 """
 
 import argparse
 import concurrent.futures
+import datetime
 import json
 import os
 import pathlib
@@ -95,6 +102,129 @@ SIGN_UP_STATE = (f"select count(*) filter (where r.status = 'registered') || '|'
 FINISH_STATE = (f"select (select g.status from public.games g where g.id = '{RACE_PLAYED}') || '|' "
                 f"|| count(*) || '|' || coalesce(sum(c.amount), 0)::numeric(10,2) "
                 f"from public.charges c where c.game_id = '{RACE_PLAYED}'")
+
+
+# The contract command: what the real database answers must be what the screens accept.
+CONTRACT_OPEN, CONTRACT_PLAYED, CONTRACT_CANCELLED = race_id(3001), race_id(3002), race_id(3003)
+CONTRACT_MARK = "CONTRACT:"
+# Accounts 31-36: 31 an admin, 32 Sam (verified), 33 Pat (a parent, not verified) with the child
+# Lee (player 1034), 36 Kim (not verified). Player 1035 is a guest with no account.
+# One open pickup with two places, one training session past kick-off with its own fee, one
+# cancelled pickup.
+CONTRACT_FIXTURES = f"""
+insert into auth.users(id,email,raw_user_meta_data,raw_app_meta_data,created_at,updated_at)
+select ('c0350000-0000-4000-8000-' || lpad(listed.account::text,12,'0'))::uuid,
+       'contract-' || listed.account || '@example.invalid','{{}}','{{}}',now(),now()
+  from generate_series(31,36) as listed(account);
+update public.profiles set display_name = 'Pat Example' where id = '{race_id(33)}';
+insert into public.clubs(id,name,is_us) values('{race_id(3101)}','Contract club',true);
+insert into public.teams(id,club_id,name) values('{race_id(3201)}','{race_id(3101)}','Contract team');
+insert into public.venues(id,name,address,map_url,timezone)
+  values('{race_id(3301)}','Example Park','1 Example Way','https://maps.example.invalid/park','America/Los_Angeles');
+insert into public.players(id,account_id,display_name,verification_status,preferred_number,default_positions) values
+  ('{race_id(1031)}','{race_id(31)}','Admin Example','verified',null,'{{}}'),
+  ('{race_id(1032)}','{race_id(32)}','Sam Example','verified',7,'{{CM,CF}}'),
+  ('{race_id(1033)}','{race_id(33)}','Pat Example','pending',null,'{{}}'),
+  ('{race_id(1036)}','{race_id(36)}','Kim Example','pending',null,'{{}}');
+insert into public.players(id,guardian_account_id,display_name,date_of_birth)
+  values('{race_id(1034)}','{race_id(33)}','Lee Example',current_date - 3000);
+insert into public.players(id,display_name) values('{race_id(1035)}','Guest Example');
+insert into public.fee_schedules(name,game_type,amount,effective_from)
+  values('Contract pickup fee','pickup',5,current_date - 30);
+insert into public.games(id,team_id,venue_id,game_type,title,field_label,timezone,gather_time,start_time,
+    end_time,capacity,registration_closes_at,kit_color,notes,status) values
+  ('{CONTRACT_OPEN}','{race_id(3201)}','{race_id(3301)}','pickup','Saturday pickup','Field 2',
+   'America/Los_Angeles',now() + interval '7 days' - interval '15 minutes',now() + interval '7 days',
+   now() + interval '7 days 2 hours',2,now() + interval '7 days' - interval '1 hour',
+   'White and dark','Bring both shirts','published');
+insert into public.games(id,team_id,game_type,title,timezone,start_time,fee_override,status) values
+  ('{CONTRACT_PLAYED}','{race_id(3201)}','training','Sunday training','America/Los_Angeles',
+   now() - interval '2 hours',3.50,'published');
+insert into public.games(id,team_id,game_type,title,timezone,start_time,status,cancellation_reason) values
+  ('{CONTRACT_CANCELLED}','{race_id(3201)}','pickup','Rained out','America/Los_Angeles',
+   now() + interval '3 days','cancelled','Field closed');
+insert into public.game_registrations(game_id,player_id) values
+  ('{CONTRACT_PLAYED}','{race_id(1032)}'),('{CONTRACT_PLAYED}','{race_id(1034)}'),('{CONTRACT_PLAYED}','{race_id(1036)}');
+"""
+# The app modules the contract harness runs, in the order they are loaded.
+CONTRACT_SOURCES = ("app/js/sessions.js", "app/js/fees.js", "app/js/pickup.js")
+
+
+def contract_calls(today):
+    """[(name, account or None for signed out, roles, statement)]: every call a screen makes.
+
+    Each statement prints one line that starts with CONTRACT_MARK and carries the answer as JSON,
+    in the text form the API sends: a function's own JSON, or rows as the table API returns them.
+    """
+    one_line = lambda text: f"replace(({text})::text, E'\\n', '')"
+    answer = lambda expression: f"select '{CONTRACT_MARK}' || {one_line(expression)}"
+    rows = lambda query: (f"select '{CONTRACT_MARK}' || {one_line('coalesce(json_agg(listed), ' + repr('[]') + '::json)')} "
+                          f"from ({query}) listed")
+    written = lambda statement: (f"with written as ({statement}) select '{CONTRACT_MARK}' || "
+                                 f"{one_line('row_to_json(written)')} from written")
+    player = lambda number: race_id(1000 + number)
+    start, end = today - datetime.timedelta(days=40), today + datetime.timedelta(days=40)
+    fee_columns = "id,name,competition_id,game_type,amount,effective_from,effective_to,created_at"
+    sign_up = lambda number: answer(f"public.sign_up_for_session('{CONTRACT_OPEN}','{player(number)}')")
+    admin = ["admin"]
+    return [
+        ("list.signed_out", None, [], answer("public.list_sessions(0)")),
+        ("detail.signed_out", None, [], answer(f"public.session_detail('{CONTRACT_OPEN}')")),
+        ("sign_up.place", 32, [], sign_up(32)),
+        ("sign_up.repeat", 32, [], sign_up(32)),
+        ("sign_up.parent", 33, [], sign_up(33)),
+        ("sign_up.waitlist", 33, [], sign_up(34)),
+        ("list.member", 33, [], answer("public.list_sessions(0)")),
+        ("detail.names", 32, [], answer(f"public.session_detail('{CONTRACT_OPEN}')")),
+        ("detail.no_names", 36, [], answer(f"public.session_detail('{CONTRACT_OPEN}')")),
+        ("cancel", 32, [], answer(f"public.cancel_session_sign_up('{CONTRACT_OPEN}','{player(32)}')")),
+        ("detail.cancelled", None, [], answer(f"public.session_detail('{CONTRACT_CANCELLED}')")),
+        ("detail.staff", 31, admin, answer(f"public.session_detail('{CONTRACT_PLAYED}')")),
+        ("mark", 31, admin, answer(f"public.mark_session_attendance('{CONTRACT_PLAYED}', "
+                                   f"array['{player(32)}','{player(34)}']::uuid[], 'present')")),
+        ("walk_in", 31, admin, answer(f"public.add_walk_in('{CONTRACT_PLAYED}','{player(35)}')")),
+        ("to_finish", 31, admin, answer("public.list_sessions_to_finish()")),
+        ("preview", 31, admin, answer(f"public.preview_session_charges('{CONTRACT_PLAYED}')")),
+        ("finish", 31, admin, answer(f"public.finalise_session('{CONTRACT_PLAYED}', 3, 10.5)")),
+        ("finish.again", 31, admin, answer(f"public.finalise_session('{CONTRACT_PLAYED}', 3, 10.5)")),
+        ("preview.finished", 31, admin, answer(f"public.preview_session_charges('{CONTRACT_PLAYED}')")),
+        ("report", 31, admin, answer(f"public.attendance_report(date '{start}', date '{end}')")),
+        ("managed", 31, admin, rows("select * from public.list_managed_sessions(0)")),
+        ("options", 31, admin, answer("public.pickup_game_options()")),
+        ("fees", 31, admin, rows(f"select {fee_columns} from public.fee_schedules where competition_id is null "
+                                 f"and game_type in ('pickup','training') order by effective_from desc, created_at desc, id")),
+        ("fee.set", 31, admin, written(f"insert into public.fee_schedules(name,game_type,amount,effective_from) "
+                                       f"values('Training fee from 2031-01-01','training',3.5,date '2031-01-01') "
+                                       f"returning {fee_columns}")),
+        ("people", 31, admin, rows("select id, display_name from public.players where display_name ilike '%example%' "
+                                   "order by display_name, id limit 20")),
+        ("guest", 31, admin, written("insert into public.players(display_name) values('Guest Two') "
+                                     "returning id, display_name")),
+    ]
+
+
+def contract_facts(today):
+    player = lambda number: race_id(1000 + number)
+    return {"open": CONTRACT_OPEN, "played": CONTRACT_PLAYED, "cancelled": CONTRACT_CANCELLED,
+            "sam": player(32), "pat": player(33), "lee": player(34), "guest": player(35),
+            "from": str(today - datetime.timedelta(days=40)), "to": str(today + datetime.timedelta(days=40))}
+
+
+def as_api(account, roles, statement):
+    """One transaction that runs `statement` the way the API would: signed out, or as an account."""
+    if account is None:
+        claims, role = json.dumps({"role": "anon"}), "anon"
+    else:
+        claims = json.dumps({"sub": race_id(account), "role": "authenticated", "app_metadata": {"roles": roles}})
+        role = "authenticated"
+    return (f"begin; select set_config('request.jwt.claims', '{claims}', true); "
+            f"set local role {role}; {statement}; commit;")
+
+
+def strip_modules(source):
+    """The harness runs the app modules as one script: drop import lines and the export keyword."""
+    source = re.sub(r"^\s*import\s+[^;]*;\s*$", "", source, flags=re.MULTILINE)
+    return re.sub(r"^export\s+", "", source, flags=re.MULTILINE)
 
 
 class Failure(Exception):
@@ -352,13 +482,67 @@ def run_race(database, root, say):
             f"the one free place; {RACE_FINISHES} simultaneous finishes charged once")
 
 
+def run_contract(database, root, say, node="node"):
+    require_empty(database)
+    ordered = migrations(root)
+    for _, migration in ordered:
+        apply(database, migration, say)
+    code, _, errors = database.commands(CONTRACT_FIXTURES)
+    if code != 0:
+        raise Failure(f"the contract fixtures did not install (psql exit {code})\n{tail(errors)}")
+    today = datetime.date.fromisoformat(database.value("select current_date::text"))
+    samples = {}
+    for name, account, roles, statement in contract_calls(today):
+        code, output, errors = database.commands(as_api(account, roles, statement))
+        if code != 0:
+            raise Failure(f"contract call {name} failed in the database (psql exit {code})\n{tail(errors)}")
+        answers = [line[len(CONTRACT_MARK):] for line in output.splitlines() if line.startswith(CONTRACT_MARK)]
+        if len(answers) != 1:
+            raise Failure(f"contract call {name} returned {len(answers)} answers, expected one\n{tail(output)}")
+        try:
+            samples[name] = json.loads(answers[0])
+        except ValueError:
+            raise Failure(f"contract call {name} did not return JSON\n{tail(answers[0])}")
+    say(f"  ok    {len(samples)} calls answered by the database, as signed out, a member, a parent and an admin")
+
+    script = "\n".join([
+        *(strip_modules((pathlib.Path(root) / name).read_text(encoding="utf-8")) for name in CONTRACT_SOURCES),
+        f"const SAMPLES = {json.dumps(samples)};", f"const FACTS = {json.dumps(contract_facts(today))};",
+        (pathlib.Path(root) / "scripts" / "contract_harness.js").read_text(encoding="utf-8")])
+    try:
+        done = database._run([node], input=script, capture_output=True, text=True, timeout=120)
+    except FileNotFoundError:
+        raise Failure(f"{node} was not found; the contract check runs the app's own JavaScript and needs Node")
+    except subprocess.TimeoutExpired:
+        raise Failure("the contract harness did not finish within two minutes")
+    if done.returncode != 0:
+        raise Failure(f"the contract harness stopped (exit {done.returncode})\n{tail(done.stderr)}")
+    try:
+        records = json.loads(done.stdout)
+    except ValueError:
+        raise Failure(f"the contract harness printed no result\n{tail(done.stdout)}")
+    checked = {record["sample"] for record in records}
+    unread = sorted(set(samples) - checked - {"options"})
+    if unread:
+        raise Failure(f"no screen code read these answers: {', '.join(unread)}")
+    refused = [record for record in records if record["problems"]]
+    if refused or not records:
+        lines = [f"    {record['sample']}: {'; '.join(record['problems'])}" for record in refused]
+        raise Failure(f"{len(refused)} of {len(records)} database answers are not what the screens accept\n"
+                      + "\n".join(lines))
+    say(f"  ok    {len(records)} answers accepted and read correctly by the code the screens use")
+    return (f"contract: {len(ordered)} migrations applied; {len(samples)} database answers, "
+            f"each accepted by the screens' own code")
+
+
 def main(argv=None, out=None, run=subprocess.run):
     out = sys.stdout if out is None else out
     parser = argparse.ArgumentParser(description="Run migrations and their SQL checks on a throwaway local database.")
-    parser.add_argument("command", choices=("smoke", "seed", "race"))
+    parser.add_argument("command", choices=("smoke", "seed", "race", "contract"))
     parser.add_argument("--db-url", required=True, help="postgresql:// address of an EMPTY local Supabase database")
     parser.add_argument("--psql", default="psql", help="psql executable (default: psql)")
     parser.add_argument("--root", default=str(ROOT), help="repository root (default: this repository)")
+    parser.add_argument("--node", default="node", help="Node executable for the contract command (default: node)")
     args = parser.parse_args(argv)
 
     def say(line=""):
@@ -366,8 +550,11 @@ def main(argv=None, out=None, run=subprocess.run):
 
     try:
         database = Database(args.db_url, args.psql, run)
-        command = {"smoke": run_smoke, "seed": run_seed, "race": run_race}[args.command]
-        summary = command(database, args.root, say)
+        if args.command == "contract":
+            summary = run_contract(database, args.root, say, args.node)
+        else:
+            command = {"smoke": run_smoke, "seed": run_seed, "race": run_race}[args.command]
+            summary = command(database, args.root, say)
     except Failure as failure:
         say(f"run_db_tests: FAILED — {failure}")
         return 1

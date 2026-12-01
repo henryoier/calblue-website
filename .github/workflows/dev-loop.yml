@@ -43,6 +43,10 @@ jobs:
         run: |
           (cd "$RUNNER_TEMP/scratch" && supabase db reset >/dev/null 2>&1) || echo "VERDICT reset FAIL"
           python3 scripts/run_db_tests.py race --db-url "$SCRATCH_DB" && echo "VERDICT race PASS" || echo "VERDICT race FAIL"
+      - name: Database contract (real answers through the screens' own code)
+        run: |
+          (cd "$RUNNER_TEMP/scratch" && supabase db reset >/dev/null 2>&1) || echo "VERDICT reset FAIL"
+          python3 scripts/run_db_tests.py contract --db-url "$SCRATCH_DB" && echo "VERDICT contract PASS" || echo "VERDICT contract FAIL"
       - name: Race negative control (a sign-up that decides without the lock must be caught)
         run: |
           (cd "$RUNNER_TEMP/scratch" && supabase db reset >/dev/null 2>&1) || echo "VERDICT reset FAIL"
