@@ -30,6 +30,9 @@
   <script type="module">
     try {
       const { report } = await import("./runner.js");
+      // First, so that it counts every address change; its check is registered last, below.
+      const { addressGuardTest } = await import("./address-guard.js");
+      await import("./address-guard.test.js");
       await import("./dom.test.js");
       await import("./router.test.js");
       await import("./session.test.js");
@@ -61,6 +64,7 @@
       await import("./session-drafts.test.js");
       await import("./sessions.app.test.js");
       await import("./app.test.js");
+      addressGuardTest();
       await report(document.getElementById("out"));
     } catch (error) {
       document.title = "FAIL — test modules could not load";

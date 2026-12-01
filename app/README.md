@@ -128,7 +128,9 @@ Run these from the repository root. The JavaScript logic runner uses an existing
 or macOS `osascript`; no package installation is needed. For the separate DOM tests, run
 `scripts/run_browser_tests.py`, which serves the repository on a local port and reads the test page
 in an installed Chrome or Chromium without opening a window (CI runs it on every pull request); or
-serve the repository and open `http://localhost:8080/app/tests/`. Passing logic tests alone does not verify
+serve the repository and open `http://localhost:8080/app/tests/`. Opened by hand, the page may pause
+for up to ten seconds: Chrome ignores a page's address changes after 200 within ten seconds, and
+the page waits instead of letting that happen (`tests/address-guard.js`). Passing logic tests alone does not verify
 browser parsing or module loading. The separate macOS async diagnostic runs SDK/session doubles
 in JavaScriptCore, not a browser. The site check validates local module references and reachability,
 not JavaScript exports, execution, CDN availability or database authorization.
