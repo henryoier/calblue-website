@@ -43,6 +43,46 @@ access-token/refresh-token fragments. Provider error descriptions are not render
 `no-referrer` policy avoids forwarding callback URLs through app resource/navigation referrers.
 The initial callback request still reaches the static host; host logging policies are separate.
 
+
+## Sign-in with a code
+
+The email link only works in the browser that asked for it. A link tapped inside a chat app or a
+mail app often opens somewhere else, and that browser cannot finish the sign-in. The same email
+can carry a code instead: typing it on the sign-in page signs in whichever browser it is typed
+into.
+
+**Switched off.** `SIGN_IN_CODE_ENABLED` in `config.js` is `false`, and the sign-in page is then
+exactly as before. The emails the project sends today carry no code, so offering the form first
+would only confuse.
+
+To switch it on, the project's owner does two things, in this order:
+
+1. In the Supabase dashboard, under Authentication → Emails, open the **Magic Link** template and
+   the **Confirm signup** template (a first-time address gets the second one). Add this line to
+   each and save. Leave the rest of each template as it is.
+
+   ```html
+   <p>Or type this code on the sign-in page: <strong>{{ .Token }}</strong></p>
+   ```
+
+2. Set `SIGN_IN_CODE_ENABLED` to `true` in `config.js` (a one-line pull request).
+
+How it works:
+
+- The sign-in page gets a second form: the email address and the code. It is filled with the
+  address a link was just requested for.
+- The code is checked by Supabase (`verifyOtp`, type `email`). Supabase limits the attempts, lets
+  a code work once and expires it with the link. The app stores neither the address nor the code.
+- A code needs no stored request and no redirect address, so it also works in a browser that
+  never asked for the email.
+- After a correct code the person goes to the page they were heading for, as with the link.
+- The wording says "six digits", which is the project's default code length. The app accepts six
+  to ten digits, in case the length is changed in the dashboard.
+
+Not tested: a real email with a real code. The tests use doubles of the Auth service. After
+switching it on, try it once: request an email, type its code in another browser, and check that
+you are signed in there.
+
 ## Before testing real email
 
 Use your own dedicated test account and an owner-approved project with the existing schema/RLS.

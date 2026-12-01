@@ -15,6 +15,11 @@ export const SUPABASE_CLIENT_VERSION = "2.45.4";
 // applied to the production project: the screens call database functions it creates.
 export const SESSIONS_ENABLED = false;
 
+// Sign-in with the code from the email, for browsers that never receive the link (inside a chat
+// app, for example). Keep this false until the project's two email templates carry the code:
+// app/sign-in.md, "Sign-in with a code".
+export const SIGN_IN_CODE_ENABLED = false;
+
 // The league schedules the public site publishes (its sync jobs write them). The drafts screen
 // reads them to suggest the coming games. The addresses are relative to the app's page.
 export const FIXTURE_SOURCES = Object.freeze([
