@@ -1,9 +1,11 @@
 // Runs after the app's own modules (app/js/sessions.js, fees.js, pickup.js), with:
-//   SAMPLES  what the real database answered for each call, by name
-//   FACTS    the ids and dates the calls used
+//   SAMPLES     what the real database answered for each call, by name
+//   FACTS       the ids and dates the calls used
+//   SIGNATURES  the parameter names of each database function, read from the database
 // Each answer goes through the real service the screens use. The services refuse any answer that
 // is not exactly as they expect, so "accepted" here means a screen would show it.
 const results = [];
+let current = null;
 
 function answering(functions = {}, tables = {}) {
   const answer = (data) => {
@@ -13,7 +15,14 @@ function answering(functions = {}, tables = {}) {
   };
   const own = (source, name) => Object.prototype.hasOwnProperty.call(source, name);
   return {
-    rpc(name) { if (!own(functions, name)) throw new Error(`unexpected function ${name}`); return answer(functions[name]); },
+    rpc(name, parameters) {
+      if (!own(functions, name)) throw new Error(`unexpected function ${name}`);
+      // The API finds a function by its name and parameter names: they must match exactly.
+      const sent = Object.keys(parameters || {}).sort().join(", ");
+      const takes = own(SIGNATURES, name) ? [...SIGNATURES[name]].sort().join(", ") : null;
+      if (sent !== takes) current.problems.push(`calls ${name}(${sent}) but the database function takes (${takes})`);
+      return answer(functions[name]);
+    },
     from(name) { if (!own(tables, name)) throw new Error(`unexpected table ${name}`); return answer(tables[name]); },
   };
 }
@@ -21,6 +30,7 @@ function answering(functions = {}, tables = {}) {
 async function accepted(sample, run, facts = {}) {
   const record = { sample, problems: [] };
   results.push(record);
+  current = record;
   if (!Object.prototype.hasOwnProperty.call(SAMPLES, sample)) {
     record.problems.push("the database returned nothing for this call");
     return;

@@ -11,7 +11,8 @@ from pathlib import Path
 import datetime
 import re
 
-from scripts.run_db_tests import (CONTRACT_FIXTURES, CONTRACT_MARK, CONTRACT_SOURCES, GATE, OPT_IN_OFF, OPT_IN_ON,
+from scripts.run_db_tests import (CONTRACT_FIXTURES, CONTRACT_FUNCTIONS, CONTRACT_MARK, CONTRACT_SOURCES, GATE,
+                                  OPT_IN_OFF, OPT_IN_ON,
                                   RACE_FIXTURES, Failure, as_api, as_caller, check_local, contract_calls,
                                   contract_facts, main, migrations, race_id, scripts_for)
 
@@ -52,6 +53,11 @@ if "-c" in args:
         out = "0" if "race gate never held" in faults else "1"
     elif "current_date::text" in sql:
         out = "2026-12-01"
+    elif "p.proargnames" in sql:
+        names = [name for name in sql.split("array[")[1].split("]")[0].replace("'", "").split(",")]
+        if "contract function missing" in faults:
+            names.remove("finalise_session")
+        out = json.dumps({name: ["p_session"] for name in names})
     elif "'contract-'" in sql:
         state["log"].append("contract fixtures")
         if "contract fixtures fail" in faults:
@@ -377,7 +383,8 @@ class RunnerTests(unittest.TestCase):
                                            "apply 0004_player_verification.sql", "contract fixtures"])
         self.assertEqual(scratch.log[5:], ["contract call"] * 29)
         self.assertIn("ok    29 calls answered by the database, as signed out, a member, a parent and an admin", text)
-        self.assertIn("ok    28 answers accepted and read correctly by the code the screens use", text)
+        self.assertIn("ok    28 answers accepted and read correctly by the code the screens use, "
+                      "each call sent with the parameter names the database function has", text)
         self.assertIn("run_db_tests: ok — contract: 4 migrations applied; 29 database answers, "
                       "each accepted by the screens' own code", text)
 
@@ -430,6 +437,11 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("was not found; the contract check runs the app's own JavaScript and needs Node", text)
 
+    def test_contract_fails_when_a_function_the_screens_call_is_not_in_the_database(self):
+        code, text = self.scratch("contract function missing").run("contract")
+        self.assertEqual(code, 1)
+        self.assertIn("the database has no function named finalise_session", text)
+
     def test_contract_fails_when_its_fixtures_do_not_install(self):
         scratch = self.scratch("contract fixtures fail")
         code, text = scratch.run("contract")
@@ -469,6 +481,7 @@ class RunnerTests(unittest.TestCase):
                                   "add_walk_in", "preview_session_charges", "finalise_session"})
         for name in sorted(called | {"list_managed_sessions", "pickup_game_options"}):
             self.assertIn(f"public.{name}(", statements, name)
+        self.assertEqual(set(CONTRACT_FUNCTIONS), called | {"list_managed_sessions", "pickup_game_options"})
         tables = set(re.findall(r'client\.from\("([a-z_]+)"\)', sessions + (ROOT / "app/js/fees.js").read_text(encoding="utf-8")))
         self.assertEqual(tables, {"players", "fee_schedules"})
         for table in sorted(tables):

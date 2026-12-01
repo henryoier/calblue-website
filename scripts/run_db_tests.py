@@ -146,6 +146,16 @@ insert into public.games(id,team_id,game_type,title,timezone,start_time,status,c
 insert into public.game_registrations(game_id,player_id) values
   ('{CONTRACT_PLAYED}','{race_id(1032)}'),('{CONTRACT_PLAYED}','{race_id(1034)}'),('{CONTRACT_PLAYED}','{race_id(1036)}');
 """
+# Every database function a screen calls. The API finds a function by its name and the names of
+# the parameters it is sent, so the harness compares what the app sends with these.
+CONTRACT_FUNCTIONS = ("list_sessions", "session_detail", "sign_up_for_session", "cancel_session_sign_up",
+                      "list_sessions_to_finish", "attendance_report", "mark_session_attendance", "add_walk_in",
+                      "preview_session_charges", "finalise_session", "list_managed_sessions", "pickup_game_options")
+CONTRACT_SIGNATURES = (
+    "select replace(coalesce(json_object_agg(p.proname, coalesce(to_json(p.proargnames[1:p.pronargs]), '[]'::json)), "
+    "'{}'::json)::text, E'\\n', '') from pg_catalog.pg_proc p join pg_catalog.pg_namespace n on n.oid = p.pronamespace "
+    "where n.nspname = 'public' and p.proname = any(array["
+    + ",".join(f"'{name}'" for name in CONTRACT_FUNCTIONS) + "])")
 # The app modules the contract harness runs, in the order they are loaded.
 CONTRACT_SOURCES = ("app/js/sessions.js", "app/js/fees.js", "app/js/pickup.js")
 
@@ -507,6 +517,13 @@ def run_contract(database, root, say, node="node", save=None):
         except ValueError:
             raise Failure(f"contract call {name} did not return JSON\n{tail(answers[0])}")
     say(f"  ok    {len(samples)} calls answered by the database, as signed out, a member, a parent and an admin")
+    try:
+        signatures = json.loads(database.value(CONTRACT_SIGNATURES))
+    except ValueError:
+        raise Failure("the database did not list the parameters of its functions")
+    missing = sorted(set(CONTRACT_FUNCTIONS) - set(signatures))
+    if missing:
+        raise Failure(f"the database has no function named {', '.join(missing)}")
     if save:
         pathlib.Path(save).write_text(json.dumps({"samples": samples, "facts": {**contract_facts(today), "today": str(today)}},
                                                  indent=1), encoding="utf-8")
@@ -514,6 +531,7 @@ def run_contract(database, root, say, node="node", save=None):
     script = "\n".join([
         *(strip_modules((pathlib.Path(root) / name).read_text(encoding="utf-8")) for name in CONTRACT_SOURCES),
         f"const SAMPLES = {json.dumps(samples)};", f"const FACTS = {json.dumps(contract_facts(today))};",
+        f"const SIGNATURES = {json.dumps(signatures)};",
         (pathlib.Path(root) / "scripts" / "contract_harness.js").read_text(encoding="utf-8")])
     try:
         done = database._run([node], input=script, capture_output=True, text=True, timeout=120)
@@ -536,7 +554,8 @@ def run_contract(database, root, say, node="node", save=None):
         lines = [f"    {record['sample']}: {'; '.join(record['problems'])}" for record in refused]
         raise Failure(f"{len(refused)} of {len(records)} database answers are not what the screens accept\n"
                       + "\n".join(lines))
-    say(f"  ok    {len(records)} answers accepted and read correctly by the code the screens use")
+    say(f"  ok    {len(records)} answers accepted and read correctly by the code the screens use, "
+        f"each call sent with the parameter names the database function has")
     return (f"contract: {len(ordered)} migrations applied; {len(samples)} database answers, "
             f"each accepted by the screens' own code")
 
