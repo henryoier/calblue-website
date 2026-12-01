@@ -73,7 +73,7 @@ def main():
             dom = chrome(browser, url, profile, f"--window-size={width},900", "--dump-dom").stdout
             title = re.search(r"<title>(.*?)</title>", dom or "", re.S)
             state = title.group(1).strip() if title else "no page"
-            ready = re.match(r"READY (\d+) (.*)", state)
+            ready = re.match(r"READY (\d+) (OK|ERROR.*?)(?: (doc=\S+))?$", state)
             if not ready:
                 failed += 1
                 print(f"SHOT {shot}@{width} FAILED: {state[:200]}")
@@ -85,7 +85,7 @@ def main():
             if width == PHONE:
                 heights[shot] = height
             failed += 0 if ok and ready.group(2) == "OK" else 1
-            print(f"SHOT {shot}@{width} {'saved' if ok else 'NOT SAVED'} height={height} page={ready.group(2)}")
+            print(f"SHOT {shot}@{width} {'saved' if ok else 'NOT SAVED'} height={height} page={ready.group(2)} {ready.group(3) or ''}")
         if server.misses:
             print("missing files:", sorted(set(server.misses))[:10])
         sheets(browser, out, heights, profile)

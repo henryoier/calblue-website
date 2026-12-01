@@ -16,7 +16,7 @@ The design is in [docs/design/sessions.md](../docs/design/sessions.md).
 
 | Function | Who may call it | What it does |
 |---|---|---|
-| `list_sessions(offset)` | Anyone, signed in or not | Open sessions that have not started, with places taken, number waiting and the fee |
+| `list_sessions(offset)` | Anyone, signed in or not | Published sessions that have not started, with places taken, number waiting and the fee. A signed-in caller also gets their own and their children's sign-ups |
 | `session_detail(session)` | Anyone, signed in or not | One session. Names go to verified members, the session's organisers, captains and admins. The check-in roster goes to captains and admins |
 | `sign_up_for_session(session, player)` | A signed-in account, for itself or its child | A place, or a waitlist spot when full, in one step. Repeating it returns the same sign-up |
 | `cancel_session_sign_up(session, player)` | The same account, or an admin | Gives the place back until kick-off. After the sign-up deadline it is recorded as late |

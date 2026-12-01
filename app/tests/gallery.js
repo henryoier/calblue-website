@@ -95,7 +95,12 @@ try {
   }
   const failure = main.querySelector("[data-sessions-error]:not([hidden]), [data-pickup-status][role='alert']");
   document.body.dataset.shot = shot;
-  document.title = `READY ${document.documentElement.scrollHeight} ${failure ? "ERROR " + failure.textContent.trim().slice(0, 120) : "OK"}`;
+  // The page's real bottom is the bottom of its footer; report the other measures too, for the log.
+  const footerBottom = Math.ceil(document.getElementById("app-footer").getBoundingClientRect().bottom + window.scrollY);
+  const tall = Math.max(document.documentElement.scrollHeight, document.body.scrollHeight, footerBottom);
+  const measures = `doc=${document.documentElement.scrollHeight},body=${document.body.scrollHeight},footer=${footerBottom},` +
+    `window=${window.innerWidth}x${window.innerHeight}`;
+  document.title = `READY ${tall} ${failure ? "ERROR " + failure.textContent.trim().slice(0, 120) : "OK"} ${measures}`;
 } catch (error) {
   document.title = `FAILED ${error && error.message ? error.message : error}`;
 }
