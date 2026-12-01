@@ -493,7 +493,8 @@ class RunnerTests(unittest.TestCase):
 
     def test_contract_fixtures_hold_an_open_a_played_and_a_cancelled_session(self):
         self.assertIn("generate_series(31,36)", CONTRACT_FIXTURES)
-        for wanted in ("'pickup','Saturday pickup'", "'training','Sunday training'", "'cancelled','Field closed'",
+        for wanted in ("'pickup','Evening pickup'", "'training','Team training'", "'cancelled','Field closed'",
+                       "interval '7 days 19 hours'",
                        "'Guest Example'", "'Lee Example',current_date - 3000", "'Contract pickup fee','pickup',5"):
             self.assertIn(wanted, CONTRACT_FIXTURES, wanted)
 

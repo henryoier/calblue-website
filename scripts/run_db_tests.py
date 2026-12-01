@@ -109,8 +109,10 @@ CONTRACT_OPEN, CONTRACT_PLAYED, CONTRACT_CANCELLED = race_id(3001), race_id(3002
 CONTRACT_MARK = "CONTRACT:"
 # Accounts 31-36: 31 an admin, 32 Sam (verified), 33 Pat (a parent, not verified) with the child
 # Lee (player 1034), 36 Kim (not verified). Player 1035 is a guest with no account.
-# One open pickup with two places, one training session past kick-off with its own fee, one
-# cancelled pickup.
+# One open pickup with two places (kick-off 7:00 PM club time, a week ahead), one training session
+# past kick-off with its own fee, one cancelled pickup.
+CONTRACT_KICK_OFF = ("((date_trunc('day', now() at time zone 'America/Los_Angeles') + interval '7 days 19 hours') "
+                     "at time zone 'America/Los_Angeles')")
 CONTRACT_FIXTURES = f"""
 insert into auth.users(id,email,raw_user_meta_data,raw_app_meta_data,created_at,updated_at)
 select ('c0350000-0000-4000-8000-' || lpad(listed.account::text,12,'0'))::uuid,
@@ -133,12 +135,12 @@ insert into public.fee_schedules(name,game_type,amount,effective_from)
   values('Contract pickup fee','pickup',5,current_date - 30);
 insert into public.games(id,team_id,venue_id,game_type,title,field_label,timezone,gather_time,start_time,
     end_time,capacity,registration_closes_at,kit_color,notes,status) values
-  ('{CONTRACT_OPEN}','{race_id(3201)}','{race_id(3301)}','pickup','Saturday pickup','Field 2',
-   'America/Los_Angeles',now() + interval '7 days' - interval '15 minutes',now() + interval '7 days',
-   now() + interval '7 days 2 hours',2,now() + interval '7 days' - interval '1 hour',
+  ('{CONTRACT_OPEN}','{race_id(3201)}','{race_id(3301)}','pickup','Evening pickup','Field 2',
+   'America/Los_Angeles',{CONTRACT_KICK_OFF} - interval '15 minutes',{CONTRACT_KICK_OFF},
+   {CONTRACT_KICK_OFF} + interval '2 hours',2,{CONTRACT_KICK_OFF} - interval '1 hour',
    'White and dark','Bring both shirts','published');
 insert into public.games(id,team_id,game_type,title,timezone,start_time,fee_override,status) values
-  ('{CONTRACT_PLAYED}','{race_id(3201)}','training','Sunday training','America/Los_Angeles',
+  ('{CONTRACT_PLAYED}','{race_id(3201)}','training','Team training','America/Los_Angeles',
    now() - interval '2 hours',3.50,'published');
 insert into public.games(id,team_id,game_type,title,timezone,start_time,status,cancellation_reason) values
   ('{CONTRACT_CANCELLED}','{race_id(3201)}','pickup','Rained out','America/Los_Angeles',
