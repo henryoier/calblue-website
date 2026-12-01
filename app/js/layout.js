@@ -17,12 +17,15 @@ export const NAV_ITEMS = [
 
 // Shown in place of the "Games" placeholder once session sign-up is switched on.
 export const SESSIONS_NAV_ITEM = { href: "#/sessions", path: "/sessions", label: "Sessions" };
+// Captains hold grants in the database, not a global role, so they reach the same screen from a
+// note on the session list. Admins also get it in the navigation.
+export const SESSIONS_RUN_NAV_ITEM = { href: "#/sessions/run", path: "/sessions/run", label: "Run sessions", roles: ["admin"] };
 
 export function visibleNavItems({ authenticated = false, roles = [], sessionsEnabled = false } = {}) {
   // Match the exact, typed JWT role array accepted by migration 0003.
   const available = new Set(Array.isArray(roles) && roles.every((role) => typeof role === "string") ? roles : []);
   const items = sessionsEnabled === true
-    ? NAV_ITEMS.map((item) => item.path === "/games" ? SESSIONS_NAV_ITEM : item) : NAV_ITEMS;
+    ? NAV_ITEMS.flatMap((item) => item.path === "/games" ? [SESSIONS_NAV_ITEM, SESSIONS_RUN_NAV_ITEM] : [item]) : NAV_ITEMS;
   return items.filter((item) => {
     if (item.auth && !authenticated) return false;
     if (!item.roles || item.roles.length === 0) return true;

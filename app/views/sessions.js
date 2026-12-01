@@ -78,6 +78,7 @@ export function sessionsView(mainEl, { service, context = {}, signInHref = "#/si
         <p class="app-eyebrow">Play</p><h1 id="sessions-title">Sessions</h1>
         <p>Pickup and training sessions you can sign up for. Times are shown in each session's local time.</p>
         <div data-sessions-hint></div>
+        <div data-sessions-due></div>
       </header>
       <div class="app-sessions-actions">
         <button type="button" class="app-button" data-sessions-action="reload">Reload</button>
@@ -94,6 +95,7 @@ export function sessionsView(mainEl, { service, context = {}, signInHref = "#/si
   const section = mainEl.querySelector(".app-sessions");
   const list = section.querySelector("[data-sessions-list]");
   const hint = section.querySelector("[data-sessions-hint]");
+  const due = section.querySelector("[data-sessions-due]");
   const view = screen(mainEl, section, context);
   const controllers = { read: null, write: null };
   const available = ["list", "signUp", "cancel"].every((key) => typeof service?.[key] === "function");
@@ -144,6 +146,18 @@ export function sessionsView(mainEl, { service, context = {}, signInHref = "#/si
         </li>`)}</ul>`));
   }
 
+  // For the people who run sessions: how many are waiting to be finished. Everyone else gets
+  // an empty answer from the database, and a failure here never hides the list.
+  async function loadDue(ticket, signal) {
+    mount(due, null);
+    if (typeof service.toFinish !== "function") return;
+    try {
+      const waiting = (await service.toFinish({ signal })).sessions.length;
+      if (ticket !== generation || !view.current() || waiting === 0) return;
+      mount(due, html`<p><a href="#/sessions/run">${waiting === 1 ? "1 session is" : `${waiting} sessions are`} waiting to be finished</a></p>`);
+    } catch { /* the list still stands */ }
+  }
+
   async function load(nextOffset = offset) {
     if (!view.current() || !available) return;
     const ticket = ++generation;
@@ -158,6 +172,8 @@ export function sessionsView(mainEl, { service, context = {}, signInHref = "#/si
       data = loaded; offset = nextOffset;
       render();
       view.say("");
+      if (loaded.signedIn) void loadDue(ticket, controller.signal);
+      else mount(due, null);
     } catch (error) {
       if (ticket !== generation || !view.current()) return;
       data = null; render();
@@ -258,6 +274,7 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
         ${session.kit_color ? html`<p>Kit: ${session.kit_color}</p>` : null}
         ${session.notes ? html`<p class="app-sessions-notes">${session.notes}</p>` : null}
         <p>${session.fee > 0 ? `Fee: ${fee}, charged after the session to those who played.` : "No fee."}</p>
+        ${viewer.canCheckIn ? html`<p><a href="#/sessions/${session.id}/check-in" data-session-check-in>Check in and finish this session</a></p>` : null}
       </header>
       <section class="app-state" aria-labelledby="session-sign-up-title">
         <h2 id="session-sign-up-title">Sign-up</h2>

@@ -4,6 +4,7 @@ import { createApp } from "../js/app.js";
 import { html, mount } from "../js/dom.js";
 import { testAsync } from "./runner.js";
 import { sessionTestService, sessionTestSettle, sessionTestId, SESSION_TEST_ME } from "./sessions.test.js";
+import { sessionRunTestService, sessionRunTestPeople } from "./session-run.test.js";
 
 const SESSION_APP_ACCOUNT_A = "c0340000-0000-4000-8000-000000000701";
 const SESSION_APP_ACCOUNT_B = "c0340000-0000-4000-8000-000000000702";
@@ -37,7 +38,7 @@ function sessionAppFactory() {
   return factory;
 }
 function sessionAppFixture({ hash = "#/sessions", session = sessionAppSession(), factory = sessionAppFactory(),
-  client = {}, enabled = true } = {}) {
+  client = {}, enabled = true, peopleFactory = null } = {}) {
   const originalUrl = location.href; const originalTitle = document.title; const previousFocus = document.activeElement;
   history.replaceState(null, "", hash);
   const root = document.createElement("div");
@@ -52,8 +53,9 @@ function sessionAppFixture({ hash = "#/sessions", session = sessionAppSession(),
     authFlow: { assertSafeToLoad() {}, completeCallback: async () => ({ handled: false }), clearPending() {},
       requestLink: async () => { throw new Error("This test must not request an email link."); } },
     createSessions: factory };
-  // Leaving the switch out proves what the shipped default does.
-  if (enabled !== undefined) options.sessionsEnabled = enabled;
+  if (peopleFactory) options.createSessionPeople = peopleFactory;
+  // "shipped" leaves the switch out, which proves what app/config.js does on its own.
+  if (enabled !== "shipped") options.sessionsEnabled = enabled;
   const app = createApp(options);
   const main = root.querySelector("#app");
   return { app, root, main, session, factory,
@@ -65,7 +67,7 @@ function sessionAppFixture({ hash = "#/sessions", session = sessionAppSession(),
 }
 
 testAsync("[sessions app] as shipped, the session screens are switched off", async (t) => {
-  for (const enabled of [undefined, false]) {
+  for (const enabled of ["shipped", false]) {
     const view = sessionAppFixture({ enabled });
     try {
       await view.app.start(); await sessionTestSettle();
@@ -159,5 +161,61 @@ testAsync("[sessions app] without the account service the screen says so and bui
     t.equal(view.factory.instances.length, 0);
     t.equal(view.main.querySelector("[data-sessions-error]").textContent,
       "Sessions could not be loaded. Check your connection and reload.");
+  } finally { view.dispose(); }
+});
+
+testAsync("[sessions app] running sessions needs a sign-in, and only admins get it in the navigation", async (t) => {
+  for (const hash of ["#/sessions/run", `#/sessions/${sessionTestId(1)}/check-in`]) {
+    const view = sessionAppFixture({ hash });
+    try {
+      await view.app.start(); await sessionTestSettle();
+      t.equal(view.main.querySelector("h1").textContent, "Sign in required", hash);
+      t.equal(view.factory.instances.length, 0, hash);
+    } finally { view.dispose(); }
+  }
+  const member = sessionAppFixture({ session: sessionAppSession({ authenticated: true }) });
+  try {
+    await member.app.start(); await sessionTestSettle();
+    t.assert(!member.nav().includes("Run sessions"), member.nav().join(","));
+  } finally { member.dispose(); }
+  const factory = () => sessionRunTestService();
+  const admin = sessionAppFixture({ hash: "#/sessions/run", factory, session: sessionAppSession({ authenticated: true, roles: ["admin"] }) });
+  try {
+    await admin.app.start(); await sessionTestSettle();
+    t.assert(admin.nav().includes("Run sessions"), admin.nav().join(","));
+    t.equal(admin.root.querySelector('#app-nav a[href="#/sessions/run"]').getAttribute("aria-current"), "page");
+    t.equal(admin.main.querySelector("h1").textContent, "Sessions to finish");
+    t.equal(admin.main.querySelectorAll("[data-run-row]").length, 1);
+  } finally { admin.dispose(); }
+});
+
+testAsync("[sessions app] check-in opens for the session in the address, and walk-ins are built for admins only", async (t) => {
+  for (const [roles, expected] of [[[], 0], [["admin"], 1]]) {
+    const built = [];
+    const services = [];
+    const view = sessionAppFixture({ hash: `#/sessions/${sessionTestId(1)}/check-in`,
+      session: sessionAppSession({ authenticated: true, roles }),
+      factory: () => { const service = sessionRunTestService({ admin: roles.includes("admin") }); services.push(service); return service; },
+      peopleFactory: (scope) => { built.push(scope); return sessionRunTestPeople(); } });
+    try {
+      await view.app.start(); await sessionTestSettle();
+      t.equal(built.length, expected, roles.join());
+      t.equal(services[0].calls.detail[0][0], sessionTestId(1));
+      t.equal(view.main.querySelector("h1").textContent, "Check-in: Invented pickup 1");
+      t.equal(Boolean(view.main.querySelector("#walkin-title")), expected === 1, roles.join());
+      t.equal(view.main.querySelectorAll("[data-checkin-row]").length, 3);
+    } finally { view.dispose(); }
+  }
+});
+
+testAsync("[sessions app] check-in still works when the walk-in helper cannot be built", async (t) => {
+  const view = sessionAppFixture({ hash: `#/sessions/${sessionTestId(1)}/check-in`,
+    session: sessionAppSession({ authenticated: true, roles: ["admin"] }),
+    factory: () => sessionRunTestService({ admin: true }),
+    peopleFactory: () => { throw new Error("no table access"); } });
+  try {
+    await view.app.start(); await sessionTestSettle();
+    t.equal(view.main.querySelectorAll("[data-checkin-row]").length, 3);
+    t.equal(view.main.querySelector("#walkin-title"), null);
   } finally { view.dispose(); }
 });

@@ -89,8 +89,10 @@ function run(argv) {
   evaluate(source("app/tests/sessions.logic.js"));
   evaluate(source("app/tests/sessions.data.test.js"));
   evaluate(`
-    var sessions = { SESSION_LIMITS, createSessionService, sessionActionLabel, sessionChoice, sessionCleanDetail,
-      sessionCleanList, sessionClockText, sessionDayText, sessionFeeText, sessionId, sessionPlacesText,
+    var sessions = { SESSION_LIMITS, createSessionPeopleService, createSessionService, sessionActionLabel,
+      sessionAttendanceLabel, sessionChargeText, sessionChoice, sessionCleanDetail, sessionCleanList,
+      sessionCleanPreview, sessionCleanToFinish, sessionClockText, sessionDayText, sessionFeeText,
+      sessionGuestName, sessionId, sessionNamePattern, sessionNotChargedText, sessionPlacesText,
       sessionProblemText, sessionResultText, sessionSafeUrl, sessionStateText, sessionTypeLabel };
     sessionLogicTests(sessions, { test, assert, equal });
     sessionDataTests(sessions, { testAsync });

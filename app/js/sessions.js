@@ -193,6 +193,41 @@ function sessionCleanNames(source, withNumber) {
   return clean;
 }
 
+// The check-in roster: every sign-up of the session, for the people who may mark attendance.
+function sessionCleanRoster(source) {
+  if (source === null) return null;
+  if (!Array.isArray(source) || source.length > SESSION_LIMITS.people) return undefined;
+  const seen = new Set();
+  const clean = [];
+  for (const item of source) {
+    const player = sessionObject(item) ? sessionId(item.player_id) : null;
+    const name = player ? sessionText(item.display_name, { maximum: 400 }) : { ok: false };
+    const joined = player ? sessionInstant(item.registered_at) : { ok: false };
+    const number = player ? item.jersey_number : undefined;
+    if (!player || seen.has(player) || !name.ok || !joined.ok
+        || !(number === null || (Number.isInteger(number) && number >= 0 && number <= 99))
+        || !Array.isArray(item.positions) || item.positions.length > 20
+        || item.positions.some((position) => typeof position !== "string" || position.length > 40)
+        || !["player", "keeper", "coach", "volunteer"].includes(item.participation)
+        || !["registered", "waitlisted", "cancelled"].includes(item.status)
+        || !SESSION_ATTENDANCE.includes(item.attendance)
+        || !sessionBoolean(item.late_cancel) || !sessionBoolean(item.billable)) return undefined;
+    seen.add(player);
+    clean.push({ player_id: player, display_name: name.value, jersey_number: number, positions: [...item.positions],
+      participation: item.participation, status: item.status, attendance: item.attendance,
+      late_cancel: item.late_cancel, registered_at: joined.value, billable: item.billable });
+  }
+  return clean;
+}
+
+const SESSION_COUNT_KEYS = ["signed_up", "present", "absent", "excused", "unmarked", "waiting"];
+function sessionCleanCounts(source) {
+  if (!sessionObject(source) || !SESSION_COUNT_KEYS.every((key) => sessionCount(source[key]))) return null;
+  const clean = {};
+  for (const key of SESSION_COUNT_KEYS) clean[key] = source[key];
+  return clean;
+}
+
 /** The member list as the database returned it, or null when anything is not as expected. */
 export function sessionCleanList(source) {
   if (!sessionObject(source) || !Array.isArray(source.sessions) || source.sessions.length > SESSION_LIMITS.page
@@ -219,13 +254,85 @@ export function sessionCleanDetail(source) {
   const players = sessionCleanPlayers(source.players);
   const attendees = sessionCleanNames(source.attendees, true);
   const waitlist = sessionCleanNames(source.waitlist, false);
+  const roster = sessionCleanRoster(source.roster === undefined ? null : source.roster);
   const viewer = source.viewer;
-  if (!session || !signUps || !players || attendees === undefined || waitlist === undefined
+  if (!session || !signUps || !players || attendees === undefined || waitlist === undefined || roster === undefined
       || !["signed_in", "names_visible", "can_check_in", "is_admin"].every((key) => sessionBoolean(viewer[key]))
-      || (attendees === null) !== (waitlist === null) || (attendees !== null) !== viewer.names_visible) return null;
-  return { session, signUps, players, attendees, waitlist,
+      || (attendees === null) !== (waitlist === null) || (attendees !== null) !== viewer.names_visible
+      || (roster !== null) !== viewer.can_check_in) return null;
+  return { session, signUps, players, attendees, waitlist, roster,
     viewer: { signedIn: viewer.signed_in, namesVisible: viewer.names_visible,
       canCheckIn: viewer.can_check_in, isAdmin: viewer.is_admin } };
+}
+
+/** Sessions past kick-off that the viewer may finish, each with its attendance counts. */
+export function sessionCleanToFinish(source) {
+  if (!sessionObject(source) || !Array.isArray(source.sessions) || source.sessions.length > 50) return null;
+  const sessions = [];
+  const seen = new Set();
+  for (const item of source.sessions) {
+    const summary = sessionCleanSummary(item);
+    const counts = summary ? sessionCleanCounts(item.counts) : null;
+    if (!summary || !counts || seen.has(summary.id)) return null;
+    seen.add(summary.id);
+    sessions.push({ ...summary, counts });
+  }
+  return { sessions };
+}
+
+const sessionCents = (value) => Math.round(value * 100);
+
+/** Who would be charged and who would not, as the database worked it out. */
+export function sessionCleanPreview(source) {
+  if (!sessionObject(source) || !Array.isArray(source.charged) || !Array.isArray(source.not_charged)
+      || source.charged.length > SESSION_LIMITS.people || source.not_charged.length > SESSION_LIMITS.people
+      || !sessionBoolean(source.can_finish) || !sessionBoolean(source.finished)) return null;
+  const session = sessionCleanSummary(source.session);
+  const money = (value) => typeof value === "number" && Number.isFinite(value) && value >= 0;
+  if (!session || !money(source.fee) || !money(source.no_show_fee) || !money(source.total)
+      || !sessionCount(source.players)) return null;
+  const charged = [];
+  const notCharged = [];
+  const seen = new Set();
+  for (const item of [...source.charged, ...source.not_charged]) {
+    const player = sessionObject(item) ? sessionId(item.player_id) : null;
+    const name = player ? sessionText(item.display_name, { maximum: 400 }) : { ok: false };
+    if (!player || seen.has(player) || !name.ok) return null;
+    seen.add(player);
+    if (charged.length < source.charged.length) {
+      const payer = sessionText(item.payer_name, { nullable: true, maximum: 400 });
+      if (!["game_fee", "no_show"].includes(item.kind) || !money(item.amount) || item.amount <= 0 || !payer.ok
+          || !sessionBoolean(item.billable) || !sessionBoolean(item.via_guardian)) return null;
+      charged.push({ player_id: player, display_name: name.value, kind: item.kind, amount: item.amount,
+        billable: item.billable, payer_name: payer.value, via_guardian: item.via_guardian });
+    } else {
+      if (!["absent", "excused", "unmarked", "no_fee"].includes(item.reason)) return null;
+      notCharged.push({ player_id: player, display_name: name.value, reason: item.reason });
+    }
+  }
+  // The total and the count must be the ones the lines add up to: they are sent back when finishing.
+  if (source.players !== charged.length
+      || sessionCents(source.total) !== charged.reduce((sum, line) => sum + sessionCents(line.amount), 0)) return null;
+  return { session, fee: source.fee, noShowFee: source.no_show_fee, canFinish: source.can_finish,
+    finished: source.finished, charged, notCharged, players: source.players, total: source.total };
+}
+
+export function sessionAttendanceLabel(attendance) {
+  return { present: "Present", absent: "Absent", excused: "Excused", unknown: "Not marked" }[attendance] || "Not marked";
+}
+
+/** Why somebody on the list is not charged, in the finishing preview. */
+export function sessionNotChargedText(reason) {
+  return { absent: "absent", excused: "excused", unmarked: "not marked, will be recorded as absent",
+    no_fee: "played, and this session has no fee" }[reason] || "";
+}
+
+/** "$5.00", and where the charge goes when it is not the player's own account. */
+export function sessionChargeText(line) {
+  const amount = sessionFeeText(line.amount) + (line.kind === "no_show" ? " no-show fee" : "");
+  if (!line.billable) return `${amount}, no account to bill: collect it in person`;
+  if (line.via_guardian) return `${amount}, billed to ${line.payer_name?.trim() || "the parent's account"} (parent)`;
+  return amount;
 }
 
 /**
@@ -314,6 +421,11 @@ export function sessionProblemText(code, reading = false) {
     case "full": return "This session is full and has no waitlist.";
     case "conflict": return "This sign-up can no longer be changed here. Reload to see where it stands.";
     case "busy": return "A change is already in progress. Wait for its result.";
+    case "not_started": return "A session can be finished only after kick-off.";
+    case "changed": return "Attendance changed after this preview was shown. Check the new preview before finishing.";
+    case "period_closed": return "This session's date is in a quarter that is already closed, so it can no longer be finished.";
+    case "guest_unconfirmed": return "We could not confirm that the guest was added. Search for the name before adding it again, so the guest is not recorded twice.";
+    case "guest_not_added": return "The guest was recorded but could not be added to this session. Find them by name above and add them; do not record them again.";
     case "invalid_session": return "That did not work. Reload and try again.";
     case "unconfirmed": return "We could not confirm that change. Reload to see where the sign-up stands. Trying again is safe.";
     default: return reading
@@ -339,9 +451,23 @@ export function createSessionService({ client, isCurrent = () => true }) {
     if (error.code === "22023") return "invalid_session";
     if (error.code === "P0001") {
       return { session_not_found: "not_found", session_closed: "closed", session_full: "full",
-        session_conflict: "conflict" }[error.message] || null;
+        session_conflict: "conflict", session_not_started: "not_started",
+        session_changed: "changed" }[error.message] || null;
     }
+    if (error.code === "23514" && error.message === "billing_history_closed") return "period_closed";
     return null;
+  }
+
+  // One staff write at a time, shared with sign-up and cancel. Each of these is safe to repeat.
+  async function staffChange(name, parameters, signal, clean) {
+    live(signal);
+    if (writing) throw sessionError("busy");
+    writing = true;
+    try {
+      const result = clean(await call(name, parameters, signal, true));
+      if (!result) throw sessionError("unconfirmed");
+      return result;
+    } finally { writing = false; }
   }
 
   async function call(name, parameters, signal, write) {
@@ -407,6 +533,134 @@ export function createSessionService({ client, isCurrent = () => true }) {
     /** Give the place back. Repeating it changes nothing. */
     cancel(session, player, { signal } = {}) {
       return change("cancel_session_sign_up", session, player, signal, ["cancelled"]);
+    },
+
+    /** Sessions past kick-off that this account may finish. Empty for everyone else. */
+    async toFinish({ signal } = {}) {
+      const clean = sessionCleanToFinish(await call("list_sessions_to_finish", {}, signal, false));
+      if (!clean) throw sessionError("load_failed");
+      return clean;
+    },
+
+    /** Mark signed-up players present, absent, excused or not marked. Admins and captains. */
+    mark(session, players, attendance, { signal } = {}) {
+      const key = sessionId(session);
+      const ids = Array.isArray(players) ? players.map(sessionId) : [];
+      if (!key || ids.length < 1 || ids.length > 500 || ids.includes(null) || new Set(ids).size !== ids.length
+          || !SESSION_ATTENDANCE.includes(attendance)) return Promise.reject(sessionError("invalid_session"));
+      return staffChange("mark_session_attendance", { p_session: key, p_players: ids, p_attendance: attendance },
+        signal, sessionCleanCounts);
+    },
+
+    /** Give a place to someone who turned up, and mark them present. Admins only. */
+    addWalkIn(session, player, { signal } = {}) {
+      const key = sessionId(session);
+      const playerKey = sessionId(player);
+      if (!key || !playerKey) return Promise.reject(sessionError("invalid_session"));
+      return staffChange("add_walk_in", { p_session: key, p_player: playerKey }, signal, (data) => {
+        const counts = sessionCleanCounts(data);
+        const capacity = sessionObject(data) ? data.capacity : undefined;
+        if (!counts || sessionId(data.player_id) !== playerKey
+            || !(capacity === null || (Number.isInteger(capacity) && capacity >= 1))) return null;
+        return { ...counts, capacity };
+      });
+    },
+
+    /** Who would be charged, how much and why. Nothing is written. */
+    async preview(session, { signal } = {}) {
+      const key = sessionId(session);
+      if (!key) throw sessionError("not_found");
+      const clean = sessionCleanPreview(await call("preview_session_charges", { p_session: key }, signal, false));
+      if (!clean || clean.session.id !== key) throw sessionError("load_failed");
+      return clean;
+    },
+
+    /**
+     * Finish the session: write the charges and lock it. `players` and `total` are the numbers the
+     * preview showed; if attendance changed since, the database refuses and nothing is written.
+     */
+    finish(session, players, total, { signal } = {}) {
+      const key = sessionId(session);
+      if (!key || !sessionCount(players) || typeof total !== "number" || !Number.isFinite(total) || total < 0) {
+        return Promise.reject(sessionError("invalid_session"));
+      }
+      return staffChange("finalise_session", { p_session: key, p_expected_players: players, p_expected_total: total },
+        signal, (data) => {
+          if (!sessionObject(data) || data.status !== "locked" || !sessionBoolean(data.already_finished)
+              || !sessionCount(data.players) || typeof data.total !== "number" || !Number.isFinite(data.total)
+              || data.total < 0) return null;
+          return { alreadyFinished: data.already_finished, players: data.players, total: data.total };
+        });
+    },
+  };
+}
+
+/** A name typed by an admin, as a LIKE pattern that matches it anywhere and nothing else. */
+export function sessionNamePattern(text) {
+  if (typeof text !== "string") return null;
+  const wanted = text.trim().replace(/\s+/g, " ");
+  if (wanted.length < 2 || wanted.length > 80 || /[\u0000-\u001f\u007f-\u009f]/.test(wanted)) return null;
+  return `%${wanted.replace(/[\\%_]/g, "\\$&")}%`;
+}
+
+/** A guest's name as it will be stored, or null when it cannot be used. */
+export function sessionGuestName(text) {
+  if (typeof text !== "string") return null;
+  const name = text.trim().replace(/\s+/g, " ");
+  return name.length >= 1 && name.length <= 120 && !/[\u0000-\u001f\u007f-\u009f]/.test(name) ? name : null;
+}
+
+// Finding a member and recording a guest at check-in. Only admins can do either: the released
+// row-level rules let nobody else read the player list or add an identity for someone else.
+export function createSessionPeopleService({ client, isCurrent = () => true }) {
+  if (!client || typeof client.from !== "function") throw sessionError("load_failed");
+
+  function live(signal, sent = false) {
+    let current = false;
+    try { current = isCurrent() === true && !signal?.aborted; } catch { /* fail closed */ }
+    if (!current) throw sessionError(sent ? "unconfirmed" : "stale_request");
+  }
+  const bound = (query, signal) => signal && typeof query?.abortSignal === "function" ? query.abortSignal(signal) : query;
+  const person = (row) => {
+    const id = sessionObject(row) ? sessionId(row.id) : null;
+    return id && typeof row.display_name === "string" && row.display_name.length <= 400
+      ? { id, display_name: row.display_name } : null;
+  };
+
+  return {
+    /** Up to twenty players whose name contains the text. */
+    async find(text, { signal } = {}) {
+      const pattern = sessionNamePattern(text);
+      if (!pattern) throw sessionError("invalid_session");
+      live(signal);
+      let response;
+      try {
+        response = await bound(client.from("players").select("id,display_name").ilike("display_name", pattern)
+          .order("display_name", { ascending: true }).order("id", { ascending: true }).limit(20), signal);
+      } catch { live(signal); throw sessionError("load_failed"); }
+      live(signal);
+      if (response?.error?.code === "42501") throw sessionError("access_denied");
+      if (!response || response.error || !Array.isArray(response.data) || response.data.length > 20) throw sessionError("load_failed");
+      const people = response.data.map(person);
+      if (people.includes(null)) throw sessionError("load_failed");
+      return people;
+    },
+
+    /** Record a guest who has no account. Not safe to repeat: a second call adds a second guest. */
+    async addGuest(text, { signal } = {}) {
+      const name = sessionGuestName(text);
+      if (!name) throw sessionError("invalid_session");
+      live(signal);
+      let response;
+      try {
+        response = await bound(client.from("players").insert({ display_name: name }).select("id,display_name").single(), signal);
+      } catch { throw sessionError("guest_unconfirmed"); }
+      live(signal, true);
+      if (response?.error?.code === "42501") throw sessionError("access_denied");
+      if (response?.error && ["22023", "23514", "23502"].includes(response.error.code)) throw sessionError("invalid_session");
+      const guest = response && !response.error ? person(response.data) : null;
+      if (!guest || guest.display_name !== name) throw sessionError("guest_unconfirmed");
+      return guest;
     },
   };
 }

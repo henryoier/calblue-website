@@ -176,6 +176,153 @@ export function sessionDataTests(sessions, t) {
     a.equal(client.calls.length, 0);
   });
 
+  const counts = (values = {}) => ({ signed_up: 3, present: 1, absent: 0, excused: 0, unmarked: 2, waiting: 0, ...values });
+  const previewed = (values = {}) => ({ session: summary({ started: true, sign_up_open: false }), fee: 5, no_show_fee: 0,
+    can_finish: true, finished: false, charged: [{ player_id: player, display_name: "Sam", kind: "game_fee", amount: 5,
+      billable: true, payer_name: null, via_guardian: false }], not_charged: [], players: 1, total: 5, ...values });
+  const finished = (values = {}) => ({ status: "locked", already_finished: false, players: 1, total: 5, ...values });
+
+  t.testAsync("[sessions data] the to-finish list is one call with no arguments", async (a) => {
+    const client = database(result({ sessions: [{ ...summary({ started: true }), counts: counts() }] }), result({ sessions: "x" }));
+    const due = await service(client).toFinish();
+    a.equal(client.calls[0].name, "list_sessions_to_finish");
+    a.equal(JSON.stringify(client.calls[0].parameters), "{}");
+    a.equal(due.sessions[0].counts.present, 1);
+    await rejects(service(client).toFinish(), "load_failed", a);
+    await rejects(service(database(refused("42501", "session_forbidden"))).toFinish(), "access_denied", a);
+  });
+
+  t.testAsync("[sessions data] marking attendance sends the players once each and returns the counts", async (a) => {
+    const client = database(result(counts({ present: 2, unmarked: 1 })));
+    const marked = await service(client).mark(one, [player, one.toUpperCase()], "present");
+    a.equal(client.calls[0].name, "mark_session_attendance");
+    a.equal(JSON.stringify(client.calls[0].parameters),
+      JSON.stringify({ p_session: one, p_players: [player, one], p_attendance: "present" }));
+    a.equal(marked.present, 2);
+    const idle = database();
+    for (const [players, attendance] of [[[], "present"], [[player, player], "present"], [["x"], "present"],
+      [[player], "late"], [null, "present"], [Array.from({ length: 501 }, () => player), "absent"]]) {
+      await rejects(service(idle).mark(one, players, attendance), "invalid_session", a);
+    }
+    await rejects(service(idle).mark("x", [player], "present"), "invalid_session", a);
+    a.equal(idle.calls.length, 0);
+    await rejects(service(database(refused("P0001", "session_conflict"))).mark(one, [player], "absent"), "conflict", a);
+    await rejects(service(database(refused("42501", "session_forbidden"))).mark(one, [player], "absent"), "access_denied", a);
+    await rejects(service(database(result({ present: 1 }))).mark(one, [player], "absent"), "unconfirmed", a);
+  });
+
+  t.testAsync("[sessions data] a walk-in returns the counts and the session's new limit", async (a) => {
+    const client = database(result({ ...counts({ signed_up: 4 }), player_id: player, capacity: 17 }),
+      result({ ...counts(), player_id: player, capacity: null }));
+    const added = await service(client).addWalkIn(one, player);
+    a.equal(client.calls[0].name, "add_walk_in");
+    a.equal(JSON.stringify(client.calls[0].parameters), JSON.stringify({ p_session: one, p_player: player }));
+    a.equal(added.capacity, 17);
+    a.equal(added.signed_up, 4);
+    a.equal((await service(client).addWalkIn(one, player)).capacity, null);
+    await rejects(service(database(result({ ...counts(), player_id: one, capacity: 17 }))).addWalkIn(one, player), "unconfirmed", a);
+    await rejects(service(database(result({ ...counts(), player_id: player, capacity: 0 }))).addWalkIn(one, player), "unconfirmed", a);
+    await rejects(service(database()).addWalkIn(one, "x"), "invalid_session", a);
+  });
+
+  t.testAsync("[sessions data] the preview is read for one session and must be that session", async (a) => {
+    const client = database(result(previewed()), result(previewed({ session: summary({ id: player }) })), result(previewed({ total: 9 })));
+    const shown = await service(client).preview(one);
+    a.equal(client.calls[0].name, "preview_session_charges");
+    a.equal(JSON.stringify(client.calls[0].parameters), JSON.stringify({ p_session: one }));
+    a.equal(shown.players, 1);
+    a.equal(shown.total, 5);
+    await rejects(service(client).preview(one), "load_failed", a);
+    await rejects(service(client).preview(one), "load_failed", a);
+    await rejects(service(client).preview("x"), "not_found", a);
+    a.equal(client.calls.length, 3);
+  });
+
+  t.testAsync("[sessions data] finishing sends back the count and total that were shown", async (a) => {
+    const client = database(result(finished()), result(finished({ already_finished: true })));
+    const done = await service(client).finish(one, 1, 5);
+    a.equal(client.calls[0].name, "finalise_session");
+    a.equal(JSON.stringify(client.calls[0].parameters),
+      JSON.stringify({ p_session: one, p_expected_players: 1, p_expected_total: 5 }));
+    a.equal(done.alreadyFinished, false);
+    a.equal(done.players, 1);
+    a.equal(done.total, 5);
+    a.equal((await service(client).finish(one, 0, 0)).alreadyFinished, true);
+    const idle = database();
+    for (const [players, total] of [[-1, 5], [1.5, 5], [1, -1], [1, "5"], [1, NaN], [null, 5]]) {
+      await rejects(service(idle).finish(one, players, total), "invalid_session", a);
+    }
+    a.equal(idle.calls.length, 0);
+  });
+
+  t.testAsync("[sessions data] finishing keeps the database's reasons, and an unclear answer is unconfirmed", async (a) => {
+    const cases = [
+      [refused("P0001", "session_changed"), "changed"], [refused("P0001", "session_not_started"), "not_started"],
+      [refused("P0001", "session_conflict"), "conflict"], [refused("42501", "session_forbidden"), "access_denied"],
+      [refused("23514", "billing_history_closed"), "period_closed"], [refused("23514", "something else"), "unconfirmed"],
+      [refused("P0001", "session_charge_mismatch"), "unconfirmed"], [new Error("network"), "unconfirmed"],
+      [result({ status: "completed", already_finished: false, players: 1, total: 5 }), "unconfirmed"],
+      [result(finished({ total: -5 })), "unconfirmed"],
+    ];
+    for (const [response, code] of cases) await rejects(service(database(response)).finish(one, 1, 5), code, a);
+  });
+
+  // A stand-in for the table query builder: records every step, answers once awaited.
+  function table(response) {
+    const steps = [];
+    const builder = {
+      steps,
+      then(resolve, reject) {
+        return Promise.resolve().then(() => {
+          if (response instanceof Error) throw response;
+          return response;
+        }).then(resolve, reject);
+      },
+    };
+    for (const name of ["select", "ilike", "order", "limit", "insert", "single", "abortSignal"]) {
+      builder[name] = (...args) => { steps.push([name, ...args]); return builder; };
+    }
+    const client = { steps, tables: [], rpc() { throw new Error("no function call here"); },
+      from(name) { client.tables.push(name); return builder; } };
+    return client;
+  }
+  const people = (client, values = {}) => sessions.createSessionPeopleService({ client, ...values });
+
+  t.testAsync("[sessions people] a search reads two columns of at most twenty players by name", async (a) => {
+    const client = table(result([{ id: player, display_name: "Sam Example", legal_name: "PRIVATE" }]));
+    const signal = { aborted: false };
+    const found = await people(client).find("  Sam ", { signal });
+    a.equal(client.tables.join(), "players");
+    a.equal(JSON.stringify(client.steps), JSON.stringify([["select", "id,display_name"], ["ilike", "display_name", "%Sam%"],
+      ["order", "display_name", { ascending: true }], ["order", "id", { ascending: true }], ["limit", 20],
+      ["abortSignal", signal]]));
+    a.equal(JSON.stringify(found), JSON.stringify([{ id: player, display_name: "Sam Example" }]));
+    const idle = table(result([]));
+    for (const bad of ["", "a", null]) await rejects(people(idle).find(bad), "invalid_session", a);
+    a.equal(idle.tables.length, 0);
+    await rejects(people(table(refused("42501", "denied"))).find("Sam"), "access_denied", a);
+    await rejects(people(table(new Error("network"))).find("Sam"), "load_failed", a);
+    await rejects(people(table(result([{ id: "x", display_name: "Sam" }]))).find("Sam"), "load_failed", a);
+    await rejects(people(table(result(Array.from({ length: 21 }, () => ({ id: player, display_name: "Sam" }))))).find("Sam"), "load_failed", a);
+    await rejects(people(table(result([])), { isCurrent: () => false }).find("Sam"), "stale_request", a);
+  });
+
+  t.testAsync("[sessions people] a guest is stored with a name only, and an unclear answer says so", async (a) => {
+    const client = table(result({ id: player, display_name: "Guest G" }));
+    const guest = await people(client).addGuest("  Guest   G ");
+    a.equal(JSON.stringify(client.steps), JSON.stringify([["insert", { display_name: "Guest G" }], ["select", "id,display_name"], ["single"]]));
+    a.equal(guest.id, player);
+    a.equal(guest.display_name, "Guest G");
+    await rejects(people(table(result(null))).addGuest(""), "invalid_session", a);
+    await rejects(people(table(refused("42501", "denied"))).addGuest("Guest G"), "access_denied", a);
+    await rejects(people(table(new Error("network"))).addGuest("Guest G"), "guest_unconfirmed", a);
+    await rejects(people(table(result({ id: player, display_name: "Someone else" }))).addGuest("Guest G"), "guest_unconfirmed", a);
+    await rejects(people(table(result(null))).addGuest("Guest G"), "guest_unconfirmed", a);
+    let error;
+    try { sessions.createSessionPeopleService({ client: { rpc() {} } }); } catch (caught) { error = caught; }
+    a.equal(error?.code, "load_failed");
+  });
+
   t.testAsync("[sessions data] only one change runs at a time, and the next one works afterwards", async (a) => {
     const pending = gate();
     const client = database(() => pending.promise, result(seat({ status: "cancelled" })));

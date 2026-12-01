@@ -144,6 +144,101 @@ export function sessionLogicTests(sessions, t) {
     for (const [label, value] of Object.entries(bad)) t.equal(sessions.sessionCleanDetail(value), null, label);
   });
 
+  const rosterRow = (values = {}) => ({ player_id: me.id, display_name: "Sam Example", jersey_number: 7,
+    positions: ["CM"], participation: "player", status: "registered", attendance: "unknown", late_cancel: false,
+    registered_at: "2026-12-01T18:00:00.123456+00:00", billable: true, ...values });
+  const staffViewer = { signed_in: true, names_visible: true, can_check_in: true, is_admin: false };
+  const counts = (values = {}) => ({ signed_up: 3, present: 1, absent: 0, excused: 0, unmarked: 2, waiting: 1, ...values });
+  const charge = (values = {}) => ({ player_id: me.id, display_name: "Sam Example", kind: "game_fee", amount: 5,
+    billable: true, payer_name: null, via_guardian: false, ...values });
+  const preview = (values = {}) => ({ session: summary({ started: true, sign_up_open: false }), fee: 5, no_show_fee: 0,
+    can_finish: true, finished: false, charged: [charge()],
+    not_charged: [{ player_id: child.id, display_name: "Lee Example", reason: "unmarked" }], players: 1, total: 5, ...values });
+
+  t.test("the check-in roster comes only with the right to check in", () => {
+    const clean = sessions.sessionCleanDetail(detail({ viewer: staffViewer, roster: [rosterRow(),
+      rosterRow({ player_id: child.id, display_name: "Lee Example", status: "waitlisted", jersey_number: null, positions: [], billable: false })] }));
+    t.equal(clean.roster.length, 2);
+    t.equal(clean.roster[0].positions[0], "CM");
+    t.equal(clean.roster[1].billable, false);
+    t.equal(clean.viewer.canCheckIn, true);
+    t.equal(sessions.sessionCleanDetail(detail()).roster, null);
+    const bad = {
+      "roster without the right": detail({ roster: [rosterRow()] }),
+      "the right without a roster": detail({ viewer: staffViewer }),
+      "duplicate player": detail({ viewer: staffViewer, roster: [rosterRow(), rosterRow()] }),
+      "unknown status": detail({ viewer: staffViewer, roster: [rosterRow({ status: "late" })] }),
+      "unknown attendance": detail({ viewer: staffViewer, roster: [rosterRow({ attendance: "maybe" })] }),
+      "positions not a list": detail({ viewer: staffViewer, roster: [rosterRow({ positions: "CM" })] }),
+      "billable missing": detail({ viewer: staffViewer, roster: [rosterRow({ billable: undefined })] }),
+      "bad sign-up time": detail({ viewer: staffViewer, roster: [rosterRow({ registered_at: "noon" })] }),
+    };
+    for (const [label, value] of Object.entries(bad)) t.equal(sessions.sessionCleanDetail(value), null, label);
+  });
+
+  t.test("the to-finish list carries attendance counts for each session", () => {
+    const clean = sessions.sessionCleanToFinish({ sessions: [{ ...summary({ started: true }), counts: counts() }] });
+    t.equal(clean.sessions[0].counts.unmarked, 2);
+    t.equal(clean.sessions[0].counts.waiting, 1);
+    t.equal(sessions.sessionCleanToFinish({ sessions: [] }).sessions.length, 0);
+    for (const bad of [null, {}, { sessions: [summary()] }, { sessions: [{ ...summary(), counts: counts({ present: -1 }) }] },
+      { sessions: [{ ...summary(), counts: { signed_up: 3 } }] },
+      { sessions: [{ ...summary(), counts: counts() }, { ...summary(), counts: counts() }] }]) {
+      t.equal(sessions.sessionCleanToFinish(bad), null);
+    }
+  });
+
+  t.test("a finishing preview is accepted only when its lines add up to its total", () => {
+    const clean = sessions.sessionCleanPreview(preview());
+    t.equal(clean.players, 1);
+    t.equal(clean.total, 5);
+    t.equal(clean.charged[0].kind, "game_fee");
+    t.equal(clean.notCharged[0].reason, "unmarked");
+    t.equal(clean.canFinish, true);
+    t.equal(clean.noShowFee, 0);
+    const two = sessions.sessionCleanPreview(preview({ no_show_fee: 3, players: 2, total: 8.1, charged: [charge({ amount: 5.1 }),
+      charge({ player_id: child.id, display_name: "Lee Example", kind: "no_show", amount: 3 })], not_charged: [] }));
+    t.equal(two.total, 8.1);
+    t.equal(sessions.sessionCleanPreview(preview({ charged: [], not_charged: [], players: 0, total: 0 })).players, 0);
+    const bad = {
+      "count does not match": preview({ players: 2 }), "total does not match": preview({ total: 6 }),
+      "total a cent off": preview({ total: 5.01 }), "free charge line": preview({ charged: [charge({ amount: 0 })], total: 0 }),
+      "unknown kind": preview({ charged: [charge({ kind: "tip" })] }), "unknown reason": preview({ not_charged: [{ player_id: child.id, display_name: "Lee", reason: "forgiven" }] }),
+      "same player twice": preview({ not_charged: [{ player_id: me.id, display_name: "Sam", reason: "absent" }] }),
+      "negative fee": preview({ fee: -5 }), "flag missing": preview({ can_finish: undefined }),
+      "session missing": preview({ session: null }), "amount as text": preview({ charged: [charge({ amount: "5" })] }),
+    };
+    for (const [label, value] of Object.entries(bad)) t.equal(sessions.sessionCleanPreview(value), null, label);
+  });
+
+  t.test("check-in and finishing words say who pays and why others do not", () => {
+    t.equal(sessions.sessionAttendanceLabel("present"), "Present");
+    t.equal(sessions.sessionAttendanceLabel("unknown"), "Not marked");
+    t.equal(sessions.sessionAttendanceLabel("other"), "Not marked");
+    t.equal(sessions.sessionNotChargedText("unmarked"), "not marked, will be recorded as absent");
+    t.equal(sessions.sessionNotChargedText("excused"), "excused");
+    t.equal(sessions.sessionNotChargedText("no_fee"), "played, and this session has no fee");
+    t.equal(sessions.sessionChargeText(charge()), "$5.00");
+    t.equal(sessions.sessionChargeText(charge({ via_guardian: true, payer_name: "Pat Example" })), "$5.00, billed to Pat Example (parent)");
+    t.equal(sessions.sessionChargeText(charge({ via_guardian: true })), "$5.00, billed to the parent's account (parent)");
+    t.equal(sessions.sessionChargeText(charge({ billable: false })), "$5.00, no account to bill: collect it in person");
+    t.equal(sessions.sessionChargeText(charge({ kind: "no_show", amount: 3 })), "$3.00 no-show fee");
+    t.equal(sessions.sessionProblemText("not_started"), "A session can be finished only after kick-off.");
+    t.assert(sessions.sessionProblemText("changed").startsWith("Attendance changed after this preview was shown."));
+    t.assert(sessions.sessionProblemText("period_closed").includes("already closed"));
+  });
+
+  t.test("a typed name becomes a pattern that matches that text and nothing wider", () => {
+    t.equal(sessions.sessionNamePattern("  Sam   Ex "), "%Sam Ex%");
+    t.equal(sessions.sessionNamePattern("100%_real\\name"), "%100\\%\\_real\\\\name%");
+    for (const bad of ["", " ", "a", "a".repeat(81), "Sam\u0000", null, 7]) t.equal(sessions.sessionNamePattern(bad), null, String(bad).slice(0, 10));
+    t.equal(sessions.sessionGuestName("  Guest   G  "), "Guest G");
+    t.equal(sessions.sessionGuestName("G"), "G");
+    for (const bad of ["", "   ", "a".repeat(121), "Guest\u0007", null, {}]) t.equal(sessions.sessionGuestName(bad), null);
+    t.assert(sessions.sessionProblemText("guest_unconfirmed").includes("Search for the name before adding it again"));
+    t.assert(sessions.sessionProblemText("guest_not_added").includes("do not record them again"));
+  });
+
   t.test("session choices follow what the list says, for someone with no sign-up", () => {
     const choose = (values, player = me) => sessions.sessionChoice(summary(values), player, []);
     t.equal(choose({}).action, "sign_up");

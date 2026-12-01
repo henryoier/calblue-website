@@ -428,3 +428,7 @@ body {
 .app-sessions-notes { white-space: pre-wrap; }
 .app-sessions [data-sessions-status] { margin: 0; }
 .app-sessions button:disabled { cursor: not-allowed; background: #e2e8f0; color: #475569; border-color: #94a3b8; }
+.app-sessions-checkin button[aria-pressed="true"] { background: var(--navy, #071b3f); color: #fff; border-color: var(--navy, #071b3f); }
+.app-sessions-checkin form { margin-block: 0.75rem; }
+.app-sessions-checkin input { font: inherit; padding: 0.5rem 0.65rem; border: 1px solid #94a3b8; border-radius: 0.4rem; min-width: 0; max-width: 100%; }
+.app-sessions-checkin label { font-weight: 700; }

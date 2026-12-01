@@ -1,0 +1,427 @@
+import { sessionsRunView, sessionCheckInView } from "../views/session-run.js";
+import { sessionsView, sessionDetailView } from "../views/sessions.js";
+import { testAsync } from "./runner.js";
+import { sessionTestService, sessionTestSummary, sessionTestSettle, sessionTestId, sessionTestError,
+  SESSION_TEST_ME } from "./sessions.test.js";
+
+// Native DOM tests for the screens that run a session, with an invented in-memory service.
+// No Auth, RPC, database or network call.
+const RUN_SAM = sessionTestId(911);
+const RUN_LEE = sessionTestId(912);
+const RUN_KIM = sessionTestId(913);
+const RUN_PAT = sessionTestId(914);
+const RUN_GUEST = sessionTestId(990);
+function runRow(player, name, values = {}) {
+  return { player_id: player, display_name: name, jersey_number: null, positions: [], participation: "player",
+    status: "registered", attendance: "unknown", late_cancel: false, registered_at: "2030-06-10T18:00:00+00:00",
+    billable: true, ...values };
+}
+// Sam (#7, CM), Lee (a child billed to a parent) and Kim are signed up; Pat is waiting.
+export function sessionRunTestService({ session = {}, admin = false, canCheckIn = true, fee = 5, roster } = {}, overrides = {}) {
+  const state = {
+    session: sessionTestSummary(1, { started: true, sign_up_open: false, capacity: 3, places_taken: 3, waiting: 1, ...session }),
+    roster: roster || [runRow(RUN_SAM, "Sam Example", { jersey_number: 7, positions: ["CM"] }),
+      runRow(RUN_LEE, "Lee Example"), runRow(RUN_KIM, "Kim Example"),
+      runRow(RUN_PAT, "Pat Example", { status: "waitlisted" })],
+  };
+  const guardians = new Map([[RUN_LEE, "Pat Example"]]);
+  const calls = { detail: [], mark: [], addWalkIn: [], preview: [], finish: [], toFinish: [] };
+  const playing = () => state.roster.filter((row) => row.status === "registered");
+  const counts = () => {
+    const of = (attendance) => playing().filter((row) => row.attendance === attendance).length;
+    return { signed_up: playing().length, present: of("present"), absent: of("absent"), excused: of("excused"),
+      unmarked: of("unknown"), waiting: state.roster.filter((row) => row.status === "waitlisted").length };
+  };
+  const charges = () => {
+    const charged = fee > 0 ? playing().filter((row) => row.attendance === "present").map((row) => ({
+      player_id: row.player_id, display_name: row.display_name, kind: "game_fee", amount: fee, billable: row.billable,
+      payer_name: guardians.get(row.player_id) || null, via_guardian: guardians.has(row.player_id) })) : [];
+    const notCharged = playing().filter((row) => fee === 0 || row.attendance !== "present").map((row) => ({
+      player_id: row.player_id, display_name: row.display_name,
+      reason: row.attendance === "present" ? "no_fee" : row.attendance === "unknown" ? "unmarked" : row.attendance }));
+    return { session: { ...state.session }, fee, noShowFee: 0, canFinish: state.session.started,
+      finished: state.session.status === "locked", charged, notCharged, players: charged.length,
+      total: charged.reduce((sum, line) => sum + line.amount, 0) };
+  };
+  const implementations = {
+    detail: async () => ({ session: { ...state.session }, signUps: [], players: [], attendees: [], waitlist: [],
+      roster: canCheckIn ? state.roster.map((row) => ({ ...row, positions: [...row.positions] })) : null,
+      viewer: { signedIn: true, namesVisible: true, canCheckIn, isAdmin: admin } }),
+    mark: async (_id, players, attendance) => {
+      for (const row of state.roster) if (players.includes(row.player_id)) row.attendance = attendance;
+      return counts();
+    },
+    addWalkIn: async (_id, player) => {
+      const row = state.roster.find((candidate) => candidate.player_id === player);
+      if (playing().length >= state.session.capacity && !(row && row.status === "registered")) state.session.capacity += 1;
+      if (row) Object.assign(row, { status: "registered", attendance: "present" });
+      else state.roster.push(runRow(player, player === RUN_GUEST ? "Guest G" : "Walk In", { attendance: "present", billable: player !== RUN_GUEST }));
+      return { ...counts(), capacity: state.session.capacity };
+    },
+    preview: async () => charges(),
+    finish: async (_id, players, total) => {
+      if (state.session.status === "locked") return { alreadyFinished: true, players: charges().players, total: charges().total };
+      const now = charges();
+      if (now.players !== players || now.total !== total) throw sessionTestError("changed");
+      for (const row of playing()) if (row.attendance === "unknown") row.attendance = "absent";
+      state.session.status = "locked";
+      return { alreadyFinished: false, players, total };
+    },
+    toFinish: async () => ({ sessions: [{ ...state.session, counts: counts() }] }),
+    ...overrides,
+  };
+  const service = { calls, state };
+  for (const name of Object.keys(calls)) service[name] = (...args) => {
+    calls[name].push(args);
+    return Promise.resolve().then(() => implementations[name](...args));
+  };
+  return service;
+}
+export function sessionRunTestPeople(overrides = {}) {
+  const calls = { find: [], addGuest: [] };
+  const implementations = {
+    find: async () => [{ id: RUN_SAM, display_name: "Sam Example" }, { id: RUN_PAT, display_name: "Pat Example" }],
+    addGuest: async () => ({ id: RUN_GUEST, display_name: "Guest G" }),
+    ...overrides,
+  };
+  const people = { calls };
+  for (const name of Object.keys(calls)) people[name] = (...args) => {
+    calls[name].push(args);
+    return Promise.resolve().then(() => implementations[name](...args));
+  };
+  return people;
+}
+
+async function withRun(render, setup, run) {
+  const previousFocus = document.activeElement;
+  const main = document.createElement("main"); main.className = "app-main"; document.body.append(main);
+  const service = setup.service === undefined ? sessionRunTestService() : setup.service;
+  const cleanup = render(main, { session: sessionTestId(1), ...setup, service });
+  const view = { main, service, cleanup,
+    row: (player) => main.querySelector(`[data-checkin-row="${player}"]`),
+    mark: (player, attendance) => main.querySelector(`[data-checkin-mark-as="${attendance}"][data-player-id="${player}"]`),
+    action: (action) => main.querySelector(`[data-checkin-action="${action}"]`),
+    status: () => main.querySelector("[data-sessions-status]"),
+    error: () => main.querySelector("[data-sessions-error]"),
+    text: () => main.textContent.replace(/\s+/g, " ").trim() };
+  try { await sessionTestSettle(); await run(view); }
+  finally {
+    cleanup(); main.remove();
+    if (previousFocus?.isConnected && typeof previousFocus.focus === "function") previousFocus.focus();
+  }
+}
+const withCheckIn = (setup, run) => withRun(sessionCheckInView, setup, run);
+function submit(form) { form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); }
+
+testAsync("[check-in] the roster shows who is signed up, their marks and who is waiting", async (t) => {
+  await withCheckIn({}, async (view) => {
+    t.equal(view.main.querySelector("h1").textContent, "Check-in: Invented pickup 1");
+    t.equal(view.main.querySelector("[data-checkin-counts]").textContent,
+      "Signed up 3 · Present 0 · Absent 0 · Excused 0 · Not marked 3");
+    t.equal(view.main.querySelectorAll("[data-checkin-row]").length, 3);
+    const sam = view.row(RUN_SAM).textContent.replace(/\s+/g, " ");
+    t.assert(sam.includes("#7 Sam Example CM: Not marked"), sam);
+    t.equal(view.mark(RUN_SAM, "present").getAttribute("aria-pressed"), "false");
+    t.equal(view.main.querySelector("[data-checkin-waiting]").children[0].textContent, "Pat Example");
+    t.equal(view.main.querySelector("#walkin-title"), null, "walk-ins are for admins");
+    t.equal(view.action("preview").textContent, "Finish session");
+    t.equal(view.service.calls.detail[0][0], sessionTestId(1));
+    t.equal(view.main.querySelector('a[href="#/sessions/run"]').textContent, "Sessions to finish");
+  });
+});
+
+testAsync("[check-in] one tap marks a player, and the same tap again clears the mark", async (t) => {
+  await withCheckIn({}, async (view) => {
+    view.mark(RUN_SAM, "present").click();
+    await sessionTestSettle();
+    t.equal(JSON.stringify(view.service.calls.mark[0].slice(0, 3)), JSON.stringify([sessionTestId(1), [RUN_SAM], "present"]));
+    t.equal(view.mark(RUN_SAM, "present").getAttribute("aria-pressed"), "true");
+    t.equal(view.row(RUN_SAM).querySelector("[data-checkin-mark]").textContent, "Present");
+    t.equal(view.status().textContent, "Sam Example: present.");
+    t.equal(view.main.querySelector("[data-checkin-counts]").textContent,
+      "Signed up 3 · Present 1 · Absent 0 · Excused 0 · Not marked 2");
+    view.mark(RUN_KIM, "excused").click();
+    await sessionTestSettle();
+    t.equal(view.row(RUN_KIM).querySelector("[data-checkin-mark]").textContent, "Excused");
+    view.mark(RUN_SAM, "present").click();
+    await sessionTestSettle();
+    t.equal(JSON.stringify(view.service.calls.mark[2].slice(0, 3)), JSON.stringify([sessionTestId(1), [RUN_SAM], "unknown"]));
+    t.equal(view.status().textContent, "Sam Example: not marked.");
+    t.equal(view.mark(RUN_SAM, "present").getAttribute("aria-pressed"), "false");
+  });
+});
+
+testAsync("[check-in] everyone still unmarked or absent can be marked present at once", async (t) => {
+  await withCheckIn({}, async (view) => {
+    view.mark(RUN_LEE, "present").click();
+    await sessionTestSettle();
+    view.action("all-present").click();
+    await sessionTestSettle();
+    t.equal(JSON.stringify(view.service.calls.mark[1].slice(1, 3)), JSON.stringify([[RUN_SAM, RUN_KIM], "present"]));
+    t.equal(view.status().textContent, "Everyone is marked present.");
+    t.equal(view.action("all-present"), null, "nothing is left to mark");
+    t.equal(view.main.querySelector("[data-checkin-counts]").textContent,
+      "Signed up 3 · Present 3 · Absent 0 · Excused 0 · Not marked 0");
+  });
+});
+
+testAsync("[check-in] an account that may not check in sees no roster", async (t) => {
+  await withCheckIn({ service: sessionRunTestService({ canCheckIn: false }) }, async (view) => {
+    t.equal(view.error().textContent, "Only admins and this session's captains can check in.");
+    t.equal(view.main.querySelectorAll("[data-checkin-row]").length, 0);
+    t.equal(view.main.querySelectorAll("button").length, 0);
+  });
+});
+
+testAsync("[check-in] an admin finds a player by name and adds them, and the full session grows by one", async (t) => {
+  const people = sessionRunTestPeople();
+  await withCheckIn({ service: sessionRunTestService({ admin: true }), people }, async (view) => {
+    const search = view.main.querySelector("[data-walkin-search]");
+    search.elements.namedItem("q").value = "Example";
+    submit(search);
+    await sessionTestSettle();
+    t.equal(people.calls.find[0][0], "Example");
+    const results = [...view.main.querySelector("[data-walkin-results]").children].map((item) => item.textContent.replace(/\s+/g, " ").trim());
+    t.equal(results.join("|"), "Sam Example already signed up|Pat Example Add Pat Example");
+    t.equal(view.status().textContent, "2 found.");
+    view.main.querySelector(`[data-walkin-add="${RUN_PAT}"]`).click();
+    await sessionTestSettle();
+    t.equal(JSON.stringify(view.service.calls.addWalkIn[0].slice(0, 2)), JSON.stringify([sessionTestId(1), RUN_PAT]));
+    t.equal(view.status().textContent, "Pat Example is added and marked present.");
+    t.equal(view.service.state.session.capacity, 4);
+    t.equal(view.row(RUN_PAT).querySelector("[data-checkin-mark]").textContent, "Present");
+    t.equal(view.main.querySelector("[data-checkin-waiting]"), null);
+    t.equal(view.main.querySelector("[data-walkin-results]"), null, "old results are cleared after adding");
+  });
+});
+
+testAsync("[check-in] a guest is recorded once, then added and marked present", async (t) => {
+  const people = sessionRunTestPeople();
+  await withCheckIn({ service: sessionRunTestService({ admin: true }), people }, async (view) => {
+    const guest = view.main.querySelector("[data-walkin-guest]");
+    submit(guest);
+    await sessionTestSettle();
+    t.equal(view.error().textContent, "Type the guest's name.");
+    t.equal(people.calls.addGuest.length, 0);
+    view.main.querySelector("[data-walkin-guest]").elements.namedItem("name").value = "Guest G";
+    submit(view.main.querySelector("[data-walkin-guest]"));
+    await sessionTestSettle();
+    t.equal(people.calls.addGuest[0][0], "Guest G");
+    t.equal(view.service.calls.addWalkIn[0][1], RUN_GUEST);
+    t.equal(view.status().textContent, "Guest G is added as a guest and marked present.");
+    t.assert(view.row(RUN_GUEST).textContent.includes("Guest G"));
+  });
+});
+
+testAsync("[check-in] a guest who was recorded but not added is reported as such", async (t) => {
+  const people = sessionRunTestPeople();
+  const service = sessionRunTestService({ admin: true }, { addWalkIn: async () => { throw sessionTestError("conflict"); } });
+  await withCheckIn({ service, people }, async (view) => {
+    view.main.querySelector("[data-walkin-guest]").elements.namedItem("name").value = "Guest G";
+    submit(view.main.querySelector("[data-walkin-guest]"));
+    await sessionTestSettle();
+    t.assert(view.error().textContent.startsWith("The guest was recorded but could not be added to this session."), view.error().textContent);
+  });
+});
+
+testAsync("[check-in] a search needs two letters, and a search that finds nobody says so", async (t) => {
+  const people = sessionRunTestPeople({ find: async (text) => {
+    if (text.trim().length < 2) throw sessionTestError("invalid_session");
+    return [];
+  } });
+  await withCheckIn({ service: sessionRunTestService({ admin: true }), people }, async (view) => {
+    view.main.querySelector("[data-walkin-search]").elements.namedItem("q").value = "x";
+    submit(view.main.querySelector("[data-walkin-search]"));
+    await sessionTestSettle();
+    t.equal(view.error().textContent, "Type at least two letters of the name.");
+    view.main.querySelector("[data-walkin-search]").elements.namedItem("q").value = "Nobody";
+    submit(view.main.querySelector("[data-walkin-search]"));
+    await sessionTestSettle();
+    t.equal(view.status().textContent, "No player has that name.");
+    t.equal(view.main.querySelector("[data-walkin-none]").textContent, "No player has that name.");
+  });
+});
+
+testAsync("[check-in] finishing shows who will be charged first, then writes exactly that", async (t) => {
+  await withCheckIn({}, async (view) => {
+    view.action("all-present").click();
+    await sessionTestSettle();
+    view.mark(RUN_KIM, "absent").click();
+    await sessionTestSettle();
+    view.action("preview").click();
+    await sessionTestSettle();
+    t.equal(view.service.calls.finish.length, 0, "the preview writes nothing");
+    t.equal(view.main.querySelector("[data-finish-charged]").textContent, "Will be charged (2): $10.00 in total");
+    t.equal(view.main.querySelector("[data-finish-not-charged]").textContent, "Not charged (1)");
+    const text = view.text();
+    t.assert(text.includes("Fee: $5.00 for each player who played."), text);
+    t.assert(text.includes("Lee Example: $5.00, billed to Pat Example (parent)"), text);
+    t.assert(text.includes("Sam Example: $5.00") && text.includes("Kim Example: absent"), text);
+    t.assert(text.includes("After this, attendance cannot be changed, and the charges appear on members' bills."), text);
+    view.action("finish").click();
+    await sessionTestSettle();
+    t.equal(JSON.stringify(view.service.calls.finish[0].slice(0, 3)), JSON.stringify([sessionTestId(1), 2, 10]));
+    t.equal(view.status().textContent, "Finished. 2 charges written, $10.00 in total.");
+    t.equal(view.main.querySelector("[data-checkin-finished]").textContent, "This session is finished. Attendance is final.");
+    t.equal(view.main.querySelector("[data-finish-charged]").textContent, "Charged (2): $10.00 in total");
+    t.equal(view.main.querySelectorAll("[data-checkin-mark-as]").length, 0, "marks can no longer change");
+    t.equal(view.action("finish"), null);
+    t.equal(view.action("all-present"), null);
+  });
+});
+
+testAsync("[check-in] one player charged is one charge, and a free session charges nobody", async (t) => {
+  await withCheckIn({}, async (view) => {
+    view.mark(RUN_SAM, "present").click();
+    await sessionTestSettle();
+    view.action("preview").click();
+    await sessionTestSettle();
+    t.assert(view.text().includes("Lee Example: not marked, will be recorded as absent"), view.text());
+    view.action("finish").click();
+    await sessionTestSettle();
+    t.equal(view.status().textContent, "Finished. 1 charge written, $5.00 in total.");
+  });
+  await withCheckIn({ service: sessionRunTestService({ fee: 0 }) }, async (view) => {
+    view.action("all-present").click();
+    await sessionTestSettle();
+    view.action("preview").click();
+    await sessionTestSettle();
+    t.assert(view.text().includes("This session has no fee."), view.text());
+    t.equal(view.main.querySelector("[data-finish-charged]").textContent, "Will be charged (0)");
+    t.assert(view.text().includes("Sam Example: played, and this session has no fee"), view.text());
+    view.action("finish").click();
+    await sessionTestSettle();
+    t.equal(JSON.stringify(view.service.calls.finish[0].slice(1, 3)), JSON.stringify([0, 0]));
+  });
+});
+
+testAsync("[check-in] if attendance changed after the preview, nothing is written and the new preview is shown", async (t) => {
+  await withCheckIn({}, async (view) => {
+    view.mark(RUN_SAM, "present").click();
+    await sessionTestSettle();
+    view.action("preview").click();
+    await sessionTestSettle();
+    // Someone else marks Lee present on another phone.
+    view.service.state.roster.find((row) => row.player_id === RUN_LEE).attendance = "present";
+    view.action("finish").click();
+    await sessionTestSettle();
+    t.equal(view.service.state.session.status, "published", "the session was not finished");
+    t.assert(view.error().textContent.startsWith("Attendance changed after this preview was shown."), view.error().textContent);
+    t.equal(view.main.querySelector("[data-finish-charged]").textContent, "Will be charged (2): $10.00 in total");
+    view.action("finish").click();
+    await sessionTestSettle();
+    t.equal(view.status().textContent, "Finished. 2 charges written, $10.00 in total.");
+  });
+});
+
+testAsync("[check-in] the preview can be left, and a second finish reports that nothing was written twice", async (t) => {
+  await withCheckIn({}, async (view) => {
+    view.action("preview").click();
+    await sessionTestSettle();
+    view.action("back").click();
+    t.equal(view.main.querySelector("[data-finish-charged]"), null);
+    t.equal(view.action("preview").textContent, "Finish session");
+  });
+  const service = sessionRunTestService({}, { finish: async () => ({ alreadyFinished: true, players: 2, total: 10 }) });
+  await withCheckIn({ service }, async (view) => {
+    view.action("preview").click();
+    await sessionTestSettle();
+    view.action("finish").click();
+    await sessionTestSettle();
+    t.equal(view.status().textContent,
+      "This session was already finished: 2 charges, $10.00 in total. Nothing was written twice.");
+  });
+});
+
+testAsync("[check-in] before kick-off there is check-in but no finishing, and a cancelled session has neither", async (t) => {
+  await withCheckIn({ service: sessionRunTestService({ session: { started: false } }) }, async (view) => {
+    t.equal(view.main.querySelector("[data-finish-early]").textContent, "A session can be finished after kick-off.");
+    t.equal(view.action("preview"), null);
+    t.assert(view.mark(RUN_SAM, "present"), "attendance can be marked before kick-off");
+  });
+  await withCheckIn({ service: sessionRunTestService({ session: { status: "cancelled" } }) }, async (view) => {
+    t.assert(view.text().includes("This session is cancelled. Nobody is charged."), view.text());
+    t.equal(view.main.querySelectorAll("[data-checkin-mark-as]").length, 0);
+    t.equal(view.action("preview"), null);
+  });
+});
+
+testAsync("[check-in] refusals are explained, and the roster is read again", async (t) => {
+  const service = sessionRunTestService({}, { mark: async () => { throw sessionTestError("conflict"); } });
+  await withCheckIn({ service }, async (view) => {
+    view.mark(RUN_SAM, "present").click();
+    await sessionTestSettle();
+    t.equal(view.error().textContent, "This sign-up can no longer be changed here. Reload to see where it stands.");
+    t.equal(service.calls.detail.length, 2);
+    t.assert(!view.mark(RUN_SAM, "present").disabled);
+  });
+  await withCheckIn({ session: "not-an-id" }, async (view) => {
+    t.equal(view.service.calls.detail.length, 0);
+    t.equal(view.error().textContent, "This session is not available. It may have been removed.");
+  });
+});
+
+testAsync("[run list] sessions past kick-off are listed with their counts and a way in", async (t) => {
+  await withRun(sessionsRunView, {}, async (view) => {
+    t.equal(view.main.querySelector("h1").textContent, "Sessions to finish");
+    const row = view.main.querySelector("[data-run-row]");
+    t.assert(row.textContent.includes("Invented pickup 1"));
+    t.assert(row.textContent.includes("Signed up 3 · Present 0 · Absent 0 · Excused 0 · Not marked 3"), row.textContent);
+    t.equal(row.querySelector("a").getAttribute("href"), `#/sessions/${sessionTestId(1)}/check-in`);
+    t.equal(view.service.calls.toFinish.length, 1);
+  });
+  const empty = sessionRunTestService({}, { toFinish: async () => ({ sessions: [] }) });
+  await withRun(sessionsRunView, { service: empty }, async (view) => {
+    t.assert(view.text().includes("Nothing to finish."), view.text());
+  });
+  const failing = sessionRunTestService({}, { toFinish: async () => { throw sessionTestError("access_denied"); } });
+  await withRun(sessionsRunView, { service: failing }, async (view) => {
+    t.equal(view.error().hidden, false);
+    t.equal(view.main.querySelectorAll("[data-run-row]").length, 0);
+  });
+});
+
+testAsync("[sessions list] people who run sessions are told how many wait to be finished", async (t) => {
+  const mount = async (service, check) => {
+    const main = document.createElement("main"); document.body.append(main);
+    const cleanup = sessionsView(main, { service });
+    try { await sessionTestSettle(); check(main); } finally { cleanup(); main.remove(); }
+  };
+  const due = (count) => {
+    const service = sessionTestService();
+    service.dueCalls = 0;
+    service.toFinish = async () => { service.dueCalls += 1; return { sessions: Array.from({ length: count }, () => ({})) }; };
+    return service;
+  };
+  const one = due(1);
+  await mount(one, (main) => {
+    const link = main.querySelector("[data-sessions-due] a");
+    t.equal(link.textContent, "1 session is waiting to be finished");
+    t.equal(link.getAttribute("href"), "#/sessions/run");
+  });
+  await mount(due(3), (main) => t.equal(main.querySelector("[data-sessions-due] a").textContent, "3 sessions are waiting to be finished"));
+  await mount(due(0), (main) => t.equal(main.querySelector("[data-sessions-due]").textContent, ""));
+  const failing = sessionTestService();
+  failing.toFinish = async () => { throw sessionTestError("load_failed"); };
+  await mount(failing, (main) => {
+    t.equal(main.querySelector("[data-sessions-due]").textContent, "");
+    t.equal(main.querySelectorAll("[data-session-row]").length, 1, "the list still stands");
+    t.equal(main.querySelector("[data-sessions-error]").hidden, true);
+  });
+  const signedOut = sessionTestService({ players: [], signedIn: false });
+  signedOut.dueCalls = 0;
+  signedOut.toFinish = async () => { signedOut.dueCalls += 1; return { sessions: [] }; };
+  await mount(signedOut, () => t.equal(signedOut.dueCalls, 0, "signed-out visitors are not asked"));
+});
+
+testAsync("[session page] the people who run a session get a link to its check-in", async (t) => {
+  const mount = async (service, check) => {
+    const main = document.createElement("main"); document.body.append(main);
+    const cleanup = sessionDetailView(main, { service, session: sessionTestId(1) });
+    try { await sessionTestSettle(); check(main); } finally { cleanup(); main.remove(); }
+  };
+  await mount(sessionTestService({ players: [SESSION_TEST_ME], viewer: { canCheckIn: true } }), (main) => {
+    t.equal(main.querySelector("[data-session-check-in]").getAttribute("href"), `#/sessions/${sessionTestId(1)}/check-in`);
+  });
+  await mount(sessionTestService(), (main) => t.equal(main.querySelector("[data-session-check-in]"), null));
+});

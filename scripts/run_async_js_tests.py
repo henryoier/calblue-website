@@ -58,8 +58,10 @@ verificationDataTests(verification, { testAsync });
 const pickup = { createPickupService, validatePickupDetails, pickupLocalInput, pickupLocalToInstant, PICKUP_LIMITS };
 pickupLogicTests(pickup, { test, assert, equal });
 pickupDataTests(pickup, { testAsync });
-const sessions = { SESSION_LIMITS, createSessionService, sessionActionLabel, sessionChoice, sessionCleanDetail,
-  sessionCleanList, sessionClockText, sessionDayText, sessionFeeText, sessionId, sessionPlacesText,
+const sessions = { SESSION_LIMITS, createSessionPeopleService, createSessionService, sessionActionLabel,
+  sessionAttendanceLabel, sessionChargeText, sessionChoice, sessionCleanDetail, sessionCleanList,
+  sessionCleanPreview, sessionCleanToFinish, sessionClockText, sessionDayText, sessionFeeText,
+  sessionGuestName, sessionId, sessionNamePattern, sessionNotChargedText, sessionPlacesText,
   sessionProblemText, sessionResultText, sessionSafeUrl, sessionStateText, sessionTypeLabel };
 sessionLogicTests(sessions, { test, assert, equal });
 sessionDataTests(sessions, { testAsync });

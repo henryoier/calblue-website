@@ -5,7 +5,7 @@ import { createAuthFlow, safeReturnTo } from "./auth.js";
 import { createIdentityService } from "./identity.js";
 import { createVerificationService } from "./verification.js";
 import { createPickupService } from "./pickup.js";
-import { createSessionService } from "./sessions.js";
+import { createSessionService, createSessionPeopleService } from "./sessions.js";
 import { SESSIONS_ENABLED } from "../config.js";
 import * as defaultSession from "./session.js";
 import { createRouter, navigate, buildHash } from "./router.js";
@@ -17,12 +17,14 @@ import { identityView } from "../views/identity.js";
 import { verificationView } from "../views/verification.js";
 import { pickupView } from "../views/pickup.js";
 import { sessionsView, sessionDetailView } from "../views/sessions.js";
+import { sessionsRunView, sessionCheckInView } from "../views/session-run.js";
 import { placeholderView } from "../views/placeholder.js";
 
 export function createApp({ root = document, session = defaultSession, loadClient = getClient,
   configured = isConfigured, authFlow = createAuthFlow(), createIdentity = createIdentityService,
   createVerification = createVerificationService, createPickup = createPickupService,
-  createSessions = createSessionService, sessionsEnabled = SESSIONS_ENABLED } = {}) {
+  createSessions = createSessionService, createSessionPeople = createSessionPeopleService,
+  sessionsEnabled = SESSIONS_ENABLED } = {}) {
   // Creating the flow captures and removes callback credentials BEFORE getClient.
   // auth-js 2.65.0 can auto-exchange PKCE even with detectSessionInUrl: false.
   const headerEl = root.querySelector("#app-header");
@@ -125,10 +127,22 @@ export function createApp({ root = document, session = defaultSession, loadClien
       && (session.getSession()?.user?.id || null) === accountId };
     const service = sessionsClient
       ? createSessions({ client: sessionsClient, isCurrent: sessionsContext.isCurrent }) : null;
-    return view(mainEl, { service, context: sessionsContext, signInHref: signInHref(), ...extra });
+    const options = typeof extra === "function" ? extra(sessionsClient, sessionsContext) : extra;
+    return view(mainEl, { service, context: sessionsContext, signInHref: signInHref(), ...options });
   }
   const renderSessions = (_params, _query, context) => sessionScreen(sessionsView, {}, context);
   const renderSession = (params, _query, context) => sessionScreen(sessionDetailView, { session: params.session }, context);
+  const renderSessionsRun = (_params, _query, context) => sessionScreen(sessionsRunView, {}, context);
+  // Finding a member and adding a guest are admin-only in the database; the helper is built for
+  // admins only, and the check-in screen offers walk-ins only when the database also says admin.
+  const renderCheckIn = (params, _query, context) => sessionScreen(sessionCheckInView, (sessionsClient, sessionsContext) => {
+    let people = null;
+    if (sessionsClient && session.getRoles().includes("admin")) {
+      // Without the helper the screen still checks in and finishes; it only offers no walk-ins.
+      try { people = createSessionPeople({ client: sessionsClient, isCurrent: sessionsContext.isCurrent }); } catch { people = null; }
+    }
+    return { session: params.session, people };
+  }, context);
 
   const routes = [
     { pattern: "/", title: "Home", view: () => homeView(mainEl, {
@@ -161,7 +175,9 @@ export function createApp({ root = document, session = defaultSession, loadClien
     // With sessions switched on, the old Games address shows the session list too.
     ...(sessionsEnabled === true ? [
       { pattern: "/sessions", title: "Sessions", view: renderSessions },
+      { pattern: "/sessions/run", title: "Sessions to finish", auth: true, view: renderSessionsRun },
       { pattern: "/sessions/:session", title: "Session", view: renderSession },
+      { pattern: "/sessions/:session/check-in", title: "Check-in", auth: true, view: renderCheckIn },
       { pattern: "/games", title: "Sessions", view: renderSessions },
     ] : [
       { pattern: "/games", title: "Games", view: placeholder({
