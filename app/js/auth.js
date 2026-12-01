@@ -9,9 +9,10 @@ const RETURN_TTL = 60 * 60 * 1000;
 const RESEND_DELAY = 60 * 1000;
 const SAFE_ROUTES = new Set([
   "/", "/games", "/identity", "/admin/verify", "/admin/payments", "/admin/audit", "/admin/clubs", "/sessions",
+  "/sessions/run",
 ]);
-// One session's page: signing in from it should lead back to it.
-const SAFE_SESSION_ROUTE = /^\/sessions\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+// One session's page or its check-in: signing in from either should lead back to it.
+const SAFE_SESSION_ROUTE = /^\/sessions\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:\/check-in)?$/;
 const MESSAGES = {
   invalid_email: "Enter a valid email address.",
   unsupported_origin: "Open the configured CalBlue app URL before requesting a sign-in link.",
