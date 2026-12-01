@@ -118,8 +118,9 @@ export function createApp({ root = document, session = defaultSession, loadClien
     const pickupContext = { ...context, isCurrent: () => context.isCurrent()
       && client === pickupClient && session.isAuthenticated()
       && session.getSession()?.user?.id === accountId && JSON.stringify(session.getRoles()) === roleKey };
-    const service = createPickup({ client: pickupClient, isCurrent: pickupContext.isCurrent });
-    const cleanup = pickupView(mainEl, { service, context: pickupContext });
+    // With sessions switched on (migration 0006), the same screen manages every type of session.
+    const service = createPickup({ client: pickupClient, isCurrent: pickupContext.isCurrent, sessions: sessionsEnabled === true });
+    const cleanup = pickupView(mainEl, { service, context: pickupContext, sessions: sessionsEnabled === true });
     activePickup = { context: pickupContext, refreshAccess: cleanup.refreshAccess };
     return cleanup;
   }
@@ -193,7 +194,7 @@ export function createApp({ root = document, session = defaultSession, loadClien
     { pattern: "/identity", title: "My identity", auth: true, view: renderIdentity },
     // Scoped organizers are not global JWT admins; the pickup RPCs authorize
     // their exact team grants. The signed-in entry is not an access grant.
-    { pattern: "/manage/pickup", title: "Manage pickup games", auth: true, view: renderPickup },
+    { pattern: "/manage/pickup", title: sessionsEnabled === true ? "Manage sessions" : "Manage pickup games", auth: true, view: renderPickup },
     { pattern: "/admin/verify", title: "Verify players", auth: true, roles: ["admin"], view: renderVerification },
     // These operational routes follow released RLS, not aspirational role names.
     // Treasurer/developer roles alone do not grant club-wide finances or audit.
