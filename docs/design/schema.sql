@@ -3022,3 +3022,961 @@ revoke all on function public.transition_pickup_game(uuid, timestamptz, text, te
 grant execute on function public.can_manage_pickup_team(uuid), public.pickup_game_options(),
   public.list_pickup_games(integer), public.save_pickup_game(uuid, timestamptz, jsonb),
   public.transition_pickup_game(uuid, timestamptz, text, text) to authenticated;
+
+-- =====================================================================
+-- 13. SESSION SIGN-UP, ATTENDANCE AND FINISHING  (issues #34–#38 — additive after 0005)
+-- =====================================================================
+
+-- A "session" is a pickup or training game: the two kinds any signed-in player
+-- may join. League and cup fixtures keep the released 0003 rules and are not
+-- served by these functions. Nothing here changes who may register, who may
+-- mark attendance or how a fee is resolved: the functions call the released
+-- checks, take the billing lock before the per-game lock, and read the caller
+-- from the JWT. None authorizes from its SECURITY DEFINER owner.
+-- Errors: session_forbidden 42501, session_invalid 22023, and P0001 for
+-- session_not_found, session_closed, session_full, session_conflict,
+-- session_not_started, session_changed and session_charge_mismatch.
+
+-- Private helpers. Each is revoked from the API roles at the end of the section.
+create function public.session_game(p_session uuid) returns public.games
+language plpgsql stable security definer set search_path = '' as $$
+declare game public.games;
+begin
+  select g.* into game from public.games g where g.id = p_session;
+  if not found or game.game_type not in ('pickup','training') or game.status = 'draft' then
+    raise exception 'session_not_found' using errcode = 'P0001';
+  end if;
+  return game;
+end $$;
+
+-- What anyone may know about a session: the released public game columns,
+-- the resolved fee and two counts. Notes stay with signed-in callers, as in 0003.
+create function public.session_summary(p_session uuid) returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object(
+    'id', g.id, 'game_type', g.game_type, 'title', g.title,
+    'venue', case when v.id is null then null else jsonb_build_object(
+      'name', v.name, 'address', v.address, 'map_url', v.map_url) end,
+    'field_label', g.field_label, 'timezone', g.timezone,
+    'gather_time', g.gather_time, 'start_time', g.start_time, 'end_time', g.end_time,
+    'game_date', g.game_date, 'capacity', g.capacity, 'waitlist_enabled', g.waitlist_enabled,
+    'registration_opens_at', g.registration_opens_at,
+    'registration_closes_at', g.registration_closes_at,
+    'kit_color', g.kit_color,
+    'notes', case when auth.uid() is null then null else g.notes end,
+    'status', g.status, 'cancellation_reason', g.cancellation_reason,
+    'fee', public.resolve_game_fee(g.id),
+    'places_taken', (select count(*) from public.game_registrations r
+       where r.game_id = g.id and r.status = 'registered' and r.participation in ('player','keeper')),
+    'waiting', (select count(*) from public.game_registrations r
+       where r.game_id = g.id and r.status = 'waitlisted' and r.participation in ('player','keeper')),
+    'sign_up_open', g.status = 'published' and g.start_time > now()
+       and (g.registration_opens_at is null or g.registration_opens_at <= now())
+       and (g.registration_closes_at is null or g.registration_closes_at > now()),
+    'started', g.start_time <= now())
+  from public.games g left join public.venues v on v.id = g.venue_id
+  where g.id = p_session
+$$;
+
+-- The caller's own sign-ups for one session: their identity and their children's.
+create function public.session_my_sign_ups(p_session uuid) returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select coalesce(jsonb_agg(jsonb_build_object(
+      'player_id', r.player_id, 'display_name', pl.display_name, 'status', r.status,
+      'waitlist_position', case when r.status = 'waitlisted' then (
+        select count(*) + 1 from public.game_registrations w
+         where w.game_id = r.game_id and w.status = 'waitlisted'
+           and w.participation in ('player','keeper')
+           and (w.registered_at, w.id) < (r.registered_at, r.id)) end,
+      'attendance', r.attendance)
+    order by pl.display_name, pl.id), '[]'::jsonb)
+  from public.game_registrations r join public.players pl on pl.id = r.player_id
+  where r.game_id = p_session and r.status in ('registered','waitlisted')
+    and auth.uid() is not null
+    and (pl.account_id = auth.uid() or pl.guardian_account_id = auth.uid())
+$$;
+
+-- The identities the caller may act for, and whether the released rule lets
+-- this account sign each one up (a child with a login cannot; the parent can).
+create function public.session_my_players() returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select coalesce(jsonb_agg(jsonb_build_object(
+      'id', pl.id, 'display_name', pl.display_name,
+      'is_self', coalesce(pl.account_id = auth.uid(), false),
+      'can_sign_up', public.can_register_player(pl.id))
+    order by coalesce(pl.account_id = auth.uid(), false) desc, pl.display_name, pl.id), '[]'::jsonb)
+  from public.players pl
+  where auth.uid() is not null
+    and (pl.account_id = auth.uid() or pl.guardian_account_id = auth.uid())
+$$;
+
+create function public.session_sign_up_result(p_registration uuid) returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object('player_id', r.player_id, 'status', r.status,
+    'waitlist_position', case when r.status = 'waitlisted' then (
+      select count(*) + 1 from public.game_registrations w
+       where w.game_id = r.game_id and w.status = 'waitlisted'
+         and w.participation in ('player','keeper')
+         and (w.registered_at, w.id) < (r.registered_at, r.id)) end,
+    'late_cancel', r.late_cancel)
+  from public.game_registrations r where r.id = p_registration
+$$;
+
+create function public.session_attendance_counts(p_session uuid) returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object(
+    'signed_up', count(*) filter (where r.status = 'registered'),
+    'present', count(*) filter (where r.status = 'registered' and r.attendance = 'present'),
+    'absent', count(*) filter (where r.status = 'registered' and r.attendance = 'absent'),
+    'excused', count(*) filter (where r.status = 'registered' and r.attendance = 'excused'),
+    'unmarked', count(*) filter (where r.status = 'registered' and r.attendance = 'unknown'),
+    'waiting', count(*) filter (where r.status = 'waitlisted'))
+  from public.game_registrations r
+  where r.game_id = p_session and r.participation in ('player','keeper')
+$$;
+
+-- Exactly the rows write_game_attendance_charges() will act on, and what it
+-- will write for each: a game fee for a present player, a no-show fee for an
+-- absent or unmarked one when the session has such a fee, otherwise nothing.
+-- The preview and the finishing check both read this, so they cannot disagree.
+create function public.session_charge_lines(p_session uuid)
+returns table(player_id uuid, display_name text, attendance text, kind text, amount numeric,
+  payer_account_id uuid, payer_name text, via_guardian boolean)
+language sql stable security definer set search_path = '' as $$
+  select r.player_id, pl.display_name, r.attendance,
+    case when r.attendance = 'present' and fees.fee > 0 then 'game_fee'
+         when r.attendance in ('absent','unknown') and fees.no_show > 0 then 'no_show' end,
+    case when r.attendance = 'present' and fees.fee > 0 then fees.fee
+         when r.attendance in ('absent','unknown') and fees.no_show > 0 then fees.no_show end,
+    pl.payer_account_id, nullif(payer.display_name, ''),
+    pl.account_id is null and pl.guardian_account_id is not null
+  from public.game_registrations r
+  join public.players pl on pl.id = r.player_id
+  left join public.profiles payer on payer.id = pl.payer_account_id
+  cross join (select public.resolve_game_fee(p_session) as fee,
+                     public.resolve_no_show_fee(p_session) as no_show) fees
+  where r.game_id = p_session and r.status = 'registered'
+    and r.participation in ('player','keeper')
+$$;
+
+-- The member list: open sessions that have not started, twenty to a page.
+-- Callable signed out: names never leave through this function.
+create function public.list_sessions(p_offset integer default 0) returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare ids uuid[]; sessions_json jsonb;
+begin
+  if p_offset is null or p_offset < 0 or p_offset > 100000 then
+    raise exception 'session_invalid' using errcode = '22023';
+  end if;
+  select coalesce(array_agg(page.id order by page.start_time, page.id), '{}'::uuid[]) into ids
+    from (select g.id, g.start_time from public.games g
+           where g.game_type in ('pickup','training') and g.status in ('published','reg_closed')
+             and g.start_time > now()
+           order by g.start_time, g.id limit 21 offset p_offset) page;
+  select coalesce(jsonb_agg(public.session_summary(listed.id)
+      || jsonb_build_object('my_sign_ups', public.session_my_sign_ups(listed.id))
+      order by listed.ord), '[]'::jsonb) into sessions_json
+    from unnest(ids[1:20]) with ordinality as listed(id, ord);
+  return jsonb_build_object('sessions', sessions_json,
+    'has_more', coalesce(array_length(ids, 1), 0) > 20,
+    'players', public.session_my_players(), 'signed_in', auth.uid() is not null);
+end $$;
+
+-- One session. Names of the people signed up go to verified members, the
+-- session's organisers, its captains and admins. The check-in roster goes to
+-- the people the released rules let mark attendance: admins and captains.
+create function public.session_detail(p_session uuid) returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare game public.games; staff boolean; names_visible boolean;
+  attendees jsonb; waitlist jsonb; roster jsonb;
+begin
+  if p_session is null then
+    raise exception 'session_invalid' using errcode = '22023';
+  end if;
+  game := public.session_game(p_session);
+  staff := auth.uid() is not null and (public.is_admin() or public.manages_game(p_session));
+  names_visible := auth.uid() is not null and (staff
+    or public.can_manage_pickup_team(game.team_id)
+    or exists (select 1 from public.players pl
+                where (pl.account_id = auth.uid() or pl.guardian_account_id = auth.uid())
+                  and pl.verification_status = 'verified'));
+  if names_visible then
+    select coalesce(jsonb_agg(jsonb_build_object('display_name', pl.display_name,
+        'jersey_number', r.jersey_number, 'participation', r.participation)
+        order by r.registered_at, r.id), '[]'::jsonb) into attendees
+      from public.game_registrations r join public.players pl on pl.id = r.player_id
+     where r.game_id = p_session and r.status = 'registered'
+       and r.participation in ('player','keeper');
+    select coalesce(jsonb_agg(jsonb_build_object('display_name', pl.display_name)
+        order by r.registered_at, r.id), '[]'::jsonb) into waitlist
+      from public.game_registrations r join public.players pl on pl.id = r.player_id
+     where r.game_id = p_session and r.status = 'waitlisted'
+       and r.participation in ('player','keeper');
+  end if;
+  if staff then
+    select coalesce(jsonb_agg(jsonb_build_object('player_id', r.player_id,
+        'display_name', pl.display_name, 'jersey_number', r.jersey_number,
+        'positions', r.positions, 'participation', r.participation, 'status', r.status,
+        'attendance', r.attendance, 'late_cancel', r.late_cancel,
+        'registered_at', r.registered_at, 'billable', pl.payer_account_id is not null)
+        order by r.registered_at, r.id), '[]'::jsonb) into roster
+      from public.game_registrations r join public.players pl on pl.id = r.player_id
+     where r.game_id = p_session;
+  end if;
+  return jsonb_build_object('session', public.session_summary(p_session),
+    'viewer', jsonb_build_object('signed_in', auth.uid() is not null,
+      'names_visible', names_visible, 'can_check_in', staff,
+      'is_admin', auth.uid() is not null and public.is_admin()),
+    'my_sign_ups', public.session_my_sign_ups(p_session),
+    'players', public.session_my_players(),
+    'attendees', attendees, 'waitlist', waitlist, 'roster', roster);
+end $$;
+
+-- Take a place, or the next waitlist spot when the session is full, in one
+-- step and under the session's lock. Calling it again returns the same sign-up.
+create function public.sign_up_for_session(p_session uuid, p_player uuid) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare game public.games; player public.players; existing public.game_registrations;
+  saved_id uuid; taken integer; next_status text;
+begin
+  if auth.uid() is null then
+    raise exception 'session_forbidden' using errcode = '42501';
+  end if;
+  if p_session is null or p_player is null then
+    raise exception 'session_invalid' using errcode = '22023';
+  end if;
+  perform public.lock_billing();
+  if not exists (select 1 from public.profiles p where p.id = auth.uid()) then
+    raise exception 'session_forbidden' using errcode = '42501';
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended(p_session::text, 0));
+  game := public.session_game(p_session);
+  if public.can_register_player(p_player) is not true then
+    raise exception 'session_forbidden' using errcode = '42501';
+  end if;
+  select r.* into existing from public.game_registrations r
+   where r.game_id = p_session and r.player_id = p_player for update;
+  if existing.id is not null and existing.status in ('registered','waitlisted') then
+    return public.session_sign_up_result(existing.id);
+  end if;
+  if public.can_register_for_game(p_session, p_player) is not true then
+    raise exception 'session_closed' using errcode = 'P0001';
+  end if;
+  -- People already waiting come first: fill any free place from the queue
+  -- before this caller is counted, so a newcomer cannot jump it.
+  while public.promote_from_waitlist(p_session) is not null loop
+    null;
+  end loop;
+  if game.capacity is null then
+    next_status := 'registered';
+  else
+    select count(*) into taken from public.game_registrations r
+     where r.game_id = p_session and r.status = 'registered'
+       and r.participation in ('player','keeper') and r.player_id <> p_player;
+    if taken < game.capacity then
+      next_status := 'registered';
+    elsif game.waitlist_enabled then
+      next_status := 'waitlisted';
+    else
+      raise exception 'session_full' using errcode = 'P0001';
+    end if;
+  end if;
+  select pl.* into player from public.players pl where pl.id = p_player;
+  if existing.id is null then
+    insert into public.game_registrations as r (game_id, player_id, status, participation,
+      jersey_number, positions, registered_by, registered_at)
+    values (p_session, p_player, next_status, 'player', player.preferred_number,
+      player.default_positions, auth.uid(), clock_timestamp())
+    returning r.id into saved_id;
+  else
+    update public.game_registrations r set status = next_status, participation = 'player',
+        jersey_number = player.preferred_number, positions = player.default_positions,
+        attendance = 'unknown', checked_in_at = null, checked_in_by = null,
+        registered_by = auth.uid(), registered_at = clock_timestamp(),
+        cancelled_at = null, late_cancel = false
+     where r.id = existing.id
+    returning r.id into saved_id;
+  end if;
+  return public.session_sign_up_result(saved_id);
+end $$;
+
+-- Give a place back. Works until kick-off; after the sign-up deadline it is
+-- recorded as late. The released trigger then promotes the longest waiter.
+create function public.cancel_session_sign_up(p_session uuid, p_player uuid) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare game public.games; existing public.game_registrations;
+begin
+  if auth.uid() is null then
+    raise exception 'session_forbidden' using errcode = '42501';
+  end if;
+  if p_session is null or p_player is null then
+    raise exception 'session_invalid' using errcode = '22023';
+  end if;
+  perform public.lock_billing();
+  if not exists (select 1 from public.profiles p where p.id = auth.uid()) then
+    raise exception 'session_forbidden' using errcode = '42501';
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended(p_session::text, 0));
+  game := public.session_game(p_session);
+  if not (public.is_admin() or public.can_register_player(p_player) is true) then
+    raise exception 'session_forbidden' using errcode = '42501';
+  end if;
+  select r.* into existing from public.game_registrations r
+   where r.game_id = p_session and r.player_id = p_player for update;
+  if existing.id is null then
+    raise exception 'session_conflict' using errcode = 'P0001';
+  end if;
+  if existing.status = 'cancelled' then
+    return public.session_sign_up_result(existing.id);
+  end if;
+  if existing.attendance <> 'unknown' then
+    raise exception 'session_conflict' using errcode = 'P0001';
+  end if;
+  if game.status not in ('published','reg_closed') or game.start_time <= now() then
+    raise exception 'session_closed' using errcode = 'P0001';
+  end if;
+  update public.game_registrations r set status = 'cancelled', cancelled_at = now(),
+      late_cancel = (existing.status = 'registered'
+        and coalesce(game.registration_closes_at < now(), false))
+   where r.id = existing.id;
+  return public.session_sign_up_result(existing.id);
+end $$;
+
+-- Check-in for the people the released rules let mark attendance. One call
+-- marks any number of signed-up players, and stamps who did it.
+create function public.mark_session_attendance(p_session uuid, p_players uuid[], p_attendance text)
+returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare game public.games; wanted uuid[]; matched integer;
+begin
+  if auth.uid() is null then
+    raise exception 'session_forbidden' using errcode = '42501';
+  end if;
+  if p_session is null or p_players is null or p_attendance is null
+     or p_attendance not in ('unknown','present','absent','excused')
+     or array_ndims(p_players) is distinct from 1
+     or cardinality(p_players) not between 1 and 500
+     or array_position(p_players, null::uuid) is not null then
+    raise exception 'session_invalid' using errcode = '22023';
+  end if;
+  if not (public.is_admin() or public.manages_game(p_session)) then
+    raise exception 'session_forbidden' using errcode = '42501';
+  end if;
+  perform public.lock_billing();
+  if not exists (select 1 from public.profiles p where p.id = auth.uid()) then
+    raise exception 'session_forbidden' using errcode = '42501';
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended(p_session::text, 0));
+  game := public.session_game(p_session);
+  if game.status not in ('published','reg_closed') then
+    raise exception 'session_conflict' using errcode = 'P0001';
+  end if;
+  select array_agg(distinct listed.id) into wanted from unnest(p_players) as listed(id);
+  select count(*) into matched from public.game_registrations r
+   where r.game_id = p_session and r.player_id = any(wanted) and r.status = 'registered';
+  if matched <> cardinality(wanted) then
+    raise exception 'session_conflict' using errcode = 'P0001';
+  end if;
+  update public.game_registrations r set attendance = p_attendance,
+      checked_in_by = case when p_attendance = 'unknown' then null else auth.uid() end,
+      checked_in_at = case when p_attendance = 'present' then now() else null end
+   where r.game_id = p_session and r.player_id = any(wanted) and r.status = 'registered'
+     and r.attendance <> p_attendance;
+  return public.session_attendance_counts(p_session);
+end $$;
+
+-- An admin gives a place to someone who turned up: a waiting player, a member
+-- who never signed up, or a guest identity. A full session's limit goes up by
+-- exactly one in the same step, so nobody who holds a place loses it.
+create function public.add_walk_in(p_session uuid, p_player uuid) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare game public.games; player public.players; existing public.game_registrations; taken integer;
+begin
+  if auth.uid() is null or public.is_admin() is not true then
+    raise exception 'session_forbidden' using errcode = '42501';
+  end if;
+  if p_session is null or p_player is null then
+    raise exception 'session_invalid' using errcode = '22023';
+  end if;
+  perform public.lock_billing();
+  if not exists (select 1 from public.profiles p where p.id = auth.uid()) then
+    raise exception 'session_forbidden' using errcode = '42501';
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended(p_session::text, 0));
+  select g.* into game from public.games g where g.id = p_session for update;
+  if not found or game.game_type not in ('pickup','training') or game.status = 'draft' then
+    raise exception 'session_not_found' using errcode = 'P0001';
+  end if;
+  if game.status not in ('published','reg_closed') then
+    raise exception 'session_conflict' using errcode = 'P0001';
+  end if;
+  select pl.* into player from public.players pl where pl.id = p_player;
+  if not found then
+    raise exception 'session_invalid' using errcode = '22023';
+  end if;
+  select r.* into existing from public.game_registrations r
+   where r.game_id = p_session and r.player_id = p_player for update;
+  if existing.id is not null and existing.status = 'registered'
+     and existing.participation in ('player','keeper') then
+    update public.game_registrations r set attendance = 'present',
+        checked_in_at = now(), checked_in_by = auth.uid()
+     where r.id = existing.id and r.attendance <> 'present';
+  else
+    select count(*) into taken from public.game_registrations r
+     where r.game_id = p_session and r.status = 'registered'
+       and r.participation in ('player','keeper') and r.player_id <> p_player;
+    if game.capacity is not null and taken >= game.capacity then
+      update public.games g set capacity = taken + 1 where g.id = p_session;
+    end if;
+    if existing.id is null then
+      insert into public.game_registrations (game_id, player_id, status, participation,
+        jersey_number, positions, attendance, checked_in_at, checked_in_by,
+        registered_by, registered_at)
+      values (p_session, p_player, 'registered', 'player', player.preferred_number,
+        player.default_positions, 'present', now(), auth.uid(), auth.uid(), clock_timestamp());
+    else
+      update public.game_registrations r set status = 'registered', participation = 'player',
+          attendance = 'present', checked_in_at = now(), checked_in_by = auth.uid(),
+          cancelled_at = null, late_cancel = false
+       where r.id = existing.id;
+    end if;
+  end if;
+  return public.session_attendance_counts(p_session) || jsonb_build_object('player_id', p_player,
+    'capacity', (select g.capacity from public.games g where g.id = p_session));
+end $$;
+
+-- Sessions past kick-off that the caller may still finish. Everyone signed in
+-- may call it; people who run no session receive an empty list.
+create function public.list_sessions_to_finish() returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare sessions_json jsonb;
+begin
+  if auth.uid() is null then
+    raise exception 'session_forbidden' using errcode = '42501';
+  end if;
+  select coalesce(jsonb_agg(public.session_summary(due.id)
+      || jsonb_build_object('counts', public.session_attendance_counts(due.id))
+      order by due.start_time, due.id), '[]'::jsonb) into sessions_json
+    from (select g.id, g.start_time from public.games g
+           where g.game_type in ('pickup','training')
+             and g.status in ('published','reg_closed','completed')
+             and g.start_time <= now()
+             and (public.is_admin() or public.manages_game(g.id))
+           order by g.start_time, g.id limit 50) due;
+  return jsonb_build_object('sessions', sessions_json);
+end $$;
+
+-- Who would be charged, how much and why, before anything is written.
+create function public.preview_session_charges(p_session uuid) returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare game public.games; charged jsonb; not_charged jsonb; total numeric; charged_count integer;
+begin
+  if auth.uid() is null then
+    raise exception 'session_forbidden' using errcode = '42501';
+  end if;
+  if p_session is null then
+    raise exception 'session_invalid' using errcode = '22023';
+  end if;
+  if not (public.is_admin() or public.manages_game(p_session)) then
+    raise exception 'session_forbidden' using errcode = '42501';
+  end if;
+  game := public.session_game(p_session);
+  select
+    coalesce(jsonb_agg(jsonb_build_object('player_id', l.player_id, 'display_name', l.display_name,
+        'kind', l.kind, 'amount', l.amount, 'billable', l.payer_account_id is not null,
+        'payer_name', l.payer_name, 'via_guardian', l.via_guardian)
+      order by l.display_name, l.player_id) filter (where l.kind is not null), '[]'::jsonb),
+    coalesce(jsonb_agg(jsonb_build_object('player_id', l.player_id, 'display_name', l.display_name,
+        'reason', case l.attendance when 'unknown' then 'unmarked' when 'present' then 'no_fee'
+                  else l.attendance end)
+      order by l.display_name, l.player_id) filter (where l.kind is null), '[]'::jsonb),
+    coalesce(sum(l.amount), 0), count(l.kind)
+    into charged, not_charged, total, charged_count
+    from public.session_charge_lines(p_session) l;
+  return jsonb_build_object('session', public.session_summary(p_session),
+    'fee', public.resolve_game_fee(p_session),
+    'no_show_fee', public.resolve_no_show_fee(p_session),
+    'can_finish', game.status in ('published','reg_closed','completed') and game.start_time <= now(),
+    'finished', game.status = 'locked',
+    'charged', charged, 'not_charged', not_charged,
+    'players', charged_count, 'total', total);
+end $$;
+
+-- Finish a session: mark it played, let the released writer create the
+-- charges and lock it, all in one transaction. The caller sends the count and
+-- total it was shown; if attendance changed since, nothing is written.
+-- Finishing a finished session returns what was written and changes nothing.
+create function public.finalise_session(p_session uuid, p_expected_players integer,
+  p_expected_total numeric)
+returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare game public.games; expected_count integer; expected_sum numeric;
+  written_count integer; written_sum numeric;
+begin
+  if auth.uid() is null then
+    raise exception 'session_forbidden' using errcode = '42501';
+  end if;
+  if p_session is null or p_expected_players is null or p_expected_players < 0
+     or p_expected_total is null or p_expected_total = 'NaN'::numeric
+     or p_expected_total < 0 then
+    raise exception 'session_invalid' using errcode = '22023';
+  end if;
+  if not (public.is_admin() or public.manages_game(p_session)) then
+    raise exception 'session_forbidden' using errcode = '42501';
+  end if;
+  perform public.lock_billing();
+  if not exists (select 1 from public.profiles p where p.id = auth.uid()) then
+    raise exception 'session_forbidden' using errcode = '42501';
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended(p_session::text, 0));
+  select g.* into game from public.games g where g.id = p_session for update;
+  if not found or game.game_type not in ('pickup','training') or game.status = 'draft' then
+    raise exception 'session_not_found' using errcode = 'P0001';
+  end if;
+  if game.status = 'locked' then
+    select count(*), coalesce(sum(c.amount), 0) into written_count, written_sum
+      from public.charges c
+     where c.game_id = p_session and c.source = 'auto' and c.voided_at is null;
+    return jsonb_build_object('status', 'locked', 'already_finished', true,
+      'players', written_count, 'total', written_sum);
+  end if;
+  if game.status = 'cancelled' then
+    raise exception 'session_conflict' using errcode = 'P0001';
+  end if;
+  if game.start_time > now() then
+    raise exception 'session_not_started' using errcode = 'P0001';
+  end if;
+  select count(l.kind), coalesce(sum(l.amount), 0) into expected_count, expected_sum
+    from public.session_charge_lines(p_session) l;
+  if expected_count <> p_expected_players or expected_sum <> p_expected_total then
+    raise exception 'session_changed' using errcode = 'P0001';
+  end if;
+  if game.status <> 'completed' then
+    update public.games g set status = 'completed' where g.id = p_session;
+  end if;
+  perform public.finalise_game_attendance_internal(p_session);
+  select count(*), coalesce(sum(c.amount), 0) into written_count, written_sum
+    from public.charges c
+   where c.game_id = p_session and c.source = 'auto' and c.voided_at is null;
+  if written_count <> expected_count or written_sum <> expected_sum then
+    raise exception 'session_charge_mismatch' using errcode = 'P0001';
+  end if;
+  return jsonb_build_object('status', 'locked', 'already_finished', false,
+    'players', written_count, 'total', written_sum);
+end $$;
+
+-- Attendance for admins: one row per session and one per player, counted in
+-- the database so a busy quarter cannot be cut short by a page limit.
+create function public.attendance_report(p_from date, p_to date) returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare sessions_json jsonb; players_json jsonb;
+begin
+  if auth.uid() is null or public.is_admin() is not true then
+    raise exception 'session_forbidden' using errcode = '42501';
+  end if;
+  if p_from is null or p_to is null or not isfinite(p_from) or not isfinite(p_to)
+     or p_to < p_from or p_to - p_from > 366 then
+    raise exception 'session_invalid' using errcode = '22023';
+  end if;
+  select coalesce(jsonb_agg(jsonb_build_object('id', g.id, 'title', g.title,
+      'game_type', g.game_type, 'game_date', g.game_date, 'status', g.status,
+      'signed_up', s.signed_up, 'present', s.present, 'absent', s.absent,
+      'excused', s.excused, 'unmarked', s.unmarked, 'late_cancels', s.late_cancels)
+      order by g.start_time, g.id), '[]'::jsonb) into sessions_json
+    from public.games g
+    cross join lateral (
+      select count(*) filter (where r.status = 'registered') as signed_up,
+             count(*) filter (where r.status = 'registered' and r.attendance = 'present') as present,
+             count(*) filter (where r.status = 'registered' and r.attendance = 'absent') as absent,
+             count(*) filter (where r.status = 'registered' and r.attendance = 'excused') as excused,
+             count(*) filter (where r.status = 'registered' and r.attendance = 'unknown') as unmarked,
+             count(*) filter (where r.status = 'cancelled' and r.late_cancel) as late_cancels
+        from public.game_registrations r
+       where r.game_id = g.id and r.participation in ('player','keeper')) s
+   where g.game_type in ('pickup','training')
+     and g.status in ('published','reg_closed','completed','locked')
+     and g.game_date between p_from and p_to;
+  select coalesce(jsonb_agg(jsonb_build_object('player_id', t.player_id,
+      'display_name', t.display_name, 'pickup', t.pickup, 'training', t.training,
+      'absent', t.absent, 'excused', t.excused, 'late_cancels', t.late_cancels)
+      order by t.display_name, t.player_id), '[]'::jsonb) into players_json
+    from (
+      select r.player_id, pl.display_name,
+        count(*) filter (where r.status = 'registered' and r.attendance = 'present'
+                           and g.game_type = 'pickup') as pickup,
+        count(*) filter (where r.status = 'registered' and r.attendance = 'present'
+                           and g.game_type = 'training') as training,
+        count(*) filter (where r.status = 'registered' and r.attendance = 'absent') as absent,
+        count(*) filter (where r.status = 'registered' and r.attendance = 'excused') as excused,
+        count(*) filter (where r.status = 'cancelled' and r.late_cancel) as late_cancels
+        from public.game_registrations r
+        join public.games g on g.id = r.game_id
+        join public.players pl on pl.id = r.player_id
+       where g.game_type in ('pickup','training')
+         and g.status in ('published','reg_closed','completed','locked')
+         and g.game_date between p_from and p_to
+         and r.participation in ('player','keeper')
+       group by r.player_id, pl.display_name) t
+   where t.pickup + t.training + t.absent + t.excused + t.late_cancels > 0;
+  if jsonb_array_length(sessions_json) > 2000 or jsonb_array_length(players_json) > 5000 then
+    raise exception 'session_invalid' using errcode = '22023';
+  end if;
+  return jsonb_build_object('from', p_from, 'to', p_to,
+    'sessions', sessions_json, 'players', players_json);
+end $$;
+
+-- Training sessions are managed exactly like pickups: same organisers, same
+-- checked functions, same compare-and-set writes. The four functions below
+-- replace their 0005 bodies; a pickup behaves as before. The session type is
+-- chosen when the session is created and never changes afterwards.
+create policy games_training_staff_read on public.games for select to authenticated
+  using (game_type = 'training' and public.can_manage_pickup_team(team_id));
+
+create or replace function public.guard_pickup_game_write() returns trigger
+language plpgsql security invoker set search_path = '' as $$
+begin
+  if (tg_op <> 'INSERT' and old.game_type in ('pickup','training'))
+     or (tg_op <> 'DELETE' and new.game_type in ('pickup','training')) then
+    if current_user is distinct from pg_catalog.pg_get_userbyid(
+        (select relowner from pg_catalog.pg_class where oid = tg_relid)) then
+      raise exception 'pickup_rpc_required' using errcode = '42501';
+    end if;
+    if tg_op <> 'DELETE' and auth.uid() is not null then
+      if tg_op = 'INSERT' then
+        new.created_at := statement_timestamp();
+        new.updated_at := statement_timestamp();
+      else
+        -- Keep a distinct CAS version even for two RPC calls in one transaction.
+        new.updated_at := greatest(statement_timestamp(), old.updated_at + interval '1 microsecond');
+      end if;
+    end if;
+  end if;
+  return case when tg_op = 'DELETE' then old else new end;
+end $$;
+
+create or replace function public.validate_pickup_game_details(p_details jsonb) returns public.games
+language plpgsql security definer set search_path = '' as $$
+declare
+  result public.games; key text; value text; parsed_time timestamptz;
+  required_keys text[] := array['team_id','venue_id','title','field_label','timezone',
+    'gather_time','start_time','end_time','capacity','registration_opens_at',
+    'registration_closes_at','kit_color','notes'];
+begin
+  if jsonb_typeof(p_details) is distinct from 'object'
+     or not (p_details ?& required_keys) then
+    raise exception 'pickup_invalid' using errcode = '22023';
+  end if;
+  for key in select jsonb_object_keys(p_details) loop
+    if not (key = any(required_keys || array['fee_override','game_type'])) then
+      raise exception 'pickup_invalid' using errcode = '22023';
+    end if;
+    if key not in ('capacity','fee_override')
+       and jsonb_typeof(p_details -> key) not in ('string','null') then
+      raise exception 'pickup_invalid' using errcode = '22023';
+    end if;
+  end loop;
+  if jsonb_typeof(p_details -> 'title') <> 'string'
+     or jsonb_typeof(p_details -> 'timezone') <> 'string'
+     or jsonb_typeof(p_details -> 'start_time') <> 'string' then
+    raise exception 'pickup_invalid' using errcode = '22023';
+  end if;
+  -- New in 0006: an optional session type. Absent means pickup, as before.
+  if p_details ? 'game_type'
+     and (p_details ->> 'game_type') is distinct from 'pickup'
+     and (p_details ->> 'game_type') is distinct from 'training' then
+    raise exception 'pickup_invalid' using errcode = '22023';
+  end if;
+  foreach key in array array['team_id','venue_id'] loop
+    value := p_details ->> key;
+    if value is not null and value !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
+      raise exception 'pickup_invalid' using errcode = '22023';
+    end if;
+  end loop;
+  foreach key in array array['gather_time','start_time','end_time','registration_opens_at','registration_closes_at'] loop
+    value := p_details ->> key;
+    if value is not null then
+      if value !~ '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\.[0-9]{1,6})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$' then
+        raise exception 'pickup_invalid' using errcode = '22023';
+      end if;
+      begin
+        parsed_time := value::timestamptz;
+      exception when invalid_datetime_format or datetime_field_overflow or invalid_time_zone_displacement_value then
+        raise exception 'pickup_invalid' using errcode = '22023';
+      end;
+      if not isfinite(parsed_time)
+         or extract(year from parsed_time at time zone 'UTC') not between 1 and 9999 then
+        raise exception 'pickup_invalid' using errcode = '22023';
+      end if;
+    end if;
+  end loop;
+  if p_details -> 'capacity' <> 'null'::jsonb then
+    if jsonb_typeof(p_details -> 'capacity') <> 'number'
+       or (p_details ->> 'capacity') !~ '^[0-9]{1,5}$' then
+      raise exception 'pickup_invalid' using errcode = '22023';
+    end if;
+    if (p_details ->> 'capacity')::numeric not between 1 and 10000 then
+      raise exception 'pickup_invalid' using errcode = '22023';
+    end if;
+  end if;
+  if p_details ? 'fee_override' and p_details -> 'fee_override' <> 'null'::jsonb then
+    if jsonb_typeof(p_details -> 'fee_override') <> 'number'
+       or (p_details ->> 'fee_override') !~ '^[0-9]{1,8}(\.[0-9]{1,2})?$' then
+      raise exception 'pickup_invalid' using errcode = '22023';
+    end if;
+    if (p_details ->> 'fee_override')::numeric > 99999999.99 then
+      raise exception 'pickup_invalid' using errcode = '22023';
+    end if;
+  end if;
+  select * into result from jsonb_populate_record(null::public.games, p_details);
+  result.game_type := coalesce(result.game_type, 'pickup');
+  result.title := regexp_replace(result.title, '^[[:space:]]+|[[:space:]]+$', '', 'g');
+  result.field_label := nullif(regexp_replace(result.field_label, '^[[:space:]]+|[[:space:]]+$', '', 'g'), '');
+  result.kit_color := nullif(regexp_replace(result.kit_color, '^[[:space:]]+|[[:space:]]+$', '', 'g'), '');
+  result.notes := nullif(regexp_replace(result.notes, '^[[:space:]]+|[[:space:]]+$', '', 'g'), '');
+  if result.title = '' or char_length(result.title) > 200 or result.title ~ '[[:cntrl:]]'
+     or char_length(result.field_label) > 200 or result.field_label ~ '[[:cntrl:]]'
+     or char_length(result.kit_color) > 100 or result.kit_color ~ '[[:cntrl:]]'
+     or char_length(result.notes) > 4000 or translate(result.notes, E'\t\n\r', '') ~ '[[:cntrl:]]'
+     or char_length(result.timezone) > 100 then
+    raise exception 'pickup_invalid' using errcode = '22023';
+  end if;
+  if result.venue_id is not null then
+    select v.timezone into value from public.venues v where v.id = result.venue_id for share;
+    if not found then raise exception 'pickup_invalid' using errcode = '22023'; end if;
+    result.timezone := value;
+  end if;
+  if char_length(result.timezone) > 100
+     or not exists (select 1 from pg_catalog.pg_timezone_names z where z.name = result.timezone) then
+    raise exception 'pickup_invalid' using errcode = '22023';
+  end if;
+  result.game_date := (result.start_time at time zone result.timezone)::date;
+  if extract(year from result.game_date) not between 1 and 9999
+     or result.gather_time > result.start_time or result.end_time <= result.start_time
+     or result.registration_opens_at > result.start_time
+     or result.registration_closes_at > result.start_time
+     or result.registration_opens_at > result.registration_closes_at then
+    raise exception 'pickup_invalid' using errcode = '22023';
+  end if;
+  return result;
+end $$;
+
+-- The 0005 management list is pickup-only and stays for clients that still
+-- call it. This one also returns training sessions, and the type of each row.
+create function public.list_managed_sessions(p_offset integer default 0)
+returns table(id uuid, team_id uuid, venue_id uuid, title text, field_label text, timezone text,
+  gather_time timestamptz, start_time timestamptz, end_time timestamptz, game_date date,
+  capacity integer, registration_opens_at timestamptz, registration_closes_at timestamptz,
+  kit_color text, notes text, fee_override numeric, status text, cancellation_reason text,
+  updated_at timestamptz, created_at timestamptz, game_type text)
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  if auth.uid() is null or not (public.is_admin() or exists (
+      select 1 from public.teams t where public.can_manage_pickup_team(t.id)))
+     or not exists (select 1 from public.profiles p where p.id = auth.uid()) then
+    raise exception 'pickup_forbidden' using errcode = '42501';
+  end if;
+  if p_offset is null or p_offset < 0 then
+    raise exception 'pickup_invalid' using errcode = '22023';
+  end if;
+  return query select g.id,g.team_id,g.venue_id,g.title,g.field_label,g.timezone,g.gather_time,
+    g.start_time,g.end_time,g.game_date,g.capacity,g.registration_opens_at,g.registration_closes_at,
+    g.kit_color,g.notes,g.fee_override,g.status,g.cancellation_reason,g.updated_at,g.created_at,
+    g.game_type
+    from public.games g
+    where g.game_type in ('pickup','training') and public.can_manage_pickup_team(g.team_id)
+    order by g.created_at desc,g.id desc limit 21 offset p_offset;
+end $$;
+
+create or replace function public.save_pickup_game(p_game_id uuid, p_expected_updated_at timestamptz, p_details jsonb)
+returns table(id uuid, team_id uuid, venue_id uuid, title text, field_label text, timezone text,
+  gather_time timestamptz, start_time timestamptz, end_time timestamptz, game_date date,
+  capacity integer, registration_opens_at timestamptz, registration_closes_at timestamptz,
+  kit_color text, notes text, fee_override numeric, status text, cancellation_reason text,
+  updated_at timestamptz, created_at timestamptz)
+language plpgsql security definer set search_path = '' as $$
+declare previous public.games; details public.games; saved_id uuid; affected integer;
+begin
+  if auth.uid() is null or not (public.is_admin() or exists (
+      select 1 from public.teams t where public.can_manage_pickup_team(t.id))) then
+    raise exception 'pickup_forbidden' using errcode = '42501';
+  end if;
+  if (p_game_id is null) <> (p_expected_updated_at is null)
+     or (p_expected_updated_at is not null and (not isfinite(p_expected_updated_at)
+       or extract(year from p_expected_updated_at at time zone 'UTC') not between 1 and 9999)) then
+    raise exception 'pickup_invalid' using errcode = '22023';
+  end if;
+  if public.is_admin() is not true and p_details ? 'fee_override' then
+    raise exception 'pickup_fee_forbidden' using errcode = '42501';
+  end if;
+  perform public.lock_billing();
+  if not exists (select 1 from public.profiles p where p.id = auth.uid()) then
+    raise exception 'pickup_forbidden' using errcode = '42501';
+  end if;
+  if p_game_id is not null then
+    select g.* into previous from public.games g where g.id = p_game_id for update;
+    if not found or previous.game_type not in ('pickup','training') then
+      raise exception 'pickup_conflict' using errcode = 'P0001';
+    end if;
+    if public.can_manage_pickup_team(previous.team_id) is not true then
+      raise exception 'pickup_forbidden' using errcode = '42501';
+    end if;
+    if previous.updated_at is distinct from p_expected_updated_at
+       or previous.status not in ('draft','published','reg_closed')
+       or previous.attendance_locked_at is not null
+       or exists (select 1 from public.charges c where c.game_id = p_game_id) then
+      raise exception 'pickup_conflict' using errcode = 'P0001';
+    end if;
+  end if;
+  details := public.validate_pickup_game_details(p_details);
+  if public.can_manage_pickup_team(details.team_id) is not true then
+    raise exception 'pickup_forbidden' using errcode = '42501';
+  end if;
+  if details.team_id is not null then
+    perform 1 from public.teams t join public.clubs c on c.id = t.club_id
+      where t.id = details.team_id and c.is_us for share of t,c;
+    if not found then raise exception 'pickup_invalid' using errcode = '22023'; end if;
+  end if;
+  if p_game_id is null then
+    insert into public.games as g(team_id,venue_id,game_type,title,field_label,timezone,gather_time,
+      start_time,end_time,capacity,registration_opens_at,registration_closes_at,kit_color,notes,
+      fee_override,status,created_by)
+    values(details.team_id,details.venue_id,details.game_type,details.title,details.field_label,details.timezone,
+      details.gather_time,details.start_time,details.end_time,details.capacity,details.registration_opens_at,
+      details.registration_closes_at,details.kit_color,details.notes,details.fee_override,'draft',auth.uid())
+    returning g.id into saved_id;
+  else
+    -- The type is fixed at creation: an edit may repeat it but not change it.
+    if p_details ? 'game_type' and details.game_type <> previous.game_type then
+      raise exception 'pickup_invalid' using errcode = '22023';
+    end if;
+    if details.capacity is not null and details.capacity < (select count(*) from public.game_registrations r
+        where r.game_id = p_game_id and r.status = 'registered' and r.participation in ('player','keeper')) then
+      raise exception 'pickup_capacity_conflict' using errcode = '22023';
+    end if;
+    update public.games g set team_id=details.team_id,venue_id=details.venue_id,title=details.title,
+      field_label=details.field_label,timezone=details.timezone,gather_time=details.gather_time,
+      start_time=details.start_time,end_time=details.end_time,capacity=details.capacity,
+      registration_opens_at=details.registration_opens_at,registration_closes_at=details.registration_closes_at,
+      kit_color=details.kit_color,notes=details.notes,
+      fee_override=case when p_details ? 'fee_override' then details.fee_override else g.fee_override end
+    where g.id = p_game_id and g.updated_at = p_expected_updated_at
+    returning g.id into saved_id;
+  end if;
+  get diagnostics affected = row_count;
+  if affected <> 1 or saved_id is null then raise exception 'pickup_conflict' using errcode = 'P0001'; end if;
+  -- New in 0006: more room moves waiting players in, longest wait first. The
+  -- released trigger does this only when somebody cancels.
+  if p_game_id is not null and previous.status in ('published','reg_closed') then
+    if details.capacity is null then
+      update public.game_registrations r set status = 'registered'
+       where r.game_id = p_game_id and r.status = 'waitlisted'
+         and r.participation in ('player','keeper');
+    else
+      while public.promote_from_waitlist(p_game_id) is not null loop
+        null;
+      end loop;
+    end if;
+  end if;
+  return query select g.id,g.team_id,g.venue_id,g.title,g.field_label,g.timezone,g.gather_time,
+    g.start_time,g.end_time,g.game_date,g.capacity,g.registration_opens_at,g.registration_closes_at,
+    g.kit_color,g.notes,g.fee_override,g.status,g.cancellation_reason,g.updated_at,g.created_at
+    from public.games g where g.id = saved_id;
+end $$;
+
+create or replace function public.transition_pickup_game(p_game_id uuid, p_expected_updated_at timestamptz,
+  p_action text, p_reason text default null)
+returns table(id uuid, team_id uuid, venue_id uuid, title text, field_label text, timezone text,
+  gather_time timestamptz, start_time timestamptz, end_time timestamptz, game_date date,
+  capacity integer, registration_opens_at timestamptz, registration_closes_at timestamptz,
+  kit_color text, notes text, fee_override numeric, status text, cancellation_reason text,
+  updated_at timestamptz, created_at timestamptz)
+language plpgsql security definer set search_path = '' as $$
+declare previous public.games; validated public.games; next_status text; reason text; affected integer;
+begin
+  if auth.uid() is null or not (public.is_admin() or exists (
+      select 1 from public.teams t where public.can_manage_pickup_team(t.id))) then
+    raise exception 'pickup_forbidden' using errcode = '42501';
+  end if;
+  reason := nullif(regexp_replace(p_reason, '^[[:space:]]+|[[:space:]]+$', '', 'g'), '');
+  if p_game_id is null or p_expected_updated_at is null or not isfinite(p_expected_updated_at)
+     or extract(year from p_expected_updated_at at time zone 'UTC') not between 1 and 9999
+     or p_action is null or p_action not in ('publish','close','cancel')
+     or char_length(reason) > 2000 or translate(reason, E'\t\n\r', '') ~ '[[:cntrl:]]'
+     or (p_action = 'cancel' and reason is null) or (p_action <> 'cancel' and reason is not null) then
+    raise exception 'pickup_invalid' using errcode = '22023';
+  end if;
+  perform public.lock_billing();
+  if not exists (select 1 from public.profiles p where p.id = auth.uid()) then
+    raise exception 'pickup_forbidden' using errcode = '42501';
+  end if;
+  select g.* into previous from public.games g where g.id = p_game_id for update;
+  if not found or previous.game_type not in ('pickup','training') then
+    raise exception 'pickup_conflict' using errcode = 'P0001';
+  end if;
+  if public.can_manage_pickup_team(previous.team_id) is not true then
+    raise exception 'pickup_forbidden' using errcode = '42501';
+  end if;
+  if previous.updated_at is distinct from p_expected_updated_at
+     or previous.attendance_locked_at is not null
+     or exists (select 1 from public.charges c where c.game_id = p_game_id)
+     or not ((p_action = 'publish' and previous.status = 'draft' and previous.start_time > statement_timestamp())
+       or (p_action = 'close' and previous.status = 'published')
+       or (p_action = 'cancel' and previous.status in ('draft','published','reg_closed'))) then
+    raise exception 'pickup_conflict' using errcode = 'P0001';
+  end if;
+  if p_action = 'publish' then
+    -- Legacy/owner-maintained drafts must satisfy the same form contract.
+    -- Require an explicit edit/save if normalization or venue changes are
+    -- needed; publishing must not silently rewrite operational details.
+    validated := public.validate_pickup_game_details(jsonb_build_object(
+      'team_id',previous.team_id,'venue_id',previous.venue_id,'title',previous.title,
+      'field_label',previous.field_label,'timezone',previous.timezone,
+      'gather_time',previous.gather_time,'start_time',previous.start_time,'end_time',previous.end_time,
+      'capacity',previous.capacity,'registration_opens_at',previous.registration_opens_at,
+      'registration_closes_at',previous.registration_closes_at,'kit_color',previous.kit_color,
+      'notes',previous.notes,'fee_override',previous.fee_override,'game_type',previous.game_type));
+    if (validated.title,validated.field_label,validated.kit_color,validated.notes,validated.timezone,validated.game_date)
+       is distinct from (previous.title,previous.field_label,previous.kit_color,previous.notes,previous.timezone,previous.game_date)
+       or (previous.team_id is not null and not exists (
+         select 1 from public.teams t join public.clubs c on c.id=t.club_id
+         where t.id=previous.team_id and c.is_us)) then
+      raise exception 'pickup_invalid' using errcode = '22023';
+    end if;
+  end if;
+  next_status := case p_action when 'publish' then 'published' when 'close' then 'reg_closed' else 'cancelled' end;
+  return query update public.games g set status=next_status,
+    cancellation_reason=case when p_action = 'cancel' then reason else g.cancellation_reason end
+    where g.id = p_game_id and g.updated_at = p_expected_updated_at
+    returning g.id,g.team_id,g.venue_id,g.title,g.field_label,g.timezone,g.gather_time,
+      g.start_time,g.end_time,g.game_date,g.capacity,g.registration_opens_at,g.registration_closes_at,
+      g.kit_color,g.notes,g.fee_override,g.status,g.cancellation_reason,g.updated_at,g.created_at;
+  get diagnostics affected = row_count;
+  if affected <> 1 then raise exception 'pickup_conflict' using errcode = 'P0001'; end if;
+end $$;
+
+revoke all on function public.session_game(uuid) from public, anon, authenticated;
+revoke all on function public.session_summary(uuid) from public, anon, authenticated;
+revoke all on function public.session_my_sign_ups(uuid) from public, anon, authenticated;
+revoke all on function public.session_my_players() from public, anon, authenticated;
+revoke all on function public.session_sign_up_result(uuid) from public, anon, authenticated;
+revoke all on function public.session_attendance_counts(uuid) from public, anon, authenticated;
+revoke all on function public.session_charge_lines(uuid) from public, anon, authenticated;
+revoke all on function public.list_sessions(integer) from public, anon, authenticated;
+revoke all on function public.session_detail(uuid) from public, anon, authenticated;
+revoke all on function public.sign_up_for_session(uuid, uuid) from public, anon, authenticated;
+revoke all on function public.cancel_session_sign_up(uuid, uuid) from public, anon, authenticated;
+revoke all on function public.mark_session_attendance(uuid, uuid[], text) from public, anon, authenticated;
+revoke all on function public.add_walk_in(uuid, uuid) from public, anon, authenticated;
+revoke all on function public.list_sessions_to_finish() from public, anon, authenticated;
+revoke all on function public.preview_session_charges(uuid) from public, anon, authenticated;
+revoke all on function public.finalise_session(uuid, integer, numeric) from public, anon, authenticated;
+revoke all on function public.attendance_report(date, date) from public, anon, authenticated;
+revoke all on function public.list_managed_sessions(integer) from public, anon, authenticated;
+grant execute on function public.list_sessions(integer), public.session_detail(uuid)
+  to anon, authenticated;
+grant execute on function public.sign_up_for_session(uuid, uuid),
+  public.cancel_session_sign_up(uuid, uuid),
+  public.mark_session_attendance(uuid, uuid[], text), public.add_walk_in(uuid, uuid),
+  public.list_sessions_to_finish(), public.preview_session_charges(uuid),
+  public.finalise_session(uuid, integer, numeric), public.attendance_report(date, date),
+  public.list_managed_sessions(integer) to authenticated;
