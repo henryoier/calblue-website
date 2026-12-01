@@ -141,6 +141,17 @@ def check_app_shell(root):
             if not module.is_file():
                 continue
             for route in re.findall(r'href\s*(?:=|:)\s*["\']#(/[^"\']*)', module.read_text(encoding="utf-8")):
-                if route.split("?", 1)[0] not in patterns:
+                path = route.split("?", 1)[0]
+                if path not in patterns and route_shape(path) not in {route_shape(pattern) for pattern in patterns}:
                     errors.append(f"{module.relative_to(root)}: unregistered route {route}")
     return errors
+
+
+def route_shape(route):
+    """A route pattern or a link, with every parameter segment replaced by one marker.
+
+    `/sessions/:session/check-in` and the link `/sessions/${session.id}/check-in` have the same
+    shape, so a link built from a value is checked against the routes like a fixed one.
+    """
+    return "/".join("{}" if segment.startswith(":") or re.fullmatch(r"\$\{[^{}]+\}", segment) else segment
+                    for segment in route.split("/"))

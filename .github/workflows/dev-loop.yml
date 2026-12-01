@@ -63,10 +63,18 @@ jobs:
           print("mutant written: sign_up_for_session without its locks and queue step")
           PY
           python3 scripts/run_db_tests.py race --db-url "$SCRATCH_DB" --root /tmp/mutant && echo "VERDICT race-without-lock NOT-CAUGHT" || echo "VERDICT race-without-lock CAUGHT"
-      - name: Static checks
+      - name: Static checks and command-line tests (everything "Check app foundation" runs)
         run: |
+          python3 scripts/check_no_build.py && echo "VERDICT check_no_build PASS" || echo "VERDICT check_no_build FAIL"
+          python3 scripts/check_secrets.py && echo "VERDICT check_secrets PASS" || echo "VERDICT check_secrets FAIL"
           python3 scripts/check_sql.py && echo "VERDICT check_sql PASS" || echo "VERDICT check_sql FAIL"
           python3 scripts/build_migrations.py --check && echo "VERDICT build_migrations PASS" || echo "VERDICT build_migrations FAIL"
+          python3 scripts/check_seed.py && echo "VERDICT check_seed PASS" || echo "VERDICT check_seed FAIL"
+          python3 -m unittest discover -s tests > unit.log 2>&1 && echo "VERDICT unittest PASS $(tail -3 unit.log | head -1)" || { tail -60 unit.log; echo "VERDICT unittest FAIL"; }
+          python3 scripts/run_js_tests.py > js.log 2>&1 && echo "VERDICT js PASS $(grep 'run_js_tests:' js.log)" || { grep -v '^  pass' js.log | tail -40; echo "VERDICT js FAIL"; }
+          python3 scripts/run_async_js_tests.py > async.log 2>&1 && echo "VERDICT async PASS $(grep 'run_async_js_tests:' async.log)" || { grep -v 'PASS\|^  pass' async.log | tail -40; echo "VERDICT async FAIL"; }
+          node tests/test_pages_artifact_wait.js > node.log 2>&1 && echo "VERDICT node PASS" || { tail -20 node.log; echo "VERDICT node FAIL"; }
+          python3 scripts/check_site.py && echo "VERDICT check_site PASS" || echo "VERDICT check_site FAIL"
       - name: Browser suites
         run: |
           python3 scripts/run_browser_tests.py --no-sandbox --min-tests 250 && echo "VERDICT browser PASS" || echo "VERDICT browser FAIL"

@@ -64,6 +64,27 @@ class AppGraphTests(unittest.TestCase):
                 self.assertNotIn(f"app/{name}: missing app-shell file", errors)
                 self.assertIn(f"app/{name}: unreachable from app/index.html", errors)
 
+    def test_links_built_from_a_value_are_checked_against_parameter_routes(self):
+        from scripts.check_app_shell import route_shape
+        self.assertEqual(route_shape("/sessions/:session/check-in"), route_shape("/sessions/${session.id}/check-in"))
+        self.assertEqual(route_shape("/sessions/:session"), route_shape("/sessions/${key}"))
+        self.assertNotEqual(route_shape("/sessions/:session"), route_shape("/sessions/${key}/check-out"))
+        self.assertNotEqual(route_shape("/sessions/:session"), route_shape("/games/${key}"))
+        self.assertNotEqual(route_shape("/sessions/:session"), route_shape("/sessions/x${key}"))
+        self.assertEqual(route_shape("/sessions/run"), "/sessions/run")
+        with tempfile.TemporaryDirectory() as directory:
+            app = Path(directory) / "app"
+            (app / "js").mkdir(parents=True)
+            (app / "views").mkdir()
+            (app / "js/app.js").write_text(
+                'const routes = [{ pattern: "/sessions/:session" }, { pattern: "*" }];', encoding="utf-8")
+            (app / "views/links.js").write_text(
+                'html`<a href="#/sessions/${session.id}">ok</a><a href="#/sessions/${session.id}/missing">no</a>`',
+                encoding="utf-8")
+            errors = check_app_shell(directory)
+            self.assertIn("app/views/links.js: unregistered route /sessions/${session.id}/missing", errors)
+            self.assertNotIn("app/views/links.js: unregistered route /sessions/${session.id}", errors)
+
     def test_session_service_and_view_must_exist_and_be_reachable(self):
         with tempfile.TemporaryDirectory() as directory:
             app = Path(directory) / "app"
