@@ -39,6 +39,10 @@ jobs:
         run: |
           (cd "$RUNNER_TEMP/scratch" && supabase db reset >/dev/null 2>&1) || echo "VERDICT reset FAIL"
           python3 scripts/run_db_tests.py seed --db-url "$SCRATCH_DB" && echo "VERDICT seed PASS" || echo "VERDICT seed FAIL"
+      - name: Database race
+        run: |
+          (cd "$RUNNER_TEMP/scratch" && supabase db reset >/dev/null 2>&1) || echo "VERDICT reset FAIL"
+          python3 scripts/run_db_tests.py race --db-url "$SCRATCH_DB" && echo "VERDICT race PASS" || echo "VERDICT race FAIL"
       - name: Static checks
         run: |
           python3 scripts/check_sql.py && echo "VERDICT check_sql PASS" || echo "VERDICT check_sql FAIL"

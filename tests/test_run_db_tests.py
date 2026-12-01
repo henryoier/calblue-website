@@ -8,7 +8,8 @@ import textwrap
 import unittest
 from pathlib import Path
 
-from scripts.run_db_tests import OPT_IN_OFF, OPT_IN_ON, Failure, check_local, main, migrations, scripts_for
+from scripts.run_db_tests import (GATE, OPT_IN_OFF, OPT_IN_ON, RACE_FIXTURES, Failure, as_caller, check_local, main,
+                                  migrations, race_id, scripts_for)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -18,10 +19,22 @@ LOCAL = "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
 # which files were run (in order), how many accounts exist, and which faults to inject.
 STAND_IN = r'''
 import json, pathlib, sys
+args = sys.argv[1:]
+if any("pg_advisory" in argument for argument in args):
+    # The gate holder or one of the simultaneous callers of the race command. Many of these run
+    # at the same moment, so they read the fault list (written once) and never the state file.
+    faults = json.loads(pathlib.Path(__file__).with_name("faults.json").read_text())
+    caller = any("pg_advisory_lock_shared" in argument for argument in args)
+    if caller and "race callers fail" in faults:
+        sys.stderr.write("ERROR:  deadlock detected\n")
+        sys.exit(3)
+    if not caller and "race gate fails" in faults:
+        sys.stderr.write("ERROR:  only 3 of 20 callers reached the gate\n")
+        sys.exit(3)
+    sys.exit(0)
 state_path = pathlib.Path(__file__).with_name("state.json")
 state = json.loads(state_path.read_text())
 faults = state["faults"]
-args = sys.argv[1:]
 code, out, err = 0, "", ""
 if "-c" in args:
     sql = args[args.index("-c") + 1]
@@ -31,6 +44,16 @@ if "-c" in args:
         out = "true" if not state["applied"] and not state["accounts"] and "not_empty" not in faults else "false"
     elif "count(*) from auth.users" in sql:
         out = str(state["accounts"])
+    elif "from pg_locks" in sql:
+        out = "0" if "race gate never held" in faults else "1"
+    elif "insert into auth.users" in sql:
+        state["log"].append("race fixtures")
+        if "race fixtures fail" in faults:
+            code, err = 3, "ERROR:  duplicate key value violates unique constraint"
+    elif "count(distinct r.registered_at)" in sql:
+        out = "3|18|18" if "race double seat" in faults else "2|19|19"
+    elif "from public.charges c" in sql:
+        out = "locked|6|30.00" if "race double charge" in faults else "locked|3|15.00"
     else:
         code, err = 3, "ERROR:  unexpected query"
 else:
@@ -90,6 +113,7 @@ class Scratch:
         tools = self.root / "tools"
         tools.mkdir()
         (tools / "stand_in_psql.py").write_text(textwrap.dedent(STAND_IN), encoding="utf-8")
+        (tools / "faults.json").write_text(json.dumps(list(faults)), encoding="utf-8")
         self.state = tools / "state.json"
         self.state.write_text(json.dumps(
             {"applied": [], "accounts": 0, "verified": 0, "log": [], "faults": list(faults)}), encoding="utf-8")
@@ -166,7 +190,7 @@ class RunnerTests(unittest.TestCase):
     def test_only_an_empty_supabase_database_is_accepted(self):
         for fault, message in (("not_empty", "the database is not empty"),
                                ("not_supabase", "does not look like a Supabase project")):
-            for command in ("smoke", "seed"):
+            for command in ("smoke", "seed", "race"):
                 scratch = self.scratch(fault)
                 code, text = scratch.run(command)
                 self.assertEqual(code, 1)
@@ -243,6 +267,72 @@ class RunnerTests(unittest.TestCase):
         code, text = scratch.run("seed")
         self.assertEqual(code, 1)
         self.assertIn("0004_player_verification.sql did not apply over the seeded data", text)
+
+    # ---- race
+
+    def test_race_applies_every_migration_then_makes_both_sets_of_simultaneous_calls(self):
+        scratch = self.scratch()
+        code, text = scratch.run("race")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(scratch.log, ["apply 0001_core.sql", "apply 0002_money.sql", "apply 0003_rls.sql",
+                                       "apply 0004_player_verification.sql", "race fixtures"])
+        self.assertIn("ok    20 simultaneous sign-ups for the last place: 1 seated, 19 queued, "
+                      "each in a position of their own", text)
+        self.assertIn("ok    5 simultaneous finishes of one session: 3 charges of $5.00, written once", text)
+        self.assertIn("run_db_tests: ok — race: 4 migrations applied; 20 simultaneous sign-ups filled exactly "
+                      "the one free place; 5 simultaneous finishes charged once", text)
+
+    def test_race_fails_when_a_second_player_gets_the_last_place(self):
+        code, text = self.scratch("race double seat").run("race")
+        self.assertEqual(code, 1)
+        self.assertIn("sign-up race: expected 2|19|19 (places taken | waiting | distinct queue positions), "
+                      "found 3|18|18", text)
+        self.assertNotIn("simultaneous finishes", text)
+
+    def test_race_fails_when_the_charges_are_written_twice(self):
+        code, text = self.scratch("race double charge").run("race")
+        self.assertEqual(code, 1)
+        self.assertIn("finish race: expected locked|3|15.00 (status | charges | total), found locked|6|30.00", text)
+
+    def test_race_fails_when_a_simultaneous_call_errors(self):
+        code, text = self.scratch("race callers fail").run("race")
+        self.assertEqual(code, 1)
+        self.assertIn("sign-up race: 20 of 20 simultaneous calls failed", text)
+        self.assertIn("deadlock detected", text)
+
+    def test_race_fails_when_the_callers_did_not_start_together(self):
+        code, text = self.scratch("race gate fails").run("race")
+        self.assertEqual(code, 1)
+        self.assertIn("sign-up race: the 20 callers did not all start together", text)
+        self.assertIn("only 3 of 20 callers reached the gate", text)
+
+    def test_race_fails_when_the_gate_is_never_held(self):
+        code, text = self.scratch("race gate never held").run("race")
+        self.assertEqual(code, 1)
+        self.assertIn("sign-up race: the gate that starts the callers together was never held", text)
+
+    def test_race_fails_when_its_fixtures_do_not_install(self):
+        code, text = self.scratch("race fixtures fail").run("race")
+        self.assertEqual(code, 1)
+        self.assertIn("the race fixtures did not install (psql exit 3)", text)
+        self.assertIn("duplicate key value", text)
+
+    def test_a_simultaneous_caller_acts_as_one_signed_in_account_in_one_transaction(self):
+        call = as_caller(7, ["admin"], "select 1")
+        self.assertTrue(call.startswith("begin; select set_config('request.jwt.claims', '"))
+        self.assertTrue(call.endswith("', true); set local role authenticated; select 1; commit;"))
+        claims = json.loads(call.split("'request.jwt.claims', '")[1].split("', true)")[0])
+        self.assertEqual(claims, {"sub": race_id(7), "role": "authenticated", "app_metadata": {"roles": ["admin"]}})
+        self.assertNotIn("'", json.dumps(claims))
+        self.assertRegex(race_id(7), r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-8[0-9a-f]{3}-[0-9a-f]{12}$")
+
+    def test_race_fixtures_leave_one_place_and_three_present_players(self):
+        self.assertIn("generate_series(1,24)", RACE_FIXTURES)
+        self.assertIn("'published',2)", RACE_FIXTURES)
+        self.assertEqual(RACE_FIXTURES.count("insert into public.game_registrations"), 2)
+        self.assertIn("generate_series(22,24)", RACE_FIXTURES)
+        self.assertIn("'present'", RACE_FIXTURES)
+        self.assertEqual(GATE, 4242)
 
     # ---- the real repository
 
