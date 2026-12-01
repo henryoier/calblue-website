@@ -80,10 +80,13 @@ function run(argv) {
   evaluate(source("app/js/pickup.js"));
   evaluate(source("app/tests/pickup.logic.js"));
   evaluate(source("app/tests/pickup.data.test.js"));
+  evaluate(source("app/tests/pickup.sessions.data.test.js"));
   evaluate(`
-    var pickup = { createPickupService, validatePickupDetails, pickupLocalInput, pickupLocalToInstant, PICKUP_LIMITS };
+    var pickup = { createPickupService, validatePickupDetails, pickupLocalInput, pickupLocalToInstant, PICKUP_LIMITS,
+      PICKUP_SESSION_TYPES, pickupShiftLocal };
     pickupLogicTests(pickup, { test, assert, equal });
     pickupDataTests(pickup, { testAsync });
+    pickupSessionDataTests(pickup, { testAsync });
   `);
   evaluate(source("app/js/sessions.js"));
   evaluate(source("app/tests/sessions.logic.js"));

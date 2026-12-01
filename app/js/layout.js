@@ -29,7 +29,8 @@ export function visibleNavItems({ authenticated = false, roles = [], sessionsEna
   // Match the exact, typed JWT role array accepted by migration 0003.
   const available = new Set(Array.isArray(roles) && roles.every((role) => typeof role === "string") ? roles : []);
   const items = sessionsEnabled === true
-    ? NAV_ITEMS.flatMap((item) => item.path === "/games" ? [SESSIONS_NAV_ITEM, ...SESSIONS_ADMIN_NAV_ITEMS] : [item]) : NAV_ITEMS;
+    ? NAV_ITEMS.flatMap((item) => item.path === "/games" ? [SESSIONS_NAV_ITEM, ...SESSIONS_ADMIN_NAV_ITEMS]
+      : item.path === "/manage/pickup" ? [{ ...item, label: "Manage sessions" }] : [item]) : NAV_ITEMS;
   return items.filter((item) => {
     if (item.auth && !authenticated) return false;
     if (!item.roles || item.roles.length === 0) return true;

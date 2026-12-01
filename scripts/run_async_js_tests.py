@@ -32,6 +32,7 @@ SOURCES = [
     "app/js/pickup.js",
     "app/tests/pickup.logic.js",
     "app/tests/pickup.data.test.js",
+    "app/tests/pickup.sessions.data.test.js",
     "app/js/sessions.js",
     "app/tests/sessions.logic.js",
     "app/tests/sessions.data.test.js",
@@ -58,9 +59,11 @@ identityDataTests(identity, { testAsync });
 const verification = { createVerificationService, validateVerificationSearch, validateVerificationDecision, VERIFICATION_LIMITS };
 verificationLogicTests(verification, { test, assert, equal });
 verificationDataTests(verification, { testAsync });
-const pickup = { createPickupService, validatePickupDetails, pickupLocalInput, pickupLocalToInstant, PICKUP_LIMITS };
+const pickup = { createPickupService, validatePickupDetails, pickupLocalInput, pickupLocalToInstant, PICKUP_LIMITS,
+  PICKUP_SESSION_TYPES, pickupShiftLocal };
 pickupLogicTests(pickup, { test, assert, equal });
 pickupDataTests(pickup, { testAsync });
+pickupSessionDataTests(pickup, { testAsync });
 const sessions = { SESSION_LIMITS, createSessionPeopleService, createSessionService, sessionActionLabel,
   sessionAttendanceLabel, sessionChargeText, sessionChoice, sessionCleanDetail, sessionCleanList,
   sessionCleanPreview, sessionCleanReport, sessionCleanToFinish, sessionClockText, sessionClubToday,
