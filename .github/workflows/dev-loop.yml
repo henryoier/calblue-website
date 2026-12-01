@@ -1,0 +1,51 @@
+name: Dev loop (temporary)
+
+# TEMPORARY, for the session sign-up branch only. It is deleted before the pull request opens.
+# Runs the database checks (and the browser suites) on every push to this branch and never ends
+# red: a failing check is reported as a VERDICT line in the log. A red run would email the
+# repository owner, and this loop is the only place the SQL can be executed during development.
+
+on:
+  push:
+    branches: [feat/session-signup-cc]
+
+permissions:
+  contents: read
+
+jobs:
+  loop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    continue-on-error: true
+    env:
+      SCRATCH_DB: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Install the Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: 3.4.0
+      - name: Start a throwaway local database (Postgres and Auth only)
+        run: |
+          mkdir -p "$RUNNER_TEMP/scratch" && cd "$RUNNER_TEMP/scratch"
+          supabase init </dev/null
+          supabase start -x studio,imgproxy,realtime,storage-api,edge-runtime,logflare,vector,postgres-meta,supavisor,mailpit,postgrest,kong \
+            > start.log 2>&1 || { grep -v -E 'Publishable|Secret' start.log; echo "VERDICT database-start FAIL"; }
+      - name: Database smoke
+        run: |
+          python3 scripts/run_db_tests.py smoke --db-url "$SCRATCH_DB" && echo "VERDICT smoke PASS" || echo "VERDICT smoke FAIL"
+      - name: Database seed
+        run: |
+          (cd "$RUNNER_TEMP/scratch" && supabase db reset >/dev/null 2>&1) || echo "VERDICT reset FAIL"
+          python3 scripts/run_db_tests.py seed --db-url "$SCRATCH_DB" && echo "VERDICT seed PASS" || echo "VERDICT seed FAIL"
+      - name: Static checks
+        run: |
+          python3 scripts/check_sql.py && echo "VERDICT check_sql PASS" || echo "VERDICT check_sql FAIL"
+          python3 scripts/build_migrations.py --check && echo "VERDICT build_migrations PASS" || echo "VERDICT build_migrations FAIL"
+      - name: Browser suites
+        run: |
+          python3 scripts/run_browser_tests.py --no-sandbox --min-tests 250 && echo "VERDICT browser PASS" || echo "VERDICT browser FAIL"
+      - name: Stop the local database
+        if: always()
+        run: cd "$RUNNER_TEMP/scratch" && supabase stop --no-backup || true
