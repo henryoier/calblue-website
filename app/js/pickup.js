@@ -159,6 +159,18 @@ export function pickupLocalToInstant(value, timezone) {
   return instant;
 }
 
+/** A local date-time field value moved by whole days, keeping the time of day: for a copy on a new date. */
+export function pickupShiftLocal(value, days) {
+  const match = typeof value === "string" && /^(\d{4})-(\d{2})-(\d{2})(T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?)$/.exec(value);
+  if (!match || !Number.isInteger(days) || !pickupCalendar(Number(match[1]), Number(match[2]), Number(match[3]))) return "";
+  const moved = new Date(0);
+  moved.setUTCFullYear(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + days);
+  const year = moved.getUTCFullYear();
+  if (year < 1 || year > 9999) return "";
+  return `${String(year).padStart(4, "0")}-${String(moved.getUTCMonth() + 1).padStart(2, "0")}-${
+    String(moved.getUTCDate()).padStart(2, "0")}${match[4]}`;
+}
+
 function pickupValidatedText(value, field, errors, required = false) {
   if (value !== null && value !== undefined && typeof value !== "string") {
     errors[field] = "Enter text for this field.";
@@ -321,7 +333,56 @@ function pickupCleanOptions(source) {
   return result;
 }
 
-export function createPickupService({ client, isCurrent = () => true }) {
+// "friendly" is a game: a weekend fixture with a plain sign-up list.
+export const PICKUP_SESSION_TYPES = Object.freeze(["pickup", "training", "friendly"]);
+export const PICKUP_TEAM_LIMITS = Object.freeze({ teams: 20, name: 60, capacity: 200 });
+
+/**
+ * The teams of the form, checked: [{ id: an existing team or null, name, capacity }], or null when
+ * a name is missing or repeated or a limit is not 1 to 200. An empty list is one plain list.
+ */
+export function pickupTeams(teams) {
+  if (!Array.isArray(teams) || teams.length > PICKUP_TEAM_LIMITS.teams) return null;
+  const names = new Set();
+  const ids = new Set();
+  const clean = [];
+  for (const item of teams) {
+    if (!pickupObject(item)) return null;
+    const blank = item.id === null || item.id === undefined || item.id === "";
+    const id = blank ? null : pickupId(item.id);
+    const name = typeof item.name === "string" ? item.name.trim() : "";
+    const capacity = typeof item.capacity === "number" ? item.capacity
+      : typeof item.capacity === "string" && /^\d{1,3}$/.test(item.capacity.trim()) ? Number(item.capacity.trim()) : NaN;
+    if ((!blank && !id) || !name || pickupCharacters(name) > PICKUP_TEAM_LIMITS.name
+        || /[\u0000-\u001f\u007f-\u009f]/.test(name) || pickupBadUnicode(name)
+        || !Number.isInteger(capacity) || capacity < 1 || capacity > PICKUP_TEAM_LIMITS.capacity
+        || names.has(name.toLowerCase()) || (id && ids.has(id))) return null;
+    names.add(name.toLowerCase());
+    if (id) ids.add(id);
+    clean.push({ id, name, capacity });
+  }
+  return clean;
+}
+
+// The teams of a row as the database returned them.
+function pickupRowTeams(source) {
+  if (!Array.isArray(source) || source.length > PICKUP_TEAM_LIMITS.teams) return null;
+  const seen = new Set();
+  const clean = [];
+  for (const item of source) {
+    const id = pickupObject(item) ? pickupId(item.id) : null;
+    if (!id || seen.has(id) || typeof item.name !== "string" || pickupCharacters(item.name) > PICKUP_TEAM_LIMITS.name
+        || !Number.isInteger(item.capacity) || item.capacity < 1 || item.capacity > 1000
+        || !Number.isInteger(item.taken) || item.taken < 0) return null;
+    seen.add(id);
+    clean.push({ id, name: item.name, capacity: item.capacity, taken: item.taken });
+  }
+  return clean;
+}
+
+// `sessions: true` is the management screen once migration 0006 is in place: the list also holds
+// training sessions and each row carries its type. Without it the service behaves exactly as before.
+export function createPickupService({ client, isCurrent = () => true, sessions = false }) {
   if (!client || typeof client.rpc !== "function") throw pickupError("load_failed");
   let writing = false;
   let uncertain = false;
@@ -339,12 +400,18 @@ export function createPickupService({ client, isCurrent = () => true }) {
     return signal && typeof request?.abortSignal === "function" ? request.abortSignal(signal) : request;
   }
 
-  function cleanRows(data, code, maximum) {
+  function cleanRows(data, code, maximum, typed = false) {
     if (!Array.isArray(data) || data.length > maximum) throw pickupError(code);
     const seen = new Set();
     return data.map((source) => {
       const row = pickupCleanRow(source);
       if (!row || seen.has(row.id)) throw pickupError(code);
+      if (typed) {
+        const teams = pickupRowTeams(source.teams);
+        if (!PICKUP_SESSION_TYPES.includes(source.game_type) || !teams) throw pickupError(code);
+        row.game_type = source.game_type;
+        row.teams = teams;
+      }
       seen.add(row.id);
       return row;
     });
@@ -384,6 +451,9 @@ export function createPickupService({ client, isCurrent = () => true }) {
       live(signal, true);
       if (response?.error?.code === "42501") throw pickupError("access_denied");
       if (response?.error?.code === "P0001" && response.error.message === "pickup_conflict") throw pickupError("pickup_conflict");
+      if (response?.error?.code === "22023" && response.error.message === "pickup_capacity_conflict") {
+        throw pickupError("invalid_pickup", { _form: "A limit cannot be lower than the players already signed up, and a team that has players cannot be removed." });
+      }
       if (["22023", "22007", "22008", "23514", "23503"].includes(response?.error?.code)) {
         throw pickupError("invalid_pickup", { _form: "The game could not be changed. Reload its options and check the details." });
       }
@@ -417,27 +487,38 @@ export function createPickupService({ client, isCurrent = () => true }) {
       }
       const recovery = uncertain && !writing;
       const version = writeVersion;
-      const raw = await read("list_pickup_games", { p_offset: offset }, signal);
+      const raw = await read(sessions ? "list_managed_sessions" : "list_pickup_games", { p_offset: offset }, signal);
       if (version !== writeVersion) throw pickupError("stale_request");
-      const rows = cleanRows(raw, "load_failed", PICKUP_LIMITS.page + 1);
+      const rows = cleanRows(raw, "load_failed", PICKUP_LIMITS.page + 1, sessions);
       live(signal);
       if (recovery && version === writeVersion && !writing) uncertain = false;
       return { rows: rows.slice(0, PICKUP_LIMITS.page), hasMore: rows.length > PICKUP_LIMITS.page };
     },
 
-    async save(details, { row = null, signal } = {}) {
+    async save(details, { row = null, type = "pickup", teams = null, signal } = {}) {
       ready(signal);
       const checked = pickupDetails(details, { options: available });
       const original = row === null ? null : pickupCleanRow(row);
       if (row !== null && (!original || !["draft", "published", "reg_closed"].includes(original.status))) {
         checked.errors._form = "Reload the list and choose an editable game.";
       }
+      // The type is chosen when a session is created and is fixed afterwards.
+      const kind = sessions ? (row === null ? type : row.game_type) : "pickup";
+      if (!PICKUP_SESSION_TYPES.includes(kind)) checked.errors._form = "Choose pickup, training or game.";
+      // Teams are part of the form. With none given, an existing session keeps the teams it has.
+      const squads = !sessions ? null
+        : pickupTeams(teams ?? (Array.isArray(row?.teams) ? row.teams : []).map(({ id, name, capacity }) => ({ id, name, capacity })));
+      if (sessions && !squads) checked.errors.teams = "Give each team a name and a limit from 1 to 200. Names must differ.";
       if (pickupOwn(details || {}, "fee_override") && !available?.can_override_fee) {
         checked.errors.fee_override = "Reload your access before changing a fee override.";
       }
       if (Object.keys(checked.errors).length) throw pickupError("invalid_pickup", checked.errors);
       const data = checked.data;
-      const parameters = { p_game_id: original?.id || null, p_expected_updated_at: original?.updated_at || null, p_details: data };
+      // With teams, the session's limit is the sum of the team limits; the database sets the same.
+      if (squads?.length) data.capacity = squads.reduce((sum, team) => sum + team.capacity, 0);
+      const parameters = { p_game_id: original?.id || null, p_expected_updated_at: original?.updated_at || null,
+        p_details: !sessions ? data : { ...data, ...(original ? {} : { game_type: kind }), teams: squads } };
+      const typed = (saved) => { if (sessions) saved.game_type = kind; return saved; };
       return write("save_pickup_game", parameters, (saved) => {
         if (original && (saved.id !== original.id || saved.status !== original.status || pickupCompare(saved.updated_at, original.updated_at) <= 0
           || pickupCompare(saved.created_at, original.created_at) !== 0 || saved.cancellation_reason !== original.cancellation_reason)) return false;
@@ -449,7 +530,7 @@ export function createPickupService({ client, isCurrent = () => true }) {
           } else if (saved[field] !== value) return false;
         }
         return true;
-      }, signal);
+      }, signal).then(typed);
     },
 
     async transition(row, action, reason = null, { signal } = {}) {
@@ -480,7 +561,10 @@ export function createPickupService({ client, isCurrent = () => true }) {
           const before = original[field];
           return [...PICKUP_TIME_FIELDS, "created_at"].includes(field) && before !== null
             ? saved[field] !== null && pickupCompare(before, saved[field]) === 0 : before === saved[field];
-        }), signal);
+        }), signal).then((saved) => {
+        if (sessions && PICKUP_SESSION_TYPES.includes(row?.game_type)) saved.game_type = row.game_type;
+        return saved;
+      });
     },
   };
 }
