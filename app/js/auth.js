@@ -8,8 +8,10 @@ const PROBE_KEY = "calblue.magic-link.storage-probe";
 const RETURN_TTL = 60 * 60 * 1000;
 const RESEND_DELAY = 60 * 1000;
 const SAFE_ROUTES = new Set([
-  "/", "/games", "/identity", "/admin/verify", "/admin/payments", "/admin/audit", "/admin/clubs",
+  "/", "/games", "/identity", "/admin/verify", "/admin/payments", "/admin/audit", "/admin/clubs", "/sessions",
 ]);
+// One session's page: signing in from it should lead back to that session.
+const SAFE_SESSION_ROUTE = /^\/sessions\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const MESSAGES = {
   invalid_email: "Enter a valid email address.",
   unsupported_origin: "Open the configured CalBlue app URL before requesting a sign-in link.",
@@ -31,7 +33,7 @@ function failure(code) {
 export function safeReturnTo(input) {
   if (typeof input !== "string") return "#/";
   const path = input.startsWith("#") ? input.slice(1) : input;
-  return SAFE_ROUTES.has(path) ? "#" + path : "#/";
+  return SAFE_ROUTES.has(path) || SAFE_SESSION_ROUTE.test(path) ? "#" + path : "#/";
 }
 
 export function allowedRedirectUrl(location) {

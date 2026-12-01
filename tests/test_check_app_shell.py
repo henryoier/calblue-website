@@ -64,6 +64,22 @@ class AppGraphTests(unittest.TestCase):
                 self.assertNotIn(f"app/{name}: missing app-shell file", errors)
                 self.assertIn(f"app/{name}: unreachable from app/index.html", errors)
 
+    def test_session_service_and_view_must_exist_and_be_reachable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            app = Path(directory) / "app"
+            modules = ("js/sessions.js", "views/sessions.js")
+            errors = check_app_shell(directory)
+            for name in modules:
+                self.assertIn(f"app/{name}: missing app-shell file", errors)
+                module = app / name
+                module.parent.mkdir(parents=True, exist_ok=True)
+                module.write_text("export const fixture = true;", encoding="utf-8")
+
+            errors = check_app_shell(directory)
+            for name in modules:
+                self.assertNotIn(f"app/{name}: missing app-shell file", errors)
+                self.assertIn(f"app/{name}: unreachable from app/index.html", errors)
+
     def test_html_assets_and_skip_anchor_are_checked(self):
         with tempfile.TemporaryDirectory() as directory:
             app = Path(directory) / "app"

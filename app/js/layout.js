@@ -15,10 +15,15 @@ export const NAV_ITEMS = [
   { href: "#/admin/clubs", path: "/admin/clubs", label: "Clubs & teams", roles: ["admin"] },
 ];
 
-export function visibleNavItems({ authenticated = false, roles = [] } = {}) {
+// Shown in place of the "Games" placeholder once session sign-up is switched on.
+export const SESSIONS_NAV_ITEM = { href: "#/sessions", path: "/sessions", label: "Sessions" };
+
+export function visibleNavItems({ authenticated = false, roles = [], sessionsEnabled = false } = {}) {
   // Match the exact, typed JWT role array accepted by migration 0003.
   const available = new Set(Array.isArray(roles) && roles.every((role) => typeof role === "string") ? roles : []);
-  return NAV_ITEMS.filter((item) => {
+  const items = sessionsEnabled === true
+    ? NAV_ITEMS.map((item) => item.path === "/games" ? SESSIONS_NAV_ITEM : item) : NAV_ITEMS;
+  return items.filter((item) => {
     if (item.auth && !authenticated) return false;
     if (!item.roles || item.roles.length === 0) return true;
     return authenticated && item.roles.some((role) => available.has(role));
@@ -40,8 +45,9 @@ export function renderLayout({
   refreshMessage = "",
   refreshFailed = false,
   onRefreshAccess,
+  sessionsEnabled = false,
 }) {
-  const items = visibleNavItems({ authenticated, roles });
+  const items = visibleNavItems({ authenticated, roles, sessionsEnabled });
   const displayName = profile?.displayName
     || profile?.email
     || session?.user?.email

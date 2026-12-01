@@ -85,6 +85,16 @@ function run(argv) {
     pickupLogicTests(pickup, { test, assert, equal });
     pickupDataTests(pickup, { testAsync });
   `);
+  evaluate(source("app/js/sessions.js"));
+  evaluate(source("app/tests/sessions.logic.js"));
+  evaluate(source("app/tests/sessions.data.test.js"));
+  evaluate(`
+    var sessions = { SESSION_LIMITS, createSessionService, sessionActionLabel, sessionChoice, sessionCleanDetail,
+      sessionCleanList, sessionClockText, sessionDayText, sessionFeeText, sessionId, sessionPlacesText,
+      sessionProblemText, sessionResultText, sessionSafeUrl, sessionStateText, sessionTypeLabel };
+    sessionLogicTests(sessions, { test, assert, equal });
+    sessionDataTests(sessions, { testAsync });
+  `);
 
   evaluate(`
     var done = false;
