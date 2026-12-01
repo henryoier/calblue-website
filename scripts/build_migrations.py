@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate supabase/migrations/*.sql from docs/design/schema.sql.
 
-    python3 scripts/build_migrations.py           # write landed migrations 0001 through 0005
+    python3 scripts/build_migrations.py           # write landed migrations 0001 through 0006
     python3 scripts/build_migrations.py --check   # fail if any is missing or has drifted
     python3 scripts/build_migrations.py --target 0003_rls.sql  # explicitly select one migration
 
@@ -20,6 +20,7 @@ as one idea:
     0003_rls    every row-level security policy in one file
     0004_player_verification  decision metadata and checked administrator RPCs
     0005_pickup_games  checked team-scoped pickup management RPCs
+    0006_sessions  session sign-up, waitlist, check-in, finishing and training management
 
 Phase-2 sections (9 hosted tournaments, 10 push/notifications) are not emitted yet; their later
 migration numbers will be assigned when those milestones land. Generation is reproducible; executing a generated
@@ -43,8 +44,10 @@ PLAN = {
     "0003_rls.sql": ("row-level security policies and role helpers", [7]),
     "0004_player_verification.sql": ("administrator player verification decisions", [11]),
     "0005_pickup_games.sql": ("team-scoped pickup game management", [12]),
+    "0006_sessions.sql": ("session sign-up, attendance and finishing", [13]),
 }
-LANDED_TARGETS = ("0001_core.sql", "0002_money.sql", "0003_rls.sql", "0004_player_verification.sql", "0005_pickup_games.sql")
+LANDED_TARGETS = ("0001_core.sql", "0002_money.sql", "0003_rls.sql", "0004_player_verification.sql", "0005_pickup_games.sql",
+                  "0006_sessions.sql")
 
 BANNER = re.compile(r"^--[ \t]+(\d+)\.[ \t]+\S.*$")
 NUMBERED_COMMENT = re.compile(r"^--[ \t]*\d+(?:\.|[ \t]|$)")
