@@ -191,9 +191,11 @@ account. Both scripts roll everything back.
 
 Never run either on the production project: they insert and roll back synthetic accounts.
 
-One more check runs in CI only. It commits fixtures and needs a database on the same machine:
+Two more checks run in CI only. Both commit fixtures and need a database on the same machine:
 
 - `scripts/run_db_tests.py race` makes real simultaneous calls from many connections.
+- `scripts/run_db_tests.py contract` makes every call a screen makes and hands each real answer
+  to the app's own code, which must accept it.
 
 ## 4. After production
 

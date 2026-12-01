@@ -46,6 +46,10 @@ jobs:
         run: cd "$RUNNER_TEMP/scratch" && supabase db reset
       - name: Sign up and finish a session from many connections at the same moment
         run: python3 scripts/run_db_tests.py race --db-url "$SCRATCH_DB"
+      - name: Start from an empty database for the last time
+        run: cd "$RUNNER_TEMP/scratch" && supabase db reset
+      - name: Hand the database's real answers to the code the screens use
+        run: python3 scripts/run_db_tests.py contract --db-url "$SCRATCH_DB"
       - name: Stop the local database
         if: always()
         run: cd "$RUNNER_TEMP/scratch" && supabase stop --no-backup || true
