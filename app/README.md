@@ -20,7 +20,10 @@ date-of-birth restrictions and owner-run persistence/RLS checks.
 See the [player verification guide](verification.md) for the admin workflow, new forward-only
 migration 0004, private member decision notes and separate owner-run database/browser checks.
 See the [pickup game guide](pickup.md) for organizer scope, local-time handling, migration 0005
-and a focused test checklist. Member game browsing and registration remain issues #34 and #35.
+and a focused test checklist.
+See the [session guide](sessions.md) for sign-up, waitlist, check-in, finishing, fees and the
+attendance report for pickup and training (issues #34–#38, migration 0006). Those screens are
+switched off by `SESSIONS_ENABLED` in `config.js`; until it is on, the Games page stays a placeholder.
 
 ## The one rule
 
@@ -72,12 +75,15 @@ app/
     identity.js     Scoped player reads/writes and identity form validation
     verification.js Admin verification RPCs, decision validation and concurrency tokens
     pickup.js       Pickup RPCs, venue-local time conversion and checked writes
+    sessions.js     Session sign-up, check-in, finishing and report RPCs, with checked answers
+    fees.js         The fee list for pickup and training
+    preview.js      The ?preview=sessions link for trying switched-off screens
     dom.js          Escaping template helper
     router.js       Hash routing, access checks, abort/cleanup and focus
     session.js      Session/JWT state and profile lifecycle
     supabase.js     Pinned, memoized SDK/client loader
     layout.js       Shared chrome, navigation and states
-  views/            Home, sign-in, identity, verification, pickup forms, placeholders and 404
+  views/            Home, sign-in, identity, verification, pickup forms, sessions, placeholders and 404
   tests/            Logic, async-session and browser integration checks
 ```
 

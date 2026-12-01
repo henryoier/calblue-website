@@ -144,12 +144,22 @@ fixtures, needs a database on the same machine, and is for CI only.
 
 ## 4. After production
 
-1. Sign in as an admin and set the two fees on the Fees page (0 means no fee). Until a fee is
-   set, finishing a session charges nobody.
-2. One pass by hand with three accounts: sign up, fill the session, join the waitlist, cancel,
-   check in, finish, and read the charge.
-3. Set `SESSIONS_ENABLED` to `true` in `app/config.js` (a one-line pull request). Before that, no
-   member sees any of these screens.
+The screens stay hidden until `SESSIONS_ENABLED` in `app/config.js` is `true`. To use them before
+that, open the app once with `?preview=sessions` added to its address, for example
+`http://localhost:8080/app/?preview=sessions`. It turns the screens on in that browser only, and
+a banner at the top turns them off again.
+
+1. Open the app with the preview, sign in as an admin, and set the two fees on the Fees page (0
+   means no fee). Until a fee is set, finishing a session charges nobody.
+2. One pass by hand with three accounts, each with the preview on: sign up, fill the session,
+   join the waitlist, cancel, check in, finish, and read the result. Give the test session a fee
+   of 0 on the Manage sessions form unless you want a real charge: a written charge cannot be
+   voided from a screen yet.
+3. Set `SESSIONS_ENABLED` to `true` in `app/config.js` (a one-line pull request).
+
+The switch and the preview link only show or hide screens. They are not access control. Once 0006
+is applied, the database answers these functions for any account that calls them, within the
+rules above.
 
 ## Boundaries
 
