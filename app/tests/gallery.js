@@ -81,6 +81,9 @@ try {
   screen.render();
   await settle();
   if (screen.after) { await screen.after(); await settle(); }
+  // Measure the page only after its fonts are in: text wraps differently before that.
+  await document.fonts.ready;
+  await settle();
   const failure = main.querySelector("[data-sessions-error]:not([hidden]), [data-pickup-status][role='alert']");
   document.body.dataset.shot = shot;
   document.title = `READY ${document.documentElement.scrollHeight} ${failure ? "ERROR " + failure.textContent.trim().slice(0, 120) : "OK"}`;

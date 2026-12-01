@@ -410,7 +410,8 @@ body {
 @media (min-width: 640px) { .app-pickup-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 /* Sessions: the member list and one session. */
-.app-sessions { display: grid; gap: 1rem; min-width: 0; }
+/* One column that never grows past the screen: a wide table scrolls inside it instead. */
+.app-sessions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; min-width: 0; }
 .app-sessions [hidden] { display: none; }
 .app-sessions h1, .app-sessions h2, .app-sessions h3 { margin-top: 0; }
 .app-sessions h2 { margin-bottom: 0.6rem; }
@@ -442,7 +443,7 @@ body {
 .app-sessions-admin form { margin-block: 0.75rem; }
 .app-sessions-admin input { font: inherit; padding: 0.5rem 0.65rem; border: 1px solid #94a3b8; border-radius: 0.4rem; min-width: 0; max-width: 100%; }
 .app-sessions-admin label { font-weight: 700; }
-.app-sessions-scroll { overflow-x: auto; }
+.app-sessions-scroll { overflow-x: auto; max-width: 100%; }
 /* Whole words only: a narrow screen scrolls the table sideways instead of breaking "Pickup" in two. */
 .app-sessions-table { border-collapse: collapse; width: 100%; }
 .app-sessions-table th, .app-sessions-table td { padding: 0.4rem 0.6rem; border-bottom: 1px solid #cbd5e1; text-align: right;
