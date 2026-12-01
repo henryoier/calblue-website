@@ -40,7 +40,7 @@ function sessionAppFactory() {
   return factory;
 }
 function sessionAppFixture({ hash = "#/sessions", session = sessionAppSession(), factory = sessionAppFactory(),
-  client = {}, enabled = true, peopleFactory = null, feeFactory = null, pickupFactory = null } = {}) {
+  client = {}, enabled = true, peopleFactory = null, feeFactory = null, pickupFactory = null, preview = null } = {}) {
   const originalUrl = location.href; const originalTitle = document.title; const previousFocus = document.activeElement;
   history.replaceState(null, "", hash);
   const root = document.createElement("div");
@@ -58,6 +58,7 @@ function sessionAppFixture({ hash = "#/sessions", session = sessionAppSession(),
   if (peopleFactory) options.createSessionPeople = peopleFactory;
   if (feeFactory) options.createFees = feeFactory;
   if (pickupFactory) options.createPickup = pickupFactory;
+  if (preview) options.preview = preview;
   // "shipped" leaves the switch out, which proves what app/config.js does on its own.
   if (enabled !== "shipped") options.sessionsEnabled = enabled;
   const app = createApp(options);
@@ -287,4 +288,36 @@ testAsync("[sessions app] the management screen handles training only when sessi
       t.equal(document.title.startsWith(title), true, document.title);
     } finally { view.dispose(); }
   }
+});
+
+testAsync("[sessions app] the preview shows the screens in this browser while the switch is off, and says so", async (t) => {
+  const ended = [];
+  const view = sessionAppFixture({ enabled: false, preview: { on: true, end: () => ended.push("ended") } });
+  try {
+    await view.app.start(); await sessionTestSettle();
+    t.equal(view.main.querySelector("h1").textContent, "Sessions");
+    t.assert(view.nav().includes("Sessions") && !view.nav().includes("Games"), view.nav().join(","));
+    const banner = view.root.querySelector("[data-preview-banner]");
+    t.assert(banner.textContent.includes("switched on in this browser only. Members do not see them yet."), banner.textContent);
+    t.assert(!view.root.querySelector("#app-nav").textContent.includes("placeholder screens"));
+    banner.querySelector("[data-preview-end]").click();
+    t.equal(ended.join(), "ended");
+  } finally { view.dispose(); }
+});
+
+testAsync("[sessions app] no preview, no banner; and the banner is not shown once the switch is on for everyone", async (t) => {
+  for (const [enabled, preview, sessions, banner] of [[false, { on: false, end() {} }, false, false], [false, null, false, false],
+    [true, { on: true, end() {} }, true, false], ["shipped", { on: "yes", end() {} }, false, false]]) {
+    const view = sessionAppFixture({ enabled, preview });
+    try {
+      await view.app.start(); await sessionTestSettle();
+      t.equal(view.nav().includes("Sessions"), sessions, JSON.stringify([enabled, preview?.on]));
+      t.equal(Boolean(view.root.querySelector("[data-preview-banner]")), banner, JSON.stringify([enabled, preview?.on]));
+    } finally { view.dispose(); }
+  }
+  const off = sessionAppFixture({ enabled: false });
+  try {
+    await off.app.start(); await sessionTestSettle();
+    t.assert(off.root.querySelector("#app-nav").textContent.includes("Games and registration currently have placeholder screens."));
+  } finally { off.dispose(); }
 });

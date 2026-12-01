@@ -346,6 +346,30 @@ testAsync("[check-in] before kick-off there is check-in but no finishing, and a 
   });
 });
 
+testAsync("[check-in] a session marked as played keeps its marks and can still be finished", async (t) => {
+  const roster = [
+    { player_id: RUN_SAM, display_name: "Sam Example", jersey_number: null, positions: [], participation: "player",
+      status: "registered", attendance: "present", late_cancel: false, registered_at: "2030-06-10T18:00:00+00:00", billable: true },
+    { player_id: RUN_KIM, display_name: "Kim Example", jersey_number: null, positions: [], participation: "player",
+      status: "registered", attendance: "unknown", late_cancel: false, registered_at: "2030-06-10T18:01:00+00:00", billable: true }];
+  await withCheckIn({ service: sessionRunTestService({ admin: true, session: { status: "completed" }, roster }),
+    people: sessionRunTestPeople() }, async (view) => {
+    t.assert(view.main.querySelector("[data-checkin-played]").textContent.startsWith("This session is marked as played"));
+    t.equal(view.main.querySelectorAll("[data-checkin-mark-as]").length, 0, "marks cannot change");
+    t.equal(view.action("all-present"), null);
+    t.equal(view.main.querySelector("#walkin-title"), null, "no walk-ins once played");
+    t.equal(view.main.querySelector("[data-checkin-finished]"), null, "it is not shown as finished");
+    t.equal(view.service.calls.preview.length, 0, "nothing is previewed until asked");
+    view.action("preview").click();
+    await sessionTestSettle();
+    t.equal(view.main.querySelector("[data-finish-charged]").textContent, "Will be charged (1): $5.00 in total");
+    view.action("finish").click();
+    await sessionTestSettle();
+    t.equal(view.status().textContent, "Finished. 1 charge written, $5.00 in total.");
+    t.equal(view.main.querySelector("[data-checkin-finished]").textContent, "This session is finished. Attendance is final.");
+  });
+});
+
 testAsync("[check-in] refusals are explained, and the roster is read again", async (t) => {
   const service = sessionRunTestService({}, { mark: async () => { throw sessionTestError("conflict"); } });
   await withCheckIn({ service }, async (view) => {

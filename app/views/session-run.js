@@ -118,7 +118,10 @@ export function sessionCheckInView(mainEl, { service, people = null, context = {
     const of = (attendance) => rows.filter((row) => row.attendance === attendance).length;
     return { signed_up: rows.length, present: of("present"), absent: of("absent"), excused: of("excused"), unmarked: of("unknown") };
   };
+  // Marks can change until the session is marked as played. A session marked as played but not
+  // yet finished ("completed") keeps its marks and can still be finished. "locked" is finished.
   const open = () => ["published", "reg_closed"].includes(data.session.status);
+  const finished = () => data.session.status === "locked";
 
   function controls() {
     for (const control of body.querySelectorAll("button, input")) control.disabled = busy;
@@ -191,13 +194,14 @@ export function sessionCheckInView(mainEl, { service, people = null, context = {
       <h3 data-finish-not-charged>Not charged (${preview.notCharged.length})</h3>
       ${preview.notCharged.length ? html`<ul class="app-sessions-people">${preview.notCharged.map((line) => html`
         <li>${runName(line)}: ${sessionNotChargedText(line.reason)}</li>`)}</ul>` : html`<p>Nobody.</p>`}` : null;
-    if (!open()) {
+    if (finished()) {
       return html`<section class="app-state" aria-labelledby="finish-title">
         <h2 id="finish-title">Finished</h2>
         <p data-checkin-finished>This session is finished. Attendance is final.</p>${lines}</section>`;
     }
     return html`<section class="app-state" aria-labelledby="finish-title">
       <h2 id="finish-title">Finish session</h2>
+      ${open() ? null : html`<p data-checkin-played>This session is marked as played, so attendance can no longer be changed here. It still has to be finished for its charges to be written.</p>`}
       ${!session.started ? html`<p data-finish-early>A session can be finished after kick-off.</p>`
         : !preview ? html`<p>Finishing records who played and writes the fee for each of them. You see who will be charged first.</p>
           <button type="button" class="app-button" data-checkin-action="preview">Finish session</button>`
@@ -238,11 +242,11 @@ export function sessionCheckInView(mainEl, { service, people = null, context = {
         view.say("Only admins and this session's captains can check in.", true);
         return;
       }
-      const finished = ["completed", "locked"].includes(loaded.session.status);
-      const charges = finished ? await service.preview(key, { signal: signal() }) : null;
+      const done = loaded.session.status === "locked";
+      const charges = done ? await service.preview(key, { signal: signal() }) : null;
       if (ticket !== generation || !view.current()) return;
       data = loaded;
-      if (finished) preview = charges;
+      if (done) preview = charges;
       render();
       view.say(message, failed, Boolean(message));
     } catch (error) {
@@ -326,7 +330,7 @@ export function sessionCheckInView(mainEl, { service, people = null, context = {
       found = null;
       void act(() => service.addWalkIn(key, player, { signal: signal() }),
         () => `${person ? runName(person) : "The player"} is added and marked present.`);
-    } else if (button.dataset.checkinAction === "reload") { preview = open() ? null : preview; void load(); }
+    } else if (button.dataset.checkinAction === "reload") { if (!finished()) preview = null; void load(); }
     else if (button.dataset.checkinAction === "preview") void showPreview();
     else if (button.dataset.checkinAction === "back") { preview = null; render(); view.say(""); }
     else if (button.dataset.checkinAction === "finish") void finish();

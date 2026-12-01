@@ -128,7 +128,7 @@ testAsync("[fees] a fee typed wrongly is explained and the form is kept", async 
   });
 });
 
-testAsync("[fees] an unconfirmed save reloads the list, and a refused read says who may read fees", async (t) => {
+testAsync("[fees] an unconfirmed save reloads the list, and a refusal says who may set fees", async (t) => {
   const unsure = feeTestService(undefined, { set: async () => { throw sessionTestError("unconfirmed"); } });
   await withAdmin(feesView, { service: unsure }, async (view) => {
     view.form("pickup").elements.namedItem("amount").value = "6";
@@ -137,9 +137,18 @@ testAsync("[fees] an unconfirmed save reloads the list, and a refused read says 
     t.assert(view.error().textContent.startsWith("We could not confirm that the fee was saved."), view.error().textContent);
     t.equal(unsure.calls.list.length, 2);
   });
-  const denied = feeTestService(undefined, { list: async () => { throw sessionTestError("access_denied"); } });
+  const denied = feeTestService(undefined, { set: async () => { throw sessionTestError("access_denied"); } });
   await withAdmin(feesView, { service: denied }, async (view) => {
-    t.equal(view.error().textContent, "Only admins can read and set fees.");
+    view.form("pickup").elements.namedItem("amount").value = "6";
+    submit(view.form("pickup"));
+    await sessionTestSettle();
+    t.equal(view.error().textContent, "Only admins can set fees.");
+    t.equal(view.type("pickup").querySelector("[data-fee-current]").textContent,
+      "$5.00 for each player who played, since Jan 1, 2026.", "the fee in force is unchanged");
+  });
+  const unreadable = feeTestService(undefined, { list: async () => { throw sessionTestError("load_failed"); } });
+  await withAdmin(feesView, { service: unreadable }, async (view) => {
+    t.equal(view.error().textContent, "Fees could not be loaded. Check your connection and reload.");
     t.equal(view.main.querySelectorAll("[data-fee-form]").length, 0);
   });
   await withAdmin(feesView, { service: null }, async (view) => {

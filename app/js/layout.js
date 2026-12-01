@@ -54,6 +54,8 @@ export function renderLayout({
   refreshFailed = false,
   onRefreshAccess,
   sessionsEnabled = false,
+  previewing = false,
+  onEndPreview,
 }) {
   const items = visibleNavItems({ authenticated, roles, sessionsEnabled });
   const displayName = profile?.displayName
@@ -77,7 +79,15 @@ export function renderLayout({
           no demo login or private data is provided.
         </div>`
       : null}
+    ${previewing
+      ? html`<div class="app-banner" role="status" data-preview-banner>
+          Preview: the session screens are switched on in this browser only. Members do not see them yet.
+          <button class="app-button" type="button" data-preview-end>Turn the preview off</button>
+        </div>`
+      : null}
   `);
+  const endPreview = headerEl.querySelector("[data-preview-end]");
+  if (endPreview && onEndPreview) endPreview.addEventListener("click", onEndPreview);
 
   mount(navEl, html`
     <ul class="app-nav-list">
@@ -92,7 +102,7 @@ export function renderLayout({
     ${!authenticated
       ? html`<p class="app-nav-hint">
           You are signed out. <a href="${signInHref}">Sign in with an email link</a>.
-          Games and registration currently have placeholder screens.
+          ${sessionsEnabled === true ? null : "Games and registration currently have placeholder screens."}
         </p>`
       : html`<div class="app-nav-hint">
           <p>Role changes take effect when your access token refreshes. If an administrator changed your roles, refresh here.</p>

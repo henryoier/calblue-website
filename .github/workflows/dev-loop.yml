@@ -63,6 +63,30 @@ jobs:
           print("mutant written: sign_up_for_session without its locks and queue step")
           PY
           python3 scripts/run_db_tests.py race --db-url "$SCRATCH_DB" --root /tmp/mutant && echo "VERDICT race-without-lock NOT-CAUGHT" || echo "VERDICT race-without-lock CAUGHT"
+      - name: Owner guide for 0006 (its preflight before the migration, its installed check after)
+        run: |
+          (cd "$RUNNER_TEMP/scratch" && supabase db reset >/dev/null 2>&1) || echo "VERDICT reset FAIL"
+          python3 - <<'PY'
+          import pathlib, re
+          blocks = re.findall(r"```sql\n(.*?)```", pathlib.Path("supabase/0006-sessions.md").read_text(), re.S)
+          assert len(blocks) == 2, len(blocks)
+          pathlib.Path("/tmp/preflight.sql").write_text(blocks[0])
+          pathlib.Path("/tmp/installed.sql").write_text(blocks[1])
+          print("guide: 2 SQL blocks extracted")
+          PY
+          for m in supabase/migrations/000[1-5]_*.sql; do
+            psql "$SCRATCH_DB" -X -q -v ON_ERROR_STOP=1 -f "$m" >/dev/null 2>apply.log || { tail -5 apply.log; echo "VERDICT guide-apply FAIL $m"; }
+          done
+          BEFORE=$(psql "$SCRATCH_DB" -X -A -t -v ON_ERROR_STOP=1 -f /tmp/preflight.sql 2>&1) || echo "VERDICT guide-preflight-sql FAIL"
+          echo "preflight before 0006: $BEFORE"
+          [ "$BEFORE" = "t|t|t|t|0" ] && echo "VERDICT guide-preflight PASS" || echo "VERDICT guide-preflight FAIL"
+          psql "$SCRATCH_DB" -X -q -v ON_ERROR_STOP=1 -f supabase/migrations/0006_sessions.sql >/dev/null 2>apply.log || { tail -5 apply.log; echo "VERDICT guide-apply FAIL 0006"; }
+          AFTER=$(psql "$SCRATCH_DB" -X -A -t -v ON_ERROR_STOP=1 -f /tmp/installed.sql 2>&1) || echo "VERDICT guide-installed-sql FAIL"
+          echo "installed check after 0006: $AFTER"
+          [ "$AFTER" = "t|t|t|t|t" ] && echo "VERDICT guide-installed PASS" || echo "VERDICT guide-installed FAIL"
+          AGAIN=$(psql "$SCRATCH_DB" -X -A -t -v ON_ERROR_STOP=1 -f /tmp/preflight.sql 2>&1) || true
+          echo "preflight after 0006: $AGAIN"
+          [ "$AGAIN" = "t|t|t|f|0" ] && echo "VERDICT guide-preflight-sees-0006 PASS" || echo "VERDICT guide-preflight-sees-0006 FAIL"
       - name: Static checks and command-line tests (everything "Check app foundation" runs)
         run: |
           python3 scripts/check_no_build.py && echo "VERDICT check_no_build PASS" || echo "VERDICT check_no_build FAIL"

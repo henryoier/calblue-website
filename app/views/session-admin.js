@@ -26,7 +26,7 @@ function adminScreen(mainEl, section, context) {
 function feeProblem(code) {
   switch (code) {
     case "stale_request": return "";
-    case "access_denied": return "Only admins can read and set fees.";
+    case "access_denied": return "Only admins can set fees.";
     case "invalid_fee": return "Type the fee in dollars, such as 5 or 5.50 (0 for no fee), and choose the date it starts.";
     case "busy": return "A change is already in progress. Wait for its result.";
     case "unconfirmed": return "We could not confirm that the fee was saved. Reload to see the fee list before setting it again.";

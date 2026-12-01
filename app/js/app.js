@@ -26,7 +26,11 @@ export function createApp({ root = document, session = defaultSession, loadClien
   configured = isConfigured, authFlow = createAuthFlow(), createIdentity = createIdentityService,
   createVerification = createVerificationService, createPickup = createPickupService,
   createSessions = createSessionService, createSessionPeople = createSessionPeopleService,
-  createFees = createFeeService, sessionsEnabled = SESSIONS_ENABLED } = {}) {
+  createFees = createFeeService, sessionsEnabled: sessionsForEveryone = SESSIONS_ENABLED, preview = null } = {}) {
+  // The session screens are shown when they are switched on for everyone, or when this browser
+  // asked to preview them (js/preview.js). Either way the database decides what an account may do.
+  const previewing = sessionsForEveryone !== true && preview?.on === true;
+  const sessionsEnabled = sessionsForEveryone === true || previewing;
   // Creating the flow captures and removes callback credentials BEFORE getClient.
   // auth-js 2.65.0 can auto-exchange PKCE even with detectSessionInUrl: false.
   const headerEl = root.querySelector("#app-header");
@@ -228,7 +232,8 @@ export function createApp({ root = document, session = defaultSession, loadClien
       authenticated: session.isAuthenticated(), roles: session.getRoles(),
       profile: session.getProfile(), session: session.getSession(), supabaseConfigured: configured(),
       signInHref: signInHref(), refreshing, refreshMessage, refreshFailed,
-      onRefreshAccess: () => { void refreshAccess(); }, sessionsEnabled,
+      onRefreshAccess: () => { void refreshAccess(); }, sessionsEnabled, previewing,
+      onEndPreview: () => { if (typeof preview?.end === "function") preview.end(); },
     });
     renderConnectionStatus(statusEl, {
       error: startupError || session.getSessionError(), busy,

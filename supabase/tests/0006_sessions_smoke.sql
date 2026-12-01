@@ -652,6 +652,37 @@ BEGIN
   PERFORM pg_temp.fails('SELECT public.attendance_report(NULL,current_date)','22023','session_invalid');
 END $$;
 
+-- The Fees page and the walk-in form use three released table rules directly,
+-- through no function of 0006: an admin adds a fee entry, finds players by
+-- name and records a guest with a name only. A member can do none of it.
+SELECT pg_temp.as_user(101,'["admin"]');
+WITH added AS (
+  INSERT INTO public.fee_schedules(name,game_type,amount,effective_from)
+  VALUES('Training fee from 2999-01-01','training',3.5,date '2999-01-01')
+  RETURNING id,name,competition_id,game_type,amount,effective_from,effective_to,created_at)
+SELECT pg_temp.ok(count(*)=1 AND bool_and(a.competition_id IS NULL AND a.game_type='training'
+    AND a.amount=3.5 AND a.effective_from=date '2999-01-01' AND a.effective_to IS NULL),
+  'an admin adds a fee entry with a name, a type, an amount and a start date') FROM added a;
+SELECT pg_temp.ok((SELECT count(*)=2 FROM public.fee_schedules f
+    WHERE f.competition_id IS NULL AND f.game_type IN ('pickup','training')),
+  'the fee list reads back both club-wide entries');
+SELECT pg_temp.ok((SELECT count(*)=4 FROM public.players pl WHERE pl.display_name ILIKE '%member%')
+  AND (SELECT count(*)=1 FROM public.players pl WHERE pl.display_name ILIKE '%guest g%'),
+  'an admin finds players by part of a name');
+WITH guest AS (
+  INSERT INTO public.players(display_name) VALUES('Guest From Check-in')
+  RETURNING id,display_name,account_id,guardian_account_id,payer_account_id,verification_status)
+SELECT pg_temp.ok(count(*)=1 AND bool_and(g.display_name='Guest From Check-in' AND g.account_id IS NULL
+    AND g.guardian_account_id IS NULL AND g.payer_account_id IS NULL AND g.verification_status='pending'),
+  'an admin records a guest with a name only, billed to nobody') FROM guest g;
+SELECT pg_temp.as_user(104);
+SELECT pg_temp.fails($sql$INSERT INTO public.fee_schedules(name,game_type,amount,effective_from)
+  VALUES('Fee by a member','pickup',1,current_date)$sql$,'42501');
+SELECT pg_temp.fails($sql$INSERT INTO public.players(display_name) VALUES('Guest by a member')$sql$,'42501');
+SELECT pg_temp.ok((SELECT count(*)=1 FROM public.players pl WHERE pl.display_name ILIKE '%member%')
+  AND (SELECT count(*)=0 FROM public.players pl WHERE pl.display_name ILIKE '%guest%'),
+  'a member finds only their own identity by name');
+
 -- A later fee change never alters a charge that was written.
 RESET ROLE;
 SELECT set_config('request.jwt.claims','{}',true);
