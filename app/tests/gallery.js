@@ -84,6 +84,7 @@ try {
   // Measure the page only after its fonts are in: text wraps differently before that. Reading the
   // height lays the page out, which is what starts a font download, so read, wait and read again
   // until the fonts are loaded and the height has stopped changing.
+  if (document.readyState !== "complete") await new Promise((resolve) => window.addEventListener("load", resolve, { once: true }));
   let height = 0;
   for (let round = 0; round < 60; round += 1) {
     const measured = document.documentElement.scrollHeight;
