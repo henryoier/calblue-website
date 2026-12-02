@@ -27,7 +27,7 @@ function playerLines(session, players, signUps, { buttons, teams = false }) {
     const mine = signUps.find((signUp) => signUp.player_id === player.id) || null;
     const team = mine ? teamOf(session, mine.team_id) : null;
     const name = player.display_name.trim() || "This player";
-    const text = choice.state === "in" && team
+    const text = choice.state === "in" && team && session.status !== "cancelled"
       ? (player.is_self ? `You're in: ${team.name}.` : `${name} is in: ${team.name}.`)
       : sessionStateText(choice, player, session);
     if (!text && !choice.action) return null;

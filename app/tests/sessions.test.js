@@ -576,6 +576,20 @@ testAsync("[session page] a cancelled session shows its reason and no sign-up bu
   });
 });
 
+testAsync("[session page] someone signed up for a session that was then cancelled is not told they are in", async (t) => {
+  const team = { id: sessionTestId(801), name: "Black", capacity: 11, taken: 1 };
+  const service = sessionTestService({ sessions: [sessionTestSummary(1, { status: "cancelled", sign_up_open: false,
+    cancellation_reason: "Field closed", teams: [team] })] });
+  service.signUps.get(sessionTestId(1)).push({ player_id: SESSION_TEST_ME.id, display_name: SESSION_TEST_ME.display_name,
+    attendance: "unknown", team_id: team.id, status: "registered", waitlist_position: null });
+  await withDetail({ service }, async (view) => {
+    const line = view.main.querySelector(`[data-player-line="${SESSION_TEST_ME.id}"]`).textContent.replace(/\s+/g, " ").trim();
+    t.equal(line, "You had a place. This session is cancelled.");
+    t.assert(!view.text().includes("You're in"), view.text());
+    t.equal(view.main.querySelectorAll("[data-session-action]").length, 0);
+  });
+});
+
 testAsync("[session page] an address that is not a session id never reaches the service", async (t) => {
   const service = sessionTestService();
   await withDetail({ service, session: "not-an-id" }, async (view) => {

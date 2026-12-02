@@ -272,7 +272,8 @@ export function pickupView(mainEl, { service, context = {}, sessions = false } =
         : row ? (row.game_type === "friendly" ? "Edit game" : `Edit ${pickupTypeLabel(row.game_type).toLowerCase()} session`)
         : copy ? "Copy to a new date" : "Create a session draft"}</h2>
         <p>${row ? "Saving details does not change this game's publication status." : "A new game is private until you separately confirm publication."}</p>
-        ${copy ? html`<p data-pickup-copy-note>The details are copied from "${copy.title.trim() || "Untitled pickup"}" and every time is moved one week later. Check the dates before saving.</p>` : null}
+        ${copy ? html`<p data-pickup-copy-note>The details are copied from "${copy.title.trim() || "Untitled pickup"}" and every time is moved one week later. Check the dates before saving.${
+          (copy.teams || []).length ? " Each team keeps the limit it has now, including any place an organiser added: check the limits too." : ""}</p>` : null}
         <form data-pickup-form autocomplete="off" novalidate>
           <fieldset><legend>Game details</legend>
             <div class="app-pickup-grid">
