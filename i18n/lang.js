@@ -14,7 +14,8 @@
  *   1. blocks:   an element whose pieces of text are translated together (a sentence with a link
  *                in it, a heading with a line break), so the Chinese can order its words freely;
  *   2. text:     one piece of text, anywhere; an entry may differ by where it stands;
- *   3. patterns: text with a date, a name or a number in it.
+ *   3. lists:    "Win · Home · Abronzino Cup": each item on its own; an item with no Chinese stays;
+ *   4. patterns: text with a date, a name or a number in it.
  * Text with no entry stays as written. Anything inside translate="no" is left alone.
  * Rendered text is never read back as data by this script; scripts that do so must read before
  * they insert (home-gallery.js reads a parsed copy of gallery.html, not the live page).
@@ -34,6 +35,7 @@
   const BLOCK_DEPTH = 4;   // how many elements above a piece of text a block may start
   const BLOCK_PIECES = 24; // a block has at most this many pieces of text
   const SEPARATOR = '\u241E';
+  const LIST_SEPARATORS = [' · ', ' • ', ' | '];   // keep in step with scripts/check_i18n.py
   const REVEAL_AFTER_MS = 3000;
 
   const root = document.documentElement;
@@ -114,10 +116,23 @@
       }
       return typeof entry[''] === 'string' ? entry[''] : null;
     }
-    if (depth > 2) return null;
+    if (depth > 3) return null;
+    for (const separator of LIST_SEPARATORS) {
+      if (!text.includes(separator)) continue;
+      let changed = false;
+      const items = text.split(separator).map((item) => {
+        const chinese = lookup(item, element, depth + 1);
+        if (chinese === null) return item;
+        changed = true;
+        return chinese;
+      });
+      if (changed) return items.join(separator);
+    }
     for (const [expression, template] of patterns) {
       const match = expression.exec(text);
-      if (match) return fill(template, match, element, depth + 1);
+      if (!match) continue;
+      const chinese = fill(template, match, element, depth + 1);
+      if (chinese !== text) return chinese;   // a pattern whose parts all stayed in English translated nothing
     }
     return null;
   }

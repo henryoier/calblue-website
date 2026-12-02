@@ -27,10 +27,7 @@ DICTIONARY = "i18n/zh.js"
 SKIPPED_PAGES = {"design-preview.html", "roster.html"}
 # Pages whose own text is translated in a later step. Their header and footer are checked now.
 # Remove a page from this set when its text is in the dictionary.
-NOT_YET = {
-    "competition-nccsf.html", "competition-swpl.html", "competitions.html", "gallery.html", "news.html",
-    "players.html",
-}
+NOT_YET = {"gallery.html", "news.html", "players.html"}
 NOT_YET_PREFIXES = ("gallery-",)
 
 # Keep these in step with i18n/lang.js.
@@ -39,6 +36,7 @@ ATTRIBUTES = ("aria-label", "alt", "title", "placeholder")
 BLOCK_DEPTH = 4
 BLOCK_PIECES = 24
 SEPARATOR = "\u241e"
+LIST_SEPARATORS = (" · ", " • ", " | ")
 
 VOID_TAGS = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source",
              "track", "wbr"}
@@ -208,7 +206,7 @@ class Dictionary:
         self.patterns = []
         for pattern in data.get("patterns", []):
             try:
-                self.patterns.append(re.compile(pattern["match"]))
+                self.patterns.append((re.compile(pattern["match"]), str(pattern.get("zh", ""))))
             except (re.error, KeyError, TypeError) as error:
                 self.problems.append(f"pattern {pattern!r}: {error}")
             else:
@@ -227,11 +225,23 @@ class Dictionary:
             if english in self.text:
                 self.problems.append(f"{english!r} is both translated and on the keep list")
 
-    def covers(self, text):
-        """True when a piece of text standing alone has an entry, a pattern, or is kept in English."""
+    def covers(self, text, depth=0):
+        """True when a piece of text standing alone is in Chinese for a reader of Chinese, or kept in
+        English on purpose: an entry, a list whose every item is covered, or a pattern whose
+        translated parts ({t:$n}) are covered."""
         if not LETTERS.search(text) or text in self.text or text in self.keep:
             return True
-        return any(pattern.search(text) for pattern in self.patterns)
+        if depth > 3:
+            return False
+        for separator in LIST_SEPARATORS:
+            if separator in text and all(self.covers(item, depth + 1) for item in text.split(separator)):
+                return True
+        for pattern, chinese in self.patterns:
+            match = pattern.search(text)
+            if match and all(self.covers(squash(match.group(int(index)) or ""), depth + 1)
+                             for index in re.findall(r"\{t:\$(\d)\}", chinese)):
+                return True
+        return False
 
     def block_for(self, node):
         """The Chinese pieces of the block this piece of text belongs to, if any."""

@@ -7,7 +7,7 @@ const SKIPPED = new Set(["SCRIPT", "STYLE", "SVG", "NOSCRIPT", "TEMPLATE", "TEXT
 const ATTRIBUTES = ["aria-label", "alt", "title", "placeholder"];
 // The site's own pages whose text is in i18n/zh.js. scripts/check_i18n.py checks every page's
 // source; these are also put through the real script with the real dictionary.
-const REAL_PAGES = ["index.html", "404.html"];
+const REAL_PAGES = ["index.html", "404.html", "competitions.html", "competition-swpl.html", "competition-nccsf.html"];
 // What the deploy workflow regenerates on the home page is not text of the page.
 const GENERATED = /<!-- homepage-(poster|schedule):start -->[\s\S]*?<!-- homepage-\1:end -->/g;
 
@@ -44,7 +44,18 @@ async function withPages(run) {
 // full-width mark, and not a name the dictionary keeps in English.
 function leftEnglish(doc, win) {
   const keep = new Set(win.CALBLUE_ZH.keep);
-  const english = (text) => /[A-Za-z]/.test(text) && !/[\u3000-\u303f\u3400-\u9fff\uff00-\uffef]/.test(text) && !keep.has(text);
+  // Kept in English on purpose: a name on the keep list, also as an item of a list, before an
+  // arrow or after a year ("CalBlue • 2026", "Beyond the Game →", "2026 Kylin Cup").
+  const kept = (text, depth = 0) => {
+    if (!/[A-Za-z]/.test(text) || keep.has(text)) return true;
+    if (depth > 3) return false;
+    for (const separator of [" · ", " • ", " | "]) {
+      if (text.includes(separator)) return text.split(separator).every((item) => kept(item, depth + 1));
+    }
+    const wrapped = /^(.+) (?:→|↗)$/.exec(text) || /^20\d{2} (.+)$/.exec(text);
+    return wrapped ? kept(wrapped[1], depth + 1) : false;
+  };
+  const english = (text) => /[A-Za-z]/.test(text) && !/[\u3000-\u303f\u3400-\u9fff\uff00-\uffef]/.test(text) && !kept(text);
   const found = [];
   const visit = (element) => {
     if (SKIPPED.has(element.nodeName.toUpperCase()) || element.getAttribute("translate") === "no") return;
@@ -81,6 +92,8 @@ testAsync("[language] asked for Chinese, a page's text, blocks, patterns and att
   t.equal(text("countdown"), "5 天后", "a pattern with a number");
   t.equal(text("date"), "2026年9月13日", "a pattern with a table");
   t.equal(text("album"), "相册：新闻", "a pattern that translates what it matched");
+  t.equal(text("list"), "新闻 · 加入 · Sam Example", "a list, item by item; a name stays");
+  t.equal(text("year-known"), "2026 新闻", "a general pattern around text that has an entry");
   t.equal(text("entity"), "猫和老鼠", "text written with an entity");
   t.equal(doc.getElementById("mixed").innerHTML, "新闻<strong>CalBlue</strong>新闻", "text around an element");
   t.equal(doc.getElementById("menu").getAttribute("aria-label"), "打开导航菜单");
@@ -94,8 +107,11 @@ testAsync("[language] asked for Chinese, a page's text, blocks, patterns and att
 }));
 
 testAsync("[language] text with no entry, and text marked translate=\"no\", stays as written", (t) => withPages(async () => {
-  const { text } = await open("fixture.html?lang=zh");
+  const { doc, text } = await open("fixture.html?lang=zh");
   t.equal(text("unknown"), "No entry for this sentence.");
+  t.equal(text("list-of-names"), "Sam Example · Lee Example", "a list with no item to translate");
+  t.equal(text("year-name"), "2026 Sam Example", "a general pattern around a name changes nothing");
+  t.equal(doc.getElementById("year-name").hasAttribute("data-zh"), false, "and its heading keeps the design");
   t.equal(text("stray"), "and the", "an entry given only for a place does not apply elsewhere");
   t.equal(text("placed"), "和");
   t.equal(text("marked"), "News");
@@ -242,6 +258,45 @@ async function realPage(name) {
   await settle();
   return page;
 }
+
+// What the site's scripts and the deploy workflow draw: results, dates, times, counts. The samples
+// are strings those scripts produce (i18n/tests/samples.json); names of clubs, fields and people in
+// them stay as written.
+testAsync("[language] what the site's scripts draw is in Chinese: dates, times, fixtures, news cards, counts", (t) => withPages(async () => {
+  const samples = await (await fetch("samples.json")).json();
+  const { doc } = await open("fixture-real.html?lang=zh");
+  const line = (english) => { const p = doc.createElement("p"); p.textContent = english; doc.body.append(p); return p; };
+  const texts = samples.text.map(([english, chinese]) => [english, chinese, line(english)]);
+  const unchanged = samples.unchanged.map((english) => [english, line(english)]);
+  const attributes = samples.attributes.map(([english, chinese]) => {
+    const p = line(""); p.setAttribute("aria-label", english); return [english, chinese, p];
+  });
+  await settle();
+  for (const [english, chinese, p] of texts) t.equal(p.textContent, chinese, english);
+  for (const [english, p] of unchanged) t.equal(p.textContent, english, `stays as written: ${english}`);
+  for (const [english, chinese, p] of attributes) t.equal(p.getAttribute("aria-label"), chinese, english);
+  t.assert(texts.length >= 50 && attributes.length >= 8, "the samples were read");
+}));
+
+// The home page as committed, with the match center and poster the deploy workflow last drew into
+// it. Names of clubs and fields stay; the words around them must not.
+testAsync("[language] the home page's match center and poster, as last drawn by the deploy, read in Chinese", (t) => withPages(async () => {
+  const source = await (await fetch("../../index.html")).text();
+  const parsed = new DOMParser().parseFromString(source, "text/html");
+  parsed.querySelectorAll("script, style, link").forEach((node) => node.remove());
+  parsed.querySelectorAll("img, source").forEach((node) => { node.removeAttribute("src"); node.removeAttribute("srcset"); });
+  const page = await open("fixture-real.html?lang=zh");
+  for (const selector of ["#matchday", "#schedule"]) page.doc.body.append(page.doc.importNode(parsed.querySelector(selector), true));
+  await settle();
+  const words = /\b(home|away|view|schedule|days?|league|upcoming|deck|kickoff|venue|date|poster|match|crest|open|tomorrow|official|checked)\b/i;
+  t.equal(leftEnglish(page.doc, page.win).filter((text) => words.test(text)).join(" | "), "");
+  t.equal(page.doc.querySelector("#matchday h2").innerHTML, "比赛日<br>海报。");
+  t.equal(page.doc.querySelector("[data-fixture-list] li a strong").textContent.startsWith("客场 vs ")
+    || page.doc.querySelector("[data-fixture-list] li a strong").textContent.startsWith("主场 vs "), true,
+    page.doc.querySelector("[data-fixture-list] li a strong").textContent);
+  t.assert(/^\d{1,2}月\d{1,2}日$/.test(page.doc.querySelector("[data-fixture-list] li time").textContent),
+    page.doc.querySelector("[data-fixture-list] li time").textContent);
+}));
 
 for (const name of REAL_PAGES) {
   testAsync(`[language] ${name} in Chinese: no English is left but the names the dictionary keeps`, (t) => withPages(async () => {
