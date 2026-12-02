@@ -74,6 +74,31 @@ class CoverageTest(unittest.TestCase):
                         patterns=[{"match": "^In (\\d+) days$", "zh": "$1 天后"}], keep=["SF Glens"])
         self.assertEqual(found, [("text", "Missing"), ("title", "Hover"), ("placeholder", "Find")])
 
+    def test_the_reader_leaves_text_alone_where_it_looks_like_a_trailing_comma_or_a_comment(self):
+        source = """window.CALBLUE_ZH = {
+          // a comment
+          "text": { "a, ]": "甲", "b // c": "乙", },
+          "patterns": [ { "match": "^([\\\\d,]+) photos$", "zh": "$1 张" }, ],
+        };"""
+        data = check_i18n.read_dictionary(source)
+        self.assertEqual(data["text"], {"a, ]": "甲", "b // c": "乙"})
+        self.assertEqual(data["patterns"][0]["match"], "^([\\d,]+) photos$")
+        self.assertEqual(missing("<p>1,201 photos</p>", patterns=data["patterns"]), [])
+
+    def test_a_list_is_covered_item_by_item(self):
+        parts = dict(text={"Win": "胜", "Home": "主场"}, keep=["Abronzino Cup"])
+        self.assertEqual(missing("<p>Win · Home · Abronzino Cup</p><p>Win • Home</p><p>Home | Abronzino Cup</p>", **parts), [])
+        # One item with neither Chinese nor a place on the keep list leaves the whole list uncovered.
+        self.assertEqual(missing("<p>Win · Home · Fair Oaks Park</p>", **parts), [("text", "Win · Home · Fair Oaks Park")])
+
+    def test_a_pattern_covers_text_only_when_what_it_translates_is_covered(self):
+        patterns = [{"match": "^(.+) (→|↗)$", "zh": "{t:$1} $2"}, {"match": "^In (\\d+) days$", "zh": "$1 天后"}]
+        self.assertEqual(missing("<a>View schedule →</a><a>Kylin Cup ↗</a><p>In 5 days →</p>", patterns=patterns,
+                                 text={"View schedule": "查看赛程"}, keep=["Kylin Cup"]), [])
+        self.assertEqual(missing("<a>Buy tickets →</a>", patterns=patterns), [("text", "Buy tickets →")])
+        # A part the pattern copies ($1, not {t:$1}) is a name or a number and needs no entry.
+        self.assertEqual(missing("<p>Photos of Sam</p>", patterns=[{"match": "^Photos of (.+)$", "zh": "$1 的照片"}]), [])
+
     def test_a_block_covers_its_pieces_only_together(self):
         block = [{"en": ["Read the", "league table", "today."], "zh": ["今天就看", "积分榜", "。"]}]
         self.assertEqual(missing('<p>Read the <a href="#">league table</a> today.</p>', blocks=block), [])
@@ -131,12 +156,31 @@ class RepositoryTest(unittest.TestCase):
         self.assertEqual({tag.lower() for tag in tags}, check_i18n.SKIPPED_TAGS)
         attributes = re.search(r"const ATTRIBUTES = \[([^\]]*)\]", script).group(1).replace("'", "").replace(" ", "").split(",")
         self.assertEqual(tuple(attributes), check_i18n.ATTRIBUTES)
+        separators = re.search(r"const LIST_SEPARATORS = \[([^\]]*)\]", script).group(1)
+        self.assertEqual(tuple(re.findall(r"'([^']*)'", separators)), check_i18n.LIST_SEPARATORS)
         self.assertEqual(int(re.search(r"const BLOCK_DEPTH = (\d+)", script).group(1)), check_i18n.BLOCK_DEPTH)
         self.assertEqual(int(re.search(r"const BLOCK_PIECES = (\d+)", script).group(1)), check_i18n.BLOCK_PIECES)
         # The browser tests name the same skipped elements and attributes.
         test = (ROOT / "i18n" / "tests" / "lang.test.js").read_text(encoding="utf-8")
         listed = set(re.search(r"const SKIPPED = new Set\(\[([^\]]*)\]\)", test).group(1).replace('"', "").replace(" ", "").split(","))
         self.assertEqual({tag.lower() for tag in listed}, check_i18n.SKIPPED_TAGS)
+
+    def test_the_samples_of_script_drawn_text_are_in_step_with_the_dictionary(self):
+        import json
+        samples = json.loads((ROOT / "i18n" / "tests" / "samples.json").read_text(encoding="utf-8"))
+        dictionary = check_i18n.Dictionary(check_i18n.read_dictionary(
+            (ROOT / check_i18n.DICTIONARY).read_text(encoding="utf-8")))
+        chinese = re.compile(r"[\u3400-\u9fff]")
+        for english, expected in samples["text"] + samples["attributes"]:
+            self.assertRegex(expected, chinese, english)
+        # A sample that must stay as written has no entry of its own.
+        for english in samples["unchanged"]:
+            self.assertNotIn(english, dictionary.text, english)
+
+    def test_a_name_by_its_shape_is_covered_alone_and_inside_a_list(self):
+        self.assertEqual(missing("<h3>CalBlue vs Legends SC</h3><p>CalBlue vs Hunters • 69 photos</p>",
+                                 names=["^CalBlue vs .+$"], patterns=[{"match": "^(\\d+) photos$", "zh": "$1 张照片"}]), [])
+        self.assertEqual(missing("<h3>Legends SC vs CalBlue</h3>", names=["^CalBlue vs .+$"]), [("text", "Legends SC vs CalBlue")])
 
     def test_pages_named_as_not_yet_translated_exist(self):
         for name in check_i18n.NOT_YET:

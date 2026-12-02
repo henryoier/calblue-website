@@ -30,9 +30,10 @@ html.lang-pending body { visibility: hidden; }
    headings' sizes and line heights were set for narrow capitals. Headings that stay in English
    keep the design. */
 html[data-lang="zh"] :is(h1, h2, h3, h4)[data-zh] { line-height: 1.16 !important; letter-spacing: 0 !important; text-wrap: balance; }
-/* A section heading holds a few words in narrow capitals; the same heading in Chinese is as many
-   full squares, so it is drawn smaller, in every design. */
-html[data-lang="zh"] h2[data-zh] { zoom: .72; }
+/* A page or section heading holds a few words in narrow capitals; the same heading in Chinese is
+   as many full squares, so it is drawn smaller, in every design. Without this a four-character
+   page heading leaves its last character alone on a line at a phone's width. */
+html[data-lang="zh"] :is(h1, h2)[data-zh] { zoom: .72; }
 .lang-switch-floating {
   position: fixed;
   top: 14px;

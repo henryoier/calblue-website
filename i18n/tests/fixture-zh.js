@@ -23,6 +23,7 @@ window.CALBLUE_ZH = {
     { "match": "^In (\\d+) days$", "zh": "$1 天后" },
     { "match": "^(January|September) (\\d{1,2}), (\\d{4})$", "zh": "$3年{month:$1}月$2日" },
     { "match": "^Album: (.+)$", "zh": "相册：{t:$1}" },
+    { "match": "^(20\\d{2}) ([A-Z].+)$", "zh": "$1 {t:$2}" },
   ],
   "tables": { "month": { "January": "1", "September": "9" } },
   "keep": [],

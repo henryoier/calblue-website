@@ -27,11 +27,8 @@ DICTIONARY = "i18n/zh.js"
 SKIPPED_PAGES = {"design-preview.html", "roster.html"}
 # Pages whose own text is translated in a later step. Their header and footer are checked now.
 # Remove a page from this set when its text is in the dictionary.
-NOT_YET = {
-    "competition-nccsf.html", "competition-swpl.html", "competitions.html", "gallery.html", "news.html",
-    "players.html",
-}
-NOT_YET_PREFIXES = ("gallery-",)
+NOT_YET = set()
+NOT_YET_PREFIXES = ()
 
 # Keep these in step with i18n/lang.js.
 SKIPPED_TAGS = {"script", "style", "svg", "noscript", "template", "textarea", "code", "pre"}
@@ -39,6 +36,7 @@ ATTRIBUTES = ("aria-label", "alt", "title", "placeholder")
 BLOCK_DEPTH = 4
 BLOCK_PIECES = 24
 SEPARATOR = "\u241e"
+LIST_SEPARATORS = (" · ", " • ", " | ")
 
 VOID_TAGS = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source",
              "track", "wbr"}
@@ -156,14 +154,16 @@ def read_dictionary(source):
     """The object i18n/zh.js assigns to window.CALBLUE_ZH: JSON with // comments and trailing commas."""
     start = source.index("{", source.index("window.CALBLUE_ZH"))
     end = source.rindex("}")
-    out, index, body = [], 0, source[start:end + 1]
+    out, strings, index, body = [], [], 0, source[start:end + 1]
     while index < len(body):
         char = body[index]
         if char == '"':
             close = index + 1
             while body[close] != '"':
                 close += 2 if body[close] == "\\" else 1
-            out.append(body[index:close + 1])
+            # Set aside, so that a comma before a bracket inside a string is not taken for a trailing one.
+            out.append(f"\x00{len(strings)}\x00")
+            strings.append(body[index:close + 1])
             index = close + 1
         elif body.startswith("//", index):
             index = body.index("\n", index) if "\n" in body[index:] else len(body)
@@ -173,6 +173,7 @@ def read_dictionary(source):
             out.append(char)
             index += 1
     cleaned = re.sub(r",(\s*[}\]])", r"\1", "".join(out))
+    cleaned = re.sub(r"\x00(\d+)\x00", lambda match: strings[int(match.group(1))], cleaned)
     twice = []
 
     def pairs(items):
@@ -192,6 +193,7 @@ class Dictionary:
     def __init__(self, data):
         self.text = data.get("text", {})
         self.keep = set(data.get("keep", []))
+        self.names = []
         self.tables = data.get("tables", {})
         self.blocks = {}
         self.block_pieces = set()
@@ -208,13 +210,18 @@ class Dictionary:
         self.patterns = []
         for pattern in data.get("patterns", []):
             try:
-                self.patterns.append(re.compile(pattern["match"]))
+                self.patterns.append((re.compile(pattern["match"]), str(pattern.get("zh", ""))))
             except (re.error, KeyError, TypeError) as error:
                 self.problems.append(f"pattern {pattern!r}: {error}")
             else:
                 for table in re.findall(r"\{(\w+):\$\d\}", str(pattern.get("zh", ""))):
                     if table != "t" and table not in self.tables:
                         self.problems.append(f"pattern {pattern['match']!r}: no table named {table!r}")
+        for name in data.get("names", []):
+            try:
+                self.names.append(re.compile(name))
+            except (re.error, TypeError) as error:
+                self.problems.append(f"name {name!r}: {error}")
         for english, chinese in self.text.items():
             if english != squash(english):
                 self.problems.append(f"text {english!r}: the key has stray whitespace")
@@ -227,11 +234,25 @@ class Dictionary:
             if english in self.text:
                 self.problems.append(f"{english!r} is both translated and on the keep list")
 
-    def covers(self, text):
-        """True when a piece of text standing alone has an entry, a pattern, or is kept in English."""
+    def covers(self, text, depth=0):
+        """True when a piece of text standing alone is in Chinese for a reader of Chinese, or kept in
+        English on purpose: an entry, a list whose every item is covered, or a pattern whose
+        translated parts ({t:$n}) are covered."""
         if not LETTERS.search(text) or text in self.text or text in self.keep:
             return True
-        return any(pattern.search(text) for pattern in self.patterns)
+        if any(name.search(text) for name in self.names):
+            return True
+        if depth > 3:
+            return False
+        for separator in LIST_SEPARATORS:
+            if separator in text and all(self.covers(item, depth + 1) for item in text.split(separator)):
+                return True
+        for pattern, chinese in self.patterns:
+            match = pattern.search(text)
+            if match and all(self.covers(squash(match.group(int(index)) or ""), depth + 1)
+                             for index in re.findall(r"\{t:\$(\d)\}", chinese)):
+                return True
+        return False
 
     def block_for(self, node):
         """The Chinese pieces of the block this piece of text belongs to, if any."""
