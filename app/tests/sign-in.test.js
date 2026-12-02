@@ -392,6 +392,9 @@ testAsync("[sign-in code] the second form sends the email and the code, and says
   await withCode({}, async ({ main, form, email, code, button, status, error, calls }) => {
     t.equal(main.querySelectorAll("form").length, 2);
     t.equal(main.querySelector("#app-sign-in-code-title").textContent, "Or type the code from the email");
+    const about = form.querySelector("p").textContent;
+    t.assert(about.includes("instead of opening the link") && about.includes("opening the link uses the code up"), about);
+    t.assert(!/six|\d+[- ]digit/i.test(form.textContent), "the page names no code length: the project decides it");
     t.equal(main.querySelector('label[for="app-sign-in-code"]').textContent, "Code from the email");
     t.equal(code.getAttribute("inputmode"), "numeric");
     t.equal(code.getAttribute("autocomplete"), "one-time-code");
@@ -428,11 +431,11 @@ testAsync("[sign-in code] the address a link was requested for is filled in for 
 
 testAsync("[sign-in code] each problem selects fixed guidance, and raw errors are never shown", async (t) => {
   const cases = [["invalid_email", "Enter the email address the code was sent to."],
-    ["invalid_code", "Enter the code from the email: six digits."],
+    ["invalid_code", "Enter the code from the email. It has digits only."],
     ["rate_limited", "Too many attempts. Wait at least one minute, then request a new email and use its code."],
     ["auth_busy", "Another sign-in request is still finishing. Wait a moment, then try again."],
-    ["code_failed", "That code did not work. Use the code from the newest email, for the same email address. A code works once and expires; request a new email if you need one."],
-    ["something_else", "That code did not work. Use the code from the newest email, for the same email address. A code works once and expires; request a new email if you need one."]];
+    ["code_failed", "That code did not work. Check it against the newest email for this address. A code works once, and opening the link in the same email uses it up: if you opened the link, request a new email and type its code without opening the link."],
+    ["something_else", "That code did not work. Check it against the newest email for this address. A code works once, and opening the link in the same email uses it up: if you opened the link, request a new email and type its code without opening the link."]];
   for (const [code, text] of cases) {
     const verifyCode = async () => { const error = new Error("raw secret@example.com detail"); error.code = code; throw error; };
     await withCode({ verifyCode }, async ({ form, error, status, button }) => {
@@ -448,7 +451,7 @@ testAsync("[sign-in code] each problem selects fixed guidance, and raw errors ar
   await withCode({ verifyCode: async () => ({ error: { code: "invalid_code" } }) }, async ({ form, error }) => {
     submit(form);
     await settle();
-    t.equal(error.textContent, "Enter the code from the email: six digits.", "a returned error object is a failure");
+    t.equal(error.textContent, "Enter the code from the email. It has digits only.", "a returned error object is a failure");
   });
 });
 

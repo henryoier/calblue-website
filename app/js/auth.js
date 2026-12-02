@@ -24,8 +24,8 @@ const MESSAGES = {
   callback_invalid: "This sign-in link is not supported. Request a new email link from this page.",
   callback_failed: "This link could not sign you in. Open it in the same browser where you requested it, or request a new link here.",
   callback_scrub_failed: "The sign-in link could not be cleared safely. Close this tab and open the app again.",
-  invalid_code: "Enter the code from the email: six digits.",
-  code_failed: "That code did not work. Use the code from the newest email, for the same email address.",
+  invalid_code: "Enter the code from the email. It has digits only.",
+  code_failed: "That code did not work. Use the code from the newest email, and do not open that email's link first.",
 };
 
 function failure(code) {

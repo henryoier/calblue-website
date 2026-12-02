@@ -36,13 +36,13 @@ function codeErrorMessage(error) {
     case "invalid_email":
       return "Enter the email address the code was sent to.";
     case "invalid_code":
-      return "Enter the code from the email: six digits.";
+      return "Enter the code from the email. It has digits only.";
     case "rate_limited":
       return "Too many attempts. Wait at least one minute, then request a new email and use its code.";
     case "auth_busy":
       return "Another sign-in request is still finishing. Wait a moment, then try again.";
     default:
-      return "That code did not work. Use the code from the newest email, for the same email address. A code works once and expires; request a new email if you need one.";
+      return "That code did not work. Check it against the newest email for this address. A code works once, and opening the link in the same email uses it up: if you opened the link, request a new email and type its code without opening the link.";
   }
 }
 
@@ -111,7 +111,7 @@ export function signInView(mainEl, {
           ${canVerify ? html`
             <form class="app-sign-in-form app-sign-in-code" aria-labelledby="app-sign-in-code-title" aria-busy="false" novalidate>
               <h2 id="app-sign-in-code-title">Or type the code from the email</h2>
-              <p>The same email carries a six-digit code. Typing it here signs you in on this page, also when the link opens in another browser.</p>
+              <p>The email also carries a code. Type it here instead of opening the link, and you are signed in on this page. Use one or the other: opening the link uses the code up.</p>
               <label for="app-sign-in-code-email">Email address</label>
               <input id="app-sign-in-code-email" name="email" type="email" autocomplete="email"
                 inputmode="email" autocapitalize="none" spellcheck="false" maxlength="254">
