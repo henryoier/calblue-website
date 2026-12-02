@@ -11,24 +11,37 @@ import { recordedText } from "./zh.recorder.js";
 
 /** The suites whose screens are in Chinese. A suite joins this list when its screens are translated. */
 export const ZH_SUITES = Object.freeze(["layout", "home", "sign-in", "sign-in code", "sign-in code app", "sessions list",
-  "session page", "messages"]);
+  "session page", "messages", "sessions app", "app", "identity view", "verification view", "pickup view", "pickup app",
+  "pickup sessions", "manage sessions", "check-in", "run list", "attendance", "fees", "admins", "drafts", "(unnamed)"]);
 
 // Test data that stands on a screen by itself: invented people, sessions, fields and addresses.
 // A whole piece of text must match; a sentence that only contains a name needs a pattern in the
 // dictionary instead.
 const FIXTURE_DATA = [
   /^CalBlue app tests$/,   // this page's own title, put back by suites that change it
-  /^Invented [A-Za-z]+( \d+)?$/,   // Invented Player 7, Invented pickup 12, Invented Park, Invented member
+  /^Invented [A-Za-z-]+( [A-Za-z-]+)?( \d+)?$/,   // Invented Player 7, Invented pickup 12, Invented Park, Invented east-coast field
   /^Invented Park, Field \d+( \()?$/,
   /^\d+ Invented Road$/,
+  /^Invented Rovers vs CalBlue$/,
+  /^(Other invented account game|Updated invented (game|organizer)|Refreshed invented organizer|Only the invented title changed)$/,
+  /^(Choose another invented title\.|New draft saved despite a lost response|Reviewed existing fall-back instant)$/,
+  /^(Updated account display|Updated administrator|Second account|New account|Changed name)$/,
+  /^(First|Second) private identity$/,
   /^Fair Oaks Park Field \d+$/,
-  /^[A-Z][a-z]+ Example$/,   // Sam Example
-  /^Guest [A-Z][a-z]*$/,   // Guest One, Guest G
+  /^(Practice field|Field closed)$/,
+  /^(Thursday pickup|Tuesday training)$/,   // two sessions' titles
+  /^[A-Z][a-z]+ Example:?$/,   // Sam Example; "Kim Example:" where a line has a name and nothing after it
+  /^(Guest [A-Z][a-z]*|Walk In)$/,   // Guest One, Guest G
+  /^(Legal )?Demo( \d+| Child| Identity| Member)$/,
+  /^· (Legal Demo \d+|Invented legal name)$/,
+  /^Name %_ literal$/,
+  /^[A-Z]{2}(, [A-Z]{2})*$/,   // positions: CM, CF
+  /^(Black|White) \d+\/\d+$/,   // a team and how full it is
   /^[^\s@]+@[^\s@]+\.[a-z]+$/,   // an email address
-  /^<img src=x onerror=.*$/,   // what the suites type to see that it is shown as text
+  /^(· )?<(img src=x onerror|svg onload|script).*$/,   // what the suites type to see that it is shown as text
   /^Bring both shirts\.?$/,   // a session's notes
   /^(First|Second)\.$/,   // two messages of the notice suite
-  /^(Replacement view|Next route|360px layout fixture)$/,
+  /^(Replacement view|Next route|Other route|Another route|360px layout fixture)$/,
 ];
 
 const LIST_SEPARATORS = [" · ", " • ", " | "];   // as in i18n/lang.js
