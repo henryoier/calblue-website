@@ -1,0 +1,48 @@
+/* Language switch (i18n/lang.js) and the adjustments Chinese text needs. Loaded on every page. */
+
+/* While the first pass runs the English is kept out of sight, so it never flashes. */
+html.lang-pending body { visibility: hidden; }
+
+.lang-switch { white-space: nowrap; }
+
+/* A wide screen shows the switch in the menu; a narrow one, where the menu is folded away, shows it
+   beside the menu button. 900px is where the site's menu folds (script.js, styles.css). */
+.lang-switch-bar { display: none; }
+@media (max-width: 900px) {
+  .lang-switch-menu { display: none; }
+  .lang-switch-bar {
+    display: inline-flex;
+    align-items: center;
+    min-height: 34px;
+    margin-left: auto;
+    margin-right: 8px;
+    padding: 0 12px;
+    border: 1px solid rgba(255, 255, 255, .5);
+    border-radius: 999px;
+    color: #fff;
+    font: 600 13px/1 system-ui, -apple-system, 'Segoe UI', sans-serif;
+    text-decoration: none;
+  }
+}
+
+/* Headings in Chinese (lang.js marks a heading it translated with data-zh). The display font has
+   no Chinese characters, so the system's Chinese font draws them: full squares, where the
+   headings' sizes and line heights were set for narrow capitals. Headings that stay in English
+   keep the design. */
+html[data-lang="zh"] :is(h1, h2, h3, h4)[data-zh] { line-height: 1.16 !important; letter-spacing: 0 !important; text-wrap: balance; }
+/* A page or section heading holds a few words in narrow capitals; the same heading in Chinese is
+   as many full squares, so it is drawn smaller, in every design. Without this a four-character
+   page heading leaves its last character alone on a line at a phone's width. */
+html[data-lang="zh"] :is(h1, h2)[data-zh] { zoom: .72; }
+.lang-switch-floating {
+  position: fixed;
+  top: 14px;
+  right: 16px;
+  z-index: 40;
+  padding: 7px 13px;
+  border-radius: 999px;
+  color: #fff;
+  background: rgba(7, 27, 63, .88);
+  font: 600 14px/1.2 system-ui, -apple-system, 'Segoe UI', sans-serif;
+  text-decoration: none;
+}

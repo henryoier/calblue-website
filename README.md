@@ -27,6 +27,32 @@ Validate the site before publishing:
 python3 scripts/check_site.py
 ```
 
+## Chinese version
+
+Every page can be read in Chinese. `i18n/lang.js` decides the language when a page loads: `?lang=zh` or `?lang=en` in the address (remembered for later visits), otherwise the remembered choice, otherwise Chinese when the browser's first language is Chinese. The menu carries a link to the same page in the other language; on a narrow screen it stands beside the menu button.
+
+The pages stay written in English, once. For a reader of Chinese the script swaps each piece of text, and each `aria-label`, `alt`, `title` and `placeholder`, for its entry in `i18n/zh.js`, also in what the page's scripts render later. Text with no entry stays in English. Anything inside `translate="no"` is left alone.
+
+After changing text on a page:
+
+```bash
+python3 scripts/check_i18n.py          # lists English text with no Chinese
+python3 scripts/check_i18n.py --list   # the same, as lines to paste into i18n/zh.js
+```
+
+Add each line to `"text"` in `i18n/zh.js` with its Chinese, or to `"keep"` when it is a name that stays in English. A sentence with a link in it, or a heading with a line break, goes into `"blocks"`; text with a date or a number in it goes into `"patterns"`. A list such as `Win · Home · Abronzino Cup` needs no entry: it is translated item by item, and a name in it stays. A name on a page (a player, a club, a match's title in a heading) is marked `translate="no"` in the HTML, as the player cards and the album headings are; a name with a fixed shape, such as `CalBlue vs Hunters`, is covered by `"names"`. The file's header explains each. What the site's scripts draw (fixtures, dates, news cards) is held to `i18n/tests/samples.json`: a string a script can produce, and the Chinese it must become. `tests/test_check_i18n.py` fails while a page has English text that is neither translated nor kept, and the "Check app foundation" workflow runs the script in a real browser (`i18n/tests/`, also at `http://localhost:8080/i18n/tests/`).
+
+Two limits: link previews in chat apps read a page's title and description from the HTML itself, so they stay in English; and hand-written news posts are shown as written.
+
+## Supabase daily activity
+
+The separate **Supabase daily activity** workflow makes a small anonymous,
+read-only database request to both the website and verification-test projects
+daily at 16:23 UTC after merge to `main`. It changes no data or billing and is
+best-effort activity, not guaranteed prevention of free-plan pausing. See the
+[daily activity guide](supabase/daily-activity.md) for safety boundaries, manual
+runs, failure notifications and how to disable it.
+
 ## Club news feed
 
 The homepage "Latest" section and `news.html` render `data/news.json`, which `scripts/build_news.py` assembles from sources already in the repository, newest first:
@@ -41,6 +67,8 @@ The homepage "Latest" section and `news.html` render `data/news.json`, which `sc
 The deploy workflow rebuilds the feed after the schedule syncs, so results appear within the six-hour cycle. After editing posts locally run `python3 scripts/build_news.py`; `tests/test_build_news.py` fails when the committed feed is stale.
 
 Instagram does not serve posts to anonymous readers, so `scripts/sync_instagram.py` needs credentials. The deploy workflow runs it on every deployment when the `IG_ACCESS_TOKEN` repository secret is set (an Instagram API token for the club's professional account, valid for 60 days), and falls back to the committed `data/instagram.json` when the secret is missing or the API call fails. A maintainer can also run it locally and commit the output. It accepts an Instagram API access token for the club account (`--token`), a saved API response (`--source-file`), or a list of public post URLs (`--post-urls`, one per line, using Instagram's public embed page for each post). It stores only caption, permalink, timestamp and one image per post under `assets/news/instagram/`.
+
+That token lasts 60 days. `.github/workflows/instagram-token-refresh.yml` runs `scripts/refresh_instagram_token.py` every Sunday and Wednesday (and on demand) to extend it by another 60 days while it is still valid, so it does not need replacing on a calendar. The run fails when Instagram refuses the token, for example after a password change, after the app's access is removed, or once the token has expired; a failed run means a maintainer has to generate a new token in the Meta App Dashboard and paste it into the `IG_ACCESS_TOKEN` secret. A token pasted less than 24 hours earlier cannot be refreshed yet, so one failed run right after replacing it is expected. Instagram can answer a refresh with a different token string. The workflow stores it when a `SECRETS_WRITE_TOKEN` secret exists (a token allowed to write this repository's Actions secrets). Otherwise it leaves the stored token in place and says so in a notice; that is not a failure, because the stored token keeps working (a refresh on November 25, 2026 returned a different string, and the stored one went on reading posts).
 
 ## Match-day posters
 
@@ -137,6 +165,10 @@ designs/registry.js                Shared design registry
 designs/switcher.js                Persistent multi-design loader and picker
 designs/switcher.css               Theme-neutral picker styling
 design-preview.html                Multi-page desktop/mobile review tool
+i18n/lang.js             Language switch: the pages as written, or in Chinese
+i18n/zh.js               The Chinese text, keyed by the English text
+i18n/lang.css            Language switch styling and adjustments for Chinese type
+i18n/tests/              Browser tests for the language switch
 script.js                Navigation and small UI behavior
 swpl-schedule.js         Safe merged rendering for official SWPL and NCCSF fixtures
 competition-schedule.js  Shared renderer for competition schedule pages
@@ -149,6 +181,7 @@ assets/favicon.svg       Browser icon
 404.html                 Branded error page
 netlify.toml             Optional Netlify config
 scripts/check_site.py    Dependency-free pre-deployment checks
+scripts/check_i18n.py    Checks that the Chinese version covers every page's text
 scripts/sync_swpl.py     Dependency-free official SWPL schedule importer
 scripts/sync_nccsf.py    Dependency-free official NCCSF schedule importer
 data/swpl.json           Build-time SWPL snapshot and local fallback
