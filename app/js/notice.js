@@ -30,9 +30,12 @@ export function createNotice(status, failure, { later = (run, ms) => setTimeout(
     if (!focus || !message) return;
     (error ? failure : status).focus({ preventScroll: true });
     if (!error) {
+      // What this call put on the page. The element is not asked for its words: the language
+      // switch rewrites them in place, and the confirmation must still leave.
+      const shown = status.firstChild;
       const id = later(() => {
         if (pending === id) pending = null;
-        if (!disposed && status.textContent === message) status.textContent = "";
+        if (!disposed && shown && status.firstChild === shown && status.childNodes.length === 1) status.textContent = "";
       }, NOTICE_MS);
       pending = id;
     }

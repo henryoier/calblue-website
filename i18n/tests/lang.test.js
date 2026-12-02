@@ -224,6 +224,23 @@ testAsync("[language] the switch is a link to the same page in the other languag
   t.equal(new URL(toChinese.href).searchParams.get("lang"), "zh");
 }));
 
+testAsync("[language] a page whose menu is drawn by a script says where the switch goes, and gets it back when the menu is drawn again", (t) => withPages(async () => {
+  for (const [language, label, other] of [["zh", "English", "en"], ["en", "中文", "zh"]]) {
+    const { doc, win } = await open(`fixture-placed.html?lang=${language}`);
+    const links = () => [...doc.querySelectorAll("#menu li")].map((item) => item.textContent).join("|");
+    t.equal(links(), language === "zh" ? `新闻|加入|${label}` : `News|Join|${label}`, "the switch is the menu's last item");
+    const first = doc.querySelector("#menu [data-lang-switch]");
+    t.equal(first.getAttribute("data-lang-switch"), other);
+    t.equal(new URL(first.href).searchParams.get("lang"), other);
+    t.equal(first.parentNode.className, "lang-switch-item");
+    win.drawMenu(["News", "Join", "Sam Example"]);
+    await settle();
+    t.equal(links(), language === "zh" ? `新闻|加入|Sam Example|${label}` : `News|Join|Sam Example|${label}`, "after the menu is drawn again");
+    t.assert(doc.querySelector("#menu [data-lang-switch]") !== first, "a new link, in the new menu");
+    t.equal(doc.querySelectorAll("[data-lang-switch]").length, 1, "and only there");
+  }
+}));
+
 testAsync("[language] a page without a menu gets the switch in a corner", (t) => withPages(async () => {
   const { doc, win, text } = await open("fixture-plain.html?lang=zh");
   const link = doc.querySelector("[data-lang-switch]");
@@ -281,6 +298,29 @@ testAsync("[language] what the site's scripts draw is in Chinese: dates, times, 
   for (const [english, p] of unchanged) t.equal(p.textContent, english, `stays as written: ${english}`);
   for (const [english, chinese, p] of attributes) t.equal(p.getAttribute("aria-label"), chinese, english);
   t.assert(texts.length >= 50 && attributes.length >= 8, "the samples were read");
+}));
+
+// The members app has its own dictionary (i18n/zh-app.js). What its screens can show is held to
+// it by the last test of the app's own test page (app/tests/zh.guard.js); here, sentences with a
+// name, a number or a date in them are held to the exact Chinese.
+testAsync("[language] the members app's text is in Chinese: sign-up, waitlist, teams, dates and times", (t) => withPages(async () => {
+  const samples = await (await fetch("app-samples.json")).json();
+  const { doc, win } = await open("fixture-app.html?lang=zh");
+  for (const [english, chinese] of samples.text) t.equal(win.CalBlueLang.t(english), chinese, english);
+  for (const english of samples.unchanged) t.equal(win.CalBlueLang.t(english), english, `stays as written: ${english}`);
+  t.assert(samples.text.length >= 80, "the samples were read");
+  // A sentence around a link is translated as a whole, on the page.
+  const sentence = doc.createElement("p");
+  sentence.append("To sign up with your account, first add your player profile in ");
+  const link = doc.createElement("a"); link.href = "#/identity"; link.textContent = "My identity";
+  sentence.append(link, ".");
+  const list = doc.createElement("p"); list.textContent = "7:00 PM PDT · Fair Oaks Park Field 2";
+  doc.body.append(sentence, list);
+  await settle();
+  t.equal(sentence.textContent, "要用账号报名，请先到我的资料添加球员资料。");
+  t.equal(sentence.querySelector("a").getAttribute("href"), "#/identity");
+  t.equal(list.textContent, "下午 7:00 PDT · Fair Oaks Park Field 2", "a time and a field");
+  t.equal(doc.querySelectorAll("[data-lang-switch]").length, 1, "the page offers the way back to English");
 }));
 
 // The home page as committed, with the match center and poster the deploy workflow last drew into

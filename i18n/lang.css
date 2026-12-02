@@ -34,6 +34,11 @@ html[data-lang="zh"] :is(h1, h2, h3, h4)[data-zh] { line-height: 1.16 !important
    as many full squares, so it is drawn smaller, in every design. Without this a four-character
    page heading leaves its last character alone on a line at a phone's width. */
 html[data-lang="zh"] :is(h1, h2)[data-zh] { zoom: .72; }
+/* The members app: the switch is the last item of its menu, at the far end of the row. Its
+   headings are set in the text font at reading sizes, so they keep their size in Chinese. */
+.lang-switch-item { margin-left: auto; }
+html[data-lang="zh"] .app-main :is(h1, h2)[data-zh] { zoom: 1; }
+
 .lang-switch-floating {
   position: fixed;
   top: 14px;

@@ -8,9 +8,15 @@ const results = [];
 let pending = Promise.resolve();
 let current = null;
 
+const starting = [];
+/** Calls `listener(name)` as each test starts. The text recorder uses it to say which suite showed a piece of text. */
+export function onTestStart(listener) { starting.push(listener); }
+function announce(name) { for (const listener of starting) listener(name); }
+
 export function test(name, fn) {
   current = { name, failures: [] };
   results.push(current);
+  announce(name);
   try {
     fn();
   } catch (error) {
@@ -60,7 +66,7 @@ export function testAsync(name, fn) {
     },
   };
   // Router/DOM tests share one browser URL and document; run async cases in order.
-  pending = pending.then(() => (beforeEach ? beforeEach() : undefined)).then(() => fn(scoped)).catch((error) => {
+  pending = pending.then(() => (beforeEach ? beforeEach() : undefined)).then(() => { announce(name); return fn(scoped); }).catch((error) => {
     record.failures.push(`threw: ${error && error.message ? error.message : error}`);
   });
 }

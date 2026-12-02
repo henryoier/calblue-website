@@ -182,6 +182,45 @@ class RepositoryTest(unittest.TestCase):
                                  names=["^CalBlue vs .+$"], patterns=[{"match": "^(\\d+) photos$", "zh": "$1 张照片"}]), [])
         self.assertEqual(missing("<h3>Legends SC vs CalBlue</h3>", names=["^CalBlue vs .+$"]), [("text", "Legends SC vs CalBlue")])
 
+    def test_the_members_app_has_its_own_dictionary_and_its_page_loads_the_switch(self):
+        source = (ROOT / check_i18n.APP_PAGE).read_text(encoding="utf-8")
+        for asset in ("i18n/lang.css", check_i18n.APP_DICTIONARY, "i18n/lang.js"):
+            self.assertIn(asset, source)
+        self.assertNotIn("i18n/zh.js", source, "a page loads one dictionary")
+        app = check_i18n.Dictionary(check_i18n.read_dictionary(
+            (ROOT / check_i18n.APP_DICTIONARY).read_text(encoding="utf-8")))
+        self.assertEqual(app.problems, [])
+        # The page's own words, shown before the app starts, are covered by the app's dictionary.
+        self.assertEqual(check_i18n.missing_in_page(check_i18n.parse(source), app), [])
+        chinese = re.compile(r"[\u3400-\u9fff]")
+        for english, entry in app.text.items():
+            for value in (entry.values() if isinstance(entry, dict) else [entry]):
+                self.assertRegex(value, chinese, english)
+
+    def test_the_samples_of_the_app_are_in_step_with_its_dictionary(self):
+        import json
+        samples = json.loads((ROOT / "i18n" / "tests" / "app-samples.json").read_text(encoding="utf-8"))
+        app = check_i18n.Dictionary(check_i18n.read_dictionary(
+            (ROOT / check_i18n.APP_DICTIONARY).read_text(encoding="utf-8")))
+        chinese = re.compile(r"[\u3000-\u303f\u3400-\u9fff\uff00-\uffef]")   # also a team's name in full-width brackets
+        self.assertGreaterEqual(len(samples["text"]), 80)
+        for english, expected in samples["text"]:
+            self.assertRegex(expected, chinese, english)
+        # A sample that must stay as written has no entry of its own.
+        for english in samples["unchanged"]:
+            self.assertNotIn(english, app.text, english)
+
+    def test_the_app_recorder_reads_text_the_way_the_browser_script_does(self):
+        script = (ROOT / "i18n" / "lang.js").read_text(encoding="utf-8")
+        recorder = (ROOT / "app" / "tests" / "zh.recorder.js").read_text(encoding="utf-8")
+        guard = (ROOT / "app" / "tests" / "zh.guard.js").read_text(encoding="utf-8")
+        tags = lambda source, name: set(re.findall(r"['\"]([A-Z]+)['\"]", re.search(name + r" = new Set\(\[([^\]]*)\]\)", source).group(1)))
+        self.assertEqual(tags(recorder, "SKIPPED"), tags(script, "SKIPPED_TAGS"))
+        attributes = lambda source: re.findall(r"['\"]([a-z-]+)['\"]", re.search(r"const ATTRIBUTES = \[([^\]]*)\]", source).group(1))
+        self.assertEqual(attributes(recorder), attributes(script))
+        separators = lambda source: re.findall(r"['\"]( [^'\"] )['\"]", re.search(r"const LIST_SEPARATORS = \[([^\]]*)\]", source).group(1))
+        self.assertEqual(separators(guard), separators(script))
+
     def test_pages_named_as_not_yet_translated_exist(self):
         for name in check_i18n.NOT_YET:
             self.assertTrue((ROOT / name).is_file(), name)
