@@ -1,0 +1,266 @@
+// The language switch in a real browser. Each case opens a page in a frame of its own, because
+// i18n/lang.js decides the language once, when the page loads. No network beyond this repository.
+import { testAsync } from "../../app/tests/runner.js";
+
+const KEY = "calblue.lang";
+const SKIPPED = new Set(["SCRIPT", "STYLE", "SVG", "NOSCRIPT", "TEMPLATE", "TEXTAREA", "CODE", "PRE"]);
+const ATTRIBUTES = ["aria-label", "alt", "title", "placeholder"];
+// The site's own pages whose text is in i18n/zh.js. scripts/check_i18n.py checks every page's
+// source; these are also put through the real script with the real dictionary.
+const REAL_PAGES = ["index.html", "404.html"];
+// What the deploy workflow regenerates on the home page is not text of the page.
+const GENERATED = /<!-- homepage-(poster|schedule):start -->[\s\S]*?<!-- homepage-\1:end -->/g;
+
+const frames = [];
+const squash = (value) => String(value).replace(/\s+/g, " ").trim();
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+async function open(address) {
+  const frame = document.createElement("iframe");
+  frame.title = "test page";
+  frame.style.cssText = "position:absolute;left:-9999px;top:0;width:420px;height:400px;border:0";
+  const loaded = new Promise((resolve, reject) => {
+    frame.addEventListener("load", resolve, { once: true });
+    frame.addEventListener("error", () => reject(new Error(`could not load ${address}`)), { once: true });
+  });
+  frame.src = address;
+  document.body.append(frame);
+  frames.push(frame);
+  await loaded;
+  const doc = frame.contentDocument;
+  return { frame, doc, win: frame.contentWindow, text: (id) => doc.getElementById(id).textContent };
+}
+
+// Every case starts with no remembered choice and leaves none behind.
+async function withPages(run) {
+  localStorage.removeItem(KEY);
+  try { await run(); } finally {
+    while (frames.length) frames.pop().remove();
+    localStorage.removeItem(KEY);
+  }
+}
+
+// English that a visitor reading Chinese would still meet: Latin letters, no Chinese character or
+// full-width mark, and not a name the dictionary keeps in English.
+function leftEnglish(doc, win) {
+  const keep = new Set(win.CALBLUE_ZH.keep);
+  const english = (text) => /[A-Za-z]/.test(text) && !/[\u3000-\u303f\u3400-\u9fff\uff00-\uffef]/.test(text) && !keep.has(text);
+  const found = [];
+  const visit = (element) => {
+    if (SKIPPED.has(element.nodeName.toUpperCase()) || element.getAttribute("translate") === "no") return;
+    for (const name of ATTRIBUTES) {
+      const value = squash(element.getAttribute(name) || "");
+      if (english(value)) found.push(`${name}: ${value}`);
+    }
+    for (const child of element.childNodes) {
+      if (child.nodeType === 1) visit(child);
+      else if (child.nodeType === 3 && english(squash(child.data))) found.push(squash(child.data));
+    }
+  };
+  visit(doc.documentElement);
+  return found;
+}
+
+testAsync("[language] asked for Chinese, a page's text, blocks, patterns and attributes are swapped", (t) => withPages(async () => {
+  const { doc, win, text } = await open("fixture.html?lang=zh");
+  t.equal(doc.documentElement.lang, "zh-Hans");
+  t.equal(doc.documentElement.dataset.lang, "zh");
+  t.equal(doc.title, "测试页面", "the title");
+  t.equal(text("plain"), "新闻", "text between line breaks and spaces");
+  t.equal(text("block"), "今天就看积分榜。", "a sentence with a link in it");
+  t.equal(doc.querySelector("#block a").getAttribute("href"), "#table", "the link stays where the page has it");
+  t.equal(doc.querySelector("#block a").textContent, "积分榜");
+  t.equal(doc.getElementById("heading").innerHTML, "第一行<br>第二行。", "a heading with a line break");
+  // A heading that holds Chinese is set for Chinese type; one that stays in English keeps the design.
+  t.equal(doc.getElementById("heading").hasAttribute("data-zh"), true);
+  t.equal(win.getComputedStyle(doc.getElementById("heading")).zoom, "0.72");
+  t.equal(doc.getElementById("name-heading").hasAttribute("data-zh"), false);
+  t.equal(win.getComputedStyle(doc.getElementById("name-heading")).zoom, "1");
+  t.equal(text("role"), "主场", "the same English, by place");
+  t.equal(text("home-link"), "首页");
+  t.equal(text("countdown"), "5 天后", "a pattern with a number");
+  t.equal(text("date"), "2026年9月13日", "a pattern with a table");
+  t.equal(text("album"), "相册：新闻", "a pattern that translates what it matched");
+  t.equal(text("entity"), "猫和老鼠", "text written with an entity");
+  t.equal(doc.getElementById("mixed").innerHTML, "新闻<strong>CalBlue</strong>新闻", "text around an element");
+  t.equal(doc.getElementById("menu").getAttribute("aria-label"), "打开导航菜单");
+  t.equal(doc.querySelector("[data-menu-toggle]").getAttribute("aria-label"), "打开导航菜单");
+  t.equal(doc.getElementById("crest").getAttribute("alt"), "队徽");
+  t.equal(doc.getElementById("search").getAttribute("placeholder"), "搜索球员");
+  t.equal(doc.getElementById("search").getAttribute("title"), "悬停文字");
+  t.equal(win.CalBlueLang.current(), "zh");
+  t.equal(win.CalBlueLang.t("News"), "新闻");
+  t.equal(win.CalBlueLang.t("No entry"), "No entry");
+}));
+
+testAsync("[language] text with no entry, and text marked translate=\"no\", stays as written", (t) => withPages(async () => {
+  const { text } = await open("fixture.html?lang=zh");
+  t.equal(text("unknown"), "No entry for this sentence.");
+  t.equal(text("stray"), "and the", "an entry given only for a place does not apply elsewhere");
+  t.equal(text("placed"), "和");
+  t.equal(text("marked"), "News");
+  t.equal(text("nested"), "News", "also inside a marked element");
+  t.equal(text("code"), "News", "preformatted text");
+}));
+
+testAsync("[language] asked for English, the page is as written", (t) => withPages(async () => {
+  const { doc, win, text } = await open("fixture.html?lang=en");
+  t.equal(doc.documentElement.lang, "en");
+  t.equal(doc.title, "Fixture page");
+  t.equal(doc.getElementById("heading").hasAttribute("data-zh"), false);
+  t.equal(squash(text("plain")), "News");
+  t.equal(text("block"), "Read the league table today.");
+  t.equal(doc.getElementById("menu").getAttribute("aria-label"), "Open navigation");
+  t.equal(win.CalBlueLang.current(), "en");
+  t.equal(win.CalBlueLang.t("News"), "News");
+}));
+
+testAsync("[language] what scripts add or change later is translated too", (t) => withPages(async () => {
+  const { doc, text } = await open("fixture.html?lang=zh");
+  const later = doc.getElementById("later");
+  later.innerHTML = '<p id="added">Added later</p><p id="added-block">Read the <a href="#x">league table</a> today.</p>'
+    + '<img id="added-image" alt="A crest"><p id="added-marked" translate="no">Added later</p>';
+  await settle();
+  t.equal(text("added"), "后来添加的", "an element added by a script");
+  t.equal(text("added-block"), "今天就看积分榜。", "a block added by a script");
+  t.equal(doc.getElementById("added-image").getAttribute("alt"), "队徽");
+  t.equal(text("added-marked"), "Added later");
+  doc.getElementById("countdown").textContent = "In 4 days";
+  doc.getElementById("added").firstChild.data = "Changed later";
+  doc.getElementById("menu").setAttribute("aria-label", "Close navigation");
+  await settle();
+  t.equal(text("countdown"), "4 天后", "text replaced by a script");
+  t.equal(text("added"), "后来修改的", "text changed in place");
+  t.equal(doc.getElementById("menu").getAttribute("aria-label"), "关闭导航菜单", "an attribute changed by a script");
+  // A sentence a script builds piece by piece becomes its block once it is whole.
+  const slow = doc.createElement("p");
+  later.append(slow);
+  slow.append("Read the ");
+  await settle();
+  const link = doc.createElement("a");
+  link.textContent = "league table";
+  slow.append(link);
+  await settle();
+  slow.append(" today.");
+  await settle();
+  t.equal(slow.textContent, "今天就看积分榜。");
+}));
+
+testAsync("[language] the choice in the address is remembered and wins over the remembered one", (t) => withPages(async () => {
+  await open("fixture.html?lang=zh");
+  t.equal(localStorage.getItem(KEY), "zh", "asking for Chinese is remembered");
+  const remembered = await open("fixture.html");
+  t.equal(remembered.doc.documentElement.dataset.lang, "zh", "the next page follows the remembered choice");
+  t.equal(remembered.text("plain"), "新闻");
+  const english = await open("fixture.html?lang=en");
+  t.equal(english.doc.documentElement.dataset.lang, "en", "the address wins");
+  t.equal(localStorage.getItem(KEY), "en");
+  const unknown = await open("fixture.html?lang=xx");
+  t.equal(unknown.doc.documentElement.dataset.lang, "en", "an unknown language in the address is ignored");
+  t.equal(localStorage.getItem(KEY), "en");
+}));
+
+testAsync("[language] with no choice made, the browser's first language decides, and nothing is remembered", (t) => withPages(async () => {
+  for (const [browser, wanted] of [["zh-CN", "zh"], ["zh-TW", "zh"], ["zh", "zh"], ["en-US", "en"], ["fr-FR", "en"]]) {
+    const { doc } = await open(`fixture.html?browser=${browser}`);
+    t.equal(doc.documentElement.dataset.lang, wanted, browser);
+  }
+  t.equal(localStorage.getItem(KEY), null);
+  localStorage.setItem(KEY, "en");
+  const { doc } = await open("fixture.html?browser=zh-CN");
+  t.equal(doc.documentElement.dataset.lang, "en", "a remembered choice wins over the browser");
+}));
+
+testAsync("[language] the switch is a link to the same page in the other language", (t) => withPages(async () => {
+  const chinese = await open("fixture.html?lang=zh&design=classic#news");
+  const toEnglish = chinese.doc.querySelector(".site-nav [data-lang-switch]");
+  t.equal(toEnglish.textContent, "English");
+  t.equal(toEnglish.getAttribute("lang"), "en");
+  t.equal(toEnglish.getAttribute("aria-label"), "Switch to English");
+  const address = new URL(toEnglish.href);
+  t.equal(address.pathname.split("/").pop(), "fixture.html");
+  t.equal(address.searchParams.get("lang"), "en");
+  t.equal(address.searchParams.get("design"), "classic", "the rest of the address is kept");
+  t.equal(address.hash, "#news");
+  const nav = chinese.doc.querySelector(".site-nav");
+  t.equal(nav.lastElementChild.className, "button", "the menu's button stays last");
+  t.equal(nav.lastElementChild.previousElementSibling, toEnglish);
+  // Where the menu folds away, the same link also stands beside the menu button; the frame is narrow.
+  const beside = chinese.doc.querySelector("[data-menu-toggle]").previousElementSibling;
+  t.equal(beside.getAttribute("data-lang-switch"), "en");
+  t.equal(beside.href, toEnglish.href);
+  t.equal(beside.textContent, "English");
+  t.equal(chinese.doc.querySelectorAll("[data-lang-switch]").length, 2);
+  t.equal(chinese.win.getComputedStyle(beside).display, "inline-flex", "beside the menu button on a narrow screen");
+  t.equal(chinese.win.getComputedStyle(toEnglish).display, "none", "and not in the folded menu");
+  chinese.frame.style.width = "1200px";
+  t.equal(chinese.win.getComputedStyle(beside).display, "none", "on a wide screen it is in the menu only");
+  t.assert(chinese.win.getComputedStyle(toEnglish).display !== "none", "shown in the menu on a wide screen");
+  const english = await open("fixture.html?lang=en");
+  const toChinese = english.doc.querySelector(".site-nav [data-lang-switch]");
+  t.equal(toChinese.textContent, "中文");
+  t.equal(toChinese.getAttribute("lang"), "zh-Hans");
+  t.equal(new URL(toChinese.href).searchParams.get("lang"), "zh");
+}));
+
+testAsync("[language] a page without a menu gets the switch in a corner", (t) => withPages(async () => {
+  const { doc, win, text } = await open("fixture-plain.html?lang=zh");
+  const link = doc.querySelector("[data-lang-switch]");
+  t.equal(link.textContent, "English");
+  t.equal(link.parentNode, doc.body);
+  t.equal(win.getComputedStyle(link).position, "fixed");
+  t.equal(text("plain"), "新闻");
+}));
+
+testAsync("[language] the page is shown once the first pass is done", (t) => withPages(async () => {
+  const { doc, win } = await open("fixture.html?lang=zh");
+  t.equal(doc.documentElement.classList.contains("lang-pending"), false);
+  t.equal(win.getComputedStyle(doc.body).visibility, "visible");
+  doc.documentElement.classList.add("lang-pending");
+  t.equal(win.getComputedStyle(doc.body).visibility, "hidden", "lang.css hides the page while it is pending");
+}));
+
+testAsync("[language] without a dictionary the page stays as written and offers no switch", (t) => withPages(async () => {
+  const { doc, win, text } = await open("fixture-none.html?lang=zh");
+  t.equal(doc.documentElement.dataset.lang, "en");
+  t.equal(text("plain"), "News");
+  t.equal(doc.querySelector("[data-lang-switch]"), null);
+  t.equal(doc.documentElement.classList.contains("lang-pending"), false);
+  t.equal(win.CalBlueLang.current(), "en");
+}));
+
+// The site's own pages, with the real script and the real dictionary. A page's markup is put into
+// an empty page that loads both, without its scripts, styles and pictures, so nothing is requested.
+async function realPage(name) {
+  const source = (await (await fetch(`../../${name}`)).text()).replace(GENERATED, "");
+  const parsed = new DOMParser().parseFromString(source, "text/html");
+  parsed.querySelectorAll("script, style, link").forEach((node) => node.remove());
+  parsed.querySelectorAll("img, source").forEach((node) => { node.removeAttribute("src"); node.removeAttribute("srcset"); });
+  const page = await open("fixture-real.html?lang=zh");
+  page.doc.title = parsed.title;
+  page.doc.body.append(...[...parsed.body.childNodes].map((node) => page.doc.importNode(node, true)));
+  await settle();
+  return page;
+}
+
+for (const name of REAL_PAGES) {
+  testAsync(`[language] ${name} in Chinese: no English is left but the names the dictionary keeps`, (t) => withPages(async () => {
+    const { doc, win } = await realPage(name);
+    t.equal(leftEnglish(doc, win).join(" | "), "");
+    t.assert(/[\u3400-\u9fff]/.test(doc.title), `the title is in Chinese: ${doc.title}`);
+  }));
+}
+
+testAsync("[language] the home page in Chinese: menu, sentences with links and headings read as written in the dictionary", (t) => withPages(async () => {
+  const { doc } = await realPage("index.html");
+  const menu = [...doc.querySelectorAll(".site-nav > a")].map((link) => link.textContent).join("|");
+  t.equal(menu, "新闻|俱乐部|球队|球员|相册|赛事|联系我们|加入 CalBlue");
+  t.equal(squash(doc.querySelector(".hero-pitch").textContent), "首支代表美国华人征战美国足协（USSF）半职业联赛 ↗的社区足球俱乐部。");
+  t.equal(doc.querySelector(".hero-pitch a").getAttribute("href"), "https://pacific.swplsoccer.com/teams");
+  t.equal(doc.querySelector("#news h2").innerHTML, "来自球队的<br>最新消息。");
+  t.equal(doc.querySelector("#values h3").textContent, "拼搏");
+  t.equal([...doc.querySelectorAll(".footer-links > div > span")].map((label) => label.textContent).join("|"), "导航|联系|关注我们");
+  t.equal(squash(doc.querySelector(".schedule-source").textContent).startsWith("赛程数据来自 CalBlue 的 SWPL 官方主页 ↗ 和 2026 NCCSF 秋季联赛官方赛程 ↗。"), true,
+    squash(doc.querySelector(".schedule-source").textContent));
+  t.equal(doc.querySelector(".brand span").textContent, "CALBLUE", "the wordmark stays");
+}));

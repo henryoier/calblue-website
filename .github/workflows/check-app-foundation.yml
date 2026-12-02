@@ -34,6 +34,11 @@ jobs:
         # --no-sandbox: hosted runners forbid the unprivileged user namespaces Chrome's sandbox needs.
         # --min-tests: 300 ran when this step was added; a page that silently loses suites must not pass.
         run: python3 scripts/run_browser_tests.py --no-sandbox --min-tests 250
+      - name: Test the language switch in headless Chrome (invented pages, and the site's own pages in Chinese)
+        # --min-tests: 13 ran when this step was added.
+        run: python3 scripts/run_browser_tests.py --no-sandbox --page i18n/tests/ --min-tests 12
+      - name: Check that the Chinese version covers the public pages
+        run: python3 scripts/check_i18n.py
       - name: Test Pages artifact visibility recovery
         run: node tests/test_pages_artifact_wait.js
       - name: Validate the public site
