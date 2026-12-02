@@ -436,20 +436,14 @@ export function sessionAttendanceLabel(attendance) {
 }
 
 /**
- * The mark beside a name on the roster. The list is the attendance: once a session has started,
- * someone nobody marked counts as having played.
+ * The roster's counts in one line. The club does not take roll: once a session has started,
+ * everyone on its list played. An absence or an excuse recorded in the database is still counted.
  */
-export function sessionMarkText(attendance, started) {
-  if (!["present", "absent", "excused"].includes(attendance)) return started === true ? "Counts as played" : "Not marked";
-  return sessionAttendanceLabel(attendance);
-}
-
-/** The roster's counts in one line. After kick-off the unmarked are among those who played. */
 export function sessionCountsText(counts, started) {
+  const exceptions = (counts.absent ? ` · Absent ${counts.absent}` : "") + (counts.excused ? ` · Excused ${counts.excused}` : "");
   return started === true
-    ? `Signed up ${counts.signed_up} · Played ${counts.present + counts.unmarked} · Absent ${counts.absent} · Excused ${counts.excused}`
-    : `Signed up ${counts.signed_up} · Present ${counts.present} · Absent ${counts.absent} · Excused ${counts.excused} · `
-      + `Not marked ${counts.unmarked}`;
+    ? `On the list ${counts.signed_up} · Played ${counts.present + counts.unmarked}${exceptions}`
+    : `Signed up ${counts.signed_up}${exceptions}`;
 }
 
 /**
@@ -467,10 +461,9 @@ export function sessionPreviewGroups(preview) {
   return { played, notPlayed };
 }
 
-/** One line of those who played: the amount when there is one, and whether it rests on the rule. */
+/** One line of those who played: the amount, when the session has a fee. */
 export function sessionPlayedText(line) {
-  const parts = [line.charged ? sessionChargeText(line) : "", line.unmarked ? "not marked: on the list, so counted" : ""];
-  return parts.filter(Boolean).join(", ");
+  return line.charged ? sessionChargeText(line) : "";
 }
 
 /** Why someone on the list did not play, and what it costs when the session has a no-show fee. */
@@ -535,8 +528,13 @@ export function sessionStateText(choice, player, session, now = Date.now()) {
     const before = choice.state === "in" ? "had a place" : (player.is_self ? "were on the waitlist" : "was on the waitlist");
     return `${player.is_self ? "You" : name} ${before}. This session is cancelled.`;
   }
-  if (choice.state === "in") return player.is_self ? "You're in." : `${name} is in.`;
+  // The list is locked at kick-off: whoever is on it stays on it, and whoever was waiting is not on it.
+  if (choice.state === "in") return (player.is_self ? "You're in." : `${name} is in.`) + (session.started ? " The list is locked." : "");
   if (choice.state === "waiting") {
+    if (session.started) {
+      return player.is_self ? "You were on the waitlist at kick-off, so you are not on the list."
+        : `${name} was on the waitlist at kick-off, so is not on the list.`;
+    }
     return player.is_self
       ? `You're number ${choice.position} on the waitlist. If a place opens you move in automatically.`
       : `${name} is number ${choice.position} on the waitlist. If a place opens they move in automatically.`;

@@ -165,7 +165,7 @@ testAsync("[attendance] the report opens on the club's current quarter with both
     t.equal(JSON.stringify(service.calls.report[0].slice(0, 2)), JSON.stringify(["2026-10-01", "2026-12-31"]));
     t.equal(view.main.querySelector("[data-report-summary]").textContent,
       "Oct 1, 2026 to Dec 31, 2026: 3 sessions, 2 not finished yet.");
-    t.assert(view.main.querySelector("header").textContent.includes("The list is the attendance"));
+    t.assert(view.main.querySelector("header").textContent.includes("The club does not take roll"));
     const heads = (table) => [...view.main.querySelectorAll(`[data-report-${table}] thead th`)].map((cell) => cell.textContent).join(",");
     t.equal(heads("players"), "Player,Total played,Pickup,Training,Games,Absent,Excused,Late cancels");
     t.equal(heads("sessions"), "Date,Session,Signed up,Played,Absent,Excused");
@@ -178,6 +178,23 @@ testAsync("[attendance] the report opens on the club's current quarter with both
     // The unmarked of a started session played; those of a session that has not started have not.
     t.equal(sessions.join("|"), "Dec 5, 2026,Invented pickup (pickup),16,14,1,1|"
       + "Dec 6, 2026,Invented training (training, not finished),9,8,1,0|Dec 12, 2026,Invented game (game, not started),5,0,0,0");
+  });
+});
+
+testAsync("[attendance] the club does not take roll: with no absence or excuse on record the tables have no such columns", async (t) => {
+  const service = reportTestService({ report: async (from, to) => ({ from, to,
+    sessions: [{ id: sessionTestId(1), title: "Invented pickup", game_type: "pickup", game_date: "2026-12-05", status: "published",
+      started: true, signed_up: 12, played: 12, present: 0, absent: 0, excused: 0, unmarked: 12, late_cancels: 1 }],
+    players: [{ player_id: sessionTestId(911), display_name: "Sam Example", has_account: true, pickup: 1, training: 0, games: 0,
+      absent: 0, excused: 0, late_cancels: 1 }] }) });
+  await withAdmin(attendanceView, { service }, async (view) => {
+    const heads = (table) => [...view.main.querySelectorAll(`[data-report-${table}] thead th`)].map((cell) => cell.textContent).join(",");
+    const rows = (table) => [...view.main.querySelectorAll(`[data-report-${table}] tbody tr`)].map((row) => (
+      [...row.children].map((cell) => cell.textContent.replace(/\s+/g, " ").trim()).join(","))).join("|");
+    t.equal(heads("players"), "Player,Total played,Pickup,Training,Games,Late cancels");
+    t.equal(rows("players"), "Sam Example,1,1,0,0,1");
+    t.equal(heads("sessions"), "Date,Session,Signed up,Played");
+    t.equal(rows("sessions"), "Dec 5, 2026,Invented pickup (pickup, not finished),12,12");
   });
 });
 

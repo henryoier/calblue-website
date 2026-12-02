@@ -257,7 +257,7 @@ testAsync("[sessions app] check-in opens for the session in the address, and wal
       await view.app.start(); await sessionTestSettle();
       t.equal(built.length, expected, roles.join());
       t.equal(services[0].calls.detail[0][0], sessionTestId(1));
-      t.equal(view.main.querySelector("h1").textContent, "Check-in: Invented pickup 1");
+      t.equal(view.main.querySelector("h1").textContent, "Roster: Invented pickup 1");
       t.equal(Boolean(view.main.querySelector("#walkin-title")), expected === 1, roles.join());
       t.equal(view.main.querySelectorAll("[data-checkin-row]").length, 3);
     } finally { view.dispose(); }

@@ -83,12 +83,14 @@ placeholder, and "Manage pickup" with pickup games only.
   dismisses either (`js/notice.js`).
 - **Unclear answers are not retried blindly.** When a change may or may not have reached the
   database, the screen says it could not confirm and reads the current state again.
-- **Organisers.** On the roster page an admin adds a member or a guest (ticking "they are here
-  now" marks them present), takes a name off before kick-off, and moves players; a captain moves
-  players and marks attendance.
-- **The list is the attendance.** Once a session has started, everyone on its list counts as
-  having played, and organisers mark only who did not come (absent or excused). The roster, the
-  finishing preview and the attendance report count this way; the database decides it.
+- **Organisers.** On the roster page an admin adds a member or a guest (also after kick-off, for
+  someone who played without signing up), takes a name off before kick-off, and moves players; a
+  captain moves players.
+- **The list is the attendance.** The club does not take roll. A session's list is locked at
+  kick-off: after that nobody can be taken off it (an admin can still add someone who played),
+  and everyone on it counts as having played. No screen marks anyone present, absent or excused.
+  The roster, the finishing preview and the attendance report count this way; the database
+  decides it, and an absence recorded there is still shown and counted.
 - **Finishing shows before it writes.** "Finish session" shows who played and who did not, and
   what will be charged when a fee is set. "Finalise attendance" (or "Finalise and write charges")
   sends the number of charges and their total back. If attendance changed in between, nothing is

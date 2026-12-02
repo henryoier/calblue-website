@@ -230,7 +230,7 @@ export function createApp({ root = document, session = defaultSession, loadClien
       { pattern: "/sessions", title: "Sessions", view: renderSessions },
       { pattern: "/sessions/run", title: "Sessions to finish", auth: true, view: renderSessionsRun },
       { pattern: "/sessions/:session", title: "Session", view: renderSession },
-      { pattern: "/sessions/:session/check-in", title: "Check-in", auth: true, view: renderCheckIn },
+      { pattern: "/sessions/:session/check-in", title: "Roster", auth: true, view: renderCheckIn },
       { pattern: "/admin/attendance", title: "Attendance", auth: true, roles: ["admin"], view: renderAttendance },
       { pattern: "/admin/fees", title: "Fees", auth: true, roles: ["admin"], view: renderFees },
       { pattern: "/admin/admins", title: "Admins", auth: true, roles: ["admin"], view: renderAdmins },
