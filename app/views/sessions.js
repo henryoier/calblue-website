@@ -10,8 +10,9 @@ import { SESSION_LIMITS, sessionId, sessionActionLabel, sessionChoice, sessionCl
 
 const sessionTitle = (session) => session.title.trim() || "Untitled session";
 const sessionHref = (session) => `#/sessions/${session.id}`;
-const sessionPlace = (session) => [session.venue?.name.trim() || "Place to be confirmed", session.field_label]
-  .filter(Boolean).join(", ");
+// The saved venue and the field. A field label alone is a place too: the club has few saved venues.
+const sessionPlace = (session) => [session.venue?.name.trim(), session.field_label?.trim()]
+  .filter(Boolean).join(", ") || "Place to be confirmed";
 
 const teamsOf = (session) => session.teams || [];
 const teamOf = (session, id) => teamsOf(session).find((team) => team.id === id) || null;

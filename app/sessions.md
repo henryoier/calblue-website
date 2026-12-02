@@ -96,8 +96,9 @@ placeholder, and "Manage pickup" with pickup games only.
   and time, with its teams; and each league game of the next four weeks listed in the public
   site's `data/nccsf.json` and `data/swpl.json` (`FIXTURE_SOURCES` in `config.js`). One button
   creates the ticked ones as drafts. Nothing is created on its own, and a draft takes no sign-ups
-  until someone publishes it on Manage sessions. A game's venue goes into its notes unless the
-  club has saved a venue of that name.
+  until someone publishes it on Manage sessions. A game's venue becomes its field label, which the
+  sign-up list shows as the place, and its map link goes into the notes; a venue the club has
+  saved under that name is used instead.
 - **Copy to a new date** opens a new draft with the same details and teams and every time moved
   one week later. Nothing is saved until the form is saved.
 - **Times** are shown in the session's own timezone, not the browser's.

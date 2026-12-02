@@ -599,3 +599,19 @@ testAsync("[session page] a session the database does not have is reported, and 
     t.equal(service.calls.detail.length, 2);
   });
 });
+
+testAsync("[sessions list] a session with a field but no saved venue shows the field, not \"to be confirmed\"", async (t) => {
+  const service = sessionTestService({ sessions: [
+    sessionTestSummary(1, { venue: null, field_label: "Fair Oaks Park Field 2" }),
+    sessionTestSummary(2, { venue: null, field_label: "   " }),
+    sessionTestSummary(3, { venue: { name: "Invented Park", address: null, map_url: null }, field_label: null })] });
+  await withList({ service }, async (view) => {
+    const rows = view.rows().map((row) => row.textContent.replace(/\s+/g, " "));
+    t.assert(rows[0].includes("· Fair Oaks Park Field 2 ") && !rows[0].includes("to be confirmed"), rows[0]);
+    t.assert(rows[1].includes("· Place to be confirmed "), rows[1]);
+    t.assert(rows[2].includes("· Invented Park ") && !rows[2].includes("Invented Park,"), rows[2]);
+  });
+  await withDetail({ service }, async (view) => {
+    t.assert(view.text().includes("Fair Oaks Park Field 2") && !view.text().includes("to be confirmed"), "the session's page says the same");
+  });
+});

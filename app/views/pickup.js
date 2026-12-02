@@ -47,9 +47,9 @@ export function pickupView(mainEl, { service, context = {}, sessions = false } =
     && (typeof context.isCurrent !== "function" || context.isCurrent());
   if (!routeCurrent()) return () => {};
   mount(mainEl, html`
-    <section class="app-pickup" aria-labelledby="pickup-title">
+    <section class="app-pickup" aria-labelledby="pickup-heading">
       <header class="app-state">
-        <p class="app-eyebrow">Organize a game</p><h1 id="pickup-title">${sessions ? "Manage sessions" : "Manage pickup games"}</h1>
+        <p class="app-eyebrow">Organize a game</p><h1 id="pickup-heading">${sessions ? "Manage sessions" : "Manage pickup games"}</h1>
         <p>Create a draft, review its local times, then publish it. Organizers manage only their assigned teams; fee overrides require an administrator.</p>
         ${sessions ? html`<p class="app-muted">Training, pickup and games are managed here. Members sign up on the Sessions page once a session is published.</p>`
           : html`<p class="app-muted">Member game browsing and registration are separate upcoming features. This screen manages pickup games only.</p>`}

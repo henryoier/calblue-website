@@ -62,7 +62,8 @@ function field(name, type = "text", hint = "") {
   `;
 }
 
-export function identityView(mainEl, { service, context = {} } = {}) {
+// `sessions`: the session screens are on, so signing up is no longer described as a future feature.
+export function identityView(mainEl, { service, context = {}, sessions = false } = {}) {
   let disposed = false;
   let listGeneration = 0;
   let detailGeneration = 0;
@@ -83,7 +84,9 @@ export function identityView(mainEl, { service, context = {} } = {}) {
         <p class="app-eyebrow">Member profile</p><h1 id="identity-title">My identity</h1>
         <p>Your account can have one player identity of its own. Children have separate identities managed by their guardian.</p>
         <p>Creating or editing a player identity does not change your account name or grant account roles.</p>
-        <p class="app-muted">Official-league participation requires a verified identity and competition approval. Players with their own account also need the player role. Pickup and training do not require identity verification. Registration and scheduling are separate, upcoming features.</p>
+        <p class="app-muted">Official-league participation requires a verified identity and competition approval. Players with their own account also need the player role. Pickup and training do not require identity verification. ${sessions === true
+          ? html`<span data-identity-sessions>Sign up on the <a href="#/sessions">Sessions page</a>.</span>`
+          : "Registration and scheduling are separate, upcoming features."}</p>
       </header>
       <div class="app-identity-toolbar">
         <button type="button" class="app-button" data-identity-action="reload">Reload identities</button>
