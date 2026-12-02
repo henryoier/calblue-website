@@ -38,9 +38,11 @@ export function reportTestService(overrides = {}) {
     report: async (from, to) => ({ from, to,
       sessions: [
         { id: sessionTestId(1), title: "Invented pickup", game_type: "pickup", game_date: "2026-12-05", status: "locked",
-          signed_up: 16, present: 14, absent: 1, excused: 1, unmarked: 0, late_cancels: 2 },
+          started: true, signed_up: 16, played: 14, present: 14, absent: 1, excused: 1, unmarked: 0, late_cancels: 2 },
         { id: sessionTestId(2), title: "Invented training", game_type: "training", game_date: "2026-12-06", status: "published",
-          signed_up: 9, present: 0, absent: 0, excused: 0, unmarked: 9, late_cancels: 0 }],
+          started: true, signed_up: 9, played: 8, present: 0, absent: 1, excused: 0, unmarked: 8, late_cancels: 0 },
+        { id: sessionTestId(3), title: "Invented game", game_type: "friendly", game_date: "2026-12-12", status: "published",
+          started: false, signed_up: 5, played: 0, present: 0, absent: 0, excused: 0, unmarked: 5, late_cancels: 0 }],
       players: [
         { player_id: sessionTestId(911), display_name: "Sam Example", has_account: true, pickup: 9, training: 6, games: 3, absent: 1, excused: 0, late_cancels: 0 },
         { player_id: sessionTestId(912), display_name: "Lee Example", has_account: false, pickup: 4, training: 11, games: 0, absent: 0, excused: 2, late_cancels: 2 }] }),
@@ -74,7 +76,7 @@ testAsync("[fees] each session type shows the fee in force, and a type with no e
     t.equal(view.main.querySelector("h1").textContent, "Fees");
     t.equal(view.type("pickup").querySelector("[data-fee-current]").textContent,
       "$5.00 for each player who played, since Jan 1, 2026.");
-    t.equal(view.type("training").querySelector("[data-fee-current]").textContent, "No fee.");
+    t.equal(view.type("training").querySelector("[data-fee-current]").textContent, "No fee is set.");
     t.equal(view.form("pickup").elements.namedItem("from").value, TODAY);
     t.equal(view.form("pickup").querySelector("button").textContent, "Set the pickup fee");
     t.assert(view.text().includes("Charges already written never change."), view.text());
@@ -162,14 +164,20 @@ testAsync("[attendance] the report opens on the club's current quarter with both
     t.equal(view.main.querySelector("h1").textContent, "Attendance");
     t.equal(JSON.stringify(service.calls.report[0].slice(0, 2)), JSON.stringify(["2026-10-01", "2026-12-31"]));
     t.equal(view.main.querySelector("[data-report-summary]").textContent,
-      "Oct 1, 2026 to Dec 31, 2026: 2 sessions, 1 not finished yet.");
+      "Oct 1, 2026 to Dec 31, 2026: 3 sessions, 2 not finished yet.");
+    t.assert(view.main.querySelector("header").textContent.includes("The list is the attendance"));
+    const heads = (table) => [...view.main.querySelectorAll(`[data-report-${table}] thead th`)].map((cell) => cell.textContent).join(",");
+    t.equal(heads("players"), "Player,Total played,Pickup,Training,Games,Absent,Excused,Late cancels");
+    t.equal(heads("sessions"), "Date,Session,Signed up,Played,Absent,Excused");
     const players = [...view.main.querySelectorAll("[data-report-players] tbody tr")].map((row) => (
       [...row.children].map((cell) => cell.textContent.trim()).join(",")));
-    t.equal(players.join("|"), "Sam Example,9,6,3,1,0,0|Lee Example (no account),4,11,0,0,2,2");
+    t.equal(players.join("|"), "Sam Example,18,9,6,3,1,0,0|Lee Example (no account),15,4,11,0,0,2,2");
     t.equal(view.main.querySelectorAll("[data-report-no-account]").length, 1);
     const sessions = [...view.main.querySelectorAll("[data-report-sessions] tbody tr")].map((row) => (
       [...row.children].map((cell) => cell.textContent.replace(/\s+/g, " ").trim()).join(",")));
-    t.equal(sessions.join("|"), "Dec 5, 2026,Invented pickup (pickup),16,14,1,1,0|Dec 6, 2026,Invented training (training, not finished),9,0,0,0,9");
+    // The unmarked of a started session played; those of a session that has not started have not.
+    t.equal(sessions.join("|"), "Dec 5, 2026,Invented pickup (pickup),16,14,1,1|"
+      + "Dec 6, 2026,Invented training (training, not finished),9,8,1,0|Dec 12, 2026,Invented game (game, not started),5,0,0,0");
   });
 });
 
@@ -187,9 +195,10 @@ testAsync("[attendance] other dates are read on Show, and both tables download a
     view.main.querySelector('[data-report-download="sessions"]').click();
     t.equal(saved.length, 2);
     t.equal(saved[0][0], "calblue-attendance-players-2026-07-01-to-2026-09-30.csv");
-    t.assert(saved[0][1].startsWith("Player,Account,Pickup sessions,Training sessions,Games,Absent,Excused,Late cancellations\r\nSam Example,yes,9,6,3,1,0,0\r\n"), saved[0][1]);
+    t.assert(saved[0][1].startsWith("Player,Account,Total played,Pickup sessions,Training sessions,Games,Absent,Excused,Late cancellations\r\nSam Example,yes,18,9,6,3,1,0,0\r\n"), saved[0][1]);
     t.equal(saved[1][0], "calblue-attendance-sessions-2026-07-01-to-2026-09-30.csv");
-    t.assert(saved[1][1].includes("2026-12-05,Invented pickup,Pickup,yes,16,14,1,1,0,2"), saved[1][1]);
+    t.assert(saved[1][1].includes("2026-12-05,Invented pickup,Pickup,Finished,16,14,1,1,2"), saved[1][1]);
+    t.assert(saved[1][1].includes("2026-12-06,Invented training,Training,Not finished,9,8,1,0,0"), saved[1][1]);
     t.equal(view.status().textContent, "The sessions table was downloaded.");
   });
 });

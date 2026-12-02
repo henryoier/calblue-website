@@ -3,8 +3,8 @@
 import { html, mount } from "../js/dom.js";
 import { createNotice } from "../js/notice.js";
 import { FEE_TYPES, feeDate, feeDateText, feeInForce, feeText, feeUpcoming } from "../js/fees.js";
-import { sessionClubToday, sessionDate, sessionProblemText, sessionQuarter, sessionReportCsv,
-  sessionTypeLabel } from "../js/sessions.js";
+import { sessionClubToday, sessionDate, sessionPlayedTotal, sessionProblemText, sessionQuarter, sessionReportCsv,
+  sessionReportState, sessionTypeLabel } from "../js/sessions.js";
 
 function adminScreen(mainEl, section, context) {
   let disposed = false;
@@ -72,7 +72,7 @@ export function feesView(mainEl, { service, context = {}, today = sessionClubTod
           <h2 id="fee-${type}-title">${label}</h2>
           <p data-fee-current>${current && current.amount > 0
             ? `${feeText(current.amount)} for each player who played, since ${feeDateText(current.effective_from)}.`
-            : "No fee."}</p>
+            : "No fee is set."}</p>
           ${upcoming.map((row) => html`<p data-fee-upcoming>From ${feeDateText(row.effective_from)}: ${feeText(row.amount).toLowerCase() === "no fee"
             ? "no fee" : feeText(row.amount)}.</p>`)}
           <form data-fee-form="${type}" class="app-sessions-fields">
@@ -153,9 +153,9 @@ export function attendanceView(mainEl, { service, context = {}, today = sessionC
     <section class="app-sessions app-sessions-admin" aria-labelledby="attendance-title">
       <header class="app-state">
         <p class="app-eyebrow">Sessions</p><h1 id="attendance-title">Attendance</h1>
-        <p>Who came to training, pickup and games between two dates. A session counts once it is open for sign-up;
-          its numbers are final once it is finished. A player with no account was added by name: their fees are
-          recorded but reach nobody's bill.</p>
+        <p>Who took part in training, pickup and games between two dates. The list is the attendance: once a
+          session has started, everyone on its list counts as having played, unless marked absent or excused.
+          A session's numbers are final once it is finished. A player with no account was added by name.</p>
       </header>
       <form data-report-form class="app-sessions-fields">
         <div class="app-sessions-field"><label for="report-from">From</label>
@@ -190,21 +190,22 @@ export function attendanceView(mainEl, { service, context = {}, today = sessionC
       </div>
       <h2>By player</h2>
       ${report.players.length ? html`<div class="app-sessions-scroll"><table class="app-sessions-table" data-report-players>
-        <thead><tr><th scope="col">Player</th><th scope="col">Pickup</th><th scope="col">Training</th>
+        <thead><tr><th scope="col">Player</th><th scope="col">Total played</th><th scope="col">Pickup</th><th scope="col">Training</th>
           <th scope="col">Games</th><th scope="col">Absent</th><th scope="col">Excused</th><th scope="col">Late cancels</th></tr></thead>
         <tbody>${report.players.map((player) => html`<tr><th scope="row">${player.display_name.trim() || "Unnamed player"}${
           player.has_account ? null : html` <span class="app-muted" data-report-no-account>(no account)</span>`}</th>
+          <td data-report-total>${sessionPlayedTotal(player)}</td>
           <td>${player.pickup}</td><td>${player.training}</td><td>${player.games}</td><td>${player.absent}</td><td>${player.excused}</td>
           <td>${player.late_cancels}</td></tr>`)}</tbody></table></div>` : html`<p>Nobody attended or missed a session in these dates.</p>`}
       <h2>By session</h2>
       ${report.sessions.length ? html`<div class="app-sessions-scroll"><table class="app-sessions-table" data-report-sessions>
-        <thead><tr><th scope="col">Date</th><th scope="col">Session</th><th scope="col">Signed up</th><th scope="col">Present</th>
-          <th scope="col">Absent</th><th scope="col">Excused</th><th scope="col">Not marked</th></tr></thead>
+        <thead><tr><th scope="col">Date</th><th scope="col">Session</th><th scope="col">Signed up</th><th scope="col">Played</th>
+          <th scope="col">Absent</th><th scope="col">Excused</th></tr></thead>
         <tbody>${report.sessions.map((session) => html`<tr><td>${feeDateText(session.game_date)}</td>
           <th scope="row">${session.title.trim() || "Untitled session"} (${sessionTypeLabel(session.game_type).toLowerCase()}${
-            session.status === "locked" ? "" : ", not finished"})</th>
-          <td>${session.signed_up}</td><td>${session.present}</td><td>${session.absent}</td><td>${session.excused}</td>
-          <td>${session.unmarked}</td></tr>`)}</tbody></table></div>` : html`<p>No sessions in these dates.</p>`}`);
+            session.status === "locked" ? "" : `, ${sessionReportState(session).toLowerCase()}`})</th>
+          <td>${session.signed_up}</td><td>${session.played}</td><td>${session.absent}</td><td>${session.excused}</td>
+          </tr>`)}</tbody></table></div>` : html`<p>No sessions in these dates.</p>`}`);
   }
 
   async function load() {

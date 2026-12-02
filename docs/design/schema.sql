@@ -3343,19 +3343,22 @@ language sql stable security definer set search_path = '' as $$
   where r.game_id = p_session and r.participation in ('player','keeper')
 $$;
 
--- Exactly the rows write_game_attendance_charges() will act on, and what it
--- will write for each: a game fee for a present player, a no-show fee for an
--- absent or unmarked one when the session has such a fee, otherwise nothing.
+-- The list is the attendance: a signed-up player played unless an organiser
+-- marked them absent or excused. finalise_session() writes that down (it marks
+-- the unmarked present) before write_game_attendance_charges() runs, so these
+-- are exactly the rows that function acts on and what it writes for each: a
+-- game fee for someone who played, a no-show fee for an absent player when the
+-- session has such a fee, otherwise nothing. `attendance` is the stored mark.
 -- The preview and the finishing check both read this, so they cannot disagree.
 create function public.session_charge_lines(p_session uuid)
 returns table(player_id uuid, display_name text, attendance text, kind text, amount numeric,
   payer_account_id uuid, payer_name text, via_guardian boolean)
 language sql stable security definer set search_path = '' as $$
   select r.player_id, pl.display_name, r.attendance,
-    case when r.attendance = 'present' and fees.fee > 0 then 'game_fee'
-         when r.attendance in ('absent','unknown') and fees.no_show > 0 then 'no_show' end,
-    case when r.attendance = 'present' and fees.fee > 0 then fees.fee
-         when r.attendance in ('absent','unknown') and fees.no_show > 0 then fees.no_show end,
+    case when r.attendance in ('present','unknown') and fees.fee > 0 then 'game_fee'
+         when r.attendance = 'absent' and fees.no_show > 0 then 'no_show' end,
+    case when r.attendance in ('present','unknown') and fees.fee > 0 then fees.fee
+         when r.attendance = 'absent' and fees.no_show > 0 then fees.no_show end,
     pl.payer_account_id, nullif(payer.display_name, ''),
     pl.account_id is null and pl.guardian_account_id is not null
   from public.game_registrations r
@@ -3367,9 +3370,11 @@ language sql stable security definer set search_path = '' as $$
     and r.participation in ('player','keeper')
 $$;
 
--- The list: published sessions that have not started, twenty to a page, for
--- anyone. p_device is the secret of a phone that added names without an
--- account: those names and their sign-ups come back as the caller's own.
+-- The list: sessions that have not started, twenty to a page, for anyone: the
+-- published ones, and a cancelled one that somebody is still signed up for,
+-- so that they see it is off (a sign-up exists only if it had been published).
+-- p_device is the secret of a phone that added names without an account:
+-- those names and their sign-ups come back as the caller's own.
 create function public.list_sessions(p_offset integer default 0, p_device text default null)
 returns jsonb
 language plpgsql stable security definer set search_path = '' as $$
@@ -3382,7 +3387,11 @@ begin
   select coalesce(array_agg(page.id order by page.start_time, page.id), '{}'::uuid[]) into ids
     from (select g.id, g.start_time from public.games g
            where g.game_type in ('pickup','training','friendly')
-             and g.status in ('published','reg_closed') and g.start_time > now()
+             and g.start_time > now()
+             and (g.status in ('published','reg_closed')
+                  or (g.status = 'cancelled' and exists (
+                        select 1 from public.game_registrations r
+                         where r.game_id = g.id and r.status in ('registered','waitlisted'))))
            order by g.start_time, g.id limit 21 offset p_offset) page;
   select coalesce(jsonb_agg(public.session_summary(listed.id)
       || jsonb_build_object('my_sign_ups', public.session_my_sign_ups(listed.id, phone_hash))
@@ -3908,7 +3917,8 @@ begin
   return jsonb_build_object('sessions', sessions_json);
 end $$;
 
--- Who would be charged, how much and why, before anything is written.
+-- Who played and who would be charged, how much and why, before anything is
+-- written. `unmarked` says a line rests on the rule, not on an organiser's mark.
 create function public.preview_session_charges(p_session uuid) returns jsonb
 language plpgsql stable security definer set search_path = '' as $$
 declare game public.games; charged jsonb; not_charged jsonb; total numeric; charged_count integer;
@@ -3926,11 +3936,13 @@ begin
   select
     coalesce(jsonb_agg(jsonb_build_object('player_id', l.player_id, 'display_name', l.display_name,
         'kind', l.kind, 'amount', l.amount, 'billable', l.payer_account_id is not null,
-        'payer_name', l.payer_name, 'via_guardian', l.via_guardian)
+        'payer_name', l.payer_name, 'via_guardian', l.via_guardian,
+        'unmarked', l.attendance = 'unknown')
       order by l.display_name, l.player_id) filter (where l.kind is not null), '[]'::jsonb),
     coalesce(jsonb_agg(jsonb_build_object('player_id', l.player_id, 'display_name', l.display_name,
-        'reason', case l.attendance when 'unknown' then 'unmarked' when 'present' then 'no_fee'
-                  else l.attendance end)
+        'reason', case when l.attendance in ('present','unknown') then 'no_fee'
+                  else l.attendance end,
+        'unmarked', l.attendance = 'unknown')
       order by l.display_name, l.player_id) filter (where l.kind is null), '[]'::jsonb),
     coalesce(sum(l.amount), 0), count(l.kind)
     into charged, not_charged, total, charged_count
@@ -3944,7 +3956,8 @@ begin
     'players', charged_count, 'total', total);
 end $$;
 
--- Finish a session: mark it played, let the released writer create the
+-- Finish a session: mark whoever is still unmarked present (the list is the
+-- attendance), mark the session played, let the released writer create the
 -- charges and lock it, all in one transaction. The caller sends the count and
 -- total it was shown; if attendance changed since, nothing is written.
 -- Finishing a finished session returns what was written and changes nothing.
@@ -3993,6 +4006,9 @@ begin
   if expected_count <> p_expected_players or expected_sum <> p_expected_total then
     raise exception 'session_changed' using errcode = 'P0001';
   end if;
+  update public.game_registrations r set attendance = 'present'
+   where r.game_id = p_session and r.status = 'registered'
+     and r.participation in ('player','keeper') and r.attendance = 'unknown';
   if game.status <> 'completed' then
     update public.games g set status = 'completed' where g.id = p_session;
   end if;
@@ -4009,6 +4025,10 @@ end $$;
 
 -- Attendance for admins: one row per session and one per player, counted in
 -- the database so a busy quarter cannot be cut short by a page limit.
+-- The list is the attendance: once a session has started, a signed-up player
+-- played unless marked absent or excused. That is `played` per session and
+-- the pickup, training and games counts per player; `present` and `unmarked`
+-- say how many of them an organiser marked and how many rest on the rule.
 create function public.attendance_report(p_from date, p_to date) returns jsonb
 language plpgsql stable security definer set search_path = '' as $$
 declare sessions_json jsonb; players_json jsonb;
@@ -4022,12 +4042,15 @@ begin
   end if;
   select coalesce(jsonb_agg(jsonb_build_object('id', g.id, 'title', g.title,
       'game_type', g.game_type, 'game_date', g.game_date, 'status', g.status,
-      'signed_up', s.signed_up, 'present', s.present, 'absent', s.absent,
+      'started', g.start_time <= now(),
+      'signed_up', s.signed_up, 'played', s.played, 'present', s.present, 'absent', s.absent,
       'excused', s.excused, 'unmarked', s.unmarked, 'late_cancels', s.late_cancels)
       order by g.start_time, g.id), '[]'::jsonb) into sessions_json
     from public.games g
     cross join lateral (
       select count(*) filter (where r.status = 'registered') as signed_up,
+             count(*) filter (where r.status = 'registered' and (r.attendance = 'present'
+               or (r.attendance = 'unknown' and g.start_time <= now()))) as played,
              count(*) filter (where r.status = 'registered' and r.attendance = 'present') as present,
              count(*) filter (where r.status = 'registered' and r.attendance = 'absent') as absent,
              count(*) filter (where r.status = 'registered' and r.attendance = 'excused') as excused,
@@ -4045,11 +4068,14 @@ begin
       order by t.display_name, t.player_id), '[]'::jsonb) into players_json
     from (
       select r.player_id, pl.display_name, pl.payer_account_id is not null as has_account,
-        count(*) filter (where r.status = 'registered' and r.attendance = 'present'
+        count(*) filter (where r.status = 'registered' and (r.attendance = 'present'
+                           or (r.attendance = 'unknown' and g.start_time <= now()))
                            and g.game_type = 'pickup') as pickup,
-        count(*) filter (where r.status = 'registered' and r.attendance = 'present'
+        count(*) filter (where r.status = 'registered' and (r.attendance = 'present'
+                           or (r.attendance = 'unknown' and g.start_time <= now()))
                            and g.game_type = 'training') as training,
-        count(*) filter (where r.status = 'registered' and r.attendance = 'present'
+        count(*) filter (where r.status = 'registered' and (r.attendance = 'present'
+                           or (r.attendance = 'unknown' and g.start_time <= now()))
                            and g.game_type = 'friendly') as games,
         count(*) filter (where r.status = 'registered' and r.attendance = 'absent') as absent,
         count(*) filter (where r.status = 'registered' and r.attendance = 'excused') as excused,

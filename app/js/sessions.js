@@ -322,17 +322,19 @@ export function sessionCleanPreview(source) {
   for (const item of [...source.charged, ...source.not_charged]) {
     const player = sessionObject(item) ? sessionId(item.player_id) : null;
     const name = player ? sessionText(item.display_name, { maximum: 400 }) : { ok: false };
-    if (!player || seen.has(player) || !name.ok) return null;
+    if (!player || seen.has(player) || !name.ok || !sessionBoolean(item.unmarked)) return null;
     seen.add(player);
     if (charged.length < source.charged.length) {
       const payer = sessionText(item.payer_name, { nullable: true, maximum: 400 });
       if (!["game_fee", "no_show"].includes(item.kind) || !money(item.amount) || item.amount <= 0 || !payer.ok
           || !sessionBoolean(item.billable) || !sessionBoolean(item.via_guardian)) return null;
+      // Only someone who played can be unmarked: an absence is always somebody's mark.
+      if (item.unmarked && item.kind !== "game_fee") return null;
       charged.push({ player_id: player, display_name: name.value, kind: item.kind, amount: item.amount,
-        billable: item.billable, payer_name: payer.value, via_guardian: item.via_guardian });
+        billable: item.billable, payer_name: payer.value, via_guardian: item.via_guardian, unmarked: item.unmarked });
     } else {
-      if (!["absent", "excused", "unmarked", "no_fee"].includes(item.reason)) return null;
-      notCharged.push({ player_id: player, display_name: name.value, reason: item.reason });
+      if (!["absent", "excused", "no_fee"].includes(item.reason) || (item.unmarked && item.reason !== "no_fee")) return null;
+      notCharged.push({ player_id: player, display_name: name.value, reason: item.reason, unmarked: item.unmarked });
     }
   }
   // The total and the count must be the ones the lines add up to: they are sent back when finishing.
@@ -379,11 +381,13 @@ export function sessionCleanReport(source) {
     const id = sessionObject(item) ? sessionId(item.id) : null;
     const title = id ? sessionText(item.title) : { ok: false };
     if (!id || !title.ok || !SESSION_TYPES.includes(item.game_type) || !sessionDate(item.game_date)
-        || !["published", "reg_closed", "completed", "locked"].includes(item.status)
-        || !["signed_up", "present", "absent", "excused", "unmarked", "late_cancels"].every((key) => sessionCount(item[key]))) return null;
+        || !["published", "reg_closed", "completed", "locked"].includes(item.status) || !sessionBoolean(item.started)
+        || !["signed_up", "played", "present", "absent", "excused", "unmarked", "late_cancels"].every((key) => sessionCount(item[key]))
+        // The list is the attendance: whoever is marked present played, and so did the unmarked once it started.
+        || item.played !== item.present + (item.started ? item.unmarked : 0)) return null;
     sessions.push({ id, title: title.value, game_type: item.game_type, game_date: item.game_date, status: item.status,
-      signed_up: item.signed_up, present: item.present, absent: item.absent, excused: item.excused,
-      unmarked: item.unmarked, late_cancels: item.late_cancels });
+      started: item.started, signed_up: item.signed_up, played: item.played, present: item.present, absent: item.absent,
+      excused: item.excused, unmarked: item.unmarked, late_cancels: item.late_cancels });
   }
   const players = [];
   for (const item of source.players) {
@@ -406,16 +410,24 @@ function sessionCsvCell(value) {
   return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
+/** How many sessions a player of the report took part in. */
+export function sessionPlayedTotal(player) { return player.pickup + player.training + player.games; }
+
+/** Where a session of the report stands. Its numbers are final only once it is finished. */
+export function sessionReportState(session) {
+  return session.status === "locked" ? "Finished" : session.started ? "Not finished" : "Not started";
+}
+
 /** The report's two tables as CSV text: one row per player, or one row per session. */
 export function sessionReportCsv(report, table) {
   const rows = table === "sessions"
-    ? [["Date", "Session", "Type", "Finished", "Signed up", "Present", "Absent", "Excused", "Not marked", "Late cancellations"],
+    ? [["Date", "Session", "Type", "State", "Signed up", "Played", "Absent", "Excused", "Late cancellations"],
       ...report.sessions.map((session) => [session.game_date, session.title, sessionTypeLabel(session.game_type),
-        session.status === "locked" ? "yes" : "no", session.signed_up, session.present, session.absent, session.excused,
-        session.unmarked, session.late_cancels])]
-    : [["Player", "Account", "Pickup sessions", "Training sessions", "Games", "Absent", "Excused", "Late cancellations"],
-      ...report.players.map((player) => [player.display_name, player.has_account ? "yes" : "no", player.pickup,
-        player.training, player.games, player.absent, player.excused, player.late_cancels])];
+        sessionReportState(session), session.signed_up, session.played, session.absent, session.excused, session.late_cancels])]
+    : [["Player", "Account", "Total played", "Pickup sessions", "Training sessions", "Games", "Absent", "Excused",
+      "Late cancellations"],
+      ...report.players.map((player) => [player.display_name, player.has_account ? "yes" : "no", sessionPlayedTotal(player),
+        player.pickup, player.training, player.games, player.absent, player.excused, player.late_cancels])];
   return rows.map((row) => row.map(sessionCsvCell).join(",")).join("\r\n") + "\r\n";
 }
 
@@ -423,10 +435,48 @@ export function sessionAttendanceLabel(attendance) {
   return { present: "Present", absent: "Absent", excused: "Excused", unknown: "Not marked" }[attendance] || "Not marked";
 }
 
-/** Why somebody on the list is not charged, in the finishing preview. */
-export function sessionNotChargedText(reason) {
-  return { absent: "absent", excused: "excused", unmarked: "not marked, will be recorded as absent",
-    no_fee: "played, and this session has no fee" }[reason] || "";
+/**
+ * The mark beside a name on the roster. The list is the attendance: once a session has started,
+ * someone nobody marked counts as having played.
+ */
+export function sessionMarkText(attendance, started) {
+  if (!["present", "absent", "excused"].includes(attendance)) return started === true ? "Counts as played" : "Not marked";
+  return sessionAttendanceLabel(attendance);
+}
+
+/** The roster's counts in one line. After kick-off the unmarked are among those who played. */
+export function sessionCountsText(counts, started) {
+  return started === true
+    ? `Signed up ${counts.signed_up} · Played ${counts.present + counts.unmarked} · Absent ${counts.absent} · Excused ${counts.excused}`
+    : `Signed up ${counts.signed_up} · Present ${counts.present} · Absent ${counts.absent} · Excused ${counts.excused} · `
+      + `Not marked ${counts.unmarked}`;
+}
+
+/**
+ * A finishing preview as people read it: who played and who did not, each list by name.
+ * `charged` says the line carries an amount; a no-show fee belongs to someone who did not play.
+ */
+export function sessionPreviewGroups(preview) {
+  const byName = (left, right) => (left.display_name < right.display_name ? -1 : left.display_name > right.display_name ? 1
+    : left.player_id < right.player_id ? -1 : left.player_id > right.player_id ? 1 : 0);
+  const played = [...preview.charged.filter((line) => line.kind === "game_fee").map((line) => ({ ...line, charged: true })),
+    ...preview.notCharged.filter((line) => line.reason === "no_fee").map((line) => ({ ...line, charged: false }))].sort(byName);
+  const notPlayed = [
+    ...preview.charged.filter((line) => line.kind === "no_show").map((line) => ({ ...line, reason: "absent", charged: true })),
+    ...preview.notCharged.filter((line) => line.reason !== "no_fee").map((line) => ({ ...line, charged: false }))].sort(byName);
+  return { played, notPlayed };
+}
+
+/** One line of those who played: the amount when there is one, and whether it rests on the rule. */
+export function sessionPlayedText(line) {
+  const parts = [line.charged ? sessionChargeText(line) : "", line.unmarked ? "not marked: on the list, so counted" : ""];
+  return parts.filter(Boolean).join(", ");
+}
+
+/** Why someone on the list did not play, and what it costs when the session has a no-show fee. */
+export function sessionNotPlayedText(line) {
+  const why = { absent: "absent", excused: "excused" }[line.reason] || "";
+  return line.charged ? `${why}, ${sessionChargeText(line)}` : why;
 }
 
 /** "$5.00", and where the charge goes when it is not the player's own account. */

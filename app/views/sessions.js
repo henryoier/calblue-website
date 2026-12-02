@@ -163,11 +163,13 @@ export function sessionsView(mainEl, { service, context = {}, signInHref = "#/si
           <p class="app-sessions-type">${sessionTypeLabel(session.game_type)}</p>
           <h3><a href="${sessionHref(session)}">${sessionTitle(session)}</a></h3>
           <p>${sessionClockText(session.start_time, session.timezone, true)} · ${sessionPlace(session)}</p>
-          <p>${sessionPlacesText(session)} · ${sessionFeeText(session.fee)}</p>
+          ${session.status === "cancelled"
+            ? html`<p class="app-error" data-session-cancelled>Cancelled${session.cancellation_reason ? `: ${session.cancellation_reason}` : ""}</p>`
+            : html`<p>${sessionPlacesText(session)}${session.fee > 0 ? ` · ${sessionFeeText(session.fee)}` : ""}</p>`}
           ${playerLines(session, single ? data.players
             : data.players.filter((player) => session.my_sign_ups.some((signUp) => signUp.player_id === player.id)),
             session.my_sign_ups, { buttons: single })}
-          ${data.players.length > 1 ? html`<p><a href="${sessionHref(session)}">Choose who to sign up</a></p>`
+          ${data.players.length > 1 && session.status !== "cancelled" ? html`<p><a href="${sessionHref(session)}">Choose who to sign up</a></p>`
             : data.players.length === 0 && session.sign_up_open ? html`<p><a href="${sessionHref(session)}">Add your name</a></p>` : null}
         </li>`)}</ul>`));
   }
@@ -350,12 +352,14 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
           session.venue?.address ? html`<br>${session.venue.address}` : null}</p>
         ${session.kit_color ? html`<p>Kit: ${session.kit_color}</p>` : null}
         ${session.notes ? html`<p class="app-sessions-notes">${session.notes}</p>` : null}
-        <p>${session.fee > 0 ? `Fee: ${fee}, charged after the session to those who played.` : "No fee."}</p>
+        ${session.fee > 0 ? html`<p data-session-fee>Fee: ${fee}, charged after the session to those who played.</p>` : null}
         ${viewer.canCheckIn ? html`<p><a href="#/sessions/${session.id}/check-in" data-session-check-in>Run this session: names, teams and check-in</a></p>` : null}
       </header>
       <section class="app-state" aria-labelledby="session-sign-up-title">
         <h2 id="session-sign-up-title">Sign-up</h2>
         <p data-session-places>${sessionPlacesText(session)}</p>
+        ${["published", "reg_closed"].includes(session.status) && !session.started
+          ? html`<p class="app-muted" data-session-rule>Everyone on the list counts as taking part. If you cannot come, take your name off before kick-off.</p>` : null}
         ${playerLines(session, players, signUps, { buttons: true, teams: true })}
         ${viewer.signedIn && !players.some((player) => !player.by_name)
           ? html`<p>To sign up with your account, first add your player profile in <a href="#/identity">My identity</a>.</p>` : null}

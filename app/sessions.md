@@ -86,9 +86,18 @@ placeholder, and "Manage pickup" with pickup games only.
 - **Organisers.** On the roster page an admin adds a member or a guest (ticking "they are here
   now" marks them present), takes a name off before kick-off, and moves players; a captain moves
   players and marks attendance.
-- **Finishing shows before it writes.** "Finish session" shows who will be charged and how much.
-  "Finalise and write charges" sends that count and total back. If attendance changed in between,
-  nothing is written and the new preview is shown.
+- **The list is the attendance.** Once a session has started, everyone on its list counts as
+  having played, and organisers mark only who did not come (absent or excused). The roster, the
+  finishing preview and the attendance report count this way; the database decides it.
+- **Finishing shows before it writes.** "Finish session" shows who played and who did not, and
+  what will be charged when a fee is set. "Finalise attendance" (or "Finalise and write charges")
+  sends the number of charges and their total back. If attendance changed in between, nothing is
+  written and the new preview is shown.
+- **No fee set.** No member page mentions a fee, finishing writes no charge, and the attendance
+  report still counts who played. The club works the money out from that report at the end of a
+  quarter.
+- **A cancelled session** that somebody is signed up for stays on the list until its kick-off,
+  marked "Cancelled" with the reason.
 - **Admins.** Nobody changes their own admin role, so the last admin cannot lock everyone out.
   A change is refused when the account's roles changed since the list was loaded.
 - **Drafts from the schedule.** The page lists what is coming up and does not exist yet: each

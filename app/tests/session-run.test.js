@@ -32,13 +32,16 @@ export function sessionRunTestService({ session = {}, admin = false, canCheckIn 
     return { signed_up: playing().length, present: of("present"), absent: of("absent"), excused: of("excused"),
       unmarked: of("unknown"), waiting: state.roster.filter((row) => row.status === "waitlisted").length };
   };
+  // The list is the attendance: whoever is on it played, unless marked absent or excused.
+  const played = (row) => ["present", "unknown"].includes(row.attendance);
   const charges = () => {
-    const charged = fee > 0 ? playing().filter((row) => row.attendance === "present").map((row) => ({
+    const charged = fee > 0 ? playing().filter(played).map((row) => ({
       player_id: row.player_id, display_name: row.display_name, kind: "game_fee", amount: fee, billable: row.billable,
-      payer_name: guardians.get(row.player_id) || null, via_guardian: guardians.has(row.player_id) })) : [];
-    const notCharged = playing().filter((row) => fee === 0 || row.attendance !== "present").map((row) => ({
+      payer_name: guardians.get(row.player_id) || null, via_guardian: guardians.has(row.player_id),
+      unmarked: row.attendance === "unknown" })) : [];
+    const notCharged = playing().filter((row) => fee === 0 || !played(row)).map((row) => ({
       player_id: row.player_id, display_name: row.display_name,
-      reason: row.attendance === "present" ? "no_fee" : row.attendance === "unknown" ? "unmarked" : row.attendance }));
+      reason: played(row) ? "no_fee" : row.attendance, unmarked: row.attendance === "unknown" }));
     return { session: { ...state.session }, fee, noShowFee: 0, canFinish: state.session.started,
       finished: state.session.status === "locked", charged, notCharged, players: charged.length,
       total: charged.reduce((sum, line) => sum + line.amount, 0) };
@@ -72,7 +75,7 @@ export function sessionRunTestService({ session = {}, admin = false, canCheckIn 
       if (state.session.status === "locked") return { alreadyFinished: true, players: charges().players, total: charges().total };
       const now = charges();
       if (now.players !== players || now.total !== total) throw sessionTestError("changed");
-      for (const row of playing()) if (row.attendance === "unknown") row.attendance = "absent";
+      for (const row of playing()) if (row.attendance === "unknown") row.attendance = "present";
       state.session.status = "locked";
       return { alreadyFinished: false, players, total };
     },
@@ -125,11 +128,11 @@ function submit(form) { form.dispatchEvent(new Event("submit", { bubbles: true, 
 testAsync("[check-in] the roster shows who is signed up, their marks and who is waiting", async (t) => {
   await withCheckIn({}, async (view) => {
     t.equal(view.main.querySelector("h1").textContent, "Check-in: Invented pickup 1");
-    t.equal(view.main.querySelector("[data-checkin-counts]").textContent,
-      "Signed up 3 · Present 0 · Absent 0 · Excused 0 · Not marked 3");
+    t.equal(view.main.querySelector("[data-checkin-counts]").textContent, "Signed up 3 · Played 3 · Absent 0 · Excused 0");
+    t.assert(view.main.querySelector("[data-checkin-rule]").textContent.startsWith("The list is the attendance"));
     t.equal(view.main.querySelectorAll("[data-checkin-row]").length, 3);
     const sam = view.row(RUN_SAM).textContent.replace(/\s+/g, " ");
-    t.assert(sam.includes("#7 Sam Example CM: Not marked"), sam);
+    t.assert(sam.includes("#7 Sam Example CM: Counts as played"), sam);
     t.equal(view.mark(RUN_SAM, "present").getAttribute("aria-pressed"), "false");
     t.equal(view.main.querySelector("[data-checkin-waiting]").children[0].textContent, "Pat Example");
     t.equal(view.main.querySelector("[data-checkin-seat]"), null, "a captain of a session without teams seats nobody");
@@ -148,30 +151,36 @@ testAsync("[check-in] one tap marks a player, and the same tap again clears the 
     t.equal(view.mark(RUN_SAM, "present").getAttribute("aria-pressed"), "true");
     t.equal(view.row(RUN_SAM).querySelector("[data-checkin-mark]").textContent, "Present");
     t.equal(view.status().textContent, "Sam Example: present.");
-    t.equal(view.main.querySelector("[data-checkin-counts]").textContent,
-      "Signed up 3 · Present 1 · Absent 0 · Excused 0 · Not marked 2");
+    t.equal(view.main.querySelector("[data-checkin-counts]").textContent, "Signed up 3 · Played 3 · Absent 0 · Excused 0");
     view.mark(RUN_KIM, "excused").click();
     await sessionTestSettle();
     t.equal(view.row(RUN_KIM).querySelector("[data-checkin-mark]").textContent, "Excused");
     view.mark(RUN_SAM, "present").click();
     await sessionTestSettle();
     t.equal(JSON.stringify(view.service.calls.mark[2].slice(0, 3)), JSON.stringify([sessionTestId(1), [RUN_SAM], "unknown"]));
-    t.equal(view.status().textContent, "Sam Example: not marked.");
+    t.equal(view.status().textContent, "Sam Example: counts as played.");
     t.equal(view.mark(RUN_SAM, "present").getAttribute("aria-pressed"), "false");
   });
 });
 
-testAsync("[check-in] everyone still unmarked or absent can be marked present at once", async (t) => {
+testAsync("[check-in] the list is the attendance: only those who did not come are marked", async (t) => {
   await withCheckIn({}, async (view) => {
-    view.mark(RUN_LEE, "present").click();
+    t.equal(view.action("all-present"), null, "nobody has to be marked present");
+    view.mark(RUN_KIM, "absent").click();
     await sessionTestSettle();
-    view.action("all-present").click();
-    await sessionTestSettle();
-    t.equal(JSON.stringify(view.service.calls.mark[1].slice(1, 3)), JSON.stringify([[RUN_SAM, RUN_KIM], "present"]));
-    t.equal(view.status().textContent, "Everyone is marked present.");
-    t.equal(view.action("all-present"), null, "nothing is left to mark");
+    t.equal(view.row(RUN_KIM).querySelector("[data-checkin-mark]").textContent, "Absent");
+    t.equal(view.row(RUN_SAM).querySelector("[data-checkin-mark]").textContent, "Counts as played");
+    t.equal(view.main.querySelector("[data-checkin-counts]").textContent, "Signed up 3 · Played 2 · Absent 1 · Excused 0");
+  });
+  await withCheckIn({ service: sessionRunTestService({ session: { started: false } }) }, async (view) => {
+    t.equal(view.row(RUN_SAM).querySelector("[data-checkin-mark]").textContent, "Not marked", "before kick-off nobody has played");
     t.equal(view.main.querySelector("[data-checkin-counts]").textContent,
-      "Signed up 3 · Present 3 · Absent 0 · Excused 0 · Not marked 0");
+      "Signed up 3 · Present 0 · Absent 0 · Excused 0 · Not marked 3");
+    view.mark(RUN_SAM, "present").click();
+    await sessionTestSettle();
+    view.mark(RUN_SAM, "present").click();
+    await sessionTestSettle();
+    t.equal(view.status().textContent, "Sam Example: not marked.");
   });
 });
 
@@ -254,56 +263,68 @@ testAsync("[check-in] a search needs two letters, and a search that finds nobody
   });
 });
 
-testAsync("[check-in] finishing shows who will be charged first, then writes exactly that", async (t) => {
+testAsync("[check-in] finishing shows who played first, then writes exactly that", async (t) => {
   await withCheckIn({}, async (view) => {
-    view.action("all-present").click();
-    await sessionTestSettle();
+    t.equal(view.main.querySelector("[data-finish-intro]").textContent,
+      "Finishing makes the attendance final and writes the fee for each player who played. You see the list first.");
     view.mark(RUN_KIM, "absent").click();
     await sessionTestSettle();
     view.action("preview").click();
     await sessionTestSettle();
     t.equal(view.service.calls.finish.length, 0, "the preview writes nothing");
-    t.equal(view.main.querySelector("[data-finish-charged]").textContent, "Will be charged (2): $10.00 in total");
-    t.equal(view.main.querySelector("[data-finish-not-charged]").textContent, "Not charged (1)");
+    t.equal(view.main.querySelector("[data-finish-played]").textContent, "Played (2)");
+    t.equal(view.main.querySelector("[data-finish-not-played]").textContent, "Did not play (1)");
+    t.equal(view.main.querySelector("[data-finish-total]").textContent, "To be written: 2 charges, $10.00 in total.");
     const text = view.text();
     t.assert(text.includes("Fee: $5.00 for each player who played."), text);
-    t.assert(text.includes("Lee Example: $5.00, billed to Pat Example (parent)"), text);
-    t.assert(text.includes("Sam Example: $5.00") && text.includes("Kim Example: absent"), text);
+    t.assert(text.includes("Lee Example: $5.00, billed to Pat Example (parent), not marked: on the list, so counted"), text);
+    t.assert(text.includes("Sam Example: $5.00, not marked: on the list, so counted") && text.includes("Kim Example: absent"), text);
     t.assert(text.includes("After this, attendance cannot be changed, and the charges appear on members' bills."), text);
+    t.equal(view.action("finish").textContent, "Finalise and write charges");
     view.action("finish").click();
     await sessionTestSettle();
     t.equal(JSON.stringify(view.service.calls.finish[0].slice(0, 3)), JSON.stringify([sessionTestId(1), 2, 10]));
-    t.equal(view.status().textContent, "Finished. 2 charges written, $10.00 in total.");
+    t.equal(view.status().textContent, "Finished. Attendance is final. Written: 2 charges, $10.00 in total.");
     t.equal(view.main.querySelector("[data-checkin-finished]").textContent, "This session is finished. Attendance is final.");
-    t.equal(view.main.querySelector("[data-finish-charged]").textContent, "Charged (2): $10.00 in total");
+    t.equal(view.main.querySelector("[data-finish-total]").textContent, "Written: 2 charges, $10.00 in total.");
+    t.equal(view.row(RUN_SAM).querySelector("[data-checkin-mark]").textContent, "Present", "the unmarked are recorded as present");
+    t.assert(!view.text().includes("not marked"), view.text());
     t.equal(view.main.querySelectorAll("[data-checkin-mark-as]").length, 0, "marks can no longer change");
     t.equal(view.action("finish"), null);
-    t.equal(view.action("all-present"), null);
   });
 });
 
-testAsync("[check-in] one player charged is one charge, and a free session charges nobody", async (t) => {
+testAsync("[check-in] one player charged is one charge, and with no fee set finishing only records who played", async (t) => {
   await withCheckIn({}, async (view) => {
-    view.mark(RUN_SAM, "present").click();
+    view.mark(RUN_LEE, "absent").click();
+    await sessionTestSettle();
+    view.mark(RUN_KIM, "excused").click();
     await sessionTestSettle();
     view.action("preview").click();
     await sessionTestSettle();
-    t.assert(view.text().includes("Lee Example: not marked, will be recorded as absent"), view.text());
+    t.assert(view.text().includes("Sam Example: $5.00, not marked: on the list, so counted"), view.text());
+    t.assert(view.text().includes("Kim Example: excused") && view.text().includes("Lee Example: absent"), view.text());
+    t.equal(view.main.querySelector("[data-finish-total]").textContent, "To be written: 1 charge, $5.00 in total.");
     view.action("finish").click();
     await sessionTestSettle();
-    t.equal(view.status().textContent, "Finished. 1 charge written, $5.00 in total.");
+    t.equal(view.status().textContent, "Finished. Attendance is final. Written: 1 charge, $5.00 in total.");
   });
-  await withCheckIn({ service: sessionRunTestService({ fee: 0 }) }, async (view) => {
-    view.action("all-present").click();
-    await sessionTestSettle();
+  await withCheckIn({ service: sessionRunTestService({ fee: 0, session: { fee: 0 } }) }, async (view) => {
+    t.equal(view.main.querySelector("[data-finish-intro]").textContent, "Finishing makes the attendance final. You see the list first.");
     view.action("preview").click();
     await sessionTestSettle();
-    t.assert(view.text().includes("This session has no fee."), view.text());
-    t.equal(view.main.querySelector("[data-finish-charged]").textContent, "Will be charged (0)");
-    t.assert(view.text().includes("Sam Example: played, and this session has no fee"), view.text());
+    t.assert(view.text().includes("No fee is set for this session, so nobody is charged."), view.text());
+    t.equal(view.main.querySelector("[data-finish-played]").textContent, "Played (3)");
+    t.equal(view.main.querySelector("[data-finish-not-played]").textContent, "Did not play (0)");
+    t.equal(view.main.querySelector("[data-finish-total]"), null, "no charge, so no total");
+    t.assert(view.text().includes("Sam Example: not marked: on the list, so counted"), view.text());
+    t.assert(view.text().includes("After this, attendance cannot be changed."), view.text());
+    t.equal(view.action("finish").textContent, "Finalise attendance");
     view.action("finish").click();
     await sessionTestSettle();
     t.equal(JSON.stringify(view.service.calls.finish[0].slice(1, 3)), JSON.stringify([0, 0]));
+    t.equal(view.status().textContent, "Finished. Attendance is final. No charge was written.");
+    t.equal(view.row(RUN_SAM).querySelector("[data-checkin-mark]").textContent, "Present");
   });
 });
 
@@ -313,16 +334,17 @@ testAsync("[check-in] if attendance changed after the preview, nothing is writte
     await sessionTestSettle();
     view.action("preview").click();
     await sessionTestSettle();
-    // Someone else marks Lee present on another phone.
-    view.service.state.roster.find((row) => row.player_id === RUN_LEE).attendance = "present";
+    t.equal(view.main.querySelector("[data-finish-total]").textContent, "To be written: 3 charges, $15.00 in total.");
+    // Someone else marks Lee absent on another phone.
+    view.service.state.roster.find((row) => row.player_id === RUN_LEE).attendance = "absent";
     view.action("finish").click();
     await sessionTestSettle();
     t.equal(view.service.state.session.status, "published", "the session was not finished");
     t.assert(view.error().textContent.startsWith("Attendance changed after this preview was shown."), view.error().textContent);
-    t.equal(view.main.querySelector("[data-finish-charged]").textContent, "Will be charged (2): $10.00 in total");
+    t.equal(view.main.querySelector("[data-finish-total]").textContent, "To be written: 2 charges, $10.00 in total.");
     view.action("finish").click();
     await sessionTestSettle();
-    t.equal(view.status().textContent, "Finished. 2 charges written, $10.00 in total.");
+    t.equal(view.status().textContent, "Finished. Attendance is final. Written: 2 charges, $10.00 in total.");
   });
 });
 
@@ -330,8 +352,9 @@ testAsync("[check-in] the preview can be left, and a second finish reports that 
   await withCheckIn({}, async (view) => {
     view.action("preview").click();
     await sessionTestSettle();
+    t.equal(view.main.querySelector("[data-finish-played]").textContent, "Played (3)");
     view.action("back").click();
-    t.equal(view.main.querySelector("[data-finish-charged]"), null);
+    t.equal(view.main.querySelector("[data-finish-played]"), null);
     t.equal(view.action("preview").textContent, "Finish session");
   });
   const service = sessionRunTestService({}, { finish: async () => ({ alreadyFinished: true, players: 2, total: 10 }) });
@@ -352,7 +375,8 @@ testAsync("[check-in] before kick-off there is check-in but no finishing, and a 
     t.assert(view.mark(RUN_SAM, "present"), "attendance can be marked before kick-off");
   });
   await withCheckIn({ service: sessionRunTestService({ session: { status: "cancelled" } }) }, async (view) => {
-    t.assert(view.text().includes("This session is cancelled. Nobody is charged."), view.text());
+    t.assert(view.text().includes("This session is cancelled. Nobody played and nobody is charged."), view.text());
+    t.equal(view.row(RUN_SAM).querySelector("[data-checkin-mark]").textContent, "Not marked", "nobody played a cancelled session");
     t.equal(view.main.querySelectorAll("[data-checkin-mark-as]").length, 0);
     t.equal(view.action("preview"), null);
   });
@@ -368,16 +392,17 @@ testAsync("[check-in] a session marked as played keeps its marks and can still b
     people: sessionRunTestPeople() }, async (view) => {
     t.assert(view.main.querySelector("[data-checkin-played]").textContent.startsWith("This session is marked as played"));
     t.equal(view.main.querySelectorAll("[data-checkin-mark-as]").length, 0, "marks cannot change");
-    t.equal(view.action("all-present"), null);
+    t.equal(view.row(RUN_KIM).querySelector("[data-checkin-mark]").textContent, "Counts as played");
+    t.equal(view.main.querySelector("[data-checkin-rule]"), null, "the rule is explained where marks can still change");
     t.equal(view.main.querySelector("#walkin-title"), null, "no walk-ins once played");
     t.equal(view.main.querySelector("[data-checkin-finished]"), null, "it is not shown as finished");
     t.equal(view.service.calls.preview.length, 0, "nothing is previewed until asked");
     view.action("preview").click();
     await sessionTestSettle();
-    t.equal(view.main.querySelector("[data-finish-charged]").textContent, "Will be charged (1): $5.00 in total");
+    t.equal(view.main.querySelector("[data-finish-total]").textContent, "To be written: 2 charges, $10.00 in total.");
     view.action("finish").click();
     await sessionTestSettle();
-    t.equal(view.status().textContent, "Finished. 1 charge written, $5.00 in total.");
+    t.equal(view.status().textContent, "Finished. Attendance is final. Written: 2 charges, $10.00 in total.");
     t.equal(view.main.querySelector("[data-checkin-finished]").textContent, "This session is finished. Attendance is final.");
   });
 });
@@ -402,7 +427,7 @@ testAsync("[run list] sessions past kick-off are listed with their counts and a 
     t.equal(view.main.querySelector("h1").textContent, "Sessions to finish");
     const row = view.main.querySelector("[data-run-row]");
     t.assert(row.textContent.includes("Invented pickup 1"));
-    t.assert(row.textContent.includes("Signed up 3 · Present 0 · Absent 0 · Excused 0 · Not marked 3"), row.textContent);
+    t.assert(row.textContent.includes("Signed up 3 · Played 3 · Absent 0 · Excused 0"), row.textContent);
     t.equal(row.querySelector("a").getAttribute("href"), `#/sessions/${sessionTestId(1)}/check-in`);
     t.equal(view.service.calls.toFinish.length, 1);
   });

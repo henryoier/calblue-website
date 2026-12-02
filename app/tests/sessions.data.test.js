@@ -181,7 +181,7 @@ export function sessionDataTests(sessions, t) {
   const counts = (values = {}) => ({ signed_up: 3, present: 1, absent: 0, excused: 0, unmarked: 2, waiting: 0, ...values });
   const previewed = (values = {}) => ({ session: summary({ started: true, sign_up_open: false }), fee: 5, no_show_fee: 0,
     can_finish: true, finished: false, charged: [{ player_id: player, display_name: "Sam", kind: "game_fee", amount: 5,
-      billable: true, payer_name: null, via_guardian: false }], not_charged: [], players: 1, total: 5, ...values });
+      billable: true, payer_name: null, via_guardian: false, unmarked: false }], not_charged: [], players: 1, total: 5, ...values });
   const finished = (values = {}) => ({ status: "locked", already_finished: false, players: 1, total: 5, ...values });
 
   t.testAsync("[sessions data] the to-finish list is one call with no arguments", async (a) => {
