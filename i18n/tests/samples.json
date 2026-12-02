@@ -60,11 +60,44 @@
     ["31 players listed by the competition. Updated Nov 9, 2026.", "赛事方列出 31 名球员。更新于 2026年11月9日。"],
     ["#7 · Midfielder", "#7 · 中场"],
     ["League • Fall 2026", "联赛 • 2026 秋季"],
-    ["2026 NCCSF Fall League | CalBlue", "2026 NCCSF 秋季联赛 | CalBlue"]
+    ["2026 NCCSF Fall League | CalBlue", "2026 NCCSF 秋季联赛 | CalBlue"],
+    ["5 match albums • 1,201 photos", "5 本比赛相册 • 1,201 张照片"],
+    ["1 match album • 69 photos", "1 本比赛相册 • 69 张照片"],
+    ["9 videos in Drive →", "Drive 上有 9 个视频 →"],
+    ["Photos and 30 videos in Drive ↗", "照片和 30 个视频在 Drive ↗"],
+    ["View 41 videos in Drive", "在 Drive 观看 41 个视频"],
+    ["September 5–6, 2026", "2026年9月5–6日"],
+    ["vs SF Glens • September 13", "vs SF Glens • 9月13日"],
+    ["Kylin Cup • September 6", "Kylin Cup • 9月6日"],
+    ["November 14, 2026 • Home match", "2026年11月14日 • 主场比赛"],
+    ["Kevin Zhao's photo album", "Kevin Zhao 的相册"],
+    ["99 photos.", "99 张照片。"],
+    ["The complete 34-photo match-day collection from CalBlue’s January 18 meeting with Athletico San Jose.", "CalBlue 在 1月18日 对阵 Athletico San Jose 的比赛日完整照片集，共 34 张。"],
+    ["CalBlue vs SF Glens Photo Album | 2026 SWPL Pacific Premier League", "CalBlue vs SF Glens 相册 | 2026 SWPL Pacific Premier League"],
+    ["Kylin Cup Third-Place Match Photo Album | CalBlue vs Dallas Dragon", "Kylin Cup 季军赛相册 | CalBlue vs Dallas Dragon"],
+    ["CalBlue vs SF Glens • 2026 SWPL Pacific Premier League • September 13, 2026 • 99 photos", "CalBlue vs SF Glens • 2026 SWPL Pacific Premier League • 2026年9月13日 • 99 张照片"],
+    ["CalBlue vs Dallas Dragon • Kylin Cup third-place match • September 6, 2026 • 14 photos", "CalBlue vs Dallas Dragon • Kylin Cup 季军赛 • 2026年9月6日 • 14 张照片"],
+    ["CalBlue vs SF Glens • September 13, 2026 • Photo 3 of 99", "CalBlue vs SF Glens • 2026年9月13日 • 第 3 张，共 99 张"],
+    ["31 CalBlue players", "31 名 CalBlue 球员"],
+    ["Competition player updates are temporarily unavailable. Showing our existing club directory.", "赛事球员信息暂时无法更新，先显示队内现有的球员名录。"],
+    ["All", "全部"],
+    ["Gallery", "相册"],
+    ["Squad", "阵容"]
   ],
   "unchanged": [
-    "CalBlue 3-2 South San Francisco AC", "Fair Oaks Park Field 3", "Sat-11", "CalBlue FC", "2026 Kylin Cup", "Ray Zhang ×2, Owen Niu",
-    "MATCHDAY 2 READY. ⚔️💙", "Beyond the Game →", "CalBlue: Ray Zhang ×2"
+    "CalBlue 3-2 South San Francisco AC",
+    "Fair Oaks Park Field 3",
+    "Sat-11",
+    "CalBlue FC",
+    "2026 Kylin Cup",
+    "Ray Zhang ×2, Owen Niu",
+    "MATCHDAY 2 READY. ⚔️💙",
+    "Beyond the Game →",
+    "CalBlue: Ray Zhang ×2",
+    "CalBlue vs Legends SC",
+    "Instagram",
+    "Sheng Qin",
+    "3 / 99"
   ],
   "attributes": [
     ["Deep Shoreline crest", "Deep Shoreline 队徽"],
@@ -77,6 +110,14 @@
     ["CalBlue FC against Hunters", "CalBlue FC 对阵 Hunters"],
     ["Match-day poster for Afghan Premier FC versus CalBlue FC on Sunday, December 6, 2026, 6:30 pm PT, Fallon Sports Park Field #2", "比赛日海报：Afghan Premier FC 对阵 CalBlue FC，2026年12月6日 周日，下午 6:30 PT，Fallon Sports Park Field #2"],
     ["Open the full-size match-day poster: Afghan Premier FC versus CalBlue FC on Sunday, December 6, 2026, 6:30 pm PT, Fallon Sports Park Field #2", "打开完整尺寸的比赛日海报：Afghan Premier FC 对阵 CalBlue FC，2026年12月6日 周日，下午 6:30 PT，Fallon Sports Park Field #2"],
-    ["Owen Niu, newly registered with CalBlue FC", "Owen Niu，新注册加入 CalBlue FC"]
+    ["Owen Niu, newly registered with CalBlue FC", "Owen Niu，新注册加入 CalBlue FC"],
+    ["CalBlue vs SF Glens, 2026 SWPL Pacific Premier League photo 3 of 99", "CalBlue vs SF Glens，2026 SWPL Pacific Premier League，第 3 张，共 99 张"],
+    ["CalBlue vs Hunters, 2026 NCCSF Fall League photo 3 of 69", "CalBlue vs Hunters，2026 NCCSF 秋季联赛，第 3 张，共 69 张"],
+    ["Open photo 3 of 99", "打开第 3 张照片，共 99 张"],
+    ["Expanded Dallas Dragon third-place match photograph", "放大的 Dallas Dragon 季军赛照片"],
+    ["Expanded Dallas Dragon group-stage photograph", "放大的 Dallas Dragon 小组赛照片"],
+    ["Expanded SF Glens match photograph", "放大的 SF Glens 比赛照片"],
+    ["CalBlue match-day photograph", "CalBlue 比赛日照片"],
+    ["CalBlue squad lined up before the SWPL home match against Legends SC", "SWPL 主场对阵 Legends SC 赛前，CalBlue 全队合影"]
   ]
 }

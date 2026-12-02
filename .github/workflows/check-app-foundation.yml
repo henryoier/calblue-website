@@ -36,7 +36,7 @@ jobs:
         run: python3 scripts/run_browser_tests.py --no-sandbox --min-tests 250
       - name: Test the language switch in headless Chrome (invented pages, and the site's own pages in Chinese)
         # --min-tests: 13 ran when this step was added.
-        run: python3 scripts/run_browser_tests.py --no-sandbox --page i18n/tests/ --min-tests 16
+        run: python3 scripts/run_browser_tests.py --no-sandbox --page i18n/tests/ --min-tests 22
       - name: Check that the Chinese version covers the public pages
         run: python3 scripts/check_i18n.py
       - name: Test Pages artifact visibility recovery

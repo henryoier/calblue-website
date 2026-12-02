@@ -7,7 +7,9 @@ const SKIPPED = new Set(["SCRIPT", "STYLE", "SVG", "NOSCRIPT", "TEMPLATE", "TEXT
 const ATTRIBUTES = ["aria-label", "alt", "title", "placeholder"];
 // The site's own pages whose text is in i18n/zh.js. scripts/check_i18n.py checks every page's
 // source; these are also put through the real script with the real dictionary.
-const REAL_PAGES = ["index.html", "404.html", "competitions.html", "competition-swpl.html", "competition-nccsf.html"];
+const REAL_PAGES = ["index.html", "404.html", "competitions.html", "competition-swpl.html", "competition-nccsf.html",
+  "gallery.html", "players.html", "news.html", "gallery-swpl-sf-glens.html", "gallery-kylin-dallas-third.html",
+  "gallery-upsl-athletico.html"];
 // What the deploy workflow regenerates on the home page is not text of the page.
 const GENERATED = /<!-- homepage-(poster|schedule):start -->[\s\S]*?<!-- homepage-\1:end -->/g;
 
@@ -46,8 +48,9 @@ function leftEnglish(doc, win) {
   const keep = new Set(win.CALBLUE_ZH.keep);
   // Kept in English on purpose: a name on the keep list, also as an item of a list, before an
   // arrow or after a year ("CalBlue • 2026", "Beyond the Game →", "2026 Kylin Cup").
+  const names = (win.CALBLUE_ZH.names || []).map((name) => new RegExp(name));
   const kept = (text, depth = 0) => {
-    if (!/[A-Za-z]/.test(text) || keep.has(text)) return true;
+    if (!/[A-Za-z]/.test(text) || keep.has(text) || names.some((name) => name.test(text))) return true;
     if (depth > 3) return false;
     for (const separator of [" · ", " • ", " | "]) {
       if (text.includes(separator)) return text.split(separator).every((item) => kept(item, depth + 1));
@@ -85,6 +88,8 @@ testAsync("[language] asked for Chinese, a page's text, blocks, patterns and att
   // A heading that holds Chinese is set for Chinese type; one that stays in English keeps the design.
   t.equal(doc.getElementById("heading").hasAttribute("data-zh"), true);
   t.equal(win.getComputedStyle(doc.getElementById("heading")).zoom, "0.72");
+  t.equal(text("page-heading"), "新闻");
+  t.equal(win.getComputedStyle(doc.getElementById("page-heading")).zoom, "0.72", "a page heading too");
   t.equal(doc.getElementById("name-heading").hasAttribute("data-zh"), false);
   t.equal(win.getComputedStyle(doc.getElementById("name-heading")).zoom, "1");
   t.equal(text("role"), "主场", "the same English, by place");

@@ -74,6 +74,17 @@ class CoverageTest(unittest.TestCase):
                         patterns=[{"match": "^In (\\d+) days$", "zh": "$1 天后"}], keep=["SF Glens"])
         self.assertEqual(found, [("text", "Missing"), ("title", "Hover"), ("placeholder", "Find")])
 
+    def test_the_reader_leaves_text_alone_where_it_looks_like_a_trailing_comma_or_a_comment(self):
+        source = """window.CALBLUE_ZH = {
+          // a comment
+          "text": { "a, ]": "甲", "b // c": "乙", },
+          "patterns": [ { "match": "^([\\\\d,]+) photos$", "zh": "$1 张" }, ],
+        };"""
+        data = check_i18n.read_dictionary(source)
+        self.assertEqual(data["text"], {"a, ]": "甲", "b // c": "乙"})
+        self.assertEqual(data["patterns"][0]["match"], "^([\\d,]+) photos$")
+        self.assertEqual(missing("<p>1,201 photos</p>", patterns=data["patterns"]), [])
+
     def test_a_list_is_covered_item_by_item(self):
         parts = dict(text={"Win": "胜", "Home": "主场"}, keep=["Abronzino Cup"])
         self.assertEqual(missing("<p>Win · Home · Abronzino Cup</p><p>Win • Home</p><p>Home | Abronzino Cup</p>", **parts), [])
@@ -165,6 +176,11 @@ class RepositoryTest(unittest.TestCase):
         # A sample that must stay as written has no entry of its own.
         for english in samples["unchanged"]:
             self.assertNotIn(english, dictionary.text, english)
+
+    def test_a_name_by_its_shape_is_covered_alone_and_inside_a_list(self):
+        self.assertEqual(missing("<h3>CalBlue vs Legends SC</h3><p>CalBlue vs Hunters • 69 photos</p>",
+                                 names=["^CalBlue vs .+$"], patterns=[{"match": "^(\\d+) photos$", "zh": "$1 张照片"}]), [])
+        self.assertEqual(missing("<h3>Legends SC vs CalBlue</h3>", names=["^CalBlue vs .+$"]), [("text", "Legends SC vs CalBlue")])
 
     def test_pages_named_as_not_yet_translated_exist(self):
         for name in check_i18n.NOT_YET:
