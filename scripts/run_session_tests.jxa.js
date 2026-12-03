@@ -108,6 +108,9 @@ function run(argv) {
   evaluate(source("app/js/league.js"));
   evaluate(source("app/tests/league.logic.js"));
   evaluate(`leagueLogicTests({ LEAGUE_LIMITS, createLeagueService, leagueCleanLinks, leagueCleanLists, leagueRef }, { test, assert, equal, testAsync });`);
+  evaluate(source("app/js/presets.js"));
+  evaluate(source("app/tests/presets.logic.js"));
+  evaluate(`presetLogicTests({ PRESET_LIMITS, createPresetService, presetClean, presetClockText, presetDraft, presetName, presetWeekday }, { test, assert, equal, testAsync });`);
   evaluate(source("app/js/admins.js"));
   evaluate(source("app/tests/admins.data.test.js"));
   evaluate(`adminDataTests({ adminSearchPattern, createAdminService }, { testAsync });`);

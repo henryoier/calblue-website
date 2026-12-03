@@ -1,4 +1,5 @@
-// Runs after the app's own modules (app/js/sessions.js, fees.js, pickup.js, device.js, admins.js, drafts.js, league.js), with:
+// Runs after the app's own modules (app/js/sessions.js, fees.js, pickup.js, device.js, admins.js, drafts.js, league.js,
+// presets.js), with:
 //   SAMPLES     what the real database answered for each call, by name
 //   FACTS       the ids and dates the calls used
 //   SIGNATURES  the parameter names of each database function, read from the database
@@ -259,6 +260,27 @@ const { open, played, cancelled, sam, pat, lee, guest, from, to, teams, black, w
   });
   await accepted("league.unlink.admin", (data) => leagues("unlink_league_player", data).unlink(sam), {
     "the link and the league photo are gone": (link) => link.playerId === sam && link.ref === null && link.photo === null,
+  });
+  // Presets (migration 0008): the app's preset service reads each answer, and makes a draft from the preset.
+  const presetsFor = (name, data) => createPresetService({ client: answering({ [name]: data }) });
+  await accepted("preset.none", (data) => presetsFor("list_session_presets", data).list(), {
+    "no preset to begin with": (list) => list.length === 0,
+  });
+  await accepted("preset.save", (data) => presetsFor("save_session_preset", data).saveFrom(teams, "Thursday pickup"), {
+    "the preset has the name and the two teams, each with a limit": (preset) => preset.name === "Thursday pickup"
+      && preset.teams.map((team) => team.name).join() === "Black,White" && preset.teams.every((team) => team.capacity >= 2),
+    "a draft made from it is for a day still to come, with the same teams": (preset) => {
+      const draft = presetDraft(preset, FACTS.now_ms);
+      return Boolean(draft) && Date.parse(draft.start_time) > FACTS.now_ms && draft.teams.length === 2
+        && draft.teams.every((team) => team.id === null) && draft.game_type === preset.game_type;
+    },
+  });
+  await accepted("preset.list", (data) => presetsFor("list_session_presets", data).list(), {
+    "the list holds the one preset": (list) => list.length === 1 && list[0].name === "Thursday pickup"
+      && list[0].id === SAMPLES["preset.save"].id,
+  });
+  await accepted("preset.delete", (data) => presetsFor("delete_session_preset", data).remove(SAMPLES["preset.save"].id), {
+    "the deleted preset is the one that was saved": (gone) => gone.id === SAMPLES["preset.save"].id,
   });
   const gamesToSuggest = async (managed) => {
     const service = createPickupService({ sessions: true,
