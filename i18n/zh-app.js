@@ -201,6 +201,12 @@ window.CALBLUE_ZH = {
     "Add my name": "填上我的名字",
     "Add this name": "添加这个名字",
     "Add another name": "再添加一个名字",
+    "Your name on the list": "名单上显示的名字",
+    "Open a session to sign up. The first time, you are asked once for the name to show on the list.": "打开一场活动就可以报名。第一次报名时，会问一次名单上显示的名字。",
+    "Your account already has a player profile. Use the button above.": "你的账号已经有球员资料了，请用上面的按钮报名。",
+    "Your name could not be saved. Reload and try again.": "名字没能保存。请重新载入后再试。",
+    "Your name could not be saved. Check your connection and try again.": "名字没能保存。请检查网络后再试。",
+    "We could not confirm that your name was saved. Reload and check before trying again.": "没能确认名字是否已经保存。请重新载入确认后再试。",
     "No account needed. This phone remembers the name, so only this phone and the organisers can take it off the list.": "不需要账号。这部手机会记住这个名字，所以只有这部手机和组织者能把它从名单上去掉。",
     "Run this session: the roster and teams": "管理这场活动：名单和分队",
 
@@ -623,6 +629,7 @@ window.CALBLUE_ZH = {
     { "en": ["You are signed out.", "Sign in with an email link", "."], "zh": ["你还没有登录。", "用邮件链接登录", "。"] },
     { "en": ["Sign up on the", "Sessions page", "."], "zh": ["请到", "活动列表", "报名。"] },
     { "en": ["To sign up with your account, first add your player profile in", "My identity", "."], "zh": ["要用账号报名，请先到", "我的资料", "添加球员资料。"] },
+    { "en": ["You are asked this once. The name is saved with your account, and from then on one tap signs you up. You can change it in", "My identity", "."], "zh": ["只问这一次。名字会保存到你的账号里，以后一键就能报名。可以在", "我的资料", "里修改。"] },
     { "en": ["To sign up with your account, first add your player profile in", "My identity", ". Or open a session and add your name."], "zh": ["要用账号报名，请先到", "我的资料", "添加球员资料。也可以打开一场活动，直接填上名字。"] },
   ],
 

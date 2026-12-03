@@ -39,7 +39,9 @@ expected, so a screen never shows half-understood data.
 ## Signing up, two ways
 
 - **With an account.** The person signs in once and stays signed in. One tap signs them up as
-  themselves; the button names the team in a session with teams.
+  themselves; the button names the team in a session with teams. The first time, the session page
+  asks once for the name to show on the list, saves it as their player profile, and signs them up;
+  the rest of the profile (My identity) can wait.
 - **By name, without an account.** The session page has a name field. The first time, the browser
   makes a random secret and keeps it (`calblue.sessions.device` in its storage). The database
   stores only a hash of it. From then on that browser gets its names back, signs them up with one

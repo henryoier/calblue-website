@@ -431,3 +431,56 @@ testAsync("[sessions app] My identity points to the Sessions page when they are 
     } finally { view.dispose(); }
   }
 });
+
+testAsync("[sessions app] a signed-in member with no player profile signs up with one field, as themselves", async (t) => {
+  const factory = (scope) => { const service = sessionTestService({ players: [] }); factory.instances.push({ scope, service }); return service; };
+  factory.instances = [];
+  const made = [];
+  const saved = [];
+  const profile = sessionTestId(978);
+  const identityFactory = (scope) => {
+    made.push(scope);
+    return { create: async (kind, values) => {
+      saved.push([kind, values]);
+      factory.instances[factory.instances.length - 1].service.players.push({ id: profile, display_name: values.display_name,
+        is_self: true, can_sign_up: true, by_name: false });
+      return { id: profile };
+    } };
+  };
+  const view = sessionAppFixture({ hash: `#/sessions/${sessionTestId(1)}`, session: sessionAppSession({ authenticated: true }),
+    factory, identityFactory });
+  try {
+    await view.app.start(); await sessionTestSettle();
+    const form = view.main.querySelector("[data-session-name-form]");
+    t.equal(form.dataset.sessionNameForm, "member");
+    t.equal(made.length, 0, "nothing is made for the profile until the member asks");
+    form.elements.namedItem("name").value = "Robin Example";
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await sessionTestSettle();
+    t.equal(made.length, 1);
+    t.equal(made[0].accountId, SESSION_APP_ACCOUNT_A, "the profile is saved for the account that is signed in");
+    t.equal(JSON.stringify(saved), JSON.stringify([["self", { display_name: "Robin Example" }]]));
+    const service = factory.instances[factory.instances.length - 1].service;
+    t.equal(service.calls.signUp[0][1], profile);
+    t.equal(service.calls.signUpByName.length, 0);
+    t.equal(view.main.querySelector("[data-sessions-status]").textContent, "You're in.");
+  } finally { view.dispose(); }
+});
+
+testAsync("[sessions app] a visitor who is not signed in is given no way to save a profile", async (t) => {
+  const factory = (scope) => { const service = sessionTestService({ players: [], signedIn: false }); factory.instances.push({ scope, service }); return service; };
+  factory.instances = [];
+  const made = [];
+  const view = sessionAppFixture({ hash: `#/sessions/${sessionTestId(1)}`, factory,
+    identityFactory: (scope) => { made.push(scope); return { create: async () => ({ id: sessionTestId(978) }) }; } });
+  try {
+    await view.app.start(); await sessionTestSettle();
+    const form = view.main.querySelector("[data-session-name-form]");
+    t.equal(form.dataset.sessionNameForm, "name");
+    form.elements.namedItem("name").value = "Guest One";
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await sessionTestSettle();
+    t.equal(made.length, 0);
+    t.equal(factory.instances[factory.instances.length - 1].service.calls.signUpByName.length, 1);
+  } finally { view.dispose(); }
+});

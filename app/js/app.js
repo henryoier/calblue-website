@@ -159,7 +159,13 @@ export function createApp({ root = document, session = defaultSession, loadClien
     const service = sessionsClient
       ? createSessions({ client: sessionsClient, isCurrent: sessionsContext.isCurrent, device: sessionDevice }) : null;
     const options = typeof extra === "function" ? extra(sessionsClient, sessionsContext) : extra;
-    return view(mainEl, { service, context: sessionsContext, signInHref: signInHref(), ...options });
+    // For a signed-in member's first sign-up: the name they type becomes their player profile.
+    // The identity service is made only when that happens.
+    const createProfile = !sessionsClient || !accountId ? null : async (name, { signal } = {}) => {
+      const profiles = createIdentity({ client: sessionsClient, accountId, isCurrent: sessionsContext.isCurrent });
+      return (await profiles.create("self", { display_name: name }, { signal })).id;
+    };
+    return view(mainEl, { service, context: sessionsContext, signInHref: signInHref(), createProfile, ...options });
   }
   const renderSessions = (_params, _query, context) => sessionScreen(sessionsView, {}, context);
   const renderSession = (params, _query, context) => sessionScreen(sessionDetailView, { session: params.session }, context);
