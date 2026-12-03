@@ -1,0 +1,206 @@
+import { pickupView } from "../views/pickup.js";
+import { testAsync } from "./runner.js";
+import { pickupTestRow, pickupTestService, pickupTestSettle, pickupTestSubmit } from "./pickup.test.js";
+
+// Native DOM tests for the management screen with sessions switched on. Invented service doubles;
+// no Auth, RPC, database or network call.
+async function withManage(setup, run) {
+  const previousFocus = document.activeElement;
+  const main = document.createElement("main"); main.className = "app-main"; document.body.append(main);
+  const cleanup = pickupView(main, setup);
+  const view = { main, service: setup.service,
+    button: (action, id) => main.querySelector(`[data-pickup-action="${action}"]${id ? `[data-pickup-id="${id}"]` : ""}`),
+    form: () => main.querySelector("[data-pickup-form]"),
+    field: (name) => main.querySelector(`[name="${name}"]`),
+    status: () => main.querySelector("[data-pickup-status]") };
+  try { await pickupTestSettle(); await run(view); }
+  finally {
+    cleanup(); main.remove();
+    if (previousFocus?.isConnected && typeof previousFocus.focus === "function") previousFocus.focus();
+  }
+}
+const typed = (index, type, overrides = {}) => ({ ...pickupTestRow(index, overrides), game_type: type });
+
+testAsync("[manage sessions] with sessions on, the screen names both types and shows each row's type", async (t) => {
+  const service = pickupTestService([typed(1, "pickup"), typed(2, "training", { title: "Invented training" })]);
+  await withManage({ service, sessions: true }, async (view) => {
+    t.equal(view.main.querySelector("h1").textContent, "Manage sessions");
+    t.equal(view.button("new").textContent, "Create a session");
+    t.equal([...view.main.querySelectorAll("[data-pickup-type]")].map((label) => label.textContent).join(), "Pickup,Training");
+    t.equal(view.main.querySelectorAll('[data-pickup-action="copy"]').length, 2);
+    t.assert(view.main.textContent.includes("Pickup and training sessions are managed here."));
+  });
+});
+
+testAsync("[manage sessions] without the switch the screen is the pickup screen, with no type and no copy", async (t) => {
+  await withManage({ service: pickupTestService([pickupTestRow(1)]) }, async (view) => {
+    t.equal(view.main.querySelector("h1").textContent, "Manage pickup games");
+    t.equal(view.button("new").textContent, "Create pickup");
+    t.equal(view.main.querySelector("[data-pickup-type]"), null);
+    t.equal(view.button("copy"), null);
+    view.button("new").click();
+    t.equal(view.field("game_type"), null);
+  });
+});
+
+testAsync("[manage sessions] a new draft is saved as the chosen type", async (t) => {
+  const saves = [];
+  const service = pickupTestService([], { save: async (details, request) => {
+    saves.push({ details, request });
+    return typed(900, request.type, { ...details, updated_at: "2030-06-01T11:00:00.123457Z" });
+  } });
+  await withManage({ service, sessions: true }, async (view) => {
+    view.button("new").click();
+    t.equal(view.main.querySelector("[data-pickup-editor] h2").textContent, "Create a session draft");
+    t.equal([...view.field("game_type").options].map((option) => option.textContent).join(), "Pickup,Training,Game");
+    t.equal(view.field("game_type").value, "pickup");
+    view.field("game_type").value = "training";
+    view.field("title").value = "Invented Sunday training";
+    view.field("start_time").value = "2030-06-16T09:00";
+    pickupTestSubmit(view.form());
+    await pickupTestSettle();
+    t.equal(saves.length, 1);
+    t.equal(saves[0].request.type, "training");
+    t.equal(saves[0].request.row, null);
+    t.equal(saves[0].details.title, "Invented Sunday training");
+    t.equal(Object.prototype.hasOwnProperty.call(saves[0].details, "game_type"), false);
+  });
+});
+
+testAsync("[manage sessions] an existing session shows its type as fixed and saves without one", async (t) => {
+  const saves = [];
+  const service = pickupTestService([typed(1, "training")], { save: async (details, request) => {
+    saves.push(request);
+    return typed(1, "training", { ...details, updated_at: "2030-06-01T11:00:00.123457Z" });
+  } });
+  await withManage({ service, sessions: true }, async (view) => {
+    view.button("open", pickupTestRow(1).id).click();
+    t.equal(view.main.querySelector("[data-pickup-editor] h2").textContent, "Edit training session");
+    t.equal(view.main.querySelector("[data-pickup-type-fixed]").textContent, "Type: Training. The type is fixed once a session is created.");
+    t.equal(view.field("game_type"), null);
+    pickupTestSubmit(view.form());
+    await pickupTestSettle();
+    t.equal(saves.length, 1);
+    t.equal(saves[0].row.id, pickupTestRow(1).id);
+    t.equal(saves[0].type, undefined);
+  });
+});
+
+testAsync("[manage sessions] Copy to a new date starts a new draft one week later, of the same type", async (t) => {
+  const saves = [];
+  // Kick-off 1:00 PM on Saturday 15 June 2030 in Los Angeles, gathering at 12:30, ending at 3:00.
+  const source = typed(1, "training", { title: "Invented weekly training", status: "locked", capacity: 18,
+    gather_time: "2030-06-15T19:30:00Z", start_time: "2030-06-15T20:00:00Z", end_time: "2030-06-15T22:00:00Z",
+    registration_opens_at: null, registration_closes_at: "2030-06-15T19:00:00Z", notes: "Bring water" });
+  const service = pickupTestService([source], { save: async (details, request) => {
+    saves.push({ details, request });
+    return typed(901, request.type, { ...details, updated_at: "2030-06-01T11:00:00.123457Z" });
+  } });
+  await withManage({ service, sessions: true }, async (view) => {
+    view.button("copy", source.id).click();
+    t.equal(view.main.querySelector("[data-pickup-editor] h2").textContent, "Copy to a new date");
+    t.assert(view.main.querySelector("[data-pickup-copy-note]").textContent.includes('copied from "Invented weekly training"'));
+    t.equal(view.field("game_type").value, "training");
+    t.equal(view.field("title").value, "Invented weekly training");
+    t.equal(view.field("capacity").value, "18");
+    t.equal(view.field("notes").value, "Bring water");
+    t.equal(view.field("gather_time").value, "2030-06-22T12:30");
+    t.equal(view.field("start_time").value, "2030-06-22T13:00");
+    t.equal(view.field("end_time").value, "2030-06-22T15:00");
+    t.equal(view.field("registration_closes_at").value, "2030-06-22T12:00");
+    t.equal(view.field("registration_opens_at").value, "");
+    pickupTestSubmit(view.form());
+    await pickupTestSettle();
+    t.equal(saves.length, 1);
+    t.equal(saves[0].request.row, null, "a copy is a new draft, never an edit of the source");
+    t.equal(saves[0].request.type, "training");
+    t.equal(saves[0].details.start_time, "2030-06-22T20:00:00Z");
+    t.equal(saves[0].details.gather_time, "2030-06-22T19:30:00Z");
+    t.equal(saves[0].details.registration_closes_at, "2030-06-22T19:00:00Z");
+    t.equal(saves[0].details.title, "Invented weekly training");
+  });
+});
+
+const BLACK = "c0330000-0000-4000-8000-000000000801";
+const teamRows = (view) => [...view.main.querySelectorAll("[data-pickup-team]")].map((row) => [row.dataset.teamId,
+  row.querySelector("[data-team-name]").value, row.querySelector("[data-team-capacity]").value].join("/"));
+
+testAsync("[manage sessions] teams are added in the form and set the session's limit", async (t) => {
+  const saves = [];
+  const service = pickupTestService([], { save: async (details, request) => {
+    saves.push({ details, request });
+    return typed(902, request.type, { ...details, updated_at: "2030-06-01T11:00:00.123457Z" });
+  } });
+  await withManage({ service, sessions: true }, async (view) => {
+    view.button("new").click();
+    t.equal(view.main.querySelectorAll("[data-pickup-team]").length, 0, "a new session starts as one plain list");
+    t.equal(view.field("capacity").readOnly, false);
+    view.button("team-add").click(); view.button("team-add").click();
+    t.equal(teamRows(view).join("|"), "/Team 1/11|/Team 2/11");
+    t.equal(view.field("capacity").readOnly, true);
+    t.equal(view.field("capacity").value, "22");
+    const second = view.main.querySelectorAll("[data-pickup-team]")[1];
+    second.querySelector("[data-team-name]").value = "White";
+    second.querySelector("[data-team-capacity]").value = "9";
+    second.querySelector("[data-team-capacity]").dispatchEvent(new Event("change", { bubbles: true }));
+    t.equal(view.field("capacity").value, "20");
+    view.field("title").value = "Invented Thursday pickup";
+    view.field("start_time").value = "2030-06-20T19:45";
+    pickupTestSubmit(view.form());
+    await pickupTestSettle();
+    t.equal(saves.length, 1);
+    t.equal(JSON.stringify(saves[0].request.teams),
+      JSON.stringify([{ id: null, name: "Team 1", capacity: 11 }, { id: null, name: "White", capacity: 9 }]));
+    t.equal(saves[0].details.capacity, null, "the service works the limit out from the teams");
+    t.equal(saves[0].request.type, "pickup");
+  });
+});
+
+testAsync("[manage sessions] a team without a name is refused in the form, and a removed team is not sent", async (t) => {
+  const saves = [];
+  const source = typed(1, "pickup", { status: "published", capacity: 22,
+    teams: [{ id: BLACK, name: "Black", capacity: 11, taken: 0 }, { id: BLACK.replace(/801$/, "802"), name: "White", capacity: 11, taken: 0 }] });
+  const service = pickupTestService([source], { save: async (details, request) => {
+    saves.push({ details, request });
+    return typed(1, "pickup", { ...details, status: "published", updated_at: "2030-06-01T11:00:00.123457Z" });
+  } });
+  await withManage({ service, sessions: true }, async (view) => {
+    t.equal(view.main.querySelector("[data-pickup-teams-line]").textContent, "Teams: Black 0/11 · White 0/11");
+    view.button("open", source.id).click();
+    t.equal(teamRows(view).join("|"), `${BLACK}/Black/11|${BLACK.replace(/801$/, "802")}/White/11`);
+    view.main.querySelector("[data-team-name]").value = "  ";
+    pickupTestSubmit(view.form());
+    await pickupTestSettle();
+    t.equal(saves.length, 0);
+    t.assert(view.main.querySelector('[data-pickup-field-error="teams"]').textContent.startsWith("Give each team a name"));
+    view.main.querySelector("[data-team-name]").value = "Black";
+    view.main.querySelectorAll('[data-pickup-action="team-remove"]')[1].click();
+    t.equal(view.field("capacity").value, "11");
+    pickupTestSubmit(view.form());
+    await pickupTestSettle();
+    t.equal(JSON.stringify(saves[0].request.teams), JSON.stringify([{ id: BLACK, name: "Black", capacity: 11 }]));
+    t.equal(saves[0].request.row.id, source.id);
+  });
+});
+
+testAsync("[manage sessions] a copy takes the teams' names and limits as new teams, and a game is one of the types", async (t) => {
+  const saves = [];
+  const source = typed(1, "friendly", { title: "Invented game", status: "locked", capacity: 22,
+    start_time: "2030-06-15T20:00:00Z", gather_time: null, end_time: null, registration_opens_at: null, registration_closes_at: null,
+    teams: [{ id: BLACK, name: "Black", capacity: 11, taken: 11 }, { id: BLACK.replace(/801$/, "802"), name: "White", capacity: 11, taken: 10 }] });
+  const service = pickupTestService([source], { save: async (details, request) => {
+    saves.push({ details, request });
+    return typed(903, request.type, { ...details, updated_at: "2030-06-01T11:00:00.123457Z" });
+  } });
+  await withManage({ service, sessions: true }, async (view) => {
+    t.equal(view.main.querySelector("[data-pickup-type]").textContent, "Game");
+    view.button("copy", source.id).click();
+    t.equal(view.field("game_type").value, "friendly");
+    t.equal(teamRows(view).join("|"), "/Black/11|/White/11", "the copies are new teams with no players");
+    pickupTestSubmit(view.form());
+    await pickupTestSettle();
+    t.equal(saves[0].request.type, "friendly");
+    t.equal(JSON.stringify(saves[0].request.teams),
+      JSON.stringify([{ id: null, name: "Black", capacity: 11 }, { id: null, name: "White", capacity: 11 }]));
+  });
+});

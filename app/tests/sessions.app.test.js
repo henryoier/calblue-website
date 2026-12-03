@@ -5,6 +5,7 @@ import { html, mount } from "../js/dom.js";
 import { testAsync } from "./runner.js";
 import { sessionTestService, sessionTestSettle, sessionTestId, SESSION_TEST_ME } from "./sessions.test.js";
 import { sessionRunTestService, sessionRunTestPeople } from "./session-run.test.js";
+import { pickupTestService, pickupTestRow } from "./pickup.test.js";
 
 const SESSION_APP_ACCOUNT_A = "c0340000-0000-4000-8000-000000000701";
 const SESSION_APP_ACCOUNT_B = "c0340000-0000-4000-8000-000000000702";
@@ -38,7 +39,7 @@ function sessionAppFactory() {
   return factory;
 }
 function sessionAppFixture({ hash = "#/sessions", session = sessionAppSession(), factory = sessionAppFactory(),
-  client = {}, enabled = true, peopleFactory = null, preview = null } = {}) {
+  client = {}, enabled = true, peopleFactory = null, pickupFactory = null, preview = null } = {}) {
   const originalUrl = location.href; const originalTitle = document.title; const previousFocus = document.activeElement;
   history.replaceState(null, "", hash);
   const root = document.createElement("div");
@@ -54,6 +55,7 @@ function sessionAppFixture({ hash = "#/sessions", session = sessionAppSession(),
       requestLink: async () => { throw new Error("This test must not request an email link."); } },
     createSessions: factory };
   if (peopleFactory) options.createSessionPeople = peopleFactory;
+  if (pickupFactory) options.createPickup = pickupFactory;
   if (preview) options.preview = preview;
   // The tests never touch this browser's real storage for names added without an account.
   options.sessionDevice = { get: () => null, ensure: () => "t".repeat(64) };
@@ -263,4 +265,22 @@ testAsync("[sessions app] check-in still works when the walk-in helper cannot be
     t.equal(view.main.querySelectorAll("[data-checkin-row]").length, 3);
     t.equal(view.main.querySelector("#walkin-title"), null);
   } finally { view.dispose(); }
+});
+
+testAsync("[sessions app] the management screen handles training only when sessions are switched on", async (t) => {
+  for (const [enabled, label, title, sessions] of [[true, "Manage sessions", "Manage sessions", true],
+    [false, "Manage pickup", "Manage pickup games", false]]) {
+    const scopes = [];
+    const view = sessionAppFixture({ hash: "#/manage/pickup", enabled, session: sessionAppSession({ authenticated: true }),
+      pickupFactory: (scope) => { scopes.push(scope); return pickupTestService([{ ...pickupTestRow(1), game_type: "training" }]); } });
+    try {
+      await view.app.start(); await sessionTestSettle();
+      t.equal(scopes.length, 1, label);
+      t.equal(scopes[0].sessions, sessions, label);
+      t.assert(view.nav().includes(label), view.nav().join(","));
+      t.equal(view.main.querySelector("h1").textContent, title);
+      t.equal(Boolean(view.main.querySelector('[data-pickup-action="copy"]')), sessions, label);
+      t.equal(document.title.startsWith(title), true, document.title);
+    } finally { view.dispose(); }
+  }
 });
