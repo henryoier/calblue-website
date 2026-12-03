@@ -19,6 +19,9 @@
  * Text with no entry stays as written. Anything inside translate="no" is left alone.
  * Rendered text is never read back as data by this script; scripts that do so must read before
  * they insert (home-gallery.js reads a parsed copy of gallery.html, not the live page).
+ *
+ * One dictionary per page: the public pages load i18n/zh.js, the members app loads i18n/zh-app.js.
+ * Both set window.CALBLUE_ZH.
  */
 (() => {
   'use strict';
@@ -288,8 +291,35 @@
     return link;
   };
 
+  // A page whose menu is drawn by a script says where the switch goes:
+  // <html data-lang-switch-in="a selector">. The switch becomes the last thing in that element, and
+  // is put back whenever the script draws the element again.
+  const place = root.getAttribute('data-lang-switch-in');
+  const placeSwitch = () => {
+    let host = null;
+    try { host = document.querySelector(place); } catch (error) { return; }
+    if (!host || host.querySelector('[data-lang-switch]')) return;
+    const link = switchLink('placed');
+    if (/^(UL|OL)$/.test(String(host.nodeName).toUpperCase())) {
+      const item = document.createElement('li');
+      item.className = 'lang-switch-item';
+      item.append(link);
+      host.append(item);
+    } else {
+      host.append(link);
+    }
+  };
+
   const buildSwitch = () => {
-    if (!dictionary || !document.body || document.querySelector('[data-lang-switch]')) return;
+    if (!dictionary || !document.body) return;
+    if (place) {
+      placeSwitch();
+      if (typeof window.MutationObserver === 'function') {
+        new window.MutationObserver(placeSwitch).observe(document.body, { subtree: true, childList: true });
+      }
+      return;
+    }
+    if (document.querySelector('[data-lang-switch]')) return;
     const nav = document.querySelector('.site-nav');
     if (!nav) {
       document.body.append(switchLink('floating'));

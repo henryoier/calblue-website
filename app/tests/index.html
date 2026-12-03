@@ -30,6 +30,8 @@
   <script type="module">
     try {
       const { report } = await import("./runner.js");
+      // Before the suites, so that it sees every screen they draw; its check is registered last, below.
+      const { chineseGuardTest } = await import("./zh.guard.js");
       // First, so that it counts every address change; its check is registered last, below.
       const { addressGuardTest } = await import("./address-guard.js");
       await import("./address-guard.test.js");
@@ -66,6 +68,7 @@
       await import("./sign-in-code.app.test.js");
       await import("./sessions.app.test.js");
       await import("./app.test.js");
+      chineseGuardTest();
       addressGuardTest();
       await report(document.getElementById("out"));
     } catch (error) {

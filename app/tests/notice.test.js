@@ -179,6 +179,22 @@ testAsync("[messages] a problem stays, a newer message replaces an older one, an
   } finally { parts.notice.dispose(); parts.holder.remove(); }
 });
 
+testAsync("[messages] a confirmation leaves in any language, and never takes away what something else wrote", async (t) => {
+  const parts = noticeParts();
+  try {
+    // The language switch rewrites the words in place (i18n/lang.js): the confirmation still leaves.
+    parts.notice.say("You're in.", false, true);
+    parts.status.firstChild.data = "你已报上名。";
+    parts.timers[0].run();
+    t.equal(parts.status.textContent, "", "the confirmation left, though its words had changed");
+    // Words that something else put there are not this confirmation's to remove.
+    parts.notice.say("You're in.", false, true);
+    parts.status.textContent = "Reloading…";
+    parts.timers[1].run();
+    t.equal(parts.status.textContent, "Reloading…");
+  } finally { parts.notice.dispose(); parts.holder.remove(); }
+});
+
 testAsync("[messages] once the screen is gone, nothing is shown and no timer is left", async (t) => {
   const parts = noticeParts();
   try {
