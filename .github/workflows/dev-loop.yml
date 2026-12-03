@@ -1,0 +1,165 @@
+name: Dev loop (temporary)
+
+# TEMPORARY, on the development branch only; it is in no pull request.
+# Runs the checks, saves every piece of text the app's screens show in their tests, and photographs
+# the screens in Chinese, on every push to this branch. It never ends red: a failing check is
+# reported as a VERDICT line in the log. A red run would email the repository owner, and a browser
+# cannot be started on the development machine.
+
+on:
+  push:
+    branches: [chore/sessions-next-cc, 'chore/*-dev-cc']
+
+permissions:
+  contents: read
+
+jobs:
+  loop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    continue-on-error: true
+    env:
+      TZ: America/Los_Angeles
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Static checks and command-line tests (everything "Check app foundation" runs)
+        run: |
+          run() { name=$1; shift; "$@" > "$name.log" 2>&1 && echo "VERDICT $name PASS $(tail -1 "$name.log" | cut -c1-160)" || { tail -40 "$name.log"; echo "VERDICT $name FAIL"; }; }
+          run check_no_build python3 scripts/check_no_build.py
+          run check_secrets python3 scripts/check_secrets.py
+          run check_sql python3 scripts/check_sql.py
+          run build_migrations python3 scripts/build_migrations.py --check
+          run check_seed python3 scripts/check_seed.py
+          python3 -m unittest discover -s tests > unittest.log 2>&1 && echo "VERDICT unittest PASS $(grep -E '^Ran ' unittest.log)" || { tail -60 unittest.log; echo "VERDICT unittest FAIL"; }
+          run js python3 scripts/run_js_tests.py
+          run async python3 scripts/run_async_js_tests.py
+          run check_site python3 scripts/check_site.py
+          run check_i18n python3 scripts/check_i18n.py
+          for test in tests/test_*.js; do node "$test" > node.log 2>&1 || { tail -20 node.log; echo "VERDICT node FAIL $test"; }; done; echo "VERDICT node done"
+      - name: Browser suites (the app's, and the language switch)
+        run: |
+          python3 scripts/run_browser_tests.py --no-sandbox --min-tests 250 > browser.log 2>&1 && echo "VERDICT browser PASS $(tail -1 browser.log | cut -c1-160)" || { grep -v '^  pass' browser.log | cut -c1-400 | tail -150; echo "VERDICT browser FAIL"; }
+          python3 scripts/run_browser_tests.py --no-sandbox --page i18n/tests/ --min-tests 24 > i18n.log 2>&1 && echo "VERDICT i18n PASS $(tail -1 i18n.log | cut -c1-160)" || { grep -v '^  pass' i18n.log | cut -c1-400 | tail -120; echo "VERDICT i18n FAIL"; }
+      - name: Save every piece of text the app's screens showed
+        run: python3 scripts/dev_collect.py "$RUNNER_TEMP/zh-app" || echo "VERDICT collect FAIL"
+      - name: Keep the text
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zh-app
+          path: ${{ runner.temp }}/zh-app
+          retention-days: 7
+          if-no-files-found: warn
+
+  shots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    continue-on-error: true
+    env:
+      SCRATCH_DB: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+      TZ: America/Los_Angeles
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Install the Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: 3.4.0
+      - name: Start a throwaway local database (Postgres and Auth only)
+        run: |
+          mkdir -p "$RUNNER_TEMP/scratch" && cd "$RUNNER_TEMP/scratch"
+          supabase init </dev/null
+          supabase start -x studio,imgproxy,realtime,storage-api,edge-runtime,logflare,vector,postgres-meta,supavisor,mailpit,postgrest,kong \
+            > start.log 2>&1 || { grep -v -E 'Publishable|Secret' start.log; echo "VERDICT database-start FAIL"; }
+      - name: The database's own answers for the screens
+        run: |
+          python3 scripts/run_db_tests.py contract --db-url "$SCRATCH_DB" --save app/tests/gallery-samples.json > contract.log 2>&1 && echo "VERDICT contract PASS" || { tail -30 contract.log; echo "VERDICT contract FAIL"; }
+      - name: Install a Chinese font (the runner has none, so Chinese text would be drawn as empty boxes)
+        run: sudo apt-get update -qq > /dev/null 2>&1; sudo apt-get install -y -qq fonts-noto-cjk > /dev/null 2>&1 && fc-list :lang=zh | head -3 || echo "VERDICT fonts FAIL"
+      - name: Photograph every screen in Chinese
+        run: |
+          python3 scripts/dev_screenshots.py "$RUNNER_TEMP/shots" zh || echo "VERDICT screenshots FAIL"
+          cp app/tests/gallery-samples.json "$RUNNER_TEMP/shots/" || true
+      - name: Keep the photographs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: zh-app-shots
+          path: ${{ runner.temp }}/shots
+          retention-days: 7
+          if-no-files-found: warn
+      - name: Stop the local database
+        if: always()
+        run: cd "$RUNNER_TEMP/scratch" && supabase stop --no-backup || true
+
+  database:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    continue-on-error: true
+    env:
+      SCRATCH_DB: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Install the Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: 3.4.0
+      - name: Start a throwaway local database (Postgres and Auth only)
+        run: |
+          mkdir -p "$RUNNER_TEMP/scratch" && cd "$RUNNER_TEMP/scratch"
+          supabase init </dev/null
+          supabase start -x studio,imgproxy,realtime,storage-api,edge-runtime,logflare,vector,postgres-meta,supavisor,mailpit,postgrest,kong \
+            > start.log 2>&1 || { grep -v -E 'Publishable|Secret' start.log; echo "VERDICT database-start FAIL"; }
+      - name: Every migration with its checks, the seed, the races and the contract (everything "Check database migrations" runs)
+        run: |
+          step() { name=$1; shift; "$@" > "$name.log" 2>&1 && echo "VERDICT db-$name PASS $(tail -1 "$name.log" | cut -c1-220)" || { tail -60 "$name.log" | cut -c1-400; echo "VERDICT db-$name FAIL"; }; }
+          again() { (cd "$RUNNER_TEMP/scratch" && supabase db reset > reset.log 2>&1) || echo "VERDICT db-reset FAIL"; }
+          step smoke python3 scripts/run_db_tests.py smoke --db-url "$SCRATCH_DB"; again
+          step seed python3 scripts/run_db_tests.py seed --db-url "$SCRATCH_DB"; again
+          step race python3 scripts/run_db_tests.py race --db-url "$SCRATCH_DB"; again
+          step contract python3 scripts/run_db_tests.py contract --db-url "$SCRATCH_DB"; again
+          if [ -f supabase/0007-league-link.md ]; then python3 scripts/dev_guide_sql.py "$SCRATCH_DB" || echo "VERDICT db-guide FAIL (the script stopped)"; fi
+      - name: Stop the local database
+        if: always()
+        run: cd "$RUNNER_TEMP/scratch" && supabase stop --no-backup || true
+
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    continue-on-error: true
+    env:
+      SCRATCH_DB: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+      TZ: America/Los_Angeles
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Install the Supabase CLI
+        uses: supabase/setup-cli@v1
+        with:
+          version: 3.4.0
+      - name: Start a local Supabase with Auth, the API gateway and a mail catcher
+        run: |
+          mkdir -p "$RUNNER_TEMP/stack" && cd "$RUNNER_TEMP/stack"
+          supabase init </dev/null
+          python3 "$GITHUB_WORKSPACE/scripts/dev_e2e.py" configure "$RUNNER_TEMP/stack" || echo "VERDICT e2e-configure FAIL"
+          supabase start -x studio,imgproxy,realtime,storage-api,edge-runtime,logflare,vector,postgres-meta,supavisor \
+            > start.log 2>&1 || echo "VERDICT e2e-stack-start FAIL"
+          grep -v -i -E 'publishable|secret|key|jwt|password|postgresql://' start.log | grep -v -E '^\s*$|Pulling|Waiting|Download|Extracting|Verifying|Pull complete|Digest|Status:' | tail -30 || true
+      - name: Install a Chinese font (the runner has none, so Chinese text would be drawn as empty boxes)
+        run: sudo apt-get update -qq > /dev/null 2>&1; sudo apt-get install -y -qq fonts-noto-cjk > /dev/null 2>&1 && fc-list :lang=zh | head -3 || echo "VERDICT fonts FAIL"
+      - name: Use the app the way people will, in a real browser
+        run: |
+          python3 scripts/dev_e2e.py run --stack "$RUNNER_TEMP/stack" --out "$RUNNER_TEMP/e2e" || echo "VERDICT e2e-run FAIL"
+      - name: Keep the pictures and the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e
+          path: ${{ runner.temp }}/e2e
+          retention-days: 7
+          if-no-files-found: warn
+      - name: Stop the local stack
+        if: always()
+        run: cd "$RUNNER_TEMP/stack" && supabase stop --no-backup || true

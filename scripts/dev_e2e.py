@@ -1,0 +1,2480 @@
+#!/usr/bin/env python3
+"""TEMPORARY (development only; in no pull request): use the app the way people will.
+
+A real Chrome, driven through chromedriver with real clicks and key presses, at a phone's width,
+against a real local Supabase stack: Postgres with every migration, the Auth service, the API
+gateway and a mail catcher. The app's code is served unchanged; only app/config.js is pointed at
+the local stack.
+
+    dev_e2e.py configure STACK              before `supabase start`: sign-in address, email templates
+    dev_e2e.py run --stack STACK --out OUT  after it: migrations, the app, the journeys
+
+Dates and drop-downs are set by script (typing into a date field depends on the browser's
+locale); everything else is a real click or key press. It never exits non-zero for a failed
+step: it prints STEP and VERDICT lines and writes a report with a picture per step.
+"""
+import argparse
+import base64
+import datetime
+import functools
+import html
+import json
+import os
+import pathlib
+import re
+import shutil
+import socket
+import ssl
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+import run_browser_tests as browser_tests  # noqa: E402
+try:
+    import sync_league  # noqa: E402
+except ImportError:   # a tree without the league's lists: the league journey is then not run
+    sync_league = None
+
+APP = "http://localhost:8080/app/"          # one of the three addresses sign-in is allowed from
+APP_ON = "http://localhost:8091/app/"       # a second copy, with the sessions switched on for everyone
+PROXY_PORT = 54399
+PROXY = f"https://127.0.0.1:{PROXY_PORT}"   # app/config.js accepts https only
+ZONE = "America/Los_Angeles"
+OTP_LENGTH = 8   # what the club's test project (calblue-verification-test) is set to; Supabase's default is 6
+# The line the owner has to add to the project's two email templates (app/sign-in.md).
+CODE_LINE = '<p>Or type this code on the sign-in page instead of opening the link: <strong>{{ .Token }}</strong></p>'
+TEMPLATES = {
+    "magic_link": ("Your Magic Link", '<h2>Magic Link</h2>\n\n<p>Follow this link to login:</p>\n'
+                   '<p><a href="{{ .ConfirmationURL }}">Log In</a></p>\n' + CODE_LINE + "\n"),
+    "confirmation": ("Confirm Your Signup", '<h2>Confirm your signup</h2>\n\n<p>Follow this link to confirm your user:</p>\n'
+                     '<p><a href="{{ .ConfirmationURL }}">Confirm your mail</a></p>\n' + CODE_LINE + "\n"),
+}
+ORGANISER, MEMBER, WENDY = "organiser@example.com", "member@example.com", "wendy@example.com"
+NEWCOMER, CASEY, DEVON = "newcomer@example.com", "casey@example.com", "devon@example.com"
+NEXT_PICKUP = "Thursday pickup, next week"
+
+
+def _has(path, text=None):
+    file = ROOT / path
+    return file.is_file() and (text is None or text in file.read_text(encoding="utf-8"))
+
+
+# What the tree this harness runs on carries. The same harness serves each pull request's own tree:
+# a journey, or a check inside one, runs only where its feature is.
+FEATURES = {
+    "first_name": _has("app/views/sessions.js", "data-session-first-time"),      # a first sign-up asks for the name once
+    "avatars": _has("app/js/sessions.js", "export function sessionAvatar"),      # round avatars on the lists
+    "league": _has("app/views/league-picker.js") and sync_league is not None,    # finding yourself in the league
+    "league_admin": _has("app/views/league-admin.js"),                           # the admins' list of links
+    "passwords": _has("app/config.js", "PASSWORD_SIGN_IN_ENABLED"),              # sign-in with a password
+    "presets": _has("app/views/presets.js"),                                     # presets on Manage sessions
+}
+# Sign-in with a password: three invented addresses and invented passwords, on this machine's throwaway stack.
+PAT, QUINN, LINA = "pat@example.com", "quinn@example.com", "lina@example.com"
+PASSWORD_ONE, PASSWORD_TWO, PASSWORD_THREE = "blue-field-2026", "second-half-90", "corner-flag-11"
+
+# An invented league. The site serves these teams as its league file, and a stand-in on this
+# machine answers for the league's photo server: every browser here is told that nccsf.org lives
+# at 127.0.0.1, so no request reaches the real site and no real player's name or photo is used.
+PHOTO_PORT = 54398
+LEAGUE_TEAMS = [
+    (9001, "Invented Rovers", [(90101, "Casey Example", "jpg"), (90102, "Devon Example", "png"), (90103, "Jordan Example", "jpeg"),
+                               (90104, "Morgan Example", "jpg"), (90105, "Riley Example", "jpg"), (90106, "Taylor Example", "png")]),
+    (9002, "Invented United", [(90201, "Avery Example", "jpg"), (90202, "Blake Example", "jpg"), (90203, "Quinn Example", "jpeg"),
+                               (90204, "Reese Example", "jpg")]),
+]
+LEAGUE_PHOTO = re.compile(r"^/en/img/player/photo/(\d+)/thumb-(\d+)\.(jpg|jpeg|png)$")
+PHOTO_HITS = []
+
+
+def league_file():
+    """The invented league, in the format scripts/sync_league.py writes and checks."""
+    stamp = datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds")
+    snapshot = {"schemaVersion": sync_league.SCHEMA_VERSION, "leagueId": sync_league.LEAGUE_ID, "updatedAt": stamp,
+                "source": sync_league.TEAM_LIST_URL,
+                "teams": [{"id": team, "name": name, "updatedAt": stamp, "players": sorted(
+                    ({"id": str(player), "name": who, "photo": sync_league.PHOTO_URL.format(folder=player // 100, player=player, extension=kind)}
+                     for player, who, kind in players), key=lambda entry: entry["name"])} for team, name, players in LEAGUE_TEAMS]}
+    if not sync_league.valid_snapshot(snapshot):
+        raise RuntimeError("the invented league is not a file the sync script would write")
+    return snapshot
+
+
+def invented_face(player):
+    """A drawing, not a person: a head and shoulders whose colours follow from the player's number."""
+    skin = ("#f2c7a5", "#e0a67e", "#c98a5e", "#a86b43", "#8a5330")[player % 5]
+    back = ("#bfdbfe", "#bbf7d0", "#fde68a", "#fecaca", "#ddd6fe", "#fed7aa")[player % 6]
+    hair = ("#1f2937", "#4b2e1a", "#6b4f2a", "#111827")[player % 4]
+    shirt = ("#1d4ed8", "#0f766e", "#b45309", "#be123c")[player % 4]
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120 120">'
+            f'<rect width="120" height="120" fill="{back}"/><path d="M16 120c4-27 22-37 44-37s40 10 44 37z" fill="{shirt}"/>'
+            f'<circle cx="60" cy="54" r="27" fill="{skin}"/><path d="M33 51c0-21 12-31 27-31s27 10 27 31c-7-10-16-14-27-14s-20 4-27 14z" fill="{hair}"/>'
+            f'<circle cx="50" cy="57" r="3" fill="#111827"/><circle cx="70" cy="57" r="3" fill="#111827"/>'
+            f'<path d="M50 68q10 8 20 0" fill="none" stroke="#7c2d12" stroke-width="3" stroke-linecap="round"/></svg>')
+
+
+class Photos(SimpleHTTPRequestHandler):
+    """The stand-in for the league's photo server: a drawn face for a player's small photo, nothing else."""
+
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        PHOTO_HITS.append(self.path)
+        match = LEAGUE_PHOTO.match(self.path)
+        if not match or int(match[1]) != int(match[2]) // 100:
+            self.send_error(404)
+            return
+        body = invented_face(int(match[2])).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "image/svg+xml")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def start_league_photos(work):
+    """Over https, with the certificate the proxy made: the browsers here accept it for any name."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(str(work / "cert.pem"), str(work / "key.pem"))
+    server = ThreadingHTTPServer(("127.0.0.1", PHOTO_PORT), Photos)
+    server.daemon_threads = True
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    print(f"league: an invented league of {len(LEAGUE_TEAMS)} teams and {sum(len(team[2]) for team in LEAGUE_TEAMS)} players; "
+          f"nccsf.org is answered on this machine, port {PHOTO_PORT}, with drawn faces")
+
+
+def sh(args, cwd=None, check=True, timeout=300):
+    done = subprocess.run(args, cwd=cwd, capture_output=True, text=True, timeout=timeout)
+    if check and done.returncode != 0:
+        raise RuntimeError(f"{args[0]} failed ({done.returncode}): {(done.stderr or done.stdout).strip()[-900:]}")
+    return done.stdout
+
+
+def fetch(url, method="GET", body=None, headers=None, timeout=20, insecure=False):
+    data = None if body is None else json.dumps(body).encode()
+    request = urllib.request.Request(url, data=data, method=method,
+                                     headers={"Content-Type": "application/json", **(headers or {})})
+    context = ssl._create_unverified_context() if insecure else None
+    try:
+        with urllib.request.urlopen(request, timeout=timeout, context=context) as response:
+            return response.status, response.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as error:
+        return error.code, error.read().decode("utf-8", "replace")
+
+
+# ---------------------------------------------------------------------------------------------
+# Before the stack starts: where sign-in may return to, and the two emails with the code line.
+
+def set_key(text, section, key, value):
+    header = re.search(rf"(?m)^\[{re.escape(section)}\][ \t]*$", text)
+    if not header:
+        return text.rstrip("\n") + f"\n\n[{section}]\n{key} = {value}\n"
+    start = header.end()
+    following = re.search(r"(?m)^\[", text[start:])
+    end = start + following.start() if following else len(text)
+    body = text[start:end]
+    line = re.search(rf"(?m)^{re.escape(key)}[ \t]*=.*$", body)
+    body = body[:line.start()] + f"{key} = {value}" + body[line.end():] if line else f"\n{key} = {value}" + body
+    return text[:start] + body + text[end:]
+
+
+def strip_jsonc(text):
+    """JSON with comments and trailing commas, as plain JSON."""
+    out, i, n, in_string = [], 0, len(text), False
+    while i < n:
+        ch = text[i]
+        if in_string:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(text[i + 1])
+                i += 2
+                continue
+            if ch == '"':
+                in_string = False
+            i += 1
+        elif ch == '"':
+            in_string = True
+            out.append(ch)
+            i += 1
+        elif text.startswith("//", i):
+            end = text.find("\n", i)
+            i = n if end == -1 else end
+        elif text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            i = n if end == -1 else end + 2
+        else:
+            out.append(ch)
+            i += 1
+    return re.sub(r",(\s*[}\]])", r"\1", "".join(out))
+
+
+def write_templates(folder):
+    folder.mkdir(parents=True, exist_ok=True)
+    paths = {}
+    for name, (subject, content) in TEMPLATES.items():
+        (folder / f"{name}.html").write_text(content)
+        # An absolute path: CLI versions differ in what a relative one is relative to.
+        paths[name] = {"subject": subject, "content_path": str((folder / f"{name}.html").resolve())}
+    return paths
+
+
+def configure_jsonc(config):
+    """Supabase CLI 3: supabase/config.jsonc. Returns False when it is not shaped as expected."""
+    try:
+        data = json.loads(strip_jsonc(config.read_text()))
+    except ValueError as error:
+        print("  config.jsonc could not be read as JSON:", error)
+        return False
+    auth = data.get("auth")
+    print("  config.jsonc: top level:", " ".join(data), "\n  auth:", " ".join(auth) if isinstance(auth, dict) else auth)
+    if not isinstance(auth, dict) or "site_url" not in auth:
+        return False
+    email = auth.get("email") if isinstance(auth.get("email"), dict) else {}
+    print("  auth.email:", " ".join(email), "\n  auth.rate_limit:", auth.get("rate_limit"),
+          "\n  before: site_url", auth.get("site_url"), "· additional_redirect_urls", auth.get("additional_redirect_urls"),
+          "· enable_confirmations", email.get("enable_confirmations"), "· max_frequency", email.get("max_frequency"),
+          "· template", email.get("template"))
+    auth["site_url"] = APP
+    auth["additional_redirect_urls"] = [APP]
+    auth["email"] = email
+    # As on the hosted project: a first sign-in sends the "Confirm signup" email.
+    email["enable_confirmations"] = True
+    email["max_frequency"] = "1s"
+    email["otp_length"] = OTP_LENGTH
+    templates = email.get("template") if isinstance(email.get("template"), dict) else {}
+    templates.update(write_templates(config.parent / "templates"))
+    email["template"] = templates
+    rate = auth.get("rate_limit") if isinstance(auth.get("rate_limit"), dict) else {}
+    rate.update({"email_sent": 500, "sign_in_sign_ups": 500, "token_verifications": 500})
+    auth["rate_limit"] = rate
+    config.write_text(json.dumps(data, indent=2) + "\n")
+    print("  after:", json.dumps({"site_url": auth["site_url"], "additional_redirect_urls": auth["additional_redirect_urls"],
+                                  "email": {key: email[key] for key in ("enable_confirmations", "max_frequency", "template")},
+                                  "rate_limit": rate}))
+    return True
+
+
+def configure_toml(config):
+    text = config.read_text()
+    for section, key, value in (
+            ("auth", "site_url", f'"{APP}"'),
+            ("auth", "additional_redirect_urls", f'["{APP}"]'),
+            ("auth.email", "enable_confirmations", "true"),
+            ("auth.email", "max_frequency", '"1s"'),
+            ("auth.email", "otp_length", str(OTP_LENGTH)),
+            ("auth.rate_limit", "email_sent", "500"),
+            ("auth.rate_limit", "sign_in_sign_ups", "500"),
+            ("auth.rate_limit", "token_verifications", "500")):
+        text = set_key(text, section, key, value)
+    for name, entry in write_templates(config.parent / "templates").items():
+        if not re.search(rf"(?m)^\[auth\.email\.template\.{name}\]", text):
+            text = text.rstrip("\n") + (f'\n\n[auth.email.template.{name}]\nsubject = "{entry["subject"]}"\n'
+                                        f'content_path = "{entry["content_path"]}"\n')
+    config.write_text(text)
+    shown = False
+    for line in text.splitlines():
+        if line.startswith("["):
+            shown = line.startswith(("[auth]", "[auth.email]", "[auth.rate_limit]", "[auth.email.template"))
+        if shown and line.strip() and not line.lstrip().startswith("#"):
+            print("  config:", line)
+
+
+def configure(stack):
+    for path in sorted(stack.rglob("*"))[:60]:
+        print("  tree:", path.relative_to(stack), "(dir)" if path.is_dir() else f"({path.stat().st_size} bytes)")
+    folder = stack / "supabase"
+    jsonc, toml = folder / "config.jsonc", folder / "config.toml"
+    if jsonc.is_file() and configure_jsonc(jsonc):
+        print("  config file: supabase/config.jsonc")
+    else:
+        if jsonc.is_file():
+            # The CLI reads one of the two; a file it cannot be told through is put aside.
+            jsonc.rename(folder / "config.jsonc.unused")
+            print("  config.jsonc was not shaped as expected: put aside, using config.toml")
+        if not toml.is_file():
+            folder.mkdir(parents=True, exist_ok=True)
+            toml.write_text('project_id = "stack"\n')
+        configure_toml(toml)
+        print("  config file: supabase/config.toml")
+    print("configured: sign-in returns to", APP, "and both emails carry the code line")
+
+
+# ---------------------------------------------------------------------------------------------
+# The stack, once it runs.
+
+def stack_facts(stack):
+    out = sh(["supabase", "status", "-o", "env"], cwd=stack, check=False)
+    facts = dict(re.findall(r'(?m)^([A-Z0-9_]+)="?(.*?)"?$', out))
+    print("stack: status names:", " ".join(sorted(facts)) or "(none)")
+    api = facts.get("API_URL") or "http://127.0.0.1:54321"
+    key = facts.get("PUBLISHABLE_KEY") or facts.get("ANON_KEY")
+    mail = facts.get("MAILPIT_URL") or facts.get("INBUCKET_URL") or "http://127.0.0.1:54324"
+    db = facts.get("DB_URL") or os.environ.get("SCRATCH_DB") or "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+    if not key:
+        raise RuntimeError("the stack reported no browser key (PUBLISHABLE_KEY or ANON_KEY)")
+    print(f"stack: api {api}, mail {mail}, browser key from {'PUBLISHABLE_KEY' if facts.get('PUBLISHABLE_KEY') else 'ANON_KEY'}")
+    return {"api": api.rstrip("/"), "key": key, "mail": mail.rstrip("/"), "db": db}
+
+
+def psql(db, sql=None, file=None):
+    args = ["psql", db, "-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1"]
+    args += ["-f", str(file)] if file else ["-c", sql]
+    return sh(args).strip()
+
+
+def install(facts):
+    migrations = sorted((ROOT / "supabase" / "migrations").glob("0*.sql"))
+    for migration in migrations:
+        psql(facts["db"], file=migration)
+    psql(facts["db"], "notify pgrst, 'reload schema'")
+    print(f"database: {len(migrations)} migrations applied")
+    headers = {"apikey": facts["key"], "Authorization": f"Bearer {facts['key']}"}
+    deadline = time.time() + 40
+    while True:
+        status, body = fetch(facts["api"] + "/rest/v1/rpc/list_sessions", "POST", {"p_offset": 0, "p_device": None}, headers)
+        if status == 200 or time.time() > deadline:
+            break
+        time.sleep(1)
+    print(f"gateway: list_sessions as a signed-out visitor answers {status}: {body[:160]}")
+    status, body = fetch(facts["api"] + "/auth/v1/settings", headers=headers)
+    try:
+        settings = json.loads(body)
+        print("auth: sign-up open:", not settings.get("disable_signup"), "· confirmation needed:", not settings.get("mailer_autoconfirm"))
+    except ValueError:
+        print("auth: settings answered", status, body[:160])
+
+
+class Mail:
+    """The local mail catcher. Nothing leaves the machine."""
+
+    def __init__(self, base):
+        self.base, self.seen, self.kind = base, set(), None
+
+    def _list(self, address):
+        if self.kind in (None, "mailpit"):
+            status, body = fetch(self.base + "/api/v1/messages?limit=100")
+            try:
+                found = json.loads(body).get("messages")
+            except (ValueError, AttributeError):
+                found = None
+            if found is not None:
+                self.kind = "mailpit"
+                return [(m["ID"], f"/api/v1/message/{m['ID']}") for m in found
+                        if address in [str(to.get("Address", "")).lower() for to in m.get("To") or []]]
+            if self.kind == "mailpit":
+                return []
+        box = address.split("@")[0]
+        status, body = fetch(f"{self.base}/api/v1/mailbox/{box}")
+        try:
+            found = json.loads(body)
+        except ValueError:
+            return []
+        self.kind = "inbucket"
+        return [(m["id"], f"/api/v1/mailbox/{box}/{m['id']}") for m in reversed(found)] if isinstance(found, list) else []
+
+    def newest(self, address, timeout=40):
+        deadline = time.time() + timeout
+        while True:
+            for key, path in self._list(address.lower()):
+                if key in self.seen:
+                    continue
+                self.seen.add(key)
+                full = json.loads(fetch(self.base + path)[1])
+                body = full.get("body") or {}
+                return {"subject": full.get("Subject") or full.get("subject") or "",
+                        "html": full.get("HTML") or body.get("html") or "", "text": full.get("Text") or body.get("text") or ""}
+            if time.time() >= deadline:
+                raise RuntimeError(f"no email for {address} arrived within {timeout} s (mail catcher: {self.kind or 'not answering'})")
+            time.sleep(0.5)
+
+
+def mail_link(message):
+    found = re.search(r'href="([^"]*/auth/v1/verify[^"]*)"', message["html"])
+    return html.unescape(found.group(1)) if found else None
+
+
+def mail_code(message):
+    found = re.search(r"opening the link:\s*<strong>\s*(\d{6,10})\s*</strong>", message["html"])
+    return found.group(1) if found else None
+
+
+PROXY_JS = r"""
+const https = require("https"), http = require("http"), fs = require("fs");
+const [, , listen, target, key, cert] = process.argv;
+https.createServer({ key: fs.readFileSync(key), cert: fs.readFileSync(cert) }, (request, response) => {
+  const upstream = http.request({ host: "127.0.0.1", port: Number(target), method: request.method, path: request.url,
+    headers: request.headers }, (answer) => { response.writeHead(answer.statusCode, answer.headers); answer.pipe(response); });
+  upstream.on("error", (error) => { response.writeHead(502); response.end(String(error)); });
+  request.pipe(upstream);
+}).listen(Number(listen), "127.0.0.1");
+"""
+
+
+def start_proxy(work, api):
+    """The same gateway over https, because the app refuses a project address that is not https."""
+    key, cert, script = work / "key.pem", work / "cert.pem", work / "proxy.js"
+    sh(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", str(key), "-out", str(cert), "-days", "2",
+        "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1"])
+    script.write_text(PROXY_JS)
+    port = re.search(r":(\d+)$", api).group(1)
+    process = subprocess.Popen(["node", str(script), str(PROXY_PORT), port, str(key), str(cert)],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+    deadline = time.time() + 15
+    while True:
+        try:
+            status, _ = fetch(PROXY + "/auth/v1/health", insecure=True, timeout=5)
+            break
+        except OSError as error:
+            if time.time() > deadline:
+                raise RuntimeError(f"the https proxy did not start: {error}") from error
+            time.sleep(0.3)
+    print(f"proxy: {PROXY} -> {api} (auth health answers {status})")
+    return process
+
+
+def build_site(target, key, sessions_on, passwords_on=False):
+    """The repository as committed; app/config.js alone is pointed at the local stack."""
+    for name in sh(["git", "ls-files", "-z"], cwd=ROOT).split("\0"):
+        if name and (ROOT / name).is_file():
+            (target / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / name, target / name)
+    config = target / "app" / "config.js"
+    text = config.read_text()
+    changes = [(r'export const SUPABASE_URL = "[^"]*";', f'export const SUPABASE_URL = "{PROXY}";'),
+               (r'export const SUPABASE_ANON_KEY = "[^"]*";', f'export const SUPABASE_ANON_KEY = "{key}";'),
+               (r"export const SIGN_IN_CODE_ENABLED = false;", "export const SIGN_IN_CODE_ENABLED = true;")]
+    if sessions_on:
+        changes.append((r"export const SESSIONS_ENABLED = false;", "export const SESSIONS_ENABLED = true;"))
+    if passwords_on and FEATURES["passwords"]:
+        changes.append((r"export const PASSWORD_SIGN_IN_ENABLED = false;", "export const PASSWORD_SIGN_IN_ENABLED = true;"))
+    for pattern, replacement in changes:
+        text, count = re.subn(pattern, lambda _match, value=replacement: value, text)
+        if count != 1:
+            raise RuntimeError(f"app/config.js: expected one line matching {pattern}")
+    config.write_text(text)
+    if FEATURES["league"]:
+        # The league's lists the site would publish: here, the invented league.
+        (target / "data").mkdir(exist_ok=True)
+        (target / "data" / "nccsf-league.json").write_text(json.dumps(league_file(), separators=(",", ":")) + "\n", encoding="utf-8")
+    differing = [name for name in sh(["git", "ls-files", "-z", "app"], cwd=ROOT).split("\0")
+                 if name and (ROOT / name).is_file() and (ROOT / name).read_bytes() != (target / name).read_bytes()]
+    print(f"site: {target.name} differs from the repository's app in: {', '.join(differing)}")
+
+
+class Quiet(SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def end_headers(self):
+        self.send_header("Cache-Control", "no-store")
+        super().end_headers()
+
+
+def serve(site, port):
+    started = []
+    for family, host in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
+        class Server(ThreadingHTTPServer):
+            address_family = family
+            daemon_threads = True
+        try:
+            server = Server((host, port), functools.partial(Quiet, directory=str(site)))
+        except OSError:
+            continue
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        started.append(host)
+    print(f"site: {site.name} served on port {port} ({', '.join(started)})")
+
+
+# ---------------------------------------------------------------------------------------------
+# The browser.
+
+class DriverError(Exception):
+    pass
+
+
+def start_chromedriver(port):
+    candidates = [os.path.join(os.environ.get("CHROMEWEBDRIVER", ""), "chromedriver"), shutil.which("chromedriver")]
+    path = next((candidate for candidate in candidates if candidate and os.path.isfile(candidate)), None)
+    if not path:
+        raise RuntimeError("chromedriver is not on this machine")
+    print("driver:", sh([path, "--version"], check=False).strip(), "at", path)
+    process = subprocess.Popen([path, f"--port={port}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    deadline = time.time() + 20
+    while True:
+        try:
+            if fetch(f"http://127.0.0.1:{port}/status", timeout=3)[0] == 200:
+                return process
+        except OSError:
+            pass
+        if time.time() > deadline:
+            raise RuntimeError("chromedriver did not start")
+        time.sleep(0.3)
+
+
+class Browser:
+    """One person's phone: its own browser profile, 390 px wide."""
+    ELEMENT = "element-6066-11e4-a52e-4f735466cecf"
+
+    def __init__(self, base, name, chrome, width=390, height=844):
+        self.base, self.name, self.sid, self.events = base, name, None, []
+        self.last_tap = 0.0
+        value = self._call("POST", "/session", {"capabilities": {"alwaysMatch": {
+            "browserName": "chrome", "acceptInsecureCerts": True, "goog:loggingPrefs": {"browser": "ALL"},
+            "goog:chromeOptions": {"binary": chrome, "args": [
+                "--headless=new", "--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--hide-scrollbars",
+                "--mute-audio", "--no-first-run", "--lang=en-US", "--ignore-certificate-errors",
+                f"--host-resolver-rules=MAP nccsf.org 127.0.0.1:{PHOTO_PORT}",
+                f"--window-size={width},{height}"],
+                "mobileEmulation": {"deviceMetrics": {"width": width, "height": height, "pixelRatio": 2}}}}}}, session=False)
+        self.sid = value["sessionId"]
+
+    def _call(self, method, path, body=None, session=True, timeout=90):
+        url = self.base + (f"/session/{self.sid}" if session else "") + path
+        data = None if body is None else json.dumps(body).encode()
+        request = urllib.request.Request(url, data=data, method=method, headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                return json.load(response).get("value")
+        except urllib.error.HTTPError as error:
+            try:
+                value = json.load(error).get("value") or {}
+            except ValueError:
+                value = {}
+            raise DriverError(f"{value.get('error', error.code)}: {str(value.get('message', '')).splitlines()[0][:400] if value.get('message') else ''}") from None
+
+    def js(self, script, *args):
+        return self._call("POST", "/execute/sync", {"script": script, "args": list(args)})
+
+    def get(self, url):
+        self._call("POST", "/url", {"url": url})
+
+    def url(self):
+        return self._call("GET", "/url")
+
+    def reload(self):
+        self._call("POST", "/refresh", {})
+
+    def wait(self, script, timeout=15, what=None, args=()):
+        deadline = time.time() + timeout
+        while True:
+            try:
+                last = self.js(script, *args)
+                if last:
+                    return last
+            except DriverError as error:
+                last = f"error: {error}"
+            if time.time() >= deadline:
+                raise DriverError(f"waited {timeout} s for {what or script.strip()[:90]}; last: {str(last)[:240]}")
+            time.sleep(0.2)
+
+    def find(self, css, timeout=15):
+        deadline = time.time() + timeout
+        while True:
+            try:
+                return self._call("POST", "/element", {"using": "css selector", "value": css})
+            except DriverError as error:
+                if time.time() >= deadline:
+                    raise DriverError(f"nothing on the page matches {css}: {error}") from None
+            time.sleep(0.2)
+
+    def exists(self, css):
+        return bool(self.js("return Boolean(document.querySelector(arguments[0]))", css))
+
+    def text(self, css):
+        return self.js("const e = document.querySelector(arguments[0]); return e ? e.innerText.trim() : null", css)
+
+    def click(self, target, timeout=15):
+        """A press, as a finger does it: wait for the control to be there and enabled, bring it to the
+        middle of the screen, press it where it is. Something lying on top of it is an error."""
+        deadline = time.time() + timeout
+        last = "never found"
+        while True:
+            try:
+                element = target if isinstance(target, dict) else self._call("POST", "/element", {"using": "css selector", "value": target})
+                state = self.js("const e = arguments[0]; if (!e.isConnected) return 'gone'; if (e.disabled) return 'disabled';"
+                                " e.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' }); return 'ready';", element)
+                if state == "ready":
+                    # Two taps on the same spot of the screen within a third of a second are a double tap
+                    # to a phone's browser (each control is brought to the middle of the screen first).
+                    # People do not tap that fast; neither does this.
+                    pause = 0.45 - (time.time() - self.last_tap)
+                    if pause > 0:
+                        time.sleep(pause)
+                    self._call("POST", f"/element/{element[self.ELEMENT]}/click", {})
+                    self.last_tap = time.time()
+                    return
+                last = state
+                if state == "gone" and isinstance(target, dict):
+                    raise DriverError("the control left the page before it could be pressed")
+            except DriverError as error:
+                last = str(error)
+                if isinstance(target, dict) and ("stale" in last or "left the page" in last):
+                    raise
+            if time.time() >= deadline:
+                raise DriverError(f"could not press {target if isinstance(target, str) else 'the control'}: {last}")
+            time.sleep(0.25)
+
+    def type(self, target, text, timeout=15):
+        deadline = time.time() + timeout
+        while True:
+            try:
+                element = target if isinstance(target, dict) else self.find(target, timeout)
+                self.click(element, timeout)
+                self._call("POST", f"/element/{element[self.ELEMENT]}/clear", {})
+                self._call("POST", f"/element/{element[self.ELEMENT]}/value", {"text": text})
+                held = self.js("return arguments[0].value", element)
+                if held != text:
+                    time.sleep(0.3)   # does the text arrive late?
+                    late = self.js("return arguments[0].value", element)
+                    if late == text:
+                        self.events.append(f"{target if isinstance(target, str) else 'a field'}: the typed text showed 0.3 s after the keys were sent")
+                        return
+                    where = self.js("const e = arguments[0], a = document.activeElement;"
+                                    " return (e.isConnected ? 'still on the page' : 'no longer on the page') + '; the cursor is in '"
+                                    " + (a === e ? 'this field' : a ? (a.getAttribute('name') || a.id || a.tagName.toLowerCase()) : 'nothing')"
+                                    " + '; fieldset off: ' + Boolean(e.closest('fieldset')?.disabled) + '; page scrolled to ' + Math.round(scrollY)", element)
+                    raise DriverError(f"invalid element state: {target if isinstance(target, str) else 'the field'} holds “{held}” after “{text}” was typed ({where})")
+                return
+            except DriverError as error:
+                if "invalid element state" not in str(error) and "not interactable" not in str(error):
+                    raise
+                if time.time() >= deadline:
+                    raise
+                self.events.append(f"typing had to be repeated ({str(error)[:330]})")
+                time.sleep(0.4)
+
+    def set_value(self, target, value):
+        done = self.js("const e = typeof arguments[0] === 'string' ? document.querySelector(arguments[0]) : arguments[0];"
+                       " if (!e) return 'missing'; e.value = arguments[1];"
+                       " e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true }));"
+                       " return e.value === arguments[1] ? 'ok' : 'refused: ' + e.value;", target, value)
+        if done != "ok":
+            raise DriverError(f"could not set {target if isinstance(target, str) else 'the field'} to {value}: {done}")
+
+    def select(self, target, wanted):
+        done = self.js("const s = typeof arguments[0] === 'string' ? document.querySelector(arguments[0]) : arguments[0];"
+                       " if (!s) return 'missing';"
+                       " const o = [...s.options].find((x) => x.value === arguments[1] || x.textContent.trim() === arguments[1]);"
+                       " if (!o) return 'no such choice; it offers: ' + [...s.options].map((x) => x.textContent.trim()).join(' | ');"
+                       " s.value = o.value; s.dispatchEvent(new Event('input', { bubbles: true }));"
+                       " s.dispatchEvent(new Event('change', { bubbles: true })); return 'ok';", target, wanted)
+        if done != "ok":
+            raise DriverError(f"could not choose {wanted} in {target if isinstance(target, str) else 'the list'}: {done}")
+
+    def shot(self, path, full=False):
+        if full:
+            # From the top of the page, so that bars fixed to the screen sit where the first screen has them.
+            self.js("window.scrollTo({ top: 0, behavior: 'instant' })")
+            width, height = self.js("return [Math.max(document.documentElement.scrollWidth, innerWidth),"
+                                    " Math.max(document.documentElement.scrollHeight, innerHeight)]")
+            data = self._call("POST", "/goog/cdp/execute", {"cmd": "Page.captureScreenshot", "params": {
+                "format": "png", "captureBeyondViewport": True,
+                "clip": {"x": 0, "y": 0, "width": width, "height": min(height, 5000), "scale": 1}}})["data"]
+        else:
+            data = self._call("GET", "/screenshot")
+        path.write_bytes(base64.b64decode(data))
+
+    def content_shot(self, path, limit=2600):
+        """The page's own content, from where the main part begins, without the bars fixed to the screen
+        (the picture of the screen shows those where the person has them)."""
+        self.js("window.scrollTo({ top: 0, behavior: 'instant' });"
+                " const style = document.createElement('style'); style.id = 'e2e-hide';"
+                " style.textContent = '.app-sessions [data-sessions-status], .app-sessions [data-sessions-error], .skip-link { visibility: hidden !important; }';"
+                " document.head.append(style);")
+        try:
+            top, width, height = self.js("const main = document.querySelector('#app');"
+                                         " return [main ? Math.max(0, Math.round(main.getBoundingClientRect().top + scrollY)) : 0,"
+                                         " Math.max(document.documentElement.scrollWidth, innerWidth), Math.max(document.documentElement.scrollHeight, innerHeight)]")
+            data = self._call("POST", "/goog/cdp/execute", {"cmd": "Page.captureScreenshot", "params": {
+                "format": "png", "captureBeyondViewport": True,
+                "clip": {"x": 0, "y": top, "width": width, "height": max(100, min(height - top, limit)), "scale": 1}}})["data"]
+            path.write_bytes(base64.b64decode(data))
+        finally:
+            self.js("document.getElementById('e2e-hide')?.remove()")
+
+    def console(self):
+        try:
+            return [f"{entry.get('level')}: {entry.get('message')}" for entry in self._call("POST", "/se/log", {"type": "browser"}) or []]
+        except DriverError:
+            return []
+
+    def quit(self):
+        try:
+            self._call("DELETE", "")
+        except (DriverError, OSError):
+            pass
+
+
+# ---------------------------------------------------------------------------------------------
+# The record of what happened.
+
+class Stop(Exception):
+    """A step failed: the rest of its journey cannot be judged."""
+
+
+OBSERVE_JS = r"""
+const text = document.body ? document.body.innerText : "";
+const ids = [...document.querySelectorAll("[id]")].map((e) => e.id);
+const twice = [...new Set(ids.filter((id, at) => ids.indexOf(id) !== at))];
+// A field a person can see and use, that no label names (for a screen reader, and for tapping the label).
+const unnamed = [...document.querySelectorAll("input, select, textarea")].filter((e) => {
+  if (["hidden", "submit", "button"].includes(e.type) || e.disabled || !e.getClientRects().length) return false;
+  if (e.getAttribute("aria-label") || e.getAttribute("aria-labelledby") || e.closest("label")) return false;
+  return !(e.labels && e.labels.length);
+}).map((e) => e.id || e.name || e.tagName.toLowerCase());
+return { url: location.href, overflow: document.documentElement.scrollWidth - window.innerWidth,
+  odd: (text.match(/\bundefined\b|\[object Object\]|\bNaN\b|\bnull\b/g) || []).slice(0, 3), text, twice, unnamed };
+"""
+
+
+def slug(text):
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:48]
+
+
+class Report:
+    def __init__(self, out):
+        self.out, self.steps, self.journeys, self.journey, self.current = out, [], [], None, None
+        self.unrun = {}   # journey -> why it did not run, or why it stopped outside a step
+        self.told = set()
+
+    def start(self, code, title):
+        self.journey = code
+        self.journeys.append((code, title))
+        print(f"\nJOURNEY {code}: {title}", flush=True)
+
+    def note(self, text):
+        self.current["notes"].append(text)
+
+    def problem(self, text):
+        self.current["problems"].append(text)
+
+    def check(self, condition, text):
+        if not condition:
+            self.problem(text)
+        return bool(condition)
+
+    def step(self, title, browser, action, full=False):
+        entry = {"n": len(self.steps) + 1, "journey": self.journey, "title": title, "who": browser.name if browser else "",
+                 "status": "PASS", "notes": [], "problems": [], "shot": None}
+        self.current = entry
+        started = time.time()
+        try:
+            action()
+        except Exception as error:  # noqa: BLE001 - every failure is a finding to report
+            entry["status"] = "FAIL"
+            entry["failure"] = f"{type(error).__name__}: {error}"[:900]
+        entry["seconds"] = round(time.time() - started, 1)
+        if browser:
+            entry["notes"] += browser.events
+            browser.events = []
+            try:
+                seen = browser.js(OBSERVE_JS)
+                entry["url"] = seen["url"]
+                if seen["overflow"] > 2:
+                    entry["problems"].append(f"the page is {seen['overflow']} px wider than the screen, so it slides sideways")
+                if seen["odd"]:
+                    entry["problems"].append("the page shows program words: " + ", ".join(seen["odd"]))
+                for found, text in ((seen["twice"], "two things on the page share the id"), (seen["unnamed"], "a field has no label a screen reader can read:")):
+                    for item in found:
+                        if (text, item) not in self.told:   # said once, at the step where it first shows
+                            self.told.add((text, item))
+                            entry["problems"].append(f"{text} {item}")
+                if entry["status"] == "FAIL":
+                    entry["page"] = re.sub(r"\s+", " ", seen["text"])[:900]
+                for line in browser.console():
+                    if "favicon" in line:
+                        continue
+                    (entry["problems"] if "Uncaught" in line else entry["notes"]).append("browser console: " + line[:260])
+                name = f"{entry['n']:02d}-{slug(entry['journey'])}-{slug(title)}"
+                browser.shot(self.out / f"{name}.png")              # the screen, as the person has it after the step
+                entry["shot"] = f"{name}.png"
+                if full:
+                    browser.shot(self.out / f"{name}-page.png", True)  # the whole page
+                    browser.content_shot(self.out / f"{name}-content.png")
+            except Exception as error:  # noqa: BLE001
+                entry["notes"].append(f"(the page could not be looked at: {str(error)[:200]})")
+        self.steps.append(entry)
+        print(f"STEP {entry['n']:02d} {entry['status']} [{self.journey}] {entry['who']}: {title} ({entry['seconds']} s)", flush=True)
+        for key, label in (("failure", "FAILED"), ("page", "PAGE")):
+            if entry.get(key):
+                print(f"     {label}: {entry[key]}")
+        for text in entry["problems"]:
+            print("     PROBLEM:", text)
+        for text in entry["notes"]:
+            print("     note:", text)
+        if entry["status"] == "FAIL":
+            raise Stop()
+
+    def write(self):
+        (self.out / "report.json").write_text(json.dumps({"journeys": self.journeys, "steps": self.steps}, indent=1))
+        lines = ["# The app, used the way people will", ""]
+        for code, title in self.journeys:
+            steps = [step for step in self.steps if step["journey"] == code]
+            failed = [step for step in steps if step["status"] == "FAIL"]
+            problems = sum(len(step["problems"]) for step in steps)
+            why = self.unrun.get(code)
+            verdict = "FAIL" if failed else f"NOT RUN: {why}" if why and not steps else f"STOPPED: {why}" if why else "PASS"
+            print(f"VERDICT e2e {code} {verdict} ({len(steps)} steps, {problems} problems noted)")
+            lines += [f"## {code}: {title}: {verdict}", "", "| # | Who | Step | Result | What was seen | Picture |", "|---|---|---|---|---|---|"]
+            for step in steps:
+                seen = "; ".join(([step["failure"]] if step.get("failure") else []) + [f"PROBLEM: {text}" for text in step["problems"]] + step["notes"])
+                lines.append(f"| {step['n']} | {step['who']} | {step['title']} | {step['status']} | {seen.replace('|', '/')[:700]} | {step['shot'] or ''} |")
+            lines.append("")
+        (self.out / "report.md").write_text("\n".join(lines))
+        total = len(self.steps)
+        failed = sum(1 for step in self.steps if step["status"] == "FAIL")
+        problems = sum(len(step["problems"]) for step in self.steps)
+        print(f"VERDICT e2e TOTAL {'FAIL' if failed or self.unrun else 'PASS'}: {total} steps, {failed} failed, "
+              f"{len(self.unrun)} journeys not run to the end, {problems} problems noted")
+
+
+# ---------------------------------------------------------------------------------------------
+# What a person does on the screens.
+
+BAR_JS = r"""
+const root = document.querySelector(".app-sessions"); if (!root) return "";
+const failure = root.querySelector("[data-sessions-error]"); const status = root.querySelector("[data-sessions-status]");
+if (failure && !failure.hidden && failure.textContent.trim()) return "E:" + failure.textContent.trim();
+const said = status ? status.textContent.trim() : "";
+return said && !said.endsWith("…") && !said.endsWith("...") ? "S:" + said : "";
+"""
+PICKUP_BAR_JS = r"""
+const root = document.querySelector(".app-pickup"); if (!root) return "";
+const failure = root.querySelector("[data-pickup-error]"); const status = root.querySelector("[data-pickup-status]");
+const fields = [...root.querySelectorAll("[data-pickup-field-error]")].filter((e) => !e.hidden && e.textContent.trim())
+  .map((e) => e.dataset.pickupFieldError + ": " + e.textContent.trim());
+const said = status ? status.textContent.trim() : "";
+if (failure && !failure.hidden && failure.textContent.trim()) return "E:" + failure.textContent.trim() + (fields.length ? " [" + fields.join("; ") + "]" : "");
+if (fields.length) return "E:" + said + " [" + fields.join("; ") + "]";
+return said && !said.endsWith("…") && !said.endsWith("...") ? "S:" + said : "";
+"""
+
+
+class Ctx:
+    def __init__(self, report, facts, driver, chrome):
+        self.report, self.facts, self.driver, self.chrome = report, facts, driver, chrome
+        self.mail, self.browsers, self.ids = Mail(facts["mail"]), {}, {}
+        self.done = set()   # what earlier journeys left behind, for the ones that build on it
+
+    def phone(self, name):
+        if name not in self.browsers:
+            self.browsers[name] = Browser(self.driver, name, self.chrome)
+        return self.browsers[name]
+
+    def sql(self, text):
+        return psql(self.facts["db"], text)
+
+
+def act(c, b, press, expect=None, timeout=25):
+    """Do something on a session screen and read what the screen says about it."""
+    before = b.js(BAR_JS)
+    if before:
+        # A tap takes a message away; the next one is then certainly new.
+        try:
+            b.click(".app-sessions [data-sessions-error]:not([hidden])" if before.startswith("E:") else ".app-sessions [data-sessions-status]", timeout=3)
+            b.wait("return !(() => {" + BAR_JS + "})()", 4, "the message to go away after a tap")
+            before = ""
+        except DriverError:
+            c.report.problem("tapping the message did not take it away")
+    press()
+    answer = b.wait("const now = (() => {" + BAR_JS + "})(); return now && now !== arguments[0] ? now : '';", timeout,
+                    "the screen to say what happened", args=(before,))
+    fine, text = answer.startswith("S:"), answer[2:]
+    c.report.note(("the screen says: " if fine else "the screen refuses: ") + text)
+    if expect is not None and (not fine or expect not in text):
+        raise AssertionError(f"expected the screen to say “{expect}”; it {'said' if fine else 'refused with'}: {text}")
+    return fine, text
+
+
+def pickup_wait(c, b, expected, timeout=30):
+    answer = b.wait("const now = (() => {" + PICKUP_BAR_JS + "})(); return now && (now.startsWith('E:') || now.includes(arguments[0])) ? now : '';",
+                    timeout, f"the screen to say “{expected}”", args=(expected,))
+    if answer.startswith("E:"):
+        raise AssertionError("the screen refuses: " + answer[2:])
+    c.report.note("the screen says: " + answer[2:])
+
+
+def nav(c, b, href):
+    """Go somewhere through the menu, as a person does."""
+    if b.exists(f'#app-nav a[href="{href}"]'):
+        b.click(f'#app-nav a[href="{href}"]')
+    else:
+        c.report.problem(f"the menu has no link to {href}; the address was typed instead")
+        b.get(APP + href)
+
+
+def warm_up(c):
+    """Ask for emails for a throwaway address until one arrives with the template that carries the code."""
+    headers = {"apikey": c.facts["key"], "Authorization": f"Bearer {c.facts['key']}"}
+    for attempt in range(1, 9):
+        status, body = fetch(c.facts["api"] + "/auth/v1/otp", "POST", {"email": "warm-up@example.com", "create_user": True}, headers)
+        if status != 200:
+            print(f"warm-up: the Auth service answered {status}: {body[:200]}")
+            time.sleep(2)
+            continue
+        message = c.mail.newest("warm-up@example.com")
+        print(f"warm-up: email {attempt} has the subject “{message['subject']}”, code: {'yes' if mail_code(message) else 'no'}"
+              + (f" ({len(mail_code(message))} digits)" if mail_code(message) else ""))
+        if mail_code(message):
+            return
+        time.sleep(2)
+    print("warm-up: the Auth service never sent the template with the code")
+
+
+def request_email(c, b, email):
+    b.type("#app-sign-in-email", email)
+    b.click(".app-sign-in-submit")
+    answer = b.wait("const e = document.querySelector('.app-sign-in-error'); const s = document.querySelector('.app-sign-in-status');"
+                    " if (e && !e.hidden && e.textContent.trim()) return 'E:' + e.textContent.trim();"
+                    " return s && s.textContent.includes('arrive shortly') ? 'S:' + s.textContent.trim() : '';", 25, "the sign-in request to be answered")
+    if answer.startswith("E:"):
+        raise AssertionError("the sign-in page refuses: " + answer[2:])
+    message = c.mail.newest(email)
+    link = mail_link(message)
+    c.report.note(f"email “{message['subject']}” arrived; code: {'yes' if mail_code(message) else 'NO'}; link: "
+                  + (re.sub(r"token=[^&]+", "token=<token>", link) if link else "NONE"))
+    return message
+
+
+def signed_in(b, timeout=25):
+    return b.wait("const u = document.querySelector('.app-session .app-user'); return u ? u.textContent.trim() : '';", timeout, "the page to show who is signed in")
+
+
+def type_code(c, b, email, code):
+    filled = b.js("return document.querySelector('#app-sign-in-code-email')?.value")
+    if filled != email:
+        c.report.note(f"the code form's email field held “{filled}”; typed it")
+        b.type("#app-sign-in-code-email", email)
+    b.type("#app-sign-in-code", code)
+    b.click(".app-sign-in-code-submit")
+    return b.wait("const e = document.querySelector('.app-sign-in-code-error'); const u = document.querySelector('.app-session .app-user');"
+                  " if (u) return 'IN:' + u.textContent.trim(); return e && !e.hidden && e.textContent.trim() ? 'E:' + e.textContent.trim() : '';",
+                  25, "the code to be checked")
+
+
+def create_identity(c, b, name):
+    nav(c, b, "#/identity")
+    b.click('[data-identity-action="create-self"]')
+    b.type("#identity-display_name", name)
+    b.click('[data-identity-action="save"]')
+    said = b.wait("const s = document.querySelector('[data-identity-status]'); const t = s ? s.textContent.trim() : '';"
+                  " return t && !t.endsWith('...') && !t.endsWith('…') ? t : '';", 25, "the identity to be saved")
+    c.report.note("the screen says: " + said)
+    if "was created" not in said:
+        raise AssertionError("the identity was not created: " + said)
+
+
+def local(day_offset, hour, minute):
+    day = datetime.date.today() + datetime.timedelta(days=day_offset)
+    return f"{day.isoformat()}T{hour:02d}:{minute:02d}"
+
+
+def create_session(c, b, kind, title, day_offset, teams=(), field="Fair Oaks Park Field 2", kit=None, notes=None):
+    b.click('[data-pickup-action="new"]')
+    b.find("[data-pickup-form]")
+    b.select('[data-pickup-form] [name="game_type"]', kind)
+    if b.js("return document.querySelector('[data-pickup-form] [name=\"timezone\"]').value") != ZONE:
+        b.type('[data-pickup-form] [name="timezone"]', ZONE)
+    form = "[data-pickup-form] "
+    b.type(form + '[name="title"]', title)
+    b.type(form + '[name="field_label"]', field)
+    b.set_value(form + '[name="gather_time"]', local(day_offset, 19, 40))
+    b.set_value(form + '[name="start_time"]', local(day_offset, 19, 55))
+    b.set_value(form + '[name="end_time"]', local(day_offset, 21, 30))
+    for name, limit in teams:
+        b.click('[data-pickup-action="team-add"]')
+        row_name = b.js("return [...document.querySelectorAll('[data-team-name]')].pop()")
+        row_limit = b.js("return [...document.querySelectorAll('[data-team-capacity]')].pop()")
+        b.type(row_name, name)
+        b.type(row_limit, str(limit))
+    if kit:
+        b.type(form + '[name="kit_color"]', kit)
+    if notes:
+        b.type(form + '[name="notes"]', notes)
+    b.click('[data-pickup-form] button[type="submit"]')
+    pickup_wait(c, b, "Draft saved")
+
+
+# A row's button on Manage sessions, by the session's title; by its id too when that is known, because
+# next week's draft of a weekly session carries the same title.
+ROW_BUTTON_JS = r"""
+const rows = [...document.querySelectorAll(".app-pickup-row")].filter((r) => r.querySelector("h3")?.textContent.trim() === arguments[0]);
+const wanted = arguments[2] ? `[data-pickup-action="${arguments[1]}"][data-pickup-id="${arguments[2]}"]` : `[data-pickup-action="${arguments[1]}"]`;
+for (const row of rows) { const button = row.querySelector(wanted); if (button) return button; }
+return null;
+"""
+
+
+def publish(c, b, title):
+    b.click(b.wait(ROW_BUTTON_JS, 15, f"“{title}” with a Review publication button", args=(title, "publish")))
+    b.click('[data-pickup-transition] button[type="submit"]')
+    pickup_wait(c, b, "Game published")
+
+
+def open_session(c, b, title):
+    """From the list, by tapping the session's title."""
+    key = b.wait("const row = [...document.querySelectorAll('[data-session-row]')].find((r) => r.querySelector('h3')?.textContent.trim() === arguments[0]);"
+                 " return row ? row.dataset.sessionRow : '';", 20, f"“{title}” on the list", args=(title,))
+    c.ids[title] = key
+    b.click(f'[data-session-row="{key}"] h3 a')
+    b.wait("return document.querySelector('#session-title')?.textContent.trim() === arguments[0]", 20, "the session's page", args=(title,))
+    b.wait("return !(document.querySelector('[data-session-body]')?.getAttribute('aria-busy') === 'true')", 20, "the session to load")
+    return key
+
+
+def teams_on_page(b):
+    return b.js("return Object.fromEntries([...document.querySelectorAll('h3[data-session-team]')].filter((h) => h.dataset.sessionTeam)"
+                ".map((h) => [h.textContent.replace(/\\s*\\(.*$/, '').trim(), h.dataset.sessionTeam]))")
+
+
+def people_on_page(b):
+    """{heading: [names]} as the page lists them."""
+    return b.js(r"""
+const out = {}; let heading = "List";
+for (const node of document.querySelectorAll('[aria-labelledby="session-people-title"] h3, [aria-labelledby="session-people-title"] ol')) {
+  if (node.tagName === "H3") { heading = node.textContent.trim(); out[heading] = out[heading] || []; }
+  else out[heading] = (out[heading] || []).concat([...node.querySelectorAll("li")].map((li) => li.textContent.trim()));
+}
+return out;""")
+
+
+def my_lines(b):
+    return set(b.js("return [...document.querySelectorAll('[data-player-line]')].map((e) => e.dataset.playerLine)"))
+
+
+def add_name(c, b, name, team=None, expect=None):
+    """Type a name on a session's page and add it: into a team, onto the plain list, or onto the waitlist."""
+    before = my_lines(b)
+    b.type("#session-name", name)
+    if team:
+        key = teams_on_page(b).get(team)
+        if not key:
+            raise AssertionError(f"the page shows no team called {team}")
+        if not b.exists(f'[data-name-team="{key}"]'):
+            raise AssertionError(f"there is no “Join {team}” button for a typed name; buttons: "
+                                 + ", ".join(b.js("return [...document.querySelectorAll('[data-session-name-form] button')].map((x) => x.textContent.trim())")))
+        act(c, b, lambda: b.click(f'[data-name-team="{key}"]'), expect)
+    else:
+        act(c, b, lambda: b.click('[data-session-name-form] button[type="submit"]'), expect)
+    new = my_lines(b) - before
+    if len(new) == 1:
+        c.ids[name] = new.pop()
+    else:
+        c.report.problem(f"after adding {name} this phone shows {len(new)} new lines of its own instead of 1")
+
+
+# ---------------------------------------------------------------------------------------------
+# The journeys.
+
+def organiser(c):
+    r, b = c.report, c.phone("organiser")
+
+    def first_look():
+        b.get(APP + "?preview=sessions")
+        b.wait("return document.querySelector('#app h1')?.textContent.trim()", 30, "the app to open")
+        r.check(b.exists("[data-preview-banner]"), "no preview banner although the address asked for the preview")
+        r.check(b.exists('#app-nav a[href="#/sessions"]'), "the menu has no Sessions link in the preview")
+        r.note("home page heading: " + b.text("#app h1"))
+    r.step("Open the app with the preview address", b, first_look, full=True)
+
+    holder = {}
+
+    def ask():
+        b.click('.app-session a[href^="#/sign-in"]')
+        holder["mail"] = request_email(c, b, ORGANISER)
+    r.step("Ask for a sign-in email", b, ask)
+
+    def follow():
+        link = mail_link(holder["mail"])
+        if not link:
+            raise AssertionError("the email has no sign-in link")
+        r.check(mail_code(holder["mail"]), "the email has no code although its template carries the code line")
+        b.get(link)
+        r.note("signed in as: " + signed_in(b))
+        r.check(b.exists("[data-preview-banner]"), "the preview was forgotten after signing in")
+    r.step("Tap the link in the email, in the same browser", b, follow)
+
+    def admin():
+        c.sql(f"update public.profiles set roles = array_append(roles, 'admin') where email = '{ORGANISER}' and not ('admin' = any(roles))")
+        r.note("the owner's one-time step, done in SQL: this account was made the first admin")
+        b.click("[data-refresh-access]")
+        b.wait("return Boolean(document.querySelector('#app-nav a[href=\"#/admin/fees\"]'))", 25, "the admin links after Refresh my access")
+        r.note("menu: " + " · ".join(b.js("return [...document.querySelectorAll('#app-nav .app-nav-list a')].map((a) => a.textContent.trim())")))
+    r.step("Become the first admin, then tap Refresh my access", b, admin, full=True)
+
+    r.step("Create my player profile", b, lambda: create_identity(c, b, "Olive Organiser"))
+
+    def fees():
+        nav(c, b, "#/admin/fees")
+        week_ago = (datetime.date.today() - datetime.timedelta(days=7)).isoformat()
+        b.find('[data-fee-form="training"]')
+        offered = b.js("return document.querySelector('#fee-training-from').value")
+        r.note(f"the From date the page offers: {offered} (today in California: {datetime.date.today().isoformat()})")
+        r.check(offered == datetime.date.today().isoformat(), "the From date the page offers is not today's date in California")
+        for kind, amount in (("training", "5"), ("pickup", "8")):
+            b.find(f'[data-fee-form="{kind}"]')
+            b.type(f"#fee-{kind}-amount", amount)
+            b.set_value(f"#fee-{kind}-from", week_ago)
+            act(c, b, lambda kind=kind: b.click(f'[data-fee-form="{kind}"] button[type="submit"]'))
+            r.note(f"{kind}: " + (b.text(f'[data-fee-type="{kind}"] [data-fee-current]') or "(nothing shown)"))
+        r.note("game: " + (b.text('[data-fee-type="friendly"] [data-fee-current]') or "(nothing shown)"))
+    r.step("Set the training and pickup fees", b, fees, full=True)
+
+    def training():
+        nav(c, b, "#/manage/pickup")
+        create_session(c, b, "training", "Tuesday training", 1, notes="Bring both shirts.")
+        publish(c, b, "Tuesday training")
+    r.step("Create a training session and publish it", b, training, full=True)
+
+    def pickup():
+        create_session(c, b, "pickup", "Thursday pickup", 1, teams=(("Black", 2), ("White", 2)), kit="Black or white")
+        publish(c, b, "Thursday pickup")
+    r.step("Create a pickup with two teams of two and publish it", b, pickup, full=True)
+
+    def drafts():
+        b.click("[data-pickup-drafts]")
+        b.wait("return Boolean(document.querySelector('[data-draft], [data-drafts-none]'))", 30, "the suggestions")
+        suggested = b.js("return [...document.querySelectorAll('[data-draft]')].map((li) => li.querySelector('.app-sessions-type').textContent.trim()"
+                         " + ': ' + li.querySelector('strong').textContent.trim() + ' — ' + li.querySelector('[data-draft-when]').textContent.trim())")
+        r.note(f"{len(suggested)} suggested: " + " / ".join(suggested))
+        for text in b.js("return [...document.querySelectorAll('[data-drafts-unread]')].map((e) => e.textContent.trim())"):
+            r.problem(text)
+        if not suggested:
+            return
+        b.click("[data-drafts-create]")
+        b.wait("return Boolean(document.querySelector('[data-drafts-results]'))", 60, "the drafts to be created")
+        done = b.js("return [...document.querySelectorAll('[data-drafts-results] li')].map((li) => li.textContent.trim())")
+        r.note("result: " + " / ".join(done))
+        r.check(all(line.startswith("Created as a draft") for line in done), "not every suggestion became a draft")
+        c.ids["drafts"] = [re.sub(r"^Created as a draft:\s*", "", line) for line in done]
+    r.step("Open Drafts from the schedule and create what it suggests", b, drafts, full=True)
+
+    def game():
+        if b.exists("[data-drafts-review]"):
+            b.click("[data-drafts-review]")
+        else:
+            nav(c, b, "#/manage/pickup")
+        title = b.wait("const row = [...document.querySelectorAll('.app-pickup-row')].find((x) => x.querySelector('[data-pickup-type]')?.textContent.trim() === 'Game'"
+                       " && x.querySelector('[data-pickup-action=\"publish\"]')); return row ? row.querySelector('h3').textContent.trim() : '';",
+                       20, "a game draft on Manage sessions")
+        c.ids["game"] = title
+        publish(c, b, title)
+        r.note("published: " + title)
+    r.step("Publish one of the game drafts", b, game, full=True)
+
+    def one_tap():
+        nav(c, b, "#/sessions")
+        key = b.wait("const row = [...document.querySelectorAll('[data-session-row]')].find((x) => x.querySelector('h3')?.textContent.trim() === 'Tuesday training');"
+                     " return row ? row.dataset.sessionRow : '';", 20, "the training on the list")
+        act(c, b, lambda: b.click(f'[data-session-row="{key}"] [data-session-action="sign_up"]'), "You're in")
+    r.step("Sign up for training with one tap on the list", b, one_tap, full=True)
+
+
+def member(c):
+    r, b = c.report, c.phone("member")
+
+    def look():
+        b.get(APP + "?preview=sessions#/sessions")
+        b.wait("return document.querySelectorAll('[data-session-row]').length", 30, "the list")
+        titles = b.js("return [...document.querySelectorAll('[data-session-row] h3')].map((h) => h.textContent.trim())")
+        r.note("on the list: " + " / ".join(titles))
+        for wanted in ("Tuesday training", "Thursday pickup", c.ids.get("game")):
+            r.check(wanted in titles, f"“{wanted}” is published but not on the list")
+        r.check(len(titles) == 3, f"the list shows {len(titles)} sessions; 3 are published (drafts must stay hidden)")
+    r.step("Open the list without signing in", b, look, full=True)
+
+    def page():
+        open_session(c, b, "Tuesday training")
+        r.note("who's coming: " + json.dumps(people_on_page(b)))
+        r.check(b.exists("[data-session-name-form]"), "no form to add a name without an account")
+        r.check(b.exists("[data-session-sign-in]"), "no offer to sign in")
+    r.step("Open the training's page without signing in", b, page, full=True)
+
+    def code():
+        b.click("[data-session-sign-in] a")
+        message = request_email(c, b, MEMBER)
+        answer = type_code(c, b, MEMBER, mail_code(message) or "")
+        if not answer.startswith("IN:"):
+            raise AssertionError("the code was refused: " + answer[2:])
+        r.note("signed in as: " + answer[3:])
+        r.check(f"/sessions/{c.ids['Tuesday training']}" in b.url(), "after signing in the phone is not back on the session it came from: " + b.url())
+    r.step("Sign in from that page with the code in the email (first time for this address)", b, code)
+
+    def profile():
+        b.wait("return Boolean(document.querySelector('a[href=\"#/identity\"]'))", 15, "the hint to add a player profile")
+        r.note("the page says: " + (b.js("return [...document.querySelectorAll('[aria-labelledby=\"session-sign-up-title\"] p')].map((p) => p.textContent.trim()).join(' / ')") or ""))
+        create_identity(c, b, "Mason Member")
+    r.step("Add a player profile, as the page asks", b, profile)
+
+    def training():
+        nav(c, b, "#/sessions")
+        open_session(c, b, "Tuesday training")
+        act(c, b, lambda: b.click('[data-session-action="sign_up"]'), "You're in")
+        people = people_on_page(b)
+        r.note("who's coming: " + json.dumps(people))
+        r.check(any("Mason Member" in name for names in people.values() for name in names), "Mason Member is not on the list after signing up")
+    r.step("Sign up for training with one tap", b, training, full=True)
+
+    def join():
+        nav(c, b, "#/sessions")
+        open_session(c, b, "Thursday pickup")
+        black = teams_on_page(b)["Black"]
+        act(c, b, lambda: b.click(f'[data-session-action="join_team"][data-team-id="{black}"]'), "You're in")
+        r.note("teams: " + json.dumps(people_on_page(b)))
+    r.step("Join team Black in the pickup", b, join, full=True)
+
+    def move():
+        white = teams_on_page(b)["White"]
+        act(c, b, lambda: b.click(f'[data-session-action="join_team"][data-team-id="{white}"]'))
+        people = people_on_page(b)
+        r.note("teams: " + json.dumps(people))
+        r.check(any(key.startswith("White") and any("Mason" in name for name in names) for key, names in people.items()), "Mason is not in White after Move to White")
+    r.step("Change to team White", b, move)
+
+    def cancel_and_back():
+        act(c, b, lambda: b.click('[data-session-action="cancel"]'), "cancelled")
+        black = teams_on_page(b)["Black"]
+        act(c, b, lambda: b.click(f'[data-session-action="join_team"][data-team-id="{black}"]'), "You're in")
+        r.note("teams: " + json.dumps(people_on_page(b)))
+    r.step("Cancel, then join Black again", b, cancel_and_back, full=True)
+
+
+def guests(c):
+    r, one, two = c.report, c.phone("phone 1"), c.phone("phone 2")
+
+    def alpha():
+        one.get(APP + "?preview=sessions#/sessions")
+        key = one.wait("const row = [...document.querySelectorAll('[data-session-row]')].find((x) => x.querySelector('h3')?.textContent.trim() === 'Thursday pickup');"
+                       " return row ? row.dataset.sessionRow : '';", 30, "the pickup on the list")
+        link = one.js("return [...document.querySelectorAll(`[data-session-row=\"${arguments[0]}\"] a`)].find((a) => a.textContent.trim() === 'Add your name') || null", key)
+        r.check(link, "the list row has no “Add your name” link for a phone with no name yet")
+        one.click(link or f'[data-session-row="{key}"] h3 a')
+        one.find("#session-name")
+        add_name(c, one, "Guest Alpha", "Black", "Guest Alpha is in")
+        r.note("teams: " + json.dumps(people_on_page(one)))
+    r.step("A phone with no account adds “Guest Alpha” to Black", one, alpha, full=True)
+
+    def remembered():
+        one.reload()
+        one.find("#session-name")
+        mine = my_lines(one)
+        r.check(c.ids.get("Guest Alpha") in mine, "after reloading, the phone no longer shows Guest Alpha as its own")
+        r.note("this phone's own lines: " + (one.js("return [...document.querySelectorAll('[data-player-line]')].map((e) => e.innerText.replace(/\\n/g, ' ')).join(' / ')") or ""))
+        buttons = one.js("return [...document.querySelectorAll('[data-session-name-form] button')].map((x) => x.textContent.trim())")
+        r.note("buttons for another name: " + ", ".join(buttons))
+        r.check("Join Black" not in buttons, "Black is full (2 of 2) but a typed name is still offered “Join Black”")
+        add_name(c, one, "Guest Beta", "White", "Guest Beta is in")
+    r.step("The phone remembers its name after a reload, and adds “Guest Beta” to White", one, remembered, full=True)
+
+    def gamma():
+        two.get(APP + f"?preview=sessions#/sessions/{c.ids['Thursday pickup']}")
+        two.find("#session-name")
+        add_name(c, two, "Guest Gamma", "White", "Guest Gamma is in")
+        r.note("teams: " + json.dumps(people_on_page(two)))
+    r.step("A second phone opens the session's address and adds “Guest Gamma”: the session is now full", two, gamma, full=True)
+
+    def delta():
+        buttons = two.js("return [...document.querySelectorAll('[data-session-name-form] button')].map((x) => x.textContent.trim())")
+        r.note("buttons when full: " + ", ".join(buttons))
+        r.check(buttons == ["Join the waitlist"], "a full session should offer exactly “Join the waitlist”")
+        add_name(c, two, "Guest Delta", None, "waitlist")
+        people = people_on_page(two)
+        r.note("teams: " + json.dumps(people))
+        r.check(any(key.startswith("Waiting") and "Guest Delta" in names for key, names in people.items()), "Guest Delta is not under Waiting")
+        theirs = two.js("return [...document.querySelectorAll('[data-player-line] button')].map((x) => x.textContent.trim())")
+        r.note("what the second phone can press for its names: " + ", ".join(theirs))
+        r.check(not any("Alpha" in text or "Beta" in text for text in theirs), "the second phone is offered a button for a name another phone added")
+    r.step("The second phone adds “Guest Delta”, who goes on the waitlist", two, delta, full=True)
+
+    def beta_leaves():
+        one.reload()
+        one.find("#session-name")
+        key = c.ids.get("Guest Beta")
+        act(c, one, lambda: one.click(f'button[data-session-action="cancel"][data-player-id="{key}"]'), "cancelled")
+        people = people_on_page(one)
+        r.note("teams: " + json.dumps(people))
+        r.check(any(key.startswith("White") and "Guest Delta" in names for key, names in people.items()),
+                "Guest Delta, the longest waiter, did not get the freed place in White")
+        r.check(not any(key.startswith("Waiting") for key in people), "somebody is still waiting although a place was freed")
+    r.step("The first phone takes “Guest Beta” off; the waiting player gets that place", one, beta_leaves, full=True)
+
+    def game():
+        one.click('#app-nav a[href="#/sessions"]')
+        open_session(c, one, c.ids["game"])
+        lines = one.js("return [...document.querySelectorAll('[data-player-line]')].map((e) => e.innerText.replace(/\\n/g, ' ').trim())")
+        r.note("this phone's names on the game's page: " + " / ".join(lines))
+        r.note("buttons for a new name: " + ", ".join(one.js("return [...document.querySelectorAll('[data-session-name-form] button')].map((x) => x.textContent.trim())")))
+        alpha = c.ids.get("Guest Alpha")
+        if r.check(one.exists(f'[data-session-action="sign_up"][data-player-id="{alpha}"]'),
+                   "the phone does not offer its remembered name “Guest Alpha” a sign-up button on another session"):
+            act(c, one, lambda: one.click(f'[data-session-action="sign_up"][data-player-id="{alpha}"]'), "Guest Alpha is in")
+        else:
+            add_name(c, one, "Guest Alpha", None, "Guest Alpha is in")
+        r.note("who's coming: " + json.dumps(people_on_page(one)))
+        r.note("fee line: " + (one.js("return [...document.querySelectorAll('#app header p')].map((p) => p.textContent.trim()).find((t) => /fee/i.test(t)) || ''") or ""))
+    r.step("The first phone signs up for the weekend game: a plain list", one, game, full=True)
+
+
+CHECKIN_ID_JS = ("const row = [...document.querySelectorAll('[data-checkin-row]')].find((x) => x.querySelector('p').textContent.includes(arguments[0]));"
+                 " return row ? row.dataset.checkinRow : '';")
+
+
+def run_session(c):
+    r, b, two = c.report, c.phone("organiser"), c.phone("phone 2")
+    pickup = c.ids["Thursday pickup"]
+
+    def open_run():
+        nav(c, b, "#/sessions")
+        open_session(c, b, "Thursday pickup")
+        b.click("[data-session-check-in]")
+        b.wait("return document.querySelectorAll('[data-checkin-row]').length", 25, "the roster")
+        r.note("roster: " + " / ".join(b.js("return [...document.querySelectorAll('[data-checkin-row]')].map((x) => x.querySelector('p').innerText.replace(/\\s+/g, ' ').trim()"
+                                            " + ' [' + (x.querySelector('[data-checkin-team]')?.selectedOptions[0]?.textContent.trim() || '') + ']')")))
+    r.step("Open the pickup's roster from its page", b, open_run, full=True)
+
+    def move():
+        mason = b.wait(CHECKIN_ID_JS, 10, "Mason on the roster", args=("Mason Member",))
+        white = b.js("return [...document.querySelector(`[data-checkin-team=\"${arguments[0]}\"]`).options].find((o) => o.textContent.trim().startsWith('White'))?.value", mason)
+        act(c, b, lambda: b.select(f'[data-checkin-team="{mason}"]', white), "Mason Member is in White")
+    r.step("Move Mason from Black to White, although White is full", b, move)
+
+    def walk_in():
+        b.select("#walkin-team", b.js("return [...document.querySelector('#walkin-team').options].find((o) => o.textContent.trim().startsWith('Black'))?.value"))
+        r.check(not b.exists("#walkin-present"), "the roster still offers to mark a person present: the club does not take roll")
+        b.type("#walkin-guest", "Walker Zed")
+        act(c, b, lambda: b.click('[data-walkin-guest] button[type="submit"]'), "Walker Zed is added")
+    r.step("Add a guest by name to Black", b, walk_in, full=True)
+
+    def echo():
+        two.reload()
+        two.find("#session-name")
+        r.note("the second phone sees: " + json.dumps(people_on_page(two)))
+        add_name(c, two, "Guest Echo", None, "waitlist")
+    r.step("Meanwhile the second phone adds “Guest Echo”: full again, so the waitlist", two, echo, full=True)
+
+    def seat():
+        b.click('[data-checkin-action="reload"]')
+        key = b.wait("const button = [...document.querySelectorAll('[data-checkin-seat]')].find((x) => x.textContent.includes('Guest Echo')); return button ? button.dataset.checkinSeat : '';",
+                     20, "Guest Echo under Waiting on the roster")
+        black = b.js("return [...document.querySelector(`[data-waiting-team=\"${arguments[0]}\"]`).options].find((o) => o.textContent.trim().startsWith('Black'))?.value", key)
+        b.select(f'[data-waiting-team="{key}"]', black)
+        act(c, b, lambda: b.click(f'[data-checkin-seat="{key}"]'), "Guest Echo has a place")
+    r.step("Give the waiting player a place in Black, although Black is full", b, seat)
+
+    def remove():
+        gamma = b.wait(CHECKIN_ID_JS, 10, "Guest Gamma on the roster", args=("Guest Gamma",))
+        act(c, b, lambda: b.click(f'[data-checkin-remove="{gamma}"]'), "Guest Gamma is off the list")
+        two.reload()
+        two.find("#session-name")
+        people = people_on_page(two)
+        r.note("the second phone now sees: " + json.dumps(people))
+        r.check(not any("Guest Gamma" in names for names in people.values()), "Guest Gamma is still on the public list after an organiser took the name off")
+    r.step("Take “Guest Gamma” off the list", b, remove, full=True)
+
+    def time_passes():
+        c.sql(f"""update public.games g set gather_time = g.gather_time - d.shift, start_time = g.start_time - d.shift, end_time = g.end_time - d.shift,
+                    registration_opens_at = g.registration_opens_at - d.shift, registration_closes_at = g.registration_closes_at - d.shift
+                  from (select id, (start_time - now()) + interval '50 minutes' as shift from public.games where id = '{pickup}') d where g.id = d.id""")
+        r.note("time was moved in SQL: the pickup's kick-off is now 50 minutes ago")
+        b.click('[data-checkin-action="reload"]')
+        b.wait("return (document.querySelector('[data-checkin-rule]')?.textContent || '').startsWith('The list was locked at kick-off')", 25,
+               "the roster after kick-off: the list is locked")
+        r.note("the page says: " + re.sub(r"\s+", " ", b.text("[data-checkin-rule]") or "(no rule shown)"))
+        r.check(not b.exists("[data-checkin-mark-as]") and not b.exists('[data-checkin-action="all-present"]'),
+                "the roster still has attendance buttons: the club does not take roll")
+        r.check(not b.exists("[data-checkin-remove]"), "after kick-off a name can still be taken off the list")
+        r.note("roster: " + " / ".join(b.js("return [...document.querySelectorAll('[data-checkin-row]')].map((x) => x.querySelector('p').innerText.replace(/\\s+/g, ' ').trim())")))
+        counts = b.text("[data-checkin-counts]") or ""
+        r.note("counts: " + counts)
+        r.check(counts.strip() == "On the list 5 · Played 5", "after kick-off all five on the list should count as played: " + counts)
+        two.reload()
+        two.wait("return Boolean(document.querySelector('#session-title'))", 20, "the session on the second phone")
+        r.check(not two.exists("[data-session-name-form]"), "after kick-off the public page still offers to add a name")
+        mine = two.js("return [...document.querySelectorAll('[data-player-line]')].map((e) => e.innerText.replace(/\\s+/g, ' ').trim())")
+        r.note("the second phone's own names after kick-off: " + " / ".join(mine))
+        on_list = [line for line in mine if " is in" in line or "You're in" in line]
+        r.check(bool(on_list) and all("The list is locked." in line for line in on_list), "after kick-off the phone's names that are on the list should say the list is locked")
+        r.check(not two.exists('[data-player-line] button'), "after kick-off the phone can still press something for its names")
+    r.step("After kick-off the list is locked: nobody is ticked off, nobody can leave", b, time_passes, full=True)
+
+    def finish():
+        b.click('[data-checkin-action="preview"]')
+        played = b.wait("return document.querySelector('[data-finish-played]')?.textContent.trim()", 25, "the list of who played")
+        total = b.text("[data-finish-total]") or ""
+        r.note("preview: " + played + " · " + (b.text("[data-finish-not-played]") or "") + " · " + total)
+        lines = b.js("return [...document.querySelectorAll('[aria-labelledby=\"finish-title\"] li')].map((li) => li.textContent.replace(/\\s+/g, ' ').trim())")
+        r.note("lines: " + " / ".join(lines))
+        r.check("(5)" in played and "5 charges" in total and "$40.00" in total, "expected 5 players who played, $8.00 each, $40.00 in total")
+        r.check(len(lines) == 5 and not any("not marked" in line or "absent" in line for line in lines), "the preview should list the five on the list, and nobody as absent")
+        b.click('[data-checkin-action="finish"]')
+        b.wait("return Boolean(document.querySelector('[data-checkin-finished]'))", 30, "the session to be finished")
+        rows = json.loads(c.sql(f"""select coalesce(jsonb_agg(jsonb_build_object('who', p.display_name, 'amount', c.amount, 'kind', c.kind,
+              'on_an_account', c.account_id is not null) order by p.display_name), '[]')::text
+            from public.charges c join public.players p on p.id = c.player_id where c.game_id = '{pickup}' and c.voided_at is null"""))
+        r.note("charges in the database: " + json.dumps(rows))
+        r.check(len(rows) == 5 and all(float(row["amount"]) == 8 for row in rows), "the database does not hold five charges of 8.00 for this session")
+        r.check([row["who"] for row in rows if row["on_an_account"]] == ["Mason Member"], "only Mason Member's charge should be on an account")
+        r.note("session status in the database: " + c.sql(f"select status from public.games where id = '{pickup}'"))
+        marks = c.sql(f"""select string_agg(t.attendance || ' ' || t.n, ', ' order by t.attendance) from (select attendance, count(*) as n
+            from public.game_registrations where game_id = '{pickup}' and status = 'registered' group by attendance) t""")
+        r.note("attendance in the database: " + marks)
+        r.check(marks == "present 5", "finishing should record everyone on the list as present")
+    r.step("Finish the session: see who played and who is charged, then write it", b, finish, full=True)
+
+    def attendance():
+        nav(c, b, "#/admin/attendance")
+        b.click('[data-report-form] button[type="submit"]')
+        b.wait("return [...document.querySelectorAll('.app-sessions h2')].some((h) => h.textContent.trim() === 'By player')", 25, "the attendance tables")
+        text = b.js("return document.querySelector('.app-sessions').innerText")
+        r.check("Mason Member" in text and "Walker Zed" in text, "the report does not list the people who played")
+        r.note("by player: " + " / ".join(b.js("const h = [...document.querySelectorAll('.app-sessions h2')].find((x) => x.textContent.trim() === 'By player');"
+                                               " return [...h.parentElement.querySelectorAll('tbody tr')].map((tr) => [...tr.children].map((td) => td.textContent.trim()).join(' | '))")))
+        act(c, b, lambda: b.click('[data-report-download="players"]'), "downloaded")
+    r.step("Read the attendance report and download it", b, attendance, full=True)
+
+    def to_finish():
+        nav(c, b, "#/sessions/run")
+        b.wait("return document.querySelector('[data-sessions-list], .app-sessions-rows, .app-sessions p') && !document.querySelector('[aria-busy=\"true\"]')", 20, "the list of sessions to finish")
+        r.note("sessions to finish: " + (b.js("return [...document.querySelectorAll('[data-run-row] h2')].map((h) => h.textContent.trim()).join(' / ')") or "none"))
+        r.check(not b.exists(f'[data-run-row="{pickup}"]'), "the finished pickup is still listed as waiting to be finished")
+    r.step("Run sessions: the finished pickup is no longer waiting", b, to_finish, full=True)
+
+    def finish_game():
+        game = c.ids[c.ids["game"]]
+        fee = float(c.sql(f"select public.resolve_game_fee('{game}')") or 0)
+        c.sql(f"""update public.games g set gather_time = g.gather_time - d.shift, start_time = g.start_time - d.shift, end_time = g.end_time - d.shift,
+                    registration_opens_at = g.registration_opens_at - d.shift, registration_closes_at = g.registration_closes_at - d.shift
+                  from (select id, (start_time - now()) + interval '50 minutes' as shift from public.games where id = '{game}') d where g.id = d.id""")
+        r.note(f"time was moved in SQL: the game's kick-off is now 50 minutes ago; the fee for this game is {fee:.2f}")
+        nav(c, b, "#/sessions/run")
+        # The organiser is already on this page (the step before): the list is read again with its Reload button.
+        b.click('[data-sessions-action="reload"]')
+        b.wait(f"return Boolean(document.querySelector('[data-run-row=\"{game}\"]'))", 25, "the game among the sessions to finish")
+        r.note("its row says: " + re.sub(r"\s+", " ", b.text(f'[data-run-row="{game}"]') or ""))
+        b.click(f'[data-run-row="{game}"] a')
+        b.wait("return document.querySelectorAll('[data-checkin-row]').length", 25, "the game's roster")
+        marks = b.js("return [...document.querySelectorAll('[data-checkin-row]')].map((x) => x.querySelector('p').innerText.replace(/\\s+/g, ' ').trim())")
+        r.note("on the list: " + ", ".join(marks) + " · " + (b.text("[data-checkin-counts]") or ""))
+        r.check(bool(marks) and (b.text("[data-checkin-counts]") or "").strip() == f"On the list {len(marks)} · Played {len(marks)}",
+                "after kick-off everyone on the list should count as having played")
+        b.click('[data-checkin-action="preview"]')
+        played = b.wait("return document.querySelector('[data-finish-played]')?.textContent.trim()", 25, "the list of who played")
+        r.note("preview: " + played + " · " + (b.text("[data-finish-fee]") or "") + " · button: " + (b.text('[data-checkin-action="finish"]') or ""))
+        r.check(f"({len(marks)})" in played, "everyone on the list should be among those who played")
+        if fee == 0:
+            r.check(not b.exists("[data-finish-total]"), "a session with no fee set should show no charge")
+            r.check((b.text('[data-checkin-action="finish"]') or "").strip() == "Finalise attendance",
+                    "with no fee set the button should read “Finalise attendance”")
+        b.click('[data-checkin-action="finish"]')
+        b.wait("return Boolean(document.querySelector('[data-checkin-finished]'))", 30, "the game to be finished")
+        facts = c.sql(f"""select (select status from public.games where id = '{game}') || ' | charges ' ||
+              (select count(*) from public.charges where game_id = '{game}') || ' | ' || coalesce((select string_agg(t.attendance || ' ' || t.n, ', ' order by t.attendance)
+              from (select attendance, count(*) as n from public.game_registrations where game_id = '{game}' and status = 'registered' group by attendance) t), 'nobody')""")
+        r.note("in the database: " + facts)
+        if fee == 0:
+            r.check(facts == f"locked | charges 0 | present {len(marks)}",
+                    "finishing a session with no fee should lock it, write no charge and record everyone on its list as present")
+        nav(c, b, "#/admin/attendance")
+        b.click('[data-report-form] button[type="submit"]')
+        b.wait("return Boolean(document.querySelector('[data-report-sessions] tbody tr'))", 25, "the attendance tables")
+        heads = b.js("return [...document.querySelectorAll('[data-report-players] thead th')].map((x) => x.textContent.trim())")
+        r.check(heads[:2] == ["Player", "Total played"], "the report by player should start with the player and the total played: " + ", ".join(heads))
+        r.note("by player: " + " / ".join(b.js("return [...document.querySelectorAll('[data-report-players] tbody tr')].map((tr) => [...tr.children].map((td) => td.textContent.replace(/\\s+/g, ' ').trim()).join(' | '))")))
+        r.note("by session: " + " / ".join(b.js("return [...document.querySelectorAll('[data-report-sessions] tbody tr')].map((tr) => [...tr.children].map((td) => td.textContent.replace(/\\s+/g, ' ').trim()).join(' | '))")))
+    r.step("A game with no fee set: the list is the attendance, finishing writes no charge, the report counts it", b, finish_game, full=True)
+
+
+def admins(c):
+    r, b, m = c.report, c.phone("organiser"), c.phone("member")
+    holder = {}
+
+    def make():
+        nav(c, b, "#/admin/admins")
+        b.wait("return Boolean(document.querySelector('[data-admins-list] li, [data-admins-list] p'))", 20, "the list of admins")
+        r.note("current admins: " + " / ".join(b.js("return [...document.querySelectorAll('[data-admins-list] li')].map((li) => li.innerText.replace(/\\s+/g, ' ').trim())")))
+        r.check(b.exists("[data-admin-self]") and not b.exists("[data-admin-remove]"), "the only admin should be marked “you”, with no Remove button")
+        b.type("#admins-q", "member")
+        b.click('[data-admins-search] button[type="submit"]')
+        holder["id"] = b.wait("return document.querySelector('[data-admin-add]')?.dataset.adminAdd", 20, "the account in the search results")
+        r.note("search result: " + b.text("[data-admins-results]").replace("\n", " "))
+        act(c, b, lambda: b.click(f'[data-admin-add="{holder["id"]}"]'))
+        b.wait("return document.querySelectorAll('[data-admins-list] li').length === 2", 20, "two admins on the list")
+    r.step("Admins: find the member's account and make it an admin", b, make, full=True)
+
+    def refreshed():
+        m.click("[data-refresh-access]")
+        m.wait("return Boolean(document.querySelector('#app-nav a[href=\"#/admin/admins\"]'))", 25, "the admin links on the member's phone")
+        nav(c, m, "#/admin/admins")
+        m.wait("return document.querySelectorAll('[data-admins-list] li').length === 2", 20, "two admins on the list")
+        r.note("the member sees: " + " / ".join(m.js("return [...document.querySelectorAll('[data-admins-list] li')].map((li) => li.innerText.replace(/\\s+/g, ' ').trim())")))
+        own = m.js("return document.querySelector('[data-admin-self]')?.closest('li').dataset.adminAccount")
+        r.check(own == holder["id"] and not m.exists(f'[data-admin-remove="{own}"]'), "an admin must not be offered to remove their own admin role")
+    r.step("The member taps Refresh my access and now has the admin pages", m, refreshed, full=True)
+
+    def remove():
+        act(c, b, lambda: b.click(f'[data-admin-remove="{holder["id"]}"]'))
+        b.wait("return document.querySelectorAll('[data-admins-list] li').length === 1", 20, "one admin on the list")
+        m.click("[data-refresh-access]")
+        m.wait("return !document.querySelector('#app-nav a[href=\"#/admin/admins\"]')", 25, "the admin links to leave the member's menu")
+        r.note("the member's page now: " + (m.text("#app h1") or ""))
+    r.step("Remove the role again; the member's admin pages go away", b, remove, full=True)
+
+
+def weekly(c):
+    """What an organiser does every week: copy last week's session, and call one off."""
+    r, b, m = c.report, c.phone("organiser"), c.phone("member")
+    title = "Thursday pickup, next week"
+
+    def copy():
+        nav(c, b, "#/manage/pickup")
+        b.click(b.wait(ROW_BUTTON_JS, 20, "“Thursday pickup” with a Copy button", args=("Thursday pickup", "copy", c.ids["Thursday pickup"])))
+        b.find("[data-pickup-copy-note]")
+        r.note("the page says: " + b.text("[data-pickup-copy-note]"))
+        form = "[data-pickup-form] "
+        seen = b.js("const f = document.querySelector('[data-pickup-form]');"
+                    " return { type: f.elements.namedItem('game_type').value, title: f.elements.namedItem('title').value,"
+                    " start: f.elements.namedItem('start_time').value, field: f.elements.namedItem('field_label').value, kit: f.elements.namedItem('kit_color').value,"
+                    " teams: [...f.querySelectorAll('[data-team-name]')].map((n, at) => n.value + ' ' + f.querySelectorAll('[data-team-capacity]')[at].value) }")
+        r.note("the form is filled with: " + json.dumps(seen))
+        r.check(seen["type"] == "pickup" and seen["title"] == "Thursday pickup" and seen["field"] == "Fair Oaks Park Field 2" and seen["kit"] == "Black or white",
+                "the copy does not carry the type, title, field and kit of the session it was copied from")
+        r.check(len(seen["teams"]) == 2 and seen["teams"][0].startswith("Black") and seen["teams"][1].startswith("White"), "the copy does not carry the two teams")
+        if seen["teams"] != ["Black 2", "White 2"]:
+            r.note("to know: the copy carries the limits as they are now (raised when the organiser added players to full teams), not the 2 and 2 the session was created with")
+            r.check("check the limits" in (b.text("[data-pickup-copy-note]") or ""), "the copy note does not tell the organiser to check the team limits")
+        was = c.sql(f"select to_char(start_time at time zone '{ZONE}' + interval '7 days', 'YYYY-MM-DD\"T\"HH24:MI') from public.games where id = '{c.ids['Thursday pickup']}'")
+        r.check(seen["start"][:16] == was, f"the copy's kick-off is {seen['start']}; one week after the original is {was}")
+        b.type(form + '[name="title"]', title)
+        b.click('[data-pickup-form] button[type="submit"]')
+        pickup_wait(c, b, "Draft saved")
+        publish(c, b, title)
+    r.step("Copy last week's pickup to a new date, with its teams, and publish it", b, copy, full=True)
+
+    def sees_copy():
+        nav(c, m, "#/sessions")
+        open_session(c, m, title)
+        people = people_on_page(m)
+        r.note("the member sees: " + (m.text("[data-session-places]") or "") + " · " + json.dumps(people))
+        r.check(len(teams_on_page(m)) == 2, "the copied pickup does not show two teams")
+        m.reload()
+        r.note("after reloading the page the member is still signed in as: " + signed_in(m))
+    r.step("The member finds next week's pickup with empty teams; a reload keeps them signed in", m, sees_copy, full=True)
+
+    def call_off():
+        nav(c, b, "#/manage/pickup")
+        b.click(b.wait(ROW_BUTTON_JS, 20, "“Tuesday training” with a Cancel button", args=("Tuesday training", "cancel", c.ids["Tuesday training"])))
+        b.type('[data-pickup-transition] [name="reason"]', "Field closed after the rain")
+        b.click('[data-pickup-transition] button[type="submit"]')
+        pickup_wait(c, b, "Game cancelled")
+    r.step("Call the training off, with a reason", b, call_off, full=True)
+
+    def sees_cancelled():
+        nav(c, m, "#/sessions")
+        m.wait("return document.querySelector('[data-sessions-list]')?.getAttribute('aria-busy') === 'false'", 20, "the list")
+        rows = m.js("return [...document.querySelectorAll('[data-session-row]')].map((x) => x.innerText.replace(/\\s+/g, ' ').trim())")
+        on_list = next((row for row in rows if "Tuesday training" in row), None)
+        r.note("the list now: " + (on_list if on_list else "the training is no longer listed"))
+        r.check(bool(on_list) and "Cancelled: Field closed after the rain" in on_list and "had a place" in on_list,
+                "a cancelled session the member had signed up for should stay on the list, marked as cancelled, until its kick-off")
+        m.get(APP + f"#/sessions/{c.ids['Tuesday training']}")
+        said = m.wait("return document.querySelector('[data-session-cancelled]')?.textContent.trim()", 20, "the page to say the session is cancelled")
+        r.note("the session's page says: " + said)
+        r.check("Field closed after the rain" in said, "the reason is not shown")
+        buttons = m.js("return [...document.querySelectorAll('[aria-labelledby=\"session-sign-up-title\"] button')].map((x) => x.textContent.trim())")
+        r.note("buttons in the sign-up part: " + (", ".join(buttons) or "none"))
+        r.check(not buttons and not m.exists("[data-session-name-form]"), "a cancelled session still offers a sign-up or cancel button")
+        part = re.sub(r"\s+", " ", m.text('[aria-labelledby="session-sign-up-title"]') or "")
+        r.note("sign-up part: " + part)
+        r.check("You're in" not in part and "had a place" in part, "the page of a cancelled session still tells a signed-up member “You're in”")
+    r.step("The member sees the training is cancelled, with the reason, and nothing to press", m, sees_cancelled, full=True)
+
+
+def wrong_browser(c):
+    r, x, y, z = c.report, c.phone("chat app browser"), c.phone("other browser"), c.phone("second phone")
+    holder = {}
+
+    def ask():
+        x.get(APP + "?preview=sessions#/sign-in")
+        x.find("#app-sign-in-email")
+        holder["mail"] = request_email(c, x, WENDY)
+    r.step("Inside the chat app's browser: ask for a sign-in email", x, ask, full=True)
+
+    def other():
+        y.get(mail_link(holder["mail"]))
+        said = y.wait("const e = document.querySelector('.app-sign-in .app-error'); const u = document.querySelector('.app-session .app-user');"
+                      " return u ? 'IN:' + u.textContent.trim() : e && e.textContent.trim() ? 'E:' + e.textContent.trim() : '';", 30, "the other browser to answer")
+        r.note("the other browser says: " + said[2:] if said.startswith("E:") else "the other browser signed in: " + said)
+        r.check(said.startswith("E:"), "a link opened in another browser was expected to be refused")
+    r.step("The mail app opens the link in another browser: it cannot finish the sign-in", y, other, full=True)
+
+    def same_code():
+        answer = type_code(c, x, WENDY, mail_code(holder["mail"]) or "")
+        holder["first"] = answer
+        r.note("typing the code from that same email, after its link was opened elsewhere: "
+               + ("signed in as " + answer[3:] if answer.startswith("IN:") else "refused: " + answer[2:]))
+    r.step("Back in the chat app's browser: type the code from that same email", x, same_code, full=True)
+
+    def new_code():
+        if holder["first"].startswith("IN:"):
+            r.note("not needed: the first code worked")
+            return
+        r.note("waiting 62 seconds: the page asks for a minute between two emails")
+        time.sleep(62)
+        x.click(".app-sign-in-retry")
+        message = request_email(c, x, WENDY)
+        answer = type_code(c, x, WENDY, mail_code(message) or "")
+        if not answer.startswith("IN:"):
+            raise AssertionError("the code of the new email was refused: " + answer[2:])
+        r.note("signed in as: " + answer[3:])
+    r.step("If that code was used up by the link: ask again after a minute and type the new code", x, new_code, full=True)
+
+    def returning():
+        z.get(APP + "?preview=sessions#/sign-in")
+        z.find("#app-sign-in-email")
+        message = request_email(c, z, ORGANISER)
+        r.check(message["subject"] == TEMPLATES["magic_link"][0], f"a returning address was expected to get “{TEMPLATES['magic_link'][0]}”, got “{message['subject']}”")
+        answer = type_code(c, z, ORGANISER, mail_code(message) or "")
+        if not answer.startswith("IN:"):
+            raise AssertionError("the code was refused: " + answer[2:])
+        if "sessions" in c.done:
+            z.wait("return Boolean(document.querySelector('#app-nav a[href=\"#/admin/fees\"]'))", 25, "the admin links on the new phone")
+            r.note("signed in as: " + answer[3:] + ", with the admin pages")
+        else:
+            r.note("signed in as: " + answer[3:])
+    r.step("An address that signed in before, on a new phone: the code alone signs in", z, returning, full=True)
+
+    def wrong():
+        w = c.phone("fourth phone")
+        w.get(APP + "?preview=sessions#/sign-in")
+        w.find("#app-sign-in-email")
+        request_email(c, w, MEMBER)
+        answer = type_code(c, w, MEMBER, "000000")
+        r.note("a wrong code: " + ("SIGNED IN" if answer.startswith("IN:") else "refused: " + answer[2:]))
+        r.check(answer.startswith("E:"), "a wrong code signed in")
+    r.step("A wrong code is refused", c.phone("fourth phone"), wrong, full=True)
+
+
+def switched_on(c):
+    r, b = c.report, c.phone("visitor")
+
+    def look():
+        b.get(APP_ON)
+        b.wait("return document.querySelector('#app h1')?.textContent.trim()", 30, "the app to open")
+        r.check(not b.exists("[data-preview-banner]"), "the preview banner shows although the switch is on for everyone")
+        r.note("menu: " + " · ".join(b.js("return [...document.querySelectorAll('#app-nav .app-nav-list a')].map((a) => a.textContent.trim())")))
+        r.note("home page: " + re.sub(r"\s+", " ", b.text("#app") or "")[:600])
+        home = b.text("#app") or ""
+        r.check("placeholder" not in home.lower(), "the home page still calls Games a placeholder although the session screens are on")
+        r.check("still being built" not in home, "the home page still says registration and check-in are being built")
+    r.step("Switched on for everyone: the home page, without signing in", b, look, full=True)
+
+    def listing():
+        b.click('#app-nav a[href="#/sessions"]')
+        b.wait("return document.querySelector('[data-sessions-list]')?.getAttribute('aria-busy') === 'false'"
+               " && document.querySelector('[data-sessions-list]').textContent.trim().length > 0", 30, "the list")
+        rows = b.js("return [...document.querySelectorAll('[data-session-row]')].map((x) => x.innerText.replace(/\\s+/g, ' ').trim())")
+        r.note("on the list: " + (" / ".join(rows) or b.text("[data-sessions-list]")))
+        if "sessions" in c.done:
+            r.check(len(rows) >= 2, "sessions are published but the list does not show them")
+            fielded = [row for row in rows if "Fair Oaks Park Field 2" in row]
+            r.check(fielded and not any("to be confirmed" in row for row in fielded),
+                    "a session with a field label does not show it as the place: " + " / ".join(rows))
+    r.step("Switched on for everyone: the list, from the menu", b, listing, full=True)
+
+
+# What a Chinese reader is shown: text on the page that still reads as an English sentence.
+LEFT_ENGLISH_JS = r"""
+const words = /\b(sign|signed|session|sessions|loading|reload|places?|taken|waiting|waitlist|your|name|add|join|cancel|kick-off|there|ends|fee|charged|list|locked|team|account|phone|remembers)\b/i;
+const out = [];
+for (const root of document.querySelectorAll('#app-header, #app-nav, #app, #app-footer')) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const text = node.data.replace(/\s+/g, ' ').trim();
+    if (text && !/[\u3400-\u9fff]/.test(text) && words.test(text) && !node.parentElement.closest('[translate="no"]')) out.push(text);
+  }
+}
+return out;
+"""
+
+
+def chinese(c):
+    r, b = c.report, c.phone("phone zh")
+    lang = lambda: b.js("return document.documentElement.lang")
+    switch = lambda: b.js("const a = document.querySelector('#app-nav [data-lang-switch]'); return a ? a.textContent.trim() : ''")
+    menu = lambda: b.js("return [...document.querySelectorAll('#app-nav .app-nav-list a')].map((a) => a.textContent.trim())")
+
+    def sign_in_page():
+        b.get(APP + "?preview=sessions&lang=zh#/sign-in")
+        b.wait("return document.querySelector('#app h1')?.textContent.trim() === '登录'", 30, "the sign-in page in Chinese")
+        r.note("page language: " + lang() + " · menu: " + " · ".join(menu()))
+        r.check(lang() == "zh-Hans", "the page does not say it is in Chinese")
+        r.check(switch() == "English", "the menu's last item should be the link back to English; it reads: " + switch())
+        button = b.js("return [...document.querySelectorAll('#app button')].map((x) => x.textContent.trim())")
+        r.note("buttons: " + ", ".join(button))
+        r.check("发送登录链接" in button, "the sign-in button is not in Chinese")
+        left = b.js(LEFT_ENGLISH_JS)
+        r.check(not left, "English left on the sign-in page: " + " | ".join(left[:6]))
+    r.step("A phone asks for Chinese: the sign-in page", b, sign_in_page, full=True)
+
+    def listing():
+        b.get(APP + "?preview=sessions&lang=zh#/sessions")
+        b.wait("return document.querySelectorAll('[data-session-row]').length > 0", 30, "the list of sessions")
+        r.check(b.text("#app h1") == "活动", "the list's heading is not in Chinese: " + (b.text("#app h1") or ""))
+        rows = b.js("return [...document.querySelectorAll('[data-session-row]')].map((x) => x.innerText.replace(/\\s+/g, ' ').trim())")
+        for row in rows:
+            r.note("row: " + row)
+        left = b.js(LEFT_ENGLISH_JS)
+        r.check(not left, "English left on the list: " + " | ".join(left[:6]))
+        r.check(any("野球" in row for row in rows), "no row is labelled 野球 (pickup)")
+    r.step("The list of sessions in Chinese", b, listing, full=True)
+
+    def add():
+        key = b.wait("const row = [...document.querySelectorAll('[data-session-row]')].find((x) => x.querySelector('h3')?.textContent.trim().startsWith('Thursday pickup')"
+                     " && [...x.querySelectorAll('a')].some((a) => a.textContent.trim() === '填上你的名字'));"
+                     " return row ? row.dataset.sessionRow : '';", 30, "a pickup that is open for names, with its link in Chinese")
+        b.click(b.js("return [...document.querySelectorAll(`[data-session-row=\"${arguments[0]}\"] a`)].find((a) => a.textContent.trim() === '填上你的名字')", key))
+        b.find("#session-name")
+        b.wait("return !(document.querySelector('[data-session-body]')?.getAttribute('aria-busy') === 'true')", 20, "the session to load")
+        head = b.js("return [...document.querySelectorAll('#app header p, #app [data-session-rule]')].map((x) => x.textContent.replace(/\\s+/g, ' ').trim())")
+        for line in head:
+            r.note("the page says: " + line)
+        r.check(any("开球" in line for line in head), "the day and times are not in Chinese")
+        buttons = b.js("return [...document.querySelectorAll('[data-session-name-form] button')].map((x) => x.textContent.trim())")
+        r.note("buttons for a name: " + ", ".join(buttons))
+        r.check(buttons and all(text.startswith("加入 ") for text in buttons), "the buttons for a typed name are not in Chinese")
+        team = b.js("const h = [...document.querySelectorAll('h3[data-session-team]')].find((x) => x.dataset.sessionTeam && x.textContent.trim().startsWith('Black')); return h ? h.dataset.sessionTeam : ''")
+        b.type("#session-name", "张三")
+        fine, text = act(c, b, lambda: b.click(f'[data-name-team="{team}"]'), "已报名")
+        people = people_on_page(b)
+        r.note("the names, as the page lists them: " + json.dumps(people, ensure_ascii=False))
+        r.check(any(key.startswith("Black（1/") and "张三" in names for key, names in people.items()), "张三 is not listed under Black")
+        left = b.js(LEFT_ENGLISH_JS)
+        r.check(not left, "English left on the session's page: " + " | ".join(left[:6]))
+    r.step("Add “张三” to Black: every word on the way is Chinese", b, add, full=True)
+
+    def remembered():
+        b.get(APP + "?preview=sessions#/sessions")
+        b.wait("return document.querySelector('#app h1')?.textContent.trim() === '活动'", 30, "the list in Chinese although the address no longer asks for it")
+        mine = b.js("return [...document.querySelectorAll('[data-player-line]')].map((e) => e.innerText.replace(/\\s+/g, ' ').trim())")
+        r.note("this phone's names on the list: " + " / ".join(mine))
+        r.check(any("张三 已报名：Black。" in line for line in mine), "the list does not say in Chinese that 张三 is in Black")
+        button = b.js("const x = [...document.querySelectorAll('[data-player-line] button')].find((e) => e.textContent.trim() === '取消 张三 的报名'); return x || null")
+        r.check(button, "there is no “取消 张三 的报名” button")
+        fine, text = act(c, b, lambda: b.click(button), "的报名已取消")
+    r.step("The choice of language is remembered; the phone takes its name off again", b, remembered, full=True)
+
+    def back():
+        b.click("#app-nav [data-lang-switch]")
+        b.wait("return document.querySelector('#app h1')?.textContent.trim() === 'Sessions'", 30, "the list in English after the link in the menu")
+        r.note("page language: " + lang() + " · the menu's last item: " + switch() + " · address: " + b.js("return location.search + location.hash"))
+        r.check(lang() == "en" and switch() == "中文", "after switching back the page should be in English with a link to Chinese")
+    r.step("Back to English with the link in the menu", b, back, full=True)
+
+
+# ---------------------------------------------------------------------------------------------
+# A first sign-up with one field, and finding yourself in the league.
+
+# Each name on a session's list: its avatar's initials, and its photo when it has one.
+FACES_JS = r"""
+return [...document.querySelectorAll('[aria-labelledby="session-people-title"] .app-sessions-faces li')].map((li) => {
+  const avatar = li.querySelector('.app-avatar'); const image = avatar ? avatar.querySelector('img') : null;
+  return { name: li.textContent.replace(/\s+/g, ' ').trim(), initials: avatar ? avatar.dataset.initials : null,
+    photo: image ? image.getAttribute('src') : null, loaded: image ? image.complete && image.naturalWidth > 0 : false };
+});
+"""
+# Each player the league picker shows for the chosen team.
+PICKER_JS = r"""
+return [...document.querySelectorAll('.app-league-faces li')].map((li) => {
+  const image = li.querySelector('.app-avatar img');
+  return { name: li.querySelector('[translate="no"]').textContent.trim(), canPick: Boolean(li.querySelector('button')),
+    note: li.querySelector('.app-league-taken')?.textContent.trim() || '',
+    loaded: image ? image.complete && image.naturalWidth > 0 : false };
+});
+"""
+
+
+def sign_in_with_code(c, b, email, app=APP):
+    b.get(app + ("?preview=sessions" if app == APP else "") + "#/sign-in")
+    b.find("#app-sign-in-email")
+    message = request_email(c, b, email)
+    answer = type_code(c, b, email, mail_code(message) or "")
+    if not answer.startswith("IN:"):
+        raise AssertionError("the code was refused: " + answer[2:])
+    c.report.note("signed in as: " + answer[3:])
+
+
+def photos_settled(b, scope):
+    """Bring a part of the page onto the screen and wait until each of its photos has loaded or been given up."""
+    b.js("document.querySelector(arguments[0])?.scrollIntoView({ block: 'center', behavior: 'instant' })", scope)
+    b.wait("return [...document.querySelectorAll(arguments[0] + ' .app-avatar img')].every((image) => image.complete) ? 'yes' : ''",
+           20, "the photos to finish loading", args=(scope,))
+
+
+def name_form(b):
+    return b.js("const f = document.querySelector('[data-session-name-form]'); return f ? { kind: f.dataset.sessionNameForm,"
+                " label: f.querySelector('label').textContent.trim(),"
+                " note: (f.querySelector('[data-session-first-time]')?.textContent || '').replace(/\\s+/g, ' ').trim(),"
+                " buttons: [...f.querySelectorAll('button')].map((x) => x.textContent.trim()) } : null")
+
+
+def newcomer(c):
+    """On the copy of the site that is switched on for everyone, where finding yourself in the league is off, as shipped."""
+    r, b = c.report, c.phone("newcomer")
+    people = '[aria-labelledby="session-people-title"]'
+
+    def sign_in():
+        b.get(APP_ON + "#/sign-in")
+        b.find("#app-sign-in-email")
+        r.check(not b.exists(".app-sign-in-password"), "the sign-in page offers a password although that is switched off, as shipped")
+        sign_in_with_code(c, b, NEWCOMER, APP_ON)
+        nav(c, b, "#/sessions")
+        b.wait("return document.querySelectorAll('[data-session-row]').length > 0", 30, "the list")
+        hint = b.js("return (document.querySelector('[data-sessions-first-time]')?.textContent || '').trim()")
+        r.note("the list says: " + hint)
+        r.check("asked once for the name" in hint, "the list does not tell a member with no profile that the name is asked once")
+    r.step("A new account signs in with the code; the list says the name is asked once", b, sign_in, full=True)
+
+    def one_field():
+        open_session(c, b, NEXT_PICKUP)
+        form = name_form(b)
+        r.note("the sign-up part: " + json.dumps(form))
+        r.check(form and form["kind"] == "member" and form["label"] == "Your name on the list", "a member with no profile is not asked for the name on the list")
+        r.check(form and "You are asked this once." in form["note"], "the page does not say that the name is asked once")
+        part = re.sub(r"\s+", " ", b.text('[aria-labelledby="session-sign-up-title"]') or "")
+        r.check("first add your player profile" not in part, "the page still sends the member to My identity before signing up")
+        r.check(not b.exists("[data-session-league]"), "finding yourself in the league is offered although it is switched off")
+    r.step("The pickup's page asks for one thing: the name on the list", b, one_field, full=True)
+
+    def join():
+        black = teams_on_page(b)["Black"]
+        b.type("#session-name", "Robin Newcomer")
+        act(c, b, lambda: b.click(f'[data-name-team="{black}"]'), "You're in")
+        lines = b.js("return [...document.querySelectorAll('[data-player-line]')].map((e) => e.innerText.replace(/\\s+/g, ' ').trim())")
+        r.note("this account's line: " + " / ".join(lines))
+        r.check(any("You're in" in line and "Cancel my place" in line for line in lines), "after the first sign-up the member has no line of their own with a cancel button")
+        form = name_form(b)
+        r.note("the form under it: " + json.dumps(form))
+        r.check(form and form["kind"] == "name" and form["label"] == "Add another name", "after the first sign-up the form is not the one for other names")
+        if FEATURES["avatars"]:
+            photos_settled(b, people)
+            faces = b.js(FACES_JS)
+            r.note("the list: " + json.dumps(faces))
+            r.check(any(face["name"] == "Robin Newcomer" and face["initials"] == "RN" and not face["photo"] for face in faces),
+                    "Robin Newcomer is not on the list with an avatar that reads RN")
+        else:
+            listed = people_on_page(b)
+            r.note("the list: " + json.dumps(listed))
+            r.check(any("Robin Newcomer" in name for names in listed.values() for name in names), "Robin Newcomer is not on the list")
+    r.step("Type the name once and join Black: signed up as a member", b, join, full=True)
+
+    def one_tap():
+        act(c, b, lambda: b.click('[data-session-action="cancel"]'), "cancelled")
+        r.check(name_form(b)["kind"] == "name", "after cancelling the member is asked for the name again")
+        white = teams_on_page(b)["White"]
+        act(c, b, lambda: b.click(f'[data-session-action="join_team"][data-team-id="{white}"]'), "You're in")
+        r.note("teams: " + json.dumps(people_on_page(b)))
+        saved = c.sql("select display_name || ' / account: ' || (account_id is not null) from public.players where display_name = 'Robin Newcomer'")
+        r.note("in the database: " + saved)
+        r.check(saved == "Robin Newcomer / account: true", "the typed name was not saved as one identity with the account")
+    r.step("Cancel, then sign up again with one tap: the name is not asked a second time", b, one_tap, full=True)
+
+    def identity():
+        nav(c, b, "#/identity")
+        name = b.wait("return (document.querySelector('.app-identity-card h3')?.textContent || '').trim()", 25, "the identity that was saved")
+        r.note("My identity shows: " + name)
+        r.check(name == "Robin Newcomer", "the name typed at sign-up is not the member's identity")
+        r.check(not b.exists("[data-identity-league] h2"), "the league block shows although finding yourself in the league is switched off")
+    r.step("My identity has the name that was typed", b, identity, full=True)
+
+
+def league(c):
+    r, one, two = c.report, c.phone("league 1"), c.phone("league 2")
+    people = '[aria-labelledby="session-people-title"]'
+    casey, devon = sync_league.PHOTO_URL.format(folder=901, player=90101, extension="jpg"), sync_league.PHOTO_URL.format(folder=901, player=90102, extension="png")
+
+    def open_picker(b):
+        b.click('[data-league-action="open"]')
+        b.find("[data-league-team]")
+        offered = b.js("return [...document.querySelectorAll('[data-league-team] option')].map((o) => o.textContent.trim())")
+        b.select("[data-league-team]", "Invented Rovers")
+        b.wait("return document.querySelectorAll('.app-league-faces li').length", 15, "the team's players")
+        photos_settled(b, ".app-league-faces")
+        return offered, b.js(PICKER_JS)
+
+    def offer():
+        sign_in_with_code(c, one, CASEY)
+        nav(c, one, "#/sessions")
+        open_session(c, one, NEXT_PICKUP)
+        form = name_form(one)
+        r.note("the sign-up part: " + json.dumps(form))
+        r.check(form and form["kind"] == "member", "a member with no profile is not asked for the name on the list")
+        r.note("under it: " + re.sub(r"\s+", " ", one.text("[data-session-league]") or "(nothing)"))
+        r.check(one.exists('[data-session-league] [data-league-action="open"]'), "the page does not offer to find yourself in the league")
+    r.step("A new account opens the pickup: the page offers to find yourself in the league", one, offer, full=True)
+
+    def faces():
+        offered, seen = open_picker(one)
+        r.note("teams offered: " + " / ".join(offered))
+        r.check(offered == ["Choose a team", "Invented Rovers", "Invented United"], "the picker does not offer the league's teams in name order")
+        r.note("players shown: " + json.dumps(seen))
+        r.check(len(seen) == 6 and all(player["canPick"] for player in seen), "the team's six players are not all there to pick")
+        r.check(all(player["loaded"] for player in seen), "a player's photo did not load")
+    r.step("Choose a team: its players, each with a photo", one, faces, full=True)
+
+    def pick():
+        one.click('[data-league-player="nccsf:90101"]')
+        one.wait("return document.querySelector('[data-session-league] [data-league]')?.dataset.league === 'picked'", 10, "the pick to show")
+        held = one.js("return document.querySelector('#session-name').value")
+        r.note("the name field now holds: " + held + " · the pick: " + re.sub(r"\s+", " ", one.text("[data-session-league]") or ""))
+        r.check(held == "Casey Example", "the league's name was not put into the name field")
+    r.step("Tap yourself: the name is filled in", one, pick, full=True)
+
+    def join():
+        white = teams_on_page(one)["White"]
+        act(c, one, lambda: one.click(f'[data-name-team="{white}"]'), "You're in")
+        r.check(not one.exists("[data-session-league-note]"), "the page says the league photo was not added: " + (one.text("[data-session-league-note]") or ""))
+        photos_settled(one, people)
+        listed = one.js(FACES_JS)
+        r.note("the list: " + json.dumps(listed))
+        mine = next((face for face in listed if face["name"] == "Casey Example"), None)
+        r.check(mine and mine["photo"] == casey and mine["loaded"], "Casey Example is not on the list with the league photo")
+        r.check(any(face["name"] == "Robin Newcomer" and not face["photo"] for face in listed) or "newcomer" not in c.done,
+                "a member who is not linked should have initials, not a photo")
+    r.step("Join White: signed up with the league's name, and the photo is on the list", one, join, full=True)
+
+    def taken():
+        sign_in_with_code(c, two, DEVON)
+        nav(c, two, "#/sessions")
+        open_session(c, two, NEXT_PICKUP)
+        _, seen = open_picker(two)
+        r.note("players shown to the second account: " + json.dumps(seen))
+        held = next((player for player in seen if player["name"] == "Casey Example"), None)
+        r.check(held and not held["canPick"] and held["note"] == "Linked to another account", "the player the first account linked can still be picked")
+        r.check(sum(1 for player in seen if player["canPick"]) == 5, "the other five players should be there to pick")
+    r.step("Another new account sees that player as linked to another account", two, taken, full=True)
+
+    def second():
+        two.click('[data-league-player="nccsf:90102"]')
+        two.wait("return document.querySelector('#session-name').value === 'Devon Example'", 10, "the name to be filled in")
+        black = teams_on_page(two)["Black"]
+        act(c, two, lambda: two.click(f'[data-name-team="{black}"]'), "You're in")
+        photos_settled(two, people)
+        listed = two.js(FACES_JS)
+        r.note("the list: " + json.dumps(listed))
+        r.check(sum(1 for face in listed if face["photo"] and face["loaded"]) == 2, "the list should show two league photos")
+        r.check(any(face["name"] == "Devon Example" and face["photo"] == devon for face in listed), "Devon Example is not on the list with their own league photo")
+    r.step("The second account picks its own record and joins Black", two, second, full=True)
+
+    def linked():
+        nav(c, one, "#/identity")
+        one.wait("return Boolean(document.querySelector('[data-identity-league=\"unlink\"]'))", 25, "the league block with its Remove the link button")
+        photos_settled(one, "[data-identity-league]")
+        r.note("My identity says: " + re.sub(r"\s+", " ", one.text("[data-identity-league]") or ""))
+        image = one.js("const i = document.querySelector('[data-identity-league] .app-avatar img');"
+                       " return i ? { src: i.getAttribute('src'), loaded: i.complete && i.naturalWidth > 0 } : null")
+        r.check(image and image["src"] == casey and image["loaded"], "My identity does not show the member's league photo")
+    r.step("My identity shows the link and the photo", one, linked, full=True)
+
+    def unlink():
+        one.click('[data-identity-league="unlink"]')
+        said = one.wait("const s = document.querySelector('[data-identity-league-status]'); return s && s.textContent.trim() ? s.textContent.trim() : ''", 25, "the result")
+        r.note("the screen says: " + said)
+        r.check(said == "The link is removed.", "removing the link was not confirmed")
+        _, seen = open_picker(one)
+        r.note("the picker, opened again: " + json.dumps(seen))
+        r.check(any(player["name"] == "Casey Example" and player["canPick"] for player in seen), "the player whose link was removed cannot be picked again")
+        r.check(any(player["name"] == "Devon Example" and not player["canPick"] for player in seen), "the second account's player should stay linked")
+        nav(c, one, "#/sessions")
+        open_session(c, one, NEXT_PICKUP)
+        photos_settled(one, people)
+        listed = one.js(FACES_JS)
+        r.note("the list: " + json.dumps(listed))
+        r.check(any(face["name"] == "Casey Example" and not face["photo"] and face["initials"] == "CE" for face in listed), "after removing the link the list should show CE, not a photo")
+        r.check(any(face["name"] == "Devon Example" and face["photo"] == devon and face["loaded"] for face in listed), "the second account's photo should stay on the list")
+        kept = c.sql("select coalesce(string_agg(display_name || ' ' || league_ref, ', ' order by display_name), 'nobody') from public.players where league_ref is not null")
+        r.note("in the database, linked: " + kept)
+        r.check(kept == "Devon Example nccsf:90102", "the database should hold the second account's link and no other")
+    r.step("Remove the link: the photo leaves the list, and the other member's stays", one, unlink, full=True)
+
+    def zh():
+        two.get(APP + "?preview=sessions&lang=zh#/identity")
+        two.wait("return Boolean(document.querySelector('[data-identity-league=\"unlink\"]'))", 30, "the league block")
+        photos_settled(two, "[data-identity-league]")
+        block = re.sub(r"\s+", " ", two.text("[data-identity-league]") or "")
+        r.note("the league block in Chinese: " + block)
+        r.check("联赛头像" in block and "解除关联" in block, "the league block is not in Chinese")
+        left = two.js(LEFT_ENGLISH_JS)
+        r.check(not left, "English left on My identity: " + " | ".join(left[:6]))
+        outside = [path for path in PHOTO_HITS if not LEAGUE_PHOTO.match(path)]
+        r.note(f"the stand-in for the league's photo server answered {len(PHOTO_HITS)} requests, all for players' small photos: {not outside}")
+        r.check(PHOTO_HITS and not outside, "the browsers asked the league's server for something other than a player's small photo: " + ", ".join(outside[:4]))
+    r.step("The second account reads its link in Chinese", two, zh, full=True)
+
+    if FEATURES["league_admin"]:
+        boss = c.phone("organiser")
+
+        def admin_links_zh():
+            boss.get(APP + "?preview=sessions&lang=zh#/admin/admins")
+            boss.wait("return Boolean(document.querySelector('[data-league-link]'))", 30, "the league links on the Admins page")
+            photos_settled(boss, "[data-admins-league]")
+            block = re.sub(r"\s+", " ", boss.text("[data-admins-league]") or "")
+            r.note("the block in Chinese: " + block)
+            r.check("联赛关联" in block and "解除关联" in block, "the league links are not in Chinese")
+            r.check("Devon Example" in block and "Invented Rovers" in block, "the league's names should stay as the league writes them")
+        r.step("The Admins page in Chinese: the league links, with the league's names as written", boss, admin_links_zh, full=True)
+
+        def admin_links():
+            boss.get(APP + "?preview=sessions&lang=en#/admin/admins")
+            boss.wait("return Boolean(document.querySelector('[data-league-link]')) && document.documentElement.lang === 'en'", 30,
+                      "the league links in English")
+            photos_settled(boss, "[data-admins-league]")
+            rows = boss.js("return [...document.querySelectorAll('[data-league-link]')].map((li) => ({ text: li.innerText.replace(/\\s+/g, ' ').trim(),"
+                           " loaded: (() => { const i = li.querySelector('.app-avatar img'); return i ? i.complete && i.naturalWidth > 0 : false; })() }))")
+            r.note("the links: " + json.dumps(rows))
+            r.check(len(rows) == 1 and "Devon Example" in rows[0]["text"] and "Linked to Devon Example, Invented Rovers" in rows[0]["text"],
+                    "the Admins page should list the one link that is left, with the league player's name and team")
+            r.check(bool(rows) and rows[0]["loaded"], "the linked player's photo did not load on the Admins page")
+        r.step("An admin sees who is linked to which league player", boss, admin_links, full=True)
+
+        def admin_asks():
+            boss.click('[data-league-links="ask"]')
+            asked = boss.wait("return document.querySelector('[data-league-links-ask]')?.textContent.trim() || ''", 15, "the question before removing")
+            buttons = boss.js("return [...document.querySelectorAll('[data-league-link] button')].map((x) => x.textContent.trim())")
+            r.note("the page asks: " + asked + " · buttons: " + " / ".join(buttons))
+            r.check(asked == "Remove this link?" and buttons == ["Yes, remove", "Keep"], "removing a link should ask first, with Yes, remove and Keep")
+            r.check(c.sql("select count(*) from public.players where league_ref is not null") == "1", "asking must not remove anything")
+        r.step("“Remove the link” asks first", boss, admin_asks, full=True)
+
+        def admin_removes():
+            boss.click('[data-league-links="confirm"]')
+            said = boss.wait("const s = document.querySelector('[data-league-links-status]'); const t = s ? s.textContent.trim() : '';"
+                             " return t && document.querySelector('[data-league-links-none]') ? t : '';", 25, "the link to be removed")
+            r.note("the page says: " + said + " · " + (boss.text("[data-league-links-none]") or ""))
+            r.check(said == "The link is removed.", "removing a link did not say that it is removed")
+            left = c.sql("select count(*) from public.players where league_ref is not null")
+            r.note("in the database, identities still linked: " + left)
+            r.check(left == "0", "the database still holds a link")
+            two.get(APP + "?preview=sessions&lang=en#/identity")
+            two.wait("return Boolean(document.querySelector('[data-identity-league] h2'))", 30, "the member's league block")
+            r.check(not two.exists('[data-identity-league="unlink"]'), "the member whose link an admin removed still has it on My identity")
+            r.note("the member's My identity now says: " + re.sub(r"\s+", " ", two.text("[data-identity-league]") or ""))
+            outside = [path for path in PHOTO_HITS if not LEAGUE_PHOTO.match(path)]
+            r.check(not outside, "the browsers asked the league's server for something other than a player's small photo: " + ", ".join(outside[:4]))
+        r.step("The admin removes the link; the member can link again", boss, admin_removes, full=True)
+
+
+# ---------------------------------------------------------------------------------------------
+# Sign-in with a password.
+
+PASSWORD_ANSWER_JS = r"""
+const e = document.querySelector('.app-sign-in-password-error'); const s = document.querySelector('.app-sign-in-password-status');
+const u = document.querySelector('.app-session .app-user');
+if (u) return 'IN:' + u.textContent.trim();
+if (e && !e.hidden && e.textContent.trim()) return 'E:' + e.textContent.trim();
+const said = s ? s.textContent.trim() : '';
+return said && !said.endsWith('...') ? 'S:' + said : '';
+"""
+
+
+def use_password(c, b, email, password, create=False):
+    """Fill the password form and press its button. Returns what the page answers: IN:, S: or E:."""
+    b.find("#app-sign-in-password")
+    making = b.js("return document.querySelector('.app-sign-in-password-submit').textContent.trim() === 'Create account'")
+    if making != create:
+        b.click(".app-sign-in-password-mode")
+    b.type("#app-sign-in-password-email", email)
+    b.type("#app-sign-in-password", password)
+    b.click(".app-sign-in-password-submit")
+    answer = b.wait(PASSWORD_ANSWER_JS, 30, "the password form to be answered")
+    left = b.js("const f = document.querySelector('#app-sign-in-password'); return f ? f.value : ''")
+    if left:
+        c.report.problem("the password is still in its field after the answer")
+    return answer
+
+
+def sign_out(c, b):
+    b.click('.app-session a[href="#/sign-out"]')
+    said = b.wait("const n = document.querySelector('.app-sign-in .app-success'); return n ? n.textContent.trim() : ''", 25, "the sign-in page after signing out")
+    c.report.note("after signing out the page says: " + said)
+
+
+def password(c):
+    r = c.report
+    a, b, d, e = c.phone("password 1"), c.phone("password 2"), c.phone("password 3"), c.phone("password 4")
+    holder = {}
+
+    def create():
+        a.get(APP + "?preview=sessions#/sign-in")
+        a.find("#app-sign-in-password")
+        heads = a.js("return [...document.querySelectorAll('.app-sign-in h2')].map((h) => h.textContent.trim())")
+        r.note("the sign-in page's parts: " + " / ".join(heads))
+        r.check(heads[:2] == ["Sign in with your password", "Or sign in with an email link"], "the password form is not first on the sign-in page")
+        answer = use_password(c, a, PAT, PASSWORD_ONE, create=True)
+        r.note("the page says: " + answer[2:])
+        r.check(answer.startswith("S:Almost done."), "a new account was not told to confirm its address")
+        holder["pat"] = c.mail.newest(PAT)
+        link = mail_link(holder["pat"])
+        r.note(f"email “{holder['pat']['subject']}” arrived; code: {'yes' if mail_code(holder['pat']) else 'NO'}; link: "
+               + (re.sub(r"token=[^&]+", "token=<token>", link) if link else "NONE"))
+        r.check(holder["pat"]["subject"] == TEMPLATES["confirmation"][0], "a new account should get the confirmation email")
+    r.step("Create an account with an email address and a password", a, create, full=True)
+
+    def unconfirmed():
+        answer = use_password(c, a, PAT, PASSWORD_ONE)
+        r.note("signing in before the address is confirmed: " + ("SIGNED IN" if answer.startswith("IN:") else answer[2:]))
+        r.check(answer.startswith("E:This email address is not confirmed yet."), "before confirming, the page should say the address is not confirmed")
+    r.step("Before the address is confirmed the password does not sign in, and the page says why", a, unconfirmed, full=True)
+
+    def link():
+        a.get(mail_link(holder["pat"]))
+        r.note("after opening the confirmation link in this browser, signed in as: " + signed_in(a))
+        r.note("address: " + a.js("return location.pathname + location.hash"))
+    r.step("Open the confirmation link in the same browser: signed in", a, link, full=True)
+
+    def again():
+        sign_out(c, a)
+        answer = use_password(c, a, PAT, PASSWORD_ONE)
+        if not answer.startswith("IN:"):
+            raise AssertionError("the password was refused: " + answer[2:])
+        r.note("signed in with the password as: " + answer[3:])
+    r.step("Sign out, then sign in with the email address and the password: no email needed", a, again, full=True)
+
+    def wrong():
+        d.get(APP + "?preview=sessions#/sign-in")
+        first = use_password(c, d, PAT, "not-the-password")
+        r.note("a wrong password: " + ("SIGNED IN" if first.startswith("IN:") else first[2:]))
+        second = use_password(c, d, "nobody@example.com", PASSWORD_ONE)
+        r.note("an address with no account: " + ("SIGNED IN" if second.startswith("IN:") else second[2:]))
+        r.check(first.startswith("E:The email or password is not right."), "a wrong password was not refused with the fixed sentence")
+        r.check(first == second, "the page tells a wrong password from an unknown address")
+    r.step("A wrong password and an unknown address are refused with the same words", d, wrong, full=True)
+
+    def code():
+        b.get(APP + "?preview=sessions#/sign-in")
+        answer = use_password(c, b, QUINN, PASSWORD_TWO, create=True)
+        r.check(answer.startswith("S:Almost done.") and "type its code below" in answer, "with the code form on the page the new account should be told about the code")
+        message = c.mail.newest(QUINN)
+        filled = b.js("return document.querySelector('#app-sign-in-code-email')?.value")
+        r.check(filled == QUINN, f"the code form was not filled with the new account's address; it holds “{filled}”")
+        result = type_code(c, b, QUINN, mail_code(message) or "")
+        if not result.startswith("IN:"):
+            raise AssertionError("the code of the confirmation email was refused: " + result[2:])
+        r.note("confirmed with the code and signed in as: " + result[3:])
+        sign_out(c, b)
+        back = use_password(c, b, QUINN, PASSWORD_TWO)
+        r.check(back.startswith("IN:"), "after confirming with the code the password does not sign in: " + back[2:])
+    r.step("Another new account confirms with the code from the email instead of the link, then uses its password", b, code, full=True)
+
+    def taken():
+        before = len(c.mail._list(PAT))
+        answer = use_password(c, d, PAT, "another-password-1", create=True)
+        r.note("creating an account for an address that has one: " + answer[2:])
+        r.check(not answer.startswith("IN:"), "creating an account for an address that has one signed in")
+        time.sleep(3)
+        after = len(c.mail._list(PAT))
+        r.note(f"emails to that address: {before} before, {after} after")
+        refused = use_password(c, d, PAT, "another-password-1")
+        r.check(refused.startswith("E:The email or password is not right."), "the second password signs in to the existing account")
+        kept = use_password(c, d, PAT, PASSWORD_ONE)
+        r.check(kept.startswith("IN:"), "the existing account's own password stopped working: " + kept[2:])
+        r.note("the existing account still signs in with its own password, and not with the other one")
+    r.step("Creating an account for an address that already has one changes nothing about it", d, taken, full=True)
+
+    def link_only():
+        sign_in_with_code(c, e, LINA)
+        nav(c, e, "#/identity")
+        e.find("#account-password")
+        r.note("My identity says: " + re.sub(r"\s+", " ", e.text("[data-identity-password]") or ""))
+        e.type("#account-password", PASSWORD_THREE)
+        e.click("[data-password-save]")
+        said = e.wait("const s = document.querySelector('[data-password-status]'); const x = document.querySelector('[data-password-error]');"
+                      " if (x && !x.hidden && x.textContent.trim()) return 'E:' + x.textContent.trim();"
+                      " const t = s ? s.textContent.trim() : ''; return t && !t.endsWith('...') ? 'S:' + t : '';", 25, "the password to be saved")
+        r.note("the screen says: " + said[2:])
+        r.check(said.startswith("S:Password saved."), "the password was not saved")
+        r.check(e.js("return document.querySelector('#account-password').value") == "", "the password is still in its field after saving")
+        e.js("document.querySelector('[data-identity-password]')?.scrollIntoView({ block: 'center', behavior: 'instant' })")
+    r.step("An account that only ever used the email sets a password in My identity", e, link_only, full=True)
+
+    def link_only_signs_in():
+        sign_out(c, e)
+        answer = use_password(c, e, LINA, PASSWORD_THREE)
+        r.check(answer.startswith("IN:"), "the password set in My identity does not sign in: " + answer[2:])
+        r.note("signed in with the new password as: " + answer[3:])
+    r.step("That account signs out and signs in with the password it set", e, link_only_signs_in, full=True)
+
+    def zh():
+        z = c.phone("password zh")
+        z.get(APP + "?preview=sessions&lang=zh#/sign-in")
+        z.wait("return document.querySelector('#app-sign-in-password-title')?.textContent.trim() === '用密码登录'", 30, "the password form in Chinese")
+        z.click(".app-sign-in-password-mode")
+        words = z.js("const f = document.querySelector('.app-sign-in-password'); return [f.querySelector('h2').textContent.trim(),"
+                     " ...[...f.querySelectorAll('label, button')].map((x) => x.textContent.trim()), f.querySelector('.app-sign-in-help').textContent.trim()]")
+        r.note("creating an account, in Chinese: " + " / ".join(words))
+        r.check(words[0] == "创建账号" and "密码" in words, "the form for a new account is not in Chinese")
+        left = z.js(LEFT_ENGLISH_JS)
+        r.check(not left, "English left on the sign-in page: " + " | ".join(left[:6]))
+        a.get(APP + "?preview=sessions&lang=zh#/identity")
+        a.wait("return Boolean(document.querySelector('#account-password'))", 30, "the password block")
+        block = re.sub(r"\s+", " ", a.text("[data-identity-password]") or "")
+        r.note("the password block in Chinese: " + block)
+        r.check("保存密码" in block and "新密码" in block, "the password block is not in Chinese")
+        left = a.js(LEFT_ENGLISH_JS)
+        r.check(not left, "English left on My identity: " + " | ".join(left[:6]))
+    r.step("The password form and the password block in Chinese", c.phone("password zh"), zh, full=True)
+
+
+# ---------------------------------------------------------------------------------------------
+# Presets on Manage sessions.
+
+PRESET_ROWS_JS = r"""
+return [...document.querySelectorAll('[data-preset]')].map((li) => ({ id: li.dataset.preset,
+  text: li.querySelector('.app-presets-about').innerText.replace(/\s+/g, ' ').trim(),
+  buttons: [...li.querySelectorAll('button')].map((x) => x.textContent.trim()) }));
+"""
+PRESET_SAID_JS = "const s = document.querySelector('[data-presets-status]'); return s ? s.textContent.trim() : '';"
+
+
+def preset_wait(c, b, expected, timeout=25):
+    said = b.wait("const s = document.querySelector('[data-presets-status]'); const t = s ? s.textContent.trim() : '';"
+                  " return t && document.querySelector('.app-presets')?.getAttribute('aria-busy') === 'false' ? t : '';", timeout,
+                  "the presets block to say what happened")
+    c.report.note("the presets block says: " + said)
+    c.report.check(expected in said, f"the presets block should say “{expected}”")
+    return said
+
+
+def presets_journey(c):
+    r, b, m = c.report, c.phone("organiser"), c.phone("member")
+    source = "Thursday pickup, next week"
+    holder = {}
+
+    def empty():
+        b.get(APP + "?preview=sessions&lang=en#/manage/pickup")
+        b.wait("return document.querySelector('.app-presets')?.getAttribute('aria-busy') === 'false'", 30, "the presets block")
+        r.note("the block says: " + re.sub(r"\s+", " ", b.text("[data-pickup-presets]") or ""))
+        r.check(b.exists("[data-presets-none]"), "with no preset the block should say that there is none yet")
+        buttons = b.js("return document.querySelectorAll('[data-pickup-action=\"preset\"]').length")
+        rows = b.js("return document.querySelectorAll('.app-pickup-row').length")
+        r.note(f"sessions on the list: {rows}; with a “Save as a preset” button: {buttons}")
+        r.check(rows > 0 and buttons == rows, "every session of the list should have a “Save as a preset” button")
+    r.step("An admin opens Manage sessions: the presets, none yet", b, empty, full=True)
+
+    def ask_name():
+        b.click(b.wait(ROW_BUTTON_JS, 20, f"“{source}” with a Save as a preset button", args=(source, "preset")))
+        b.find("#preset-name")
+        offered = b.js("return document.querySelector('#preset-name').value")
+        r.note("the form: " + re.sub(r"\s+", " ", b.text("[data-presets-save]") or "") + " · the name offered: " + offered)
+        r.check(offered == source, "the session's title should be offered as the preset's name")
+        r.check(b.js("return document.activeElement === document.querySelector('#preset-name')"), "the name field should have the focus")
+    r.step("“Save as a preset” on next week's pickup asks for a name, and offers the session's title", b, ask_name, full=True)
+
+    def save():
+        b.type("#preset-name", "Thursday pickup")
+        b.click('[data-presets-save] button[type="submit"]')
+        preset_wait(c, b, 'Preset "Thursday pickup" saved.')
+        listed = b.js(PRESET_ROWS_JS)
+        r.note("the presets: " + json.dumps(listed, ensure_ascii=False))
+        r.check(len(listed) == 1 and listed[0]["text"].startswith("Thursday pickup Pickup Every ") and "Teams: Black" in listed[0]["text"]
+                and "White" in listed[0]["text"], "the preset should show its type, weekday, time and the two teams")
+        holder["preset"] = listed[0]["id"]
+        kept = c.sql("select p.name || ' | ' || p.game_type || ' | ' || p.weekday || ' | ' || to_char(p.start_clock, 'HH24:MI') || ' | ' || p.teams::text"
+                     " || ' | ' || (p.weekday = extract(isodow from g.start_time at time zone g.timezone)"
+                     " and p.start_clock = date_trunc('minute', g.start_time at time zone g.timezone)::time)"
+                     f" from public.session_presets p, public.games g where g.title = '{source}'")
+        r.note("in the database: " + kept)
+        r.check(kept.endswith("| true") or kept.endswith("| t"), "the preset's weekday and clock time are not those of the session it was saved from")
+    r.step("Keep next week's pickup under a name", b, save, full=True)
+
+    def replace():
+        b.click(b.wait(ROW_BUTTON_JS, 20, f"“{source}” with a Save as a preset button", args=(source, "preset")))
+        b.find("#preset-name")
+        b.type("#preset-name", "thursday PICKUP")
+        b.click('[data-presets-save] button[type="submit"]')
+        preset_wait(c, b, 'A preset named "thursday PICKUP" exists.')
+        label = b.js("return document.querySelector('[data-presets-save] button[type=\"submit\"]').textContent.trim()")
+        r.note("the button now reads: " + label)
+        r.check(label == "Replace the preset", "after the refusal the button should offer to replace the preset")
+        r.check(c.sql("select count(*) || ' ' || min(name) from public.session_presets") == "1 Thursday pickup", "the refusal changed the presets")
+        b.click('[data-presets-save] button[type="submit"]')
+        preset_wait(c, b, 'Preset "thursday PICKUP" saved.')
+        r.check(c.sql("select count(*) || ' ' || min(name) from public.session_presets") == "1 thursday PICKUP", "replacing should leave one preset, under the new spelling")
+        holder["preset"] = b.js(PRESET_ROWS_JS)[0]["id"]
+    r.step("The same name again is refused until “Replace the preset” is pressed", b, replace, full=True)
+
+    def start():
+        holder["before"] = int(c.sql("select count(*) from public.games"))
+        b.click(f'[data-presets="start"][data-preset-id="{holder["preset"]}"]')
+        b.find("[data-pickup-preset-note]")
+        r.note("the form's heading: " + (b.text("[data-pickup-editor] h2") or "") + " · " + (b.text("[data-pickup-preset-note]") or ""))
+        seen = b.js("const f = document.querySelector('[data-pickup-form]');"
+                    " return { type: f.elements.namedItem('game_type').value, title: f.elements.namedItem('title').value,"
+                    " start: f.elements.namedItem('start_time').value, gather: f.elements.namedItem('gather_time').value,"
+                    " field: f.elements.namedItem('field_label').value, kit: f.elements.namedItem('kit_color').value,"
+                    " capacity: f.elements.namedItem('capacity').value,"
+                    " teams: [...f.querySelectorAll('[data-team-name]')].map((n, at) => n.value + ' ' + f.querySelectorAll('[data-team-capacity]')[at].value) }")
+        r.note("the form is filled with: " + json.dumps(seen))
+        was = c.sql("select to_char(g.start_time at time zone g.timezone, 'HH24:MI') || '|' || extract(isodow from g.start_time at time zone g.timezone)"
+                    " || '|' || coalesce(g.field_label, '') || '|' || coalesce(g.kit_color, '') || '|' || g.capacity"
+                    " || '|' || (select string_agg(t.name || ' ' || t.capacity, ',' order by t.slot) from public.session_teams t where t.game_id = g.id)"
+                    f" from public.games g where g.title = '{source}'").split("|")
+        day = datetime.date.fromisoformat(seen["start"][:10])
+        r.check(seen["start"][11:16] == was[0] and str(day.isoweekday()) == was[1],
+                f"the draft's kick-off is {seen['start']}; the preset's session kicks off at {was[0]} on weekday {was[1]}")
+        r.check(day >= datetime.date.today() - datetime.timedelta(days=1), "the draft's date is in the past")
+        r.check(seen["type"] == "pickup" and seen["title"] == source and seen["field"] == was[2] and seen["kit"] == was[3] and seen["capacity"] == was[4],
+                "the draft does not carry the type, title, field, kit and limit of the preset")
+        r.check(",".join(seen["teams"]) == was[5], f"the draft's teams are {seen['teams']}; the preset's session has {was[5]}")
+        b.js("document.querySelector('[data-pickup-editor]').scrollIntoView({ block: 'start', behavior: 'instant' })")
+    r.step("A new draft from the preset: everything is filled in, and the kick-off is on the next such weekday", b, start, full=True)
+
+    def save_draft():
+        b.type('[data-pickup-form] [name="title"]', "Thursday pickup, from the preset")
+        b.click('[data-pickup-form] button[type="submit"]')
+        pickup_wait(c, b, "Draft saved")
+        made = c.sql("select g.status || '|' || g.game_type || '|' || (select count(*) from public.session_teams t where t.game_id = g.id)"
+                     " || '|' || (select count(*) from public.games) from public.games g where g.title = 'Thursday pickup, from the preset'")
+        r.note("in the database, the new session: " + made)
+        r.check(made == f"draft|pickup|2|{holder['before'] + 1}", "one new draft with two teams was expected")
+    r.step("Saving it makes one more draft, like any other", b, save_draft, full=True)
+
+    def in_chinese():
+        b.get(APP + "?preview=sessions&lang=zh#/manage/pickup")
+        b.wait("return document.querySelector('#presets-title')?.textContent.trim() === '预设'", 30, "the presets block in Chinese")
+        b.wait("return document.querySelector('.app-presets')?.getAttribute('aria-busy') === 'false' && document.querySelectorAll('[data-preset]').length === 1", 30, "the preset")
+        block = re.sub(r"\s+", " ", b.text("[data-pickup-presets]") or "")
+        r.note("the block in Chinese: " + block)
+        r.check("用这个预设新建草稿" in block and "删除预设" in block and "分队：" in block and "每周" in block, "the presets block is not in Chinese")
+        r.check("thursday PICKUP" in block and "Black" in block, "the names that were typed should stay as written")
+    r.step("The presets in Chinese; what was typed stays as written", b, in_chinese, full=True)
+
+    def member_sees_none():
+        m.get(APP + "?preview=sessions&lang=en#/manage/pickup")
+        m.wait("return Boolean(document.querySelector('#pickup-heading, #app h1'))", 30, "the page")
+        time.sleep(2)
+        r.note("signed in as: " + signed_in(m) + " · the page's headings: "
+               + " / ".join(m.js("return [...document.querySelectorAll('#app h1, #app h2')].map((h) => h.textContent.trim())")))
+        r.check(not m.exists("#presets-title"), "an account that is not an admin is shown the presets")
+        r.check(not m.exists('[data-pickup-action="preset"]'), "an account that is not an admin is offered “Save as a preset”")
+    r.step("An account that is not an admin has no presets", m, member_sees_none, full=True)
+
+    def delete():
+        b.get(APP + "?preview=sessions&lang=en#/manage/pickup")
+        b.wait("return document.documentElement.lang === 'en' && document.querySelectorAll('[data-preset]').length === 1", 30, "the presets block in English")
+        b.click(f'[data-presets="ask"][data-preset-id="{holder["preset"]}"]')
+        asked = b.wait("return document.querySelector('[data-presets-ask]')?.textContent.trim() || ''", 15, "the question before deleting")
+        buttons = b.js(PRESET_ROWS_JS)[0]["buttons"]
+        r.note("the block asks: " + asked + " · buttons: " + " / ".join(buttons))
+        r.check(asked == "Delete this preset?" and buttons == ["New draft from this preset", "Yes, delete", "Keep"],
+                "deleting should ask first, with Yes, delete and Keep")
+        r.check(c.sql("select count(*) from public.session_presets") == "1", "asking must not delete anything")
+    r.step("“Delete preset” asks first", b, delete, full=True)
+
+    def confirm_delete():
+        b.click('[data-presets="confirm"]')
+        preset_wait(c, b, 'Preset "thursday PICKUP" deleted.')
+        left = c.sql("select (select count(*) from public.session_presets) || '|' || (select count(*) from public.games where title = 'Thursday pickup, from the preset')")
+        r.note("in the database: presets and the draft made from one: " + left)
+        r.check(left == "0|1", "deleting the preset should leave no preset, and leave the draft that was made from it")
+    r.step("Delete the preset: the draft made from it stays", b, confirm_delete, full=True)
+
+
+# (code, title, what it does, what it needs from earlier journeys, what it leaves behind)
+JOURNEYS = [("Organiser", "An organiser signs in with the email link and sets the club up", organiser, (), "sessions"),
+            ("Member", "A member signs in with the code and signs up", member, ("sessions",), "member"),
+            ("Guests", "Two phones without accounts add names; the waitlist moves", guests, ("sessions", "member"), "guests"),
+            ("Run", "The organiser runs the pickup: moves, adds, check-in, finish, report", run_session, ("member", "guests"), "run"),
+            ("Admins", "An admin gives and takes away the admin role", admins, ("sessions", "member"), "admins"),
+            ("Weekly", "Next week's pickup from a copy; a session called off", weekly, ("run",), "weekly"),
+            ("Code", "The link opens in the wrong browser; the code signs in", wrong_browser, (), "code"),
+            ("On", "The screens switched on for everyone", switched_on, (), "on"),
+            ("Chinese", "A phone reads the app in Chinese and signs up by name", chinese, ("weekly",), "chinese"),
+            ("Newcomer", "A new member signs up with one field, as shipped", newcomer, ("weekly",), "newcomer"),
+            ("League", "Two new members find themselves in the league; photos on the list", league, ("weekly",), "league"),
+            ("Password", "Accounts with a password: create, confirm, sign in, set one later", password, (), "password"),
+            ("Presets", "An admin keeps a session as a preset and starts a draft from it", presets_journey, ("weekly",), "presets")]
+# Only the journeys whose feature this tree carries.
+JOURNEYS = [journey for journey in JOURNEYS
+            if FEATURES.get({"Newcomer": "first_name", "League": "league", "Password": "passwords",
+                             "Presets": "presets"}.get(journey[0], ""), True)]
+
+
+def run(stack, out):
+    out.mkdir(parents=True, exist_ok=True)
+    work = out.parent / "e2e-work"
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir(parents=True)
+    report = Report(out)
+    children, c = [], None
+    try:
+        print("machine:", sh(["node", "--version"], check=False).strip(), "·", time.strftime("%Y-%m-%d %H:%M %Z"), "· TZ", os.environ.get("TZ"))
+        chrome = browser_tests.find_browser()
+        print("browser:", browser_tests.browser_version(chrome), "at", chrome)
+        facts = stack_facts(stack)
+        install(facts)
+        children.append(start_proxy(work, facts["api"]))
+        print("features of this tree:", ", ".join(f"{name} {'yes' if on else 'no'}" for name, on in FEATURES.items()))
+        if FEATURES["league"]:
+            start_league_photos(work)
+        for name, port, on in (("site", 8080, False), ("site-on", 8091, True)):
+            (work / name).mkdir()
+            # The first copy has sign-in with a password on; the second is as shipped, with the sessions on.
+            build_site(work / name, facts["key"], on, passwords_on=not on)
+            serve(work / name, port)
+        children.append(start_chromedriver(9515))
+        c = Ctx(report, facts, "http://127.0.0.1:9515", chrome)
+        warm_up(c)
+        for code, title, journey, needs, leaves in JOURNEYS:
+            report.start(code, title)
+            missing = [need for need in needs if need not in c.done]
+            if missing:
+                report.unrun[code] = "it builds on what an earlier journey did not finish (" + ", ".join(missing) + ")"
+                print(f"     (not run: {report.unrun[code]})")
+                continue
+            try:
+                journey(c)
+                c.done.add(leaves)
+            except Stop:
+                print(f"     (the rest of “{code}” was not run)")
+            except Exception as error:  # noqa: BLE001
+                report.unrun[code] = f"{type(error).__name__}: {str(error)[:300]}"
+                print(f"     JOURNEY {code} stopped outside a step: {report.unrun[code]}")
+    except Exception as error:  # noqa: BLE001
+        print(f"VERDICT e2e-setup FAIL {type(error).__name__}: {str(error)[:900]}")
+    finally:
+        try:
+            report.write()
+            print((out / "report.md").read_text())
+        except Exception as error:  # noqa: BLE001
+            print("the report could not be written:", error)
+        for browser in (c.browsers.values() if c else []):
+            browser.quit()
+        for child in children:
+            child.terminate()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("configure").add_argument("stack", type=pathlib.Path)
+    runner = commands.add_parser("run")
+    runner.add_argument("--stack", type=pathlib.Path, required=True)
+    runner.add_argument("--out", type=pathlib.Path, required=True)
+    args = parser.parse_args()
+    if args.command == "configure":
+        configure(args.stack)
+    else:
+        run(args.stack, args.out)
+
+
+if __name__ == "__main__":
+    main()
