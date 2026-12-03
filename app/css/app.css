@@ -419,6 +419,8 @@ body {
 .app-sessions .app-state > .app-sessions-actions { margin-block: 0.75rem; }
 .app-sessions-fields { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: end; }
 .app-sessions-field { display: grid; gap: 0.3rem; min-width: 0; }
+.app-sessions-found { list-style: none; margin: 0.5rem 0; padding: 0; }
+.app-sessions-found li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.75rem; padding-block: 0.35rem; border-bottom: 1px solid #e2e8f0; }
 .app-sessions p, .app-sessions h1, .app-sessions h2, .app-sessions h3, .app-sessions li { overflow-wrap: anywhere; }
 .app-sessions-actions { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; }
 .app-sessions-day { margin: 1rem 0 0; font-size: 1.2rem; }
@@ -434,7 +436,12 @@ body {
 .app-sessions-notes { white-space: pre-wrap; }
 .app-sessions [data-sessions-status] { margin: 0; }
 .app-sessions button:disabled { cursor: not-allowed; background: #e2e8f0; color: #475569; border-color: #94a3b8; }
+.app-sessions-checkin button[aria-pressed="true"] { background: var(--navy, #071b3f); color: #fff; border-color: var(--navy, #071b3f); }
+.app-sessions-checkin form { margin-block: 0.75rem; }
+.app-sessions-checkin input[type="text"], .app-sessions-checkin input[type="search"], .app-sessions-checkin select,
 .app-sessions-detail input[type="text"], .app-sessions-detail select {
   font: inherit; padding: 0.5rem 0.65rem; border: 1px solid #94a3b8; border-radius: 0.4rem; min-width: 0; max-width: 100%; background: #fff; }
+.app-sessions-checkin input[type="checkbox"] { width: 1.15rem; height: 1.15rem; vertical-align: -0.15rem; margin-right: 0.35rem; }
 .app-sessions-detail label { font-weight: 700; }
 .app-sessions [data-sessions-status]:focus { outline: 2px solid var(--blue, #1268e8); outline-offset: 0.3rem; border-radius: 0.2rem; }
+.app-sessions-checkin label { font-weight: 700; }

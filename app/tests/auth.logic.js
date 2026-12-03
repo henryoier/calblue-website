@@ -52,14 +52,14 @@ export function authLogicTests(auth, t) {
 
   t.test("return destinations allow the session list and one session by its id, and nothing near them", () => {
     const session = "/sessions/c0340000-0000-4000-8000-000000000001";
-    for (const route of ["/sessions", session]) {
+    for (const route of ["/sessions", "/sessions/run", session, session + "/check-in"]) {
       t.equal(auth.safeReturnTo(route), "#" + route);
       t.equal(auth.safeReturnTo("#" + route), "#" + route);
     }
     for (const value of ["#/sessions/", "#/sessions/abc", "#" + session + "/", "#" + session + "?next=//evil.example",
       "#" + session.toUpperCase(), "#" + session + "\n", "#/sessions/../identity", "#" + session + "0",
       "#/sessions//c0340000-0000-4000-8000-000000000001", "#/session/c0340000-0000-4000-8000-000000000001",
-      "#" + session + "/check-in", "#" + session + "/check-out", "#/sessions/run", "#/sessions/check-in"]) {
+      "#" + session + "/check-in/", "#" + session + "/check-out", "#/sessions/run/", "#/sessions/check-in"]) {
       t.equal(auth.safeReturnTo(value), "#/", value);
     }
   });
