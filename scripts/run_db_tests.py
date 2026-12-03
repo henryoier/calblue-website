@@ -25,7 +25,7 @@ race   Apply every migration, then make real simultaneous calls from separate co
        the database afterwards, so give this command a database of its own.
 contract  Apply every migration, add a few sessions and accounts, and make every call a screen
        makes: signed out, as a member, as a parent and as an admin. Each real answer is then
-       handed to the app's own code (app/js/sessions.js, fees.js, pickup.js, drafts.js, league.js), which refuses any
+       handed to the app's own code (app/js/sessions.js, fees.js, pickup.js, drafts.js, league.js, presets.js), which refuses any
        answer that is not exactly what it expects. This is the only check that joins the two
        halves: the SQL checks never run the screens' code, and the screens' tests use invented
        answers. Needs Node as well as psql. The fixtures stay in the database afterwards.
@@ -164,7 +164,8 @@ CONTRACT_FUNCTIONS = ("list_sessions", "session_detail", "sign_up_for_session", 
                       "list_sessions_to_finish", "attendance_report", "mark_session_attendance", "add_session_player",
                       "move_session_player", "sign_up_by_name", "cancel_sign_up_by_name",
                       "preview_session_charges", "finalise_session", "list_managed_sessions", "pickup_game_options",
-                      "save_pickup_game", "league_links", "link_league_player", "unlink_league_player")
+                      "save_pickup_game", "league_links", "link_league_player", "unlink_league_player",
+                      "list_session_presets", "save_session_preset", "delete_session_preset")
 CONTRACT_SIGNATURES = (
     "select replace(coalesce(json_object_agg(p.proname, coalesce(to_json(p.proargnames[1:p.pronargs]), '[]'::json)), "
     "'{}'::json)::text, E'\\n', '') from pg_catalog.pg_proc p join pg_catalog.pg_namespace n on n.oid = p.pronamespace "
@@ -172,7 +173,7 @@ CONTRACT_SIGNATURES = (
     + ",".join(f"'{name}'" for name in CONTRACT_FUNCTIONS) + "])")
 # The app modules the contract harness runs, in the order they are loaded.
 CONTRACT_SOURCES = ("app/js/sessions.js", "app/js/fees.js", "app/js/pickup.js", "app/js/device.js", "app/js/admins.js",
-                    "app/js/drafts.js", "app/js/league.js")
+                    "app/js/drafts.js", "app/js/league.js", "app/js/presets.js")
 
 
 def contract_draft(today):
@@ -273,6 +274,12 @@ def contract_calls(today):
         ("league.links.admin", 31, admin, answer("public.league_links()")),
         ("league.detail", None, [], answer(f"public.session_detail('{teams}','{phone}')")),
         ("league.unlink.admin", 31, admin, answer(f"public.unlink_league_player('{player(32)}')")),
+        # Presets: an admin keeps the game with two teams under a name, reads the list, and deletes the preset.
+        ("preset.none", 31, admin, answer("public.list_session_presets()")),
+        ("preset.save", 31, admin, answer(f"public.save_session_preset('{teams}','Thursday pickup')")),
+        ("preset.list", 31, admin, answer("public.list_session_presets()")),
+        # No API role can read the table, so the preset's id is asked from the list.
+        ("preset.delete", 31, admin, answer("public.delete_session_preset((public.list_session_presets() -> 0 ->> 'id')::uuid)")),
         # Drafts from the schedule: the draft the app builds for a league fixture, saved by the database.
         ("draft.save", 31, admin, rows(f"select * from public.save_pickup_game(null, null, '{draft}'::jsonb)")),
         ("draft.listed", 31, admin, rows("select * from public.list_managed_sessions(0)")),
