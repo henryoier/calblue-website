@@ -474,6 +474,7 @@ window.CALBLUE_ZH = {
     "Access or venue settings changed; the unsaved editor was cleared. Reload games before continuing.": "权限或场地设置有变化，未保存的编辑内容已清空。请重新载入后再继续。",
     "The game could not be changed. Reload its options and check the details.": "活动没能修改。请重新载入选项并核对详情。",
     "This game changed after you opened it. Reload and review its current details before trying again.": "你打开之后这场活动有了变化。请重新载入，核对最新详情后再试。",
+    "This game's kick-off time has passed, so it cannot be published. Edit its details and choose a kick-off time that is still to come.": "这场活动的开球时间已经过了，不能发布。请先修改详情，把开球时间改成还没到的时间。",
     "Reload and check the current game before trying again.": "请重新载入，核对当前的活动后再试。",
     "We could not confirm whether the change was saved. Reload and check the game before retrying. For a new draft, look for it in the list to avoid creating a duplicate.": "没能确认修改是否已保存。请重新载入，核对活动后再重试。如果是新草稿，请先在列表里找一下，避免重复创建。",
     "Reloading discards this draft. Check the current game before retrying a change; a lost response does not undo it.": "重新载入会丢弃这份草稿。重试修改前请核对当前的活动；没收到回应并不代表修改没有生效。",
