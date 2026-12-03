@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en" data-lang-switch-in="#menu ul">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<title>Fixture page with a drawn menu</title>
+<!-- A page whose menu is drawn by a script, as the members app's is. -->
+<link rel="stylesheet" href="../lang.css">
+<script src="fixture-zh.js"></script>
+<script src="../lang.js"></script>
+</head>
+<body>
+<nav id="menu"></nav>
+<main><p id="plain">News</p></main>
+<script>
+  window.drawMenu = (labels) => {
+    const list = document.createElement("ul");
+    for (const label of labels) {
+      const item = document.createElement("li");
+      const link = document.createElement("a");
+      link.href = "#"; link.textContent = label;
+      item.append(link); list.append(item);
+    }
+    document.getElementById("menu").replaceChildren(list);
+  };
+  window.drawMenu(["News", "Join"]);
+</script>
+</body>
+</html>

@@ -185,10 +185,10 @@ export function sessionLogicTests(sessions, t) {
   const staffViewer = { signed_in: true, can_check_in: true, is_admin: false };
   const counts = (values = {}) => ({ signed_up: 3, present: 1, absent: 0, excused: 0, unmarked: 2, waiting: 1, ...values });
   const charge = (values = {}) => ({ player_id: me.id, display_name: "Sam Example", kind: "game_fee", amount: 5,
-    billable: true, payer_name: null, via_guardian: false, ...values });
+    billable: true, payer_name: null, via_guardian: false, unmarked: false, ...values });
+  const spared = (values = {}) => ({ player_id: child.id, display_name: "Lee Example", reason: "excused", unmarked: false, ...values });
   const preview = (values = {}) => ({ session: summary({ started: true, sign_up_open: false }), fee: 5, no_show_fee: 0,
-    can_finish: true, finished: false, charged: [charge()],
-    not_charged: [{ player_id: child.id, display_name: "Lee Example", reason: "unmarked" }], players: 1, total: 5, ...values });
+    can_finish: true, finished: false, charged: [charge()], not_charged: [spared()], players: 1, total: 5, ...values });
 
   t.test("the check-in roster comes only with the right to check in", () => {
     const clean = sessions.sessionCleanDetail(detail({ viewer: staffViewer, roster: [rosterRow(),
@@ -228,7 +228,11 @@ export function sessionLogicTests(sessions, t) {
     t.equal(clean.players, 1);
     t.equal(clean.total, 5);
     t.equal(clean.charged[0].kind, "game_fee");
-    t.equal(clean.notCharged[0].reason, "unmarked");
+    t.equal(clean.notCharged[0].reason, "excused");
+    t.equal(clean.charged[0].unmarked, false);
+    t.equal(sessions.sessionCleanPreview(preview({ charged: [charge({ unmarked: true })] })).charged[0].unmarked, true);
+    t.equal(sessions.sessionCleanPreview(preview({ fee: 0, charged: [], players: 0, total: 0,
+      not_charged: [spared({ reason: "no_fee", unmarked: true })] })).notCharged[0].unmarked, true);
     t.equal(clean.canFinish, true);
     t.equal(clean.noShowFee, 0);
     const two = sessions.sessionCleanPreview(preview({ no_show_fee: 3, players: 2, total: 8.1, charged: [charge({ amount: 5.1 }),
@@ -238,8 +242,13 @@ export function sessionLogicTests(sessions, t) {
     const bad = {
       "count does not match": preview({ players: 2 }), "total does not match": preview({ total: 6 }),
       "total a cent off": preview({ total: 5.01 }), "free charge line": preview({ charged: [charge({ amount: 0 })], total: 0 }),
-      "unknown kind": preview({ charged: [charge({ kind: "tip" })] }), "unknown reason": preview({ not_charged: [{ player_id: child.id, display_name: "Lee", reason: "forgiven" }] }),
-      "same player twice": preview({ not_charged: [{ player_id: me.id, display_name: "Sam", reason: "absent" }] }),
+      "unknown kind": preview({ charged: [charge({ kind: "tip" })] }), "unknown reason": preview({ not_charged: [spared({ reason: "forgiven" })] }),
+      "the reason of the old rule": preview({ not_charged: [spared({ reason: "unmarked" })] }),
+      "same player twice": preview({ not_charged: [spared({ player_id: me.id, reason: "absent" })] }),
+      "mark flag missing": preview({ charged: [charge({ unmarked: undefined })] }),
+      "mark flag missing on a spared line": preview({ not_charged: [spared({ unmarked: undefined })] }),
+      "an absence nobody marked": preview({ not_charged: [spared({ reason: "absent", unmarked: true })] }),
+      "a no-show fee nobody marked": preview({ no_show_fee: 3, total: 3, charged: [charge({ kind: "no_show", amount: 3, unmarked: true })] }),
       "negative fee": preview({ fee: -5 }), "flag missing": preview({ can_finish: undefined }),
       "session missing": preview({ session: null }), "amount as text": preview({ charged: [charge({ amount: "5" })] }),
     };
@@ -250,9 +259,12 @@ export function sessionLogicTests(sessions, t) {
     t.equal(sessions.sessionAttendanceLabel("present"), "Present");
     t.equal(sessions.sessionAttendanceLabel("unknown"), "Not marked");
     t.equal(sessions.sessionAttendanceLabel("other"), "Not marked");
-    t.equal(sessions.sessionNotChargedText("unmarked"), "not marked, will be recorded as absent");
-    t.equal(sessions.sessionNotChargedText("excused"), "excused");
-    t.equal(sessions.sessionNotChargedText("no_fee"), "played, and this session has no fee");
+    // The club does not take roll: once a session has started, everyone on its list played.
+    t.equal(sessions.sessionCountsText(counts(), false), "Signed up 3");
+    t.equal(sessions.sessionCountsText(counts(), true), "On the list 3 · Played 3");
+    // An absence or an excuse recorded in the database is still counted.
+    t.equal(sessions.sessionCountsText(counts({ absent: 1, unmarked: 1 }), true), "On the list 3 · Played 2 · Absent 1");
+    t.equal(sessions.sessionCountsText(counts({ present: 0, excused: 1, unmarked: 2 }), true), "On the list 3 · Played 2 · Excused 1");
     t.equal(sessions.sessionChargeText(charge()), "$5.00");
     t.equal(sessions.sessionChargeText(charge({ via_guardian: true, payer_name: "Pat Example" })), "$5.00, billed to Pat Example (parent)");
     t.equal(sessions.sessionChargeText(charge({ via_guardian: true })), "$5.00, billed to the parent's account (parent)");
@@ -264,8 +276,8 @@ export function sessionLogicTests(sessions, t) {
   });
 
   const reported = (values = {}) => ({ from: "2026-10-01", to: "2026-12-31",
-    sessions: [{ id: one, title: "Saturday pickup", game_type: "pickup", game_date: "2026-12-05", status: "locked",
-      signed_up: 16, present: 14, absent: 1, excused: 1, unmarked: 0, late_cancels: 2 }],
+    sessions: [{ id: one, title: "Saturday pickup", game_type: "pickup", game_date: "2026-12-05", status: "locked", started: true,
+      signed_up: 16, played: 14, present: 14, absent: 1, excused: 1, unmarked: 0, late_cancels: 2 }],
     players: [{ player_id: me.id, display_name: "Sam Example", has_account: true, pickup: 9, training: 6, games: 2,
       absent: 1, excused: 0, late_cancels: 0 }],
     ...values });
@@ -285,10 +297,38 @@ export function sessionLogicTests(sessions, t) {
     t.equal(sessions.sessionClubToday(Date.parse("2026-12-01T09:00:00Z")), "2026-12-01");
   });
 
+  t.test("a finishing preview reads as who played and who did not, by name", () => {
+    const groups = sessions.sessionPreviewGroups(sessions.sessionCleanPreview(preview({ no_show_fee: 3, players: 3, total: 13,
+      charged: [charge({ player_id: one, display_name: "Zed Example", unmarked: true }), charge(),
+        charge({ player_id: two, display_name: "Abe Example", kind: "no_show", amount: 3 })],
+      not_charged: [spared()] })));
+    t.equal(groups.played.map((line) => line.display_name).join("|"), "Sam Example|Zed Example");
+    t.equal(groups.notPlayed.map((line) => line.display_name).join("|"), "Abe Example|Lee Example");
+    t.equal(sessions.sessionPlayedText(groups.played[0]), "$5.00");
+    t.equal(sessions.sessionPlayedText(groups.played[1]), "$5.00");
+    t.equal(sessions.sessionNotPlayedText(groups.notPlayed[0]), "absent, $3.00 no-show fee");
+    t.equal(sessions.sessionNotPlayedText(groups.notPlayed[1]), "excused");
+    // With no fee set nobody is charged, and everyone on the list still played.
+    const free = sessions.sessionPreviewGroups(sessions.sessionCleanPreview(preview({ fee: 0, charged: [], players: 0, total: 0,
+      not_charged: [spared({ reason: "no_fee", unmarked: true }), spared({ player_id: me.id, display_name: "Sam Example", reason: "no_fee" }),
+        spared({ player_id: one, display_name: "Abe Example", reason: "absent" })] })));
+    t.equal(free.played.map((line) => `${line.display_name}:${sessions.sessionPlayedText(line)}`).join("|"),
+      "Lee Example:|Sam Example:");
+    t.equal(free.notPlayed.map((line) => `${line.display_name}:${sessions.sessionNotPlayedText(line)}`).join("|"), "Abe Example:absent");
+  });
+
   t.test("the attendance report is copied field by field or refused whole", () => {
     const clean = sessions.sessionCleanReport(reported());
     t.equal(clean.sessions[0].present, 14);
+    t.equal(clean.sessions[0].played, 14);
     t.equal(clean.players[0].training, 6);
+    t.equal(sessions.sessionPlayedTotal(clean.players[0]), 17);
+    t.equal(sessions.sessionReportState(clean.sessions[0]), "Finished");
+    // The list is the attendance: once a session has started the unmarked played; before, nobody has.
+    const open = { ...reported().sessions[0], status: "published", present: 3, unmarked: 11 };
+    t.equal(sessions.sessionReportState(sessions.sessionCleanReport(reported({ sessions: [{ ...open, played: 14 }] })).sessions[0]), "Not finished");
+    t.equal(sessions.sessionReportState(sessions.sessionCleanReport(reported({ sessions: [{ ...open, started: false, played: 3 }] })).sessions[0]),
+      "Not started");
     t.equal(clean.from, "2026-10-01");
     t.equal(sessions.sessionCleanReport(reported({ sessions: [], players: [] })).players.length, 0);
     const session = reported().sessions[0];
@@ -298,6 +338,10 @@ export function sessionLogicTests(sessions, t) {
       "cancelled session": reported({ sessions: [{ ...session, status: "cancelled" }] }),
       "league session": reported({ sessions: [{ ...session, game_type: "league" }] }),
       "negative count": reported({ sessions: [{ ...session, present: -1 }] }),
+      "played missing": reported({ sessions: [{ ...session, played: undefined }] }),
+      "started missing": reported({ sessions: [{ ...session, started: undefined }] }),
+      "played is not present plus unmarked": reported({ sessions: [{ ...session, played: 13 }] }),
+      "unmarked counted before kick-off": reported({ sessions: [{ ...open, started: false, played: 14 }] }),
       "count missing": reported({ players: [{ ...player, excused: undefined }] }),
       "player without id": reported({ players: [{ ...player, player_id: "x" }] }),
       "name not text": reported({ players: [{ ...player, display_name: null }] }),
@@ -311,11 +355,11 @@ export function sessionLogicTests(sessions, t) {
       { player_id: child.id, display_name: "=HYPERLINK(1)", has_account: false, pickup: 1, training: 0, games: 0, absent: 0, excused: 0, late_cancels: 1 },
       { player_id: one, display_name: "-Dash", has_account: true, pickup: 0, training: 2, games: 0, absent: 0, excused: 1, late_cancels: 0 }] }));
     t.equal(sessions.sessionReportCsv(report, "players"), [
-      "Player,Account,Pickup sessions,Training sessions,Games,Absent,Excused,Late cancellations",
-      '"Sam ""Sammy"" Example, Jr",yes,9,6,3,1,0,0', "'=HYPERLINK(1),no,1,0,0,0,0,1", "'-Dash,yes,0,2,0,0,1,0", ""].join("\r\n"));
+      "Player,Account,Total played,Pickup sessions,Training sessions,Games,Absent,Excused,Late cancellations",
+      '"Sam ""Sammy"" Example, Jr",yes,18,9,6,3,1,0,0', "'=HYPERLINK(1),no,1,1,0,0,0,0,1", "'-Dash,yes,2,0,2,0,0,1,0", ""].join("\r\n"));
     t.equal(sessions.sessionReportCsv(report, "sessions"), [
-      "Date,Session,Type,Finished,Signed up,Present,Absent,Excused,Not marked,Late cancellations",
-      "2026-12-05,Saturday pickup,Pickup,yes,16,14,1,1,0,2", ""].join("\r\n"));
+      "Date,Session,Type,State,Signed up,Played,Absent,Excused,Late cancellations",
+      "2026-12-05,Saturday pickup,Pickup,Finished,16,14,1,1,2", ""].join("\r\n"));
     t.equal(sessions.sessionProblemText("invalid_range"), "Choose a start date and an end date, at most a year apart.");
   });
 
@@ -375,11 +419,22 @@ export function sessionLogicTests(sessions, t) {
     t.equal(state({ state: "in" }), "You're in.");
     t.equal(state({ state: "in" }, child), "Lee Example is in.");
     t.equal(state({ state: "waiting", position: 2 }), "You're number 2 on the waitlist. If a place opens you move in automatically.");
+    // The list is locked at kick-off: whoever is on it stays, and whoever was waiting is not on it.
+    t.equal(state({ state: "in" }, me, { started: true }), "You're in. The list is locked.");
+    t.equal(state({ state: "in" }, child, { started: true }), "Lee Example is in. The list is locked.");
+    t.equal(state({ state: "waiting", position: 2 }, me, { started: true }), "You were on the waitlist at kick-off, so you are not on the list.");
+    t.equal(state({ state: "waiting", position: 2 }, child, { started: true }), "Lee Example was on the waitlist at kick-off, so is not on the list.");
     t.equal(state({ state: "none", reason: "closed" }), "Sign-up is closed.");
     t.equal(state({ state: "none", reason: "full" }), "This session is full.");
     t.equal(state({ state: "none", reason: "not_open_yet" }, me, { registration_opens_at: "2026-12-01T17:00:00+00:00" }),
       "Sign-up opens Tue, Dec 1 at 9:00 AM.");
     t.equal(state({ state: "none", reason: null }), "");
+    // A cancelled session keeps its sign-ups, but nobody is told they are in.
+    t.equal(state({ state: "in" }, me, { status: "cancelled" }), "You had a place. This session is cancelled.");
+    t.equal(state({ state: "in" }, child, { status: "cancelled" }), "Lee Example had a place. This session is cancelled.");
+    t.equal(state({ state: "waiting", position: 2 }, me, { status: "cancelled" }), "You were on the waitlist. This session is cancelled.");
+    t.equal(state({ state: "waiting", position: 2 }, child, { status: "cancelled" }), "Lee Example was on the waitlist. This session is cancelled.");
+    t.equal(state({ state: "none", reason: "cancelled" }, me, { status: "cancelled" }), "This session is cancelled.");
   });
 
   t.test("session results and problems are worded from the database's answer", () => {

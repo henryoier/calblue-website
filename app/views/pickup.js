@@ -104,12 +104,13 @@ function pickupPageTemplate(sessions) {
       <header class="app-state">
         <p class="app-eyebrow">Organize a game</p><h1 id="pickup-heading">${sessions ? "Manage sessions" : "Manage pickup games"}</h1>
         <p>Create a draft, review its local times, then publish it. Organizers manage only their assigned teams; fee overrides require an administrator.</p>
-        ${sessions ? html`<p class="app-muted">Pickup and training sessions are managed here. Members sign up on the Sessions page once a session is published.</p>`
+        ${sessions ? html`<p class="app-muted">Training, pickup and games are managed here. Members sign up on the Sessions page once a session is published.</p>`
           : html`<p class="app-muted">Member game browsing and registration are separate upcoming features. This screen manages pickup games only.</p>`}
       </header>
       <div class="app-pickup-actions">
         <button type="button" class="app-button app-pickup-primary" data-pickup-action="new">${sessions ? "Create a session" : "Create pickup"}</button>
         <button type="button" class="app-button" data-pickup-action="reload">Reload games</button>
+        ${sessions ? html`<a href="#/manage/drafts" data-pickup-drafts>Drafts from the schedule</a>` : null}
       </div>
       <p data-pickup-status role="status" aria-live="polite" tabindex="-1"></p>
       <div data-pickup-error class="app-error" role="alert" tabindex="-1" hidden></div>
@@ -171,7 +172,8 @@ function pickupFormHeading(row, copy, sessions) {
 function pickupFormTemplate(row, options, { sessions = false, copy = null } = {}) {
   return html`<h2>${pickupFormHeading(row, copy, sessions)}</h2>
         <p>${row ? "Saving details does not change this game's publication status." : "A new game is private until you separately confirm publication."}</p>
-        ${copy ? html`<p data-pickup-copy-note>The details are copied from "${pickupTitle(copy)}" and every time is moved one week later. Check the dates before saving.</p>` : null}
+        ${copy ? html`<p data-pickup-copy-note>The details are copied from "${pickupTitle(copy)}" and every time is moved one week later. Check the dates before saving.${
+          (copy.teams || []).length ? " Each team keeps the limit it has now, including any place an organiser added: check the limits too." : ""}</p>` : null}
         <form data-pickup-form autocomplete="off" novalidate>
           <fieldset><legend>Game details</legend>
             <div class="app-pickup-grid">

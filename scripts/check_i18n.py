@@ -23,6 +23,10 @@ from html.parser import HTMLParser
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DICTIONARY = "i18n/zh.js"
+# The members app has its own dictionary. What its screens draw is checked in a browser
+# (app/tests/zh.guard.js); here the dictionary is read, and the app's page is checked.
+APP_DICTIONARY = "i18n/zh-app.js"
+APP_PAGE = "app/index.html"
 # Not part of the public site: the design review tool and a redirect.
 SKIPPED_PAGES = {"design-preview.html", "roster.html"}
 # Pages whose own text is translated in a later step. Their header and footer are checked now.
@@ -328,7 +332,17 @@ def check(root=ROOT):
         problems.extend(missing_in_page(parse(source), dictionary, whole_page=not is_not_yet(path.name)))
         if problems:
             missing[path.name] = problems
-    return dictionary.problems, missing, pages
+    problems = list(dictionary.problems)
+    if (root / APP_DICTIONARY).is_file():
+        app = Dictionary(read_dictionary((root / APP_DICTIONARY).read_text(encoding="utf-8")))
+        problems.extend(f"({APP_DICTIONARY}) {problem}" for problem in app.problems)
+        source = (root / APP_PAGE).read_text(encoding="utf-8")
+        missed = [("page", f"does not load {asset}") for asset in ("i18n/lang.css", APP_DICTIONARY, "i18n/lang.js")
+                  if asset not in source]
+        missed.extend(missing_in_page(parse(source), app))
+        if missed:
+            missing[APP_PAGE] = missed
+    return problems, missing, pages
 
 
 def main(argv=None):
@@ -356,7 +370,7 @@ def main(argv=None):
               f"Add each to \"text\" in {DICTIONARY}, or to \"keep\" when it stays in English.", file=sys.stderr)
         return 1
     later = sum(1 for path in ROOT.glob("*.html") if path.name not in SKIPPED_PAGES and is_not_yet(path.name))
-    print(f"check_i18n: ok ({pages} pages; the Chinese covers every piece of text"
+    print(f"check_i18n: ok ({pages} pages and the members app's page; the Chinese covers every piece of text"
           + (f"; {later} page(s) are checked for their header and footer only until their text is translated)"
              if later else ")"))
     return 0

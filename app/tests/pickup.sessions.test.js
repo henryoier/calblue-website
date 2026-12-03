@@ -28,7 +28,9 @@ testAsync("[manage sessions] with sessions on, the screen names both types and s
     t.equal(view.button("new").textContent, "Create a session");
     t.equal([...view.main.querySelectorAll("[data-pickup-type]")].map((label) => label.textContent).join(), "Pickup,Training");
     t.equal(view.main.querySelectorAll('[data-pickup-action="copy"]').length, 2);
-    t.assert(view.main.textContent.includes("Pickup and training sessions are managed here."));
+    t.assert(view.main.textContent.includes("Training, pickup and games are managed here."));
+    t.equal(view.main.querySelector("[data-pickup-drafts]").getAttribute("href"), "#/manage/drafts");
+    t.equal(view.main.querySelector("[data-pickup-drafts]").textContent, "Drafts from the schedule");
   });
 });
 
@@ -38,6 +40,7 @@ testAsync("[manage sessions] without the switch the screen is the pickup screen,
     t.equal(view.button("new").textContent, "Create pickup");
     t.equal(view.main.querySelector("[data-pickup-type]"), null);
     t.equal(view.button("copy"), null);
+    t.equal(view.main.querySelector("[data-pickup-drafts]"), null);
     view.button("new").click();
     t.equal(view.field("game_type"), null);
   });
@@ -100,6 +103,7 @@ testAsync("[manage sessions] Copy to a new date starts a new draft one week late
     view.button("copy", source.id).click();
     t.equal(view.main.querySelector("[data-pickup-editor] h2").textContent, "Copy to a new date");
     t.assert(view.main.querySelector("[data-pickup-copy-note]").textContent.includes('copied from "Invented weekly training"'));
+    t.assert(view.main.querySelector("[data-pickup-copy-note]").textContent.endsWith("Check the dates before saving."), "no word about teams when there are none");
     t.equal(view.field("game_type").value, "training");
     t.equal(view.field("title").value, "Invented weekly training");
     t.equal(view.field("capacity").value, "18");
@@ -197,6 +201,8 @@ testAsync("[manage sessions] a copy takes the teams' names and limits as new tea
     view.button("copy", source.id).click();
     t.equal(view.field("game_type").value, "friendly");
     t.equal(teamRows(view).join("|"), "/Black/11|/White/11", "the copies are new teams with no players");
+    t.assert(view.main.querySelector("[data-pickup-copy-note]").textContent.endsWith(
+      "Each team keeps the limit it has now, including any place an organiser added: check the limits too."), "the organiser is told to check the limits");
     pickupTestSubmit(view.form());
     await pickupTestSettle();
     t.equal(saves[0].request.type, "friendly");

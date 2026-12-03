@@ -147,7 +147,8 @@ testAsync("[sessions list] sessions are grouped by day with time, place, places 
     t.assert(first.includes("12 of 16 places taken · $5.00"), first);
     const second = view.rows()[1].textContent.replace(/\s+/g, " ");
     t.assert(second.includes("Training") && second.includes("Place to be confirmed"), second);
-    t.assert(second.includes("3 signed up · No fee"), second);
+    t.assert(second.includes("3 signed up") && !second.includes("No fee"), second);
+    t.assert(!/3 signed up ·/.test(second), "with no fee set the row names no fee");
     t.equal(view.rows()[0].querySelector("h3 a").getAttribute("href"), `#/sessions/${sessionTestId(1)}`);
     t.equal(service.calls.list.length, 1);
     t.equal(service.calls.list[0][0].offset, 0);
@@ -360,6 +361,8 @@ testAsync("[session page] the session's details, times, map link and fee are sho
     t.assert(text.includes("Invented Park, Field 2 (map)") && text.includes("1 Invented Road"), text);
     t.assert(text.includes("Kit: White and dark") && text.includes("Bring both shirts"), text);
     t.assert(text.includes("Fee: $5.00, charged after the session to those who played."), text);
+    t.equal(view.main.querySelector("[data-session-rule]").textContent,
+      "The list is locked at kick-off: after that nobody can be taken off, and everyone on it counts as having played.");
     t.equal(view.main.querySelector("[data-session-places]").textContent, "12 of 16 places taken");
     const map = [...view.main.querySelectorAll("a")].find((anchor) => anchor.textContent === "map");
     t.equal(map.getAttribute("href"), "https://maps.example.invalid/park");
@@ -374,7 +377,8 @@ testAsync("[session page] a free session with no venue says so plainly", async (
   await withDetail({ service }, async (view) => {
     const text = view.text();
     t.assert(/Sat, Jun 15, 2030: kick-off 7:00 PM (PDT|GMT-7)\./.test(text), text);
-    t.assert(text.includes("Place to be confirmed") && text.includes("No fee."), text);
+    t.assert(text.includes("Place to be confirmed") && !text.includes("No fee") && !text.includes("Fee:"), text);
+    t.equal(view.main.querySelector("[data-session-fee]"), null, "with no fee set the page names no fee");
     t.assert(!text.includes("Kit:") && !text.includes("(map)"), text);
     t.equal(view.main.querySelector("[data-session-places]").textContent, "12 signed up");
   });
@@ -576,6 +580,37 @@ testAsync("[session page] a cancelled session shows its reason and no sign-up bu
   });
 });
 
+testAsync("[session page] someone signed up for a session that was then cancelled is not told they are in", async (t) => {
+  const team = { id: sessionTestId(801), name: "Black", capacity: 11, taken: 1 };
+  const service = sessionTestService({ sessions: [sessionTestSummary(1, { status: "cancelled", sign_up_open: false,
+    cancellation_reason: "Field closed", teams: [team] })] });
+  service.signUps.get(sessionTestId(1)).push({ player_id: SESSION_TEST_ME.id, display_name: SESSION_TEST_ME.display_name,
+    attendance: "unknown", team_id: team.id, status: "registered", waitlist_position: null });
+  await withDetail({ service }, async (view) => {
+    const line = view.main.querySelector(`[data-player-line="${SESSION_TEST_ME.id}"]`).textContent.replace(/\s+/g, " ").trim();
+    t.equal(line, "You had a place. This session is cancelled.");
+    t.assert(!view.text().includes("You're in"), view.text());
+    t.equal(view.main.querySelectorAll("[data-session-action]").length, 0);
+  });
+});
+
+testAsync("[sessions list] a cancelled session someone signed up for stays on the list, marked as off", async (t) => {
+  const service = sessionTestService({ sessions: [sessionTestSummary(1, { status: "cancelled", sign_up_open: false,
+    cancellation_reason: "Field closed" }), sessionTestSummary(2, { fee: 0 })] });
+  service.signUps.get(sessionTestId(1)).push({ player_id: SESSION_TEST_ME.id, display_name: SESSION_TEST_ME.display_name,
+    attendance: "unknown", team_id: null, status: "registered", waitlist_position: null });
+  await withList({ service }, async (view) => {
+    const row = view.rows()[0];
+    t.equal(row.querySelector("[data-session-cancelled]").textContent, "Cancelled: Field closed");
+    const text = row.textContent.replace(/\s+/g, " ");
+    t.assert(text.includes("You had a place. This session is cancelled."), text);
+    t.assert(!text.includes("places taken") && !text.includes("$5.00"), text);
+    t.equal(row.querySelectorAll("[data-session-action]").length, 0, "nothing to sign up for or to cancel");
+    t.equal(view.rows()[1].querySelector("[data-session-cancelled]"), null);
+    t.equal(view.rows()[1].querySelectorAll("[data-session-action]").length, 1);
+  });
+});
+
 testAsync("[session page] an address that is not a session id never reaches the service", async (t) => {
   const service = sessionTestService();
   await withDetail({ service, session: "not-an-id" }, async (view) => {
@@ -597,5 +632,21 @@ testAsync("[session page] a session the database does not have is reported, and 
     await sessionTestSettle();
     t.equal(view.error().textContent, "This session is full and has no waitlist.");
     t.equal(service.calls.detail.length, 2);
+  });
+});
+
+testAsync("[sessions list] a session with a field but no saved venue shows the field, not \"to be confirmed\"", async (t) => {
+  const service = sessionTestService({ sessions: [
+    sessionTestSummary(1, { venue: null, field_label: "Fair Oaks Park Field 2" }),
+    sessionTestSummary(2, { venue: null, field_label: "   " }),
+    sessionTestSummary(3, { venue: { name: "Invented Park", address: null, map_url: null }, field_label: null })] });
+  await withList({ service }, async (view) => {
+    const rows = view.rows().map((row) => row.textContent.replace(/\s+/g, " "));
+    t.assert(rows[0].includes("· Fair Oaks Park Field 2 ") && !rows[0].includes("to be confirmed"), rows[0]);
+    t.assert(rows[1].includes("· Place to be confirmed "), rows[1]);
+    t.assert(rows[2].includes("· Invented Park ") && !rows[2].includes("Invented Park,"), rows[2]);
+  });
+  await withDetail({ service }, async (view) => {
+    t.assert(view.text().includes("Fair Oaks Park Field 2") && !view.text().includes("to be confirmed"), "the session's page says the same");
   });
 });

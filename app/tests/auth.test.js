@@ -276,3 +276,85 @@ testAsync("[auth] callback completion cannot erase a newer intent or succeed aft
   t.equal(result.code, "callback_failed");
   t.equal(environment.storage.getItem(pendingKey), replacement);
 });
+
+// Sign-in with the code the email carries. The doubles below stand in for the Auth service.
+function codeClient(answer = async () => ({ data: { session: { access_token: "synthetic-session", user: { id: "one" } } }, error: null })) {
+  const calls = [];
+  return { calls, auth: { async verifyOtp(options) { calls.push(options); return answer(options); },
+    async signInWithOtp() { return { error: null }; } } };
+}
+
+testAsync("[auth] a typed code signs in with the email and the code, and leads to the validated destination", async (t) => {
+  const environment = authTestEnvironment();
+  const client = codeClient();
+  const flow = auth.createAuthFlow(environment);
+  pending(environment, "#/identity");
+  const result = await flow.verifyCode(client, "  Member+club@EXAMPLE.COM ", " 123 456 ", "#/sessions");
+  t.equal(JSON.stringify(client.calls), JSON.stringify([{ email: "Member+club@example.com", token: "123456", type: "email" }]));
+  t.equal(JSON.stringify(result), JSON.stringify({ signedIn: true, returnTo: "#/sessions" }));
+  t.equal(environment.storage.getItem(pendingKey), null, "a link requested in this browser is no longer needed");
+  const elsewhere = await auth.createAuthFlow(authTestEnvironment()).verifyCode(codeClient(), "member@example.com", "12345678",
+    "https://evil.example");
+  t.equal(elsewhere.returnTo, "#/", "an unsafe destination becomes the home page");
+});
+
+testAsync("[auth] a typed code needs no stored request and works at any address", async (t) => {
+  // The page inside a chat app's browser: nothing was requested here, and its address is not a redirect address.
+  const environment = authTestEnvironment({ origin: "https://calbluefc.com", pathname: "/app/" });
+  const client = codeClient();
+  const result = await auth.createAuthFlow(environment).verifyCode(client, "member@example.com", "654321");
+  t.equal(result.signedIn, true);
+  t.equal(client.calls.length, 1);
+  const blocked = authTestEnvironment();
+  blocked.storage.setItem = () => { throw new Error("blocked"); };
+  t.equal((await auth.createAuthFlow(blocked).verifyCode(codeClient(), "member@example.com", "654321")).signedIn, true,
+    "blocked storage does not stop a code");
+});
+
+testAsync("[auth] a malformed email or code never reaches the service", async (t) => {
+  const client = codeClient();
+  const flow = auth.createAuthFlow(authTestEnvironment());
+  await rejectsCode(flow.verifyCode(client, "not-an-email", "123456"), "invalid_email", t);
+  for (const code of ["", "12345", "12345678901", "12a456", "１２３４５６", null, 123456]) {
+    await rejectsCode(flow.verifyCode(client, "member@example.com", code), "invalid_code", t);
+  }
+  await rejectsCode(flow.verifyCode({ auth: {} }, "member@example.com", "123456"), "code_failed", t);
+  t.equal(client.calls.length, 0);
+});
+
+testAsync("[auth] a refused code is generic, a rate limit is named, and provider details never reach callers", async (t) => {
+  const environment = authTestEnvironment();
+  const refused = await rejectsCode(auth.createAuthFlow(environment).verifyCode(
+    codeClient(async () => ({ data: { session: null }, error: { status: 403, message: "Token has expired for secret@example.com" } })),
+    "member@example.com", "123456"), "code_failed", t);
+  t.assert(!refused.message.includes("secret@example.com") && !refused.message.includes("expired"), refused.message);
+  await rejectsCode(auth.createAuthFlow(environment).verifyCode(
+    codeClient(async () => ({ data: null, error: { status: 429, message: "raw" } })), "member@example.com", "123456"), "rate_limited", t);
+  await rejectsCode(auth.createAuthFlow(environment).verifyCode(
+    codeClient(async () => { throw new Error("network secret"); }), "member@example.com", "123456"), "code_failed", t);
+  for (const empty of [{ data: {}, error: null }, { data: { session: { user: { id: "one" } } }, error: null },
+    { data: { session: { access_token: "x", user: {} } }, error: null }, null]) {
+    await rejectsCode(auth.createAuthFlow(environment).verifyCode(codeClient(async () => empty), "member@example.com", "123456"),
+      "code_failed", t);
+  }
+});
+
+testAsync("[auth] one sign-in operation at a time: a code waits for nothing and blocks a second code and a link request", async (t) => {
+  const gate = deferredAuth();
+  const client = codeClient(() => gate.promise);
+  const flow = auth.createAuthFlow(authTestEnvironment());
+  const first = flow.verifyCode(client, "member@example.com", "123456");
+  await rejectsCode(flow.verifyCode(client, "member@example.com", "654321"), "auth_busy", t);
+  await rejectsCode(flow.requestLink(client, "member@example.com"), "auth_busy", t);
+  gate.resolve({ data: { session: { access_token: "synthetic-session", user: { id: "one" } } }, error: null });
+  t.equal((await first).signedIn, true);
+  t.equal((await flow.verifyCode(client, "member@example.com", "654321")).signedIn, true, "the next one works afterwards");
+  // A sign-out or a cancelled sign-in while the code is being checked: the answer is not used.
+  const late = deferredAuth();
+  const cancelled = auth.createAuthFlow(authTestEnvironment());
+  const waiting = cancelled.verifyCode(codeClient(() => late.promise), "member@example.com", "123456");
+  await Promise.resolve(); await Promise.resolve();
+  cancelled.clearPending();
+  late.resolve({ data: { session: { access_token: "synthetic-session", user: { id: "one" } } }, error: null });
+  await rejectsCode(waiting, "auth_busy", t);
+});

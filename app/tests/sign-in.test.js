@@ -360,3 +360,115 @@ testAsync("[sign-in] a 360px form fits its container with touch-sized controls",
     t.assert(parseFloat(getComputedStyle(email).fontSize) >= 16, "mobile email input should not trigger text zoom");
   });
 });
+
+// Sign-in with the code the email carries. Offered only when the view is given verifyCode.
+async function withCode(options, run) {
+  const main = document.createElement("main");
+  main.className = "app-main";
+  document.body.append(main);
+  const calls = [];
+  const cleanup = signInView(main, { requestLink: async () => ({ sent: true }),
+    verifyCode: async (email, code) => { calls.push([email, code]); return { signedIn: true, returnTo: "#/" }; }, ...options });
+  const form = main.querySelector(".app-sign-in-code");
+  const elements = { main, cleanup, calls, form,
+    email: form?.querySelector('input[name="email"]'), code: form?.querySelector('input[name="code"]'),
+    button: form?.querySelector(".app-sign-in-code-submit"), status: form?.querySelector(".app-sign-in-code-status"),
+    error: form?.querySelector(".app-sign-in-code-error") };
+  try { await run(elements); } finally { cleanup(); main.remove(); }
+}
+
+testAsync("[sign-in code] without the option the page has the one form it always had", async (t) => {
+  await withSignIn({}, async ({ main }) => {
+    t.equal(main.querySelectorAll("form").length, 1);
+    t.equal(main.querySelector(".app-sign-in-code"), null);
+    t.assert(!main.textContent.includes("code from the email"), "no mention of a code the emails do not carry");
+  });
+  await withCode({ verifyCode: null }, async ({ form }) => { t.equal(form, null); });
+  await withCode({ available: false }, async ({ form }) => { t.equal(form, null); });
+  await withCode({ authenticated: true }, async ({ form }) => { t.equal(form, null); });
+});
+
+testAsync("[sign-in code] the second form sends the email and the code, and says what happened", async (t) => {
+  await withCode({}, async ({ main, form, email, code, button, status, error, calls }) => {
+    t.equal(main.querySelectorAll("form").length, 2);
+    t.equal(main.querySelector("#app-sign-in-code-title").textContent, "Or type the code from the email");
+    const about = form.querySelector("p").textContent;
+    t.assert(about.includes("instead of opening the link") && about.includes("opening the link uses the code up"), about);
+    t.assert(!/six|\d+[- ]digit/i.test(form.textContent), "the page names no code length: the project decides it");
+    t.equal(main.querySelector('label[for="app-sign-in-code"]').textContent, "Code from the email");
+    t.equal(code.getAttribute("inputmode"), "numeric");
+    t.equal(code.getAttribute("autocomplete"), "one-time-code");
+    t.equal(button.textContent, "Sign in with the code");
+    email.value = "  member@example.com ";
+    code.value = "123456";
+    submit(form);
+    t.equal(status.textContent, "Checking the code...");
+    t.equal(button.disabled, true);
+    await settle();
+    t.equal(JSON.stringify(calls), JSON.stringify([["member@example.com", "123456"]]));
+    t.equal(status.textContent, "Signed in.");
+    t.equal(error.hidden, true);
+    t.equal(code.value, "", "the used code is not left on the page");
+    t.equal(button.disabled, false);
+  });
+});
+
+testAsync("[sign-in code] the address a link was requested for is filled in for the code", async (t) => {
+  await withCode({}, async ({ main, email }) => {
+    const first = main.querySelector("form");
+    first.querySelector("input").value = "member@example.com";
+    submit(first);
+    await settle();
+    t.equal(email.value, "member@example.com");
+    email.value = "other@example.com";
+    main.querySelector(".app-sign-in-retry").click();
+    first.querySelector("input").value = "third@example.com";
+    submit(first);
+    await settle();
+    t.equal(email.value, "other@example.com", "an address the person typed is kept");
+  });
+});
+
+testAsync("[sign-in code] each problem selects fixed guidance, and raw errors are never shown", async (t) => {
+  const cases = [["invalid_email", "Enter the email address the code was sent to."],
+    ["invalid_code", "Enter the code from the email. It has digits only."],
+    ["rate_limited", "Too many attempts. Wait at least one minute, then request a new email and use its code."],
+    ["auth_busy", "Another sign-in request is still finishing. Wait a moment, then try again."],
+    ["code_failed", "That code did not work. Check it against the newest email for this address. A code works once, and opening the link in the same email uses it up: if you opened the link, request a new email and type its code without opening the link."],
+    ["something_else", "That code did not work. Check it against the newest email for this address. A code works once, and opening the link in the same email uses it up: if you opened the link, request a new email and type its code without opening the link."]];
+  for (const [code, text] of cases) {
+    const verifyCode = async () => { const error = new Error("raw secret@example.com detail"); error.code = code; throw error; };
+    await withCode({ verifyCode }, async ({ form, error, status, button }) => {
+      submit(form);
+      await settle();
+      t.equal(error.textContent, text, code);
+      t.equal(error.hidden, false);
+      t.equal(document.activeElement, error, code);
+      t.equal(status.textContent, "");
+      t.equal(button.disabled, false, "another try is possible");
+    });
+  }
+  await withCode({ verifyCode: async () => ({ error: { code: "invalid_code" } }) }, async ({ form, error }) => {
+    submit(form);
+    await settle();
+    t.equal(error.textContent, "Enter the code from the email. It has digits only.", "a returned error object is a failure");
+  });
+});
+
+testAsync("[sign-in code] a second press while checking sends nothing, and leaving the page ignores the answer", async (t) => {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  let calls = 0;
+  await withCode({ verifyCode: async () => { calls += 1; await gate; return { signedIn: true, returnTo: "#/" }; } },
+    async ({ form, status, cleanup, email, code, button }) => {
+      submit(form);
+      submit(form);
+      await settle();
+      t.equal(calls, 1);
+      cleanup();
+      t.equal(email.disabled && code.disabled && button.disabled, true, "the form is switched off with the page");
+      release();
+      await settle();
+      t.equal(status.textContent, "Checking the code...", "the late answer changed nothing");
+    });
+});

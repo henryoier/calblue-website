@@ -1,4 +1,5 @@
-// Explicit email PKCE flow for the pinned auth-js 2.65.0 client.
+// Explicit email PKCE flow for the pinned auth-js 2.65.0 client, and sign-in with the code the
+// same email carries, for a browser that never receives the link (one inside a chat app).
 // IMPORTANT: that release auto-detects PKCE even with detectSessionInUrl:false.
 // Construct this service (and scrub its callback) BEFORE constructing the SDK.
 // No passwords, tokens, callback codes or email addresses are stored here.
@@ -23,6 +24,8 @@ const MESSAGES = {
   callback_invalid: "This sign-in link is not supported. Request a new email link from this page.",
   callback_failed: "This link could not sign you in. Open it in the same browser where you requested it, or request a new link here.",
   callback_scrub_failed: "The sign-in link could not be cleared safely. Close this tab and open the app again.",
+  invalid_code: "Enter the code from the email. It has digits only.",
+  code_failed: "That code did not work. Use the code from the newest email, and do not open that email's link first.",
 };
 
 function failure(code) {
@@ -112,6 +115,7 @@ export function createAuthFlow({
   let requestTask = null;
   let callbackTask = null;
   let callbackRunning = false;
+  let verifyTask = null;
   let generation = 0;
   if (storage === undefined) {
     try { storage = globalThis.localStorage; } catch (_) { storage = null; }
@@ -185,7 +189,7 @@ export function createAuthFlow({
   }
 
   function requestLink(client, emailInput, returnTo = "#/") {
-    if (requestTask || callbackRunning) return Promise.reject(failure("auth_busy"));
+    if (requestTask || callbackRunning || verifyTask) return Promise.reject(failure("auth_busy"));
     const email = normalizeEmail(emailInput);
     if (!email) return Promise.reject(failure("invalid_email"));
     if (!redirectTo) return Promise.reject(failure("unsupported_origin"));
@@ -222,7 +226,7 @@ export function createAuthFlow({
     if (captured.kind === "none") return Promise.resolve({ handled: false });
     // The loader may be retried without losing the only in-memory copy of code.
     if (!client?.auth?.exchangeCodeForSession) return Promise.reject(failure("request_failed"));
-    if (requestTask) return Promise.reject(failure("auth_busy"));
+    if (requestTask || verifyTask) return Promise.reject(failure("auth_busy"));
     const callback = captured;
     captured = { kind: "none" };
     const epoch = generation;
@@ -255,11 +259,39 @@ export function createAuthFlow({
     return callbackTask;
   }
 
+  // The email that carries the link also carries a code. Typing it signs in whichever browser it
+  // is typed into, so it needs no stored request and no redirect address. Supabase checks the
+  // code, limits the attempts and lets a code work once.
+  function verifyCode(client, emailInput, codeInput, returnTo = "#/") {
+    if (requestTask || callbackRunning || verifyTask) return Promise.reject(failure("auth_busy"));
+    const email = normalizeEmail(emailInput);
+    if (!email) return Promise.reject(failure("invalid_email"));
+    const code = typeof codeInput === "string" ? codeInput.replace(/[\s-]/g, "") : "";
+    if (!/^\d{6,10}$/.test(code)) return Promise.reject(failure("invalid_code"));
+    if (!client?.auth?.verifyOtp) return Promise.reject(failure("code_failed"));
+    const epoch = generation;
+    verifyTask = Promise.resolve().then(() => exclusive(async () => {
+      if (epoch !== generation) throw failure("auth_busy");
+      assertSafeToLoad();
+      let result;
+      try { result = await client.auth.verifyOtp({ email, token: code, type: "email" }); } catch (_) { throw failure("code_failed"); }
+      if (result?.error) throw failure(result.error.status === 429 ? "rate_limited" : "code_failed");
+      if (!result?.data?.session?.user?.id || !result.data.session.access_token) throw failure("code_failed");
+      if (epoch !== generation) throw failure("auth_busy");
+      removePending(); // A link requested in this browser is no longer needed.
+      return { signedIn: true, returnTo: safeReturnTo(returnTo) };
+    })).catch((error) => {
+      // Only our finite message/code vocabulary leaves the service.
+      throw failure(Object.prototype.hasOwnProperty.call(MESSAGES, error?.code) ? error.code : "code_failed");
+    }).finally(() => { verifyTask = null; });
+    return verifyTask;
+  }
+
   function clearPending() {
     generation += 1;
     captured = { kind: "none" };
     removePending();
   }
 
-  return { assertSafeToLoad, requestLink, completeCallback, clearPending };
+  return { assertSafeToLoad, requestLink, completeCallback, verifyCode, clearPending };
 }

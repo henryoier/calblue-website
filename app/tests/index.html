@@ -30,11 +30,17 @@
   <script type="module">
     try {
       const { report } = await import("./runner.js");
+      // Before the suites, so that it sees every screen they draw; its check is registered last, below.
+      const { chineseGuardTest } = await import("./zh.guard.js");
+      // First, so that it counts every address change; its check is registered last, below.
+      const { addressGuardTest } = await import("./address-guard.js");
+      await import("./address-guard.test.js");
       await import("./dom.test.js");
       await import("./router.test.js");
       await import("./session.test.js");
       await import("./session.live.test.js");
       await import("./layout.test.js");
+      await import("./home.test.js");
       await import("./supabase.test.js");
       await import("./auth.test.js");
       await import("./sign-in.test.js");
@@ -57,8 +63,13 @@
       await import("./session-admin.test.js");
       await import("./admins.test.js");
       await import("./notice.test.js");
+      await import("./drafts.suites.test.js");
+      await import("./session-drafts.test.js");
+      await import("./sign-in-code.app.test.js");
       await import("./sessions.app.test.js");
       await import("./app.test.js");
+      chineseGuardTest();
+      addressGuardTest();
       await report(document.getElementById("out"));
     } catch (error) {
       document.title = "FAIL — test modules could not load";

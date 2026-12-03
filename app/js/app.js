@@ -9,7 +9,8 @@ import { createSessionService, createSessionPeopleService } from "./sessions.js"
 import { createFeeService } from "./fees.js";
 import { sessionDeviceFromPage } from "./device.js";
 import { createAdminService } from "./admins.js";
-import { SESSIONS_ENABLED } from "../config.js";
+import { draftLoadFixtures } from "./drafts.js";
+import { FIXTURE_SOURCES, SESSIONS_ENABLED, SIGN_IN_CODE_ENABLED } from "../config.js";
 import * as defaultSession from "./session.js";
 import { createRouter, navigate, buildHash } from "./router.js";
 import { renderLayout, renderLoading, renderError, renderAccessDenied, renderConnectionStatus } from "./layout.js";
@@ -23,6 +24,7 @@ import { sessionsView, sessionDetailView } from "../views/sessions.js";
 import { sessionsRunView, sessionCheckInView } from "../views/session-run.js";
 import { feesView, attendanceView } from "../views/session-admin.js";
 import { adminsView } from "../views/admins.js";
+import { sessionDraftsView } from "../views/session-drafts.js";
 import { placeholderView } from "../views/placeholder.js";
 
 export function createApp({ root = document, session = defaultSession, loadClient = getClient,
@@ -30,7 +32,9 @@ export function createApp({ root = document, session = defaultSession, loadClien
   createVerification = createVerificationService, createPickup = createPickupService,
   createSessions = createSessionService, createSessionPeople = createSessionPeopleService,
   createFees = createFeeService, sessionsEnabled: sessionsForEveryone = SESSIONS_ENABLED, preview = null,
-  sessionDevice = sessionDeviceFromPage(), createAdmins = createAdminService } = {}) {
+  sessionDevice = sessionDeviceFromPage(), createAdmins = createAdminService,
+  loadFixtures = ({ signal } = {}) => draftLoadFixtures((url, init) => fetch(url, init), FIXTURE_SOURCES, { signal }),
+  signInCode = SIGN_IN_CODE_ENABLED } = {}) {
   // The session screens are shown when they are switched on for everyone, or when this browser
   // asked to preview them (js/preview.js). Either way the database decides what an account may do.
   const previewing = sessionsForEveryone !== true && preview?.on === true;
@@ -90,7 +94,7 @@ export function createApp({ root = document, session = defaultSession, loadClien
       isCurrent: () => context.isCurrent() && client === identityClient
         && session.isAuthenticated() && session.getSession()?.user?.id === accountId,
     });
-    return identityView(mainEl, { service, context });
+    return identityView(mainEl, { service, context, sessions: sessionsEnabled === true });
   }
 
   function verificationIsCurrent() {
@@ -127,6 +131,22 @@ export function createApp({ root = document, session = defaultSession, loadClien
     const cleanup = pickupView(mainEl, { service, context: pickupContext, sessions: sessionsEnabled === true });
     activePickup = { context: pickupContext, refreshAccess: cleanup.refreshAccess };
     return cleanup;
+  }
+
+  // Drafts from the schedule: the management service, bound like the management screen, and the
+  // public site's schedule files. The database decides who may create a session.
+  function renderDrafts(_params, _query, context) {
+    const accountId = session.getSession()?.user?.id;
+    const draftsClient = client;
+    const roleKey = JSON.stringify(session.getRoles());
+    const draftsContext = { ...context, isCurrent: () => context.isCurrent()
+      && client === draftsClient && session.isAuthenticated()
+      && session.getSession()?.user?.id === accountId && JSON.stringify(session.getRoles()) === roleKey };
+    let service = null;
+    if (draftsClient) {
+      try { service = createPickup({ client: draftsClient, isCurrent: draftsContext.isCurrent, sessions: true }); } catch { service = null; }
+    }
+    return sessionDraftsView(mainEl, { service, context: draftsContext, loadFixtures });
   }
 
   // Sessions are public to read. The service is bound to the account that opened the screen,
@@ -173,7 +193,7 @@ export function createApp({ root = document, session = defaultSession, loadClien
   const routes = [
     { pattern: "/", title: "Home", view: () => homeView(mainEl, {
       profile: session.getProfile(), roles: session.getRoles(),
-      authenticated: session.isAuthenticated(), session: session.getSession(),
+      authenticated: session.isAuthenticated(), session: session.getSession(), sessionsEnabled,
     }) },
     { pattern: "/sign-in", title: "Sign in", view: (_params, query, context) => signInView(mainEl, {
       authenticated: session.isAuthenticated(), signedOut: didSignOut && query.signedOut === "1",
@@ -184,6 +204,13 @@ export function createApp({ root = document, session = defaultSession, loadClien
         callbackError = "";
         return result;
       },
+      // The code from the same email signs in on this page; then the person goes where they were going.
+      verifyCode: signInCode === true && typeof authFlow.verifyCode === "function" ? async (email, code) => {
+        const result = await authFlow.verifyCode(client, email, code, safeReturnTo(query.returnTo));
+        callbackError = "";
+        if (!destroyed && result?.signedIn) window.location.hash = safeReturnTo(result.returnTo);
+        return result;
+      } : null,
     }) },
     { pattern: "/sign-out", title: "Sign out", auth: true, view: async (_params, _query, context) => {
       signingOut = true;
@@ -203,10 +230,11 @@ export function createApp({ root = document, session = defaultSession, loadClien
       { pattern: "/sessions", title: "Sessions", view: renderSessions },
       { pattern: "/sessions/run", title: "Sessions to finish", auth: true, view: renderSessionsRun },
       { pattern: "/sessions/:session", title: "Session", view: renderSession },
-      { pattern: "/sessions/:session/check-in", title: "Check-in", auth: true, view: renderCheckIn },
+      { pattern: "/sessions/:session/check-in", title: "Roster", auth: true, view: renderCheckIn },
       { pattern: "/admin/attendance", title: "Attendance", auth: true, roles: ["admin"], view: renderAttendance },
       { pattern: "/admin/fees", title: "Fees", auth: true, roles: ["admin"], view: renderFees },
       { pattern: "/admin/admins", title: "Admins", auth: true, roles: ["admin"], view: renderAdmins },
+      { pattern: "/manage/drafts", title: "Drafts from the schedule", auth: true, view: renderDrafts },
       { pattern: "/games", title: "Sessions", view: renderSessions },
     ] : [
       { pattern: "/games", title: "Games", view: placeholder({

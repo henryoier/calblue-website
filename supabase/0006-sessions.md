@@ -29,7 +29,7 @@ Source: section 13 of `docs/design/schema.sql`; generated output:
 
 | Function | Who may call it | What it does |
 |---|---|---|
-| `list_sessions(offset, device)` | Anyone, signed in or not | Published sessions that have not started, with their teams, places taken, number waiting and the fee. The caller also gets their own sign-ups: those of their account, and those of the names added from the phone whose secret is `device` |
+| `list_sessions(offset, device)` | Anyone, signed in or not | Sessions that have not started (the published ones, and a cancelled one somebody is still signed up for), with their teams, places taken, number waiting and the fee. The caller also gets their own sign-ups: those of their account, and those of the names added from the phone whose secret is `device` |
 | `session_detail(session, device)` | Anyone, signed in or not | One session with who is coming and who is waiting, by name. The check-in roster goes to captains and admins only |
 | `sign_up_by_name(session, device, player, name, team)` | Anyone, signed in or not | Adds a name to the list without an account: a place, or a waitlist spot when full. Sending the same call again returns the same sign-up |
 | `cancel_sign_up_by_name(session, device, player)` | Anyone holding that phone's secret | Takes a name that phone added off the list |
@@ -37,11 +37,11 @@ Source: section 13 of `docs/design/schema.sql`; generated output:
 | `cancel_session_sign_up(session, player)` | The same account; an admin for anyone | Gives the place back until kick-off. After the sign-up deadline it is recorded as late |
 | `add_session_player(session, player, team, present)` | Admins | Puts anyone on the list, in a team or not, marked present or not. A full session, and a full team that is named, grow by one |
 | `move_session_player(session, player, team)` | Admins and the session's captains | Moves a signed-up or waiting player into a team. A full team grows by one; the place the player left goes to the longest waiter |
-| `mark_session_attendance(session, players, attendance)` | Admins and the session's captains | Marks signed-up players present, absent, excused or not marked |
+| `mark_session_attendance(session, players, attendance)` | Admins and the session's captains | Marks signed-up players present, absent, excused or not marked. The list is the attendance: once a session has started, not marked counts as having played |
 | `list_sessions_to_finish()` | Any signed-in account | Sessions past kick-off that the caller may finish. Empty for everyone else |
-| `preview_session_charges(session)` | Admins and the session's captains | Who would be charged, how much and why. Writes nothing |
-| `finalise_session(session, expected_players, expected_total)` | Admins and the session's captains | Marks the session played, writes the charges through the released writer and locks it. Refused before kick-off, and when attendance changed after the preview |
-| `attendance_report(from, to)` | Admins | Attendance per session and per player between two dates, and whether each player has an account |
+| `preview_session_charges(session)` | Admins and the session's captains | Who played, and who would be charged, how much and why. Each line says whether it rests on a mark or on the rule. Writes nothing |
+| `finalise_session(session, expected_players, expected_total)` | Admins and the session's captains | Records everyone left unmarked as present, marks the session played, writes the charges through the released writer (none when no fee is set) and locks it. Refused before kick-off, and when attendance changed after the preview |
+| `attendance_report(from, to)` | Admins | Attendance per session and per player between two dates, counted by the same rule (who played, who was absent or excused), and whether each player has an account |
 | `list_managed_sessions(offset)` | Admins and team organisers | The management list of 0005, with every type of session and each row's teams |
 
 Fifteen private helpers are callable by no API role: `session_game`, `session_summary`,

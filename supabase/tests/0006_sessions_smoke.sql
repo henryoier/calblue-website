@@ -506,23 +506,26 @@ BEGIN
   preview := public.preview_session_charges(s1);
   PERFORM pg_temp.ok(preview->'can_finish'='true'::jsonb AND preview->'finished'='false'::jsonb
     AND (preview->>'fee')::numeric=5 AND (preview->>'no_show_fee')::numeric=0
-    AND (preview->>'players')::integer=4 AND (preview->>'total')::numeric=20
-    AND jsonb_array_length(preview->'charged')=4 AND jsonb_array_length(preview->'not_charged')=2,'preview totals');
+    AND (preview->>'players')::integer=5 AND (preview->>'total')::numeric=25
+    AND jsonb_array_length(preview->'charged')=5 AND jsonb_array_length(preview->'not_charged')=1,'preview totals');
   PERFORM pg_temp.ok(preview->'charged'->0->>'display_name'='Child L' AND preview->'charged'->0->'via_guardian'='true'::jsonb
     AND preview->'charged'->0->>'payer_name'='Parent P' AND preview->'charged'->0->>'kind'='game_fee'
     AND preview->'charged'->1->>'display_name'='Guest G' AND preview->'charged'->1->'billable'='false'::jsonb
-    AND preview->'not_charged'->0->>'display_name'='Member C' AND preview->'not_charged'->0->>'reason'='unmarked'
-    AND preview->'not_charged'->1->>'display_name'='Parent P' AND preview->'not_charged'->1->>'reason'='excused',
-    'preview lines say who pays and why others do not');
-  PERFORM pg_temp.fails(format('SELECT public.finalise_session(%L,3,15)',s1),'P0001','session_changed');
-  PERFORM pg_temp.fails(format('SELECT public.finalise_session(%L,4,19.99)',s1),'P0001','session_changed');
+    AND preview->'charged'->0->'unmarked'='false'::jsonb
+    AND (SELECT listed->>'kind'='game_fee' AND listed->'unmarked'='true'::jsonb AND (listed->>'amount')::numeric=5
+           FROM jsonb_array_elements(preview->'charged') listed WHERE listed->>'display_name'='Member C')
+    AND preview->'not_charged'->0->>'display_name'='Parent P' AND preview->'not_charged'->0->>'reason'='excused'
+    AND preview->'not_charged'->0->'unmarked'='false'::jsonb,
+    'preview lines say who pays and why others do not; the list is the attendance, so the unmarked player played');
+  PERFORM pg_temp.fails(format('SELECT public.finalise_session(%L,4,20)',s1),'P0001','session_changed');
+  PERFORM pg_temp.fails(format('SELECT public.finalise_session(%L,5,24.99)',s1),'P0001','session_changed');
   PERFORM pg_temp.fails(format('SELECT public.finalise_session(%L,-1,0)',s1),'22023','session_invalid');
-  result := public.finalise_session(s1,4,20);
+  result := public.finalise_session(s1,5,25);
   PERFORM pg_temp.ok(result->>'status'='locked' AND result->'already_finished'='false'::jsonb
-    AND (result->>'players')::integer=4 AND (result->>'total')::numeric=20,'finished');
+    AND (result->>'players')::integer=5 AND (result->>'total')::numeric=25,'finished');
   result := public.finalise_session(s1,0,0);
-  PERFORM pg_temp.ok(result->'already_finished'='true'::jsonb AND (result->>'players')::integer=4
-    AND (result->>'total')::numeric=20,'finishing twice changes nothing');
+  PERFORM pg_temp.ok(result->'already_finished'='true'::jsonb AND (result->>'players')::integer=5
+    AND (result->>'total')::numeric=25,'finishing twice changes nothing');
   PERFORM pg_temp.ok(public.preview_session_charges(s1)->'finished'='true'::jsonb
     AND public.list_sessions_to_finish()->'sessions'='[]'::jsonb,'a finished session leaves the to-finish list');
   PERFORM pg_temp.fails(format('SELECT public.mark_session_attendance(%L,ARRAY[%L]::uuid[],''present'')',
@@ -543,14 +546,17 @@ SELECT pg_temp.fails(format('SELECT public.add_session_player(%L,%L,NULL,true)',
   'P0001','session_conflict') FROM pg_temp.session_state state WHERE state.label='s1';
 RESET ROLE;
 SELECT set_config('request.jwt.claims','{}',true);
-SELECT pg_temp.ok((SELECT count(*)=4 AND sum(c.amount)=20 AND min(c.amount)=5 AND bool_and(c.kind='game_fee' AND c.source='auto')
+SELECT pg_temp.ok((SELECT count(*)=5 AND sum(c.amount)=25 AND min(c.amount)=5 AND bool_and(c.kind='game_fee' AND c.source='auto')
        FROM public.charges c WHERE c.game_id=state.id)
   AND (SELECT c.account_id=pg_temp.sid(106) FROM public.charges c WHERE c.game_id=state.id AND c.player_id=pg_temp.sid(616))
   AND (SELECT c.account_id=pg_temp.sid(104) FROM public.charges c WHERE c.game_id=state.id AND c.player_id=pg_temp.sid(604))
   AND (SELECT c.account_id IS NULL FROM public.charges c WHERE c.game_id=state.id AND c.player_id=pg_temp.sid(620))
-  AND (SELECT r.attendance='absent' FROM public.game_registrations r WHERE r.game_id=state.id AND r.player_id=pg_temp.sid(607))
+  AND (SELECT r.attendance='present' AND r.checked_in_by IS NULL AND r.checked_in_at IS NULL
+       FROM public.game_registrations r WHERE r.game_id=state.id AND r.player_id=pg_temp.sid(607))
+  AND (SELECT c.account_id=pg_temp.sid(107) FROM public.charges c WHERE c.game_id=state.id AND c.player_id=pg_temp.sid(607))
+  AND (SELECT count(*)=0 FROM public.game_registrations r WHERE r.game_id=state.id AND r.status='registered' AND r.attendance='unknown')
   AND (SELECT g.status='locked' AND g.attendance_locked_at IS NOT NULL AND g.capacity=6 FROM public.games g WHERE g.id=state.id),
-  'one charge per present player, on the right account, and the session is locked')
+  'one charge per player who played, on the right account; the unmarked player is recorded as present with no organiser''s stamp; the session is locked')
   FROM pg_temp.session_state state WHERE state.label='s1';
 
 -- A free training session: open to an unverified player, finished with no charge.
@@ -567,12 +573,16 @@ DO $$
 DECLARE preview jsonb; result jsonb; t1 uuid;
 BEGIN
   SELECT state.id INTO STRICT t1 FROM pg_temp.session_state state WHERE state.label='t1';
-  PERFORM public.mark_session_attendance(t1,ARRAY[pg_temp.sid(605)],'present');
   preview := public.preview_session_charges(t1);
   PERFORM pg_temp.ok((preview->>'fee')::numeric=0 AND preview->'charged'='[]'::jsonb
-    AND preview->'not_charged'->0->>'reason'='no_fee' AND (preview->>'total')::numeric=0,'a free session charges nobody');
+    AND preview->'not_charged'->0->>'reason'='no_fee' AND preview->'not_charged'->0->'unmarked'='true'::jsonb
+    AND (preview->>'total')::numeric=0,'a session with no fee charges nobody, and its unmarked player played');
   result := public.finalise_session(t1,0,0);
-  PERFORM pg_temp.ok(result->>'status'='locked' AND (result->>'players')::integer=0,'free session finished');
+  PERFORM pg_temp.ok(result->>'status'='locked' AND (result->>'players')::integer=0
+    AND (SELECT listed->>'attendance'='present' FROM jsonb_array_elements(public.session_detail(t1)->'roster') listed
+          WHERE listed->>'display_name'='Member B')
+    AND public.preview_session_charges(t1)->'not_charged'->0->'unmarked'='false'::jsonb,
+    'finishing a session with no fee records the attendance: the unmarked player is present');
 END $$;
 
 -- A cancelled session keeps its sign-ups and is never charged. A no-show fee
@@ -612,6 +622,10 @@ BEGIN
   PERFORM pg_temp.ok(public.session_detail(s2)->'session'->>'status'='cancelled'
     AND public.session_detail(s2)->'session'->>'cancellation_reason'='Field closed'
     AND (public.session_detail(s2)->'session'->>'places_taken')::integer=1,'a cancelled session keeps its sign-ups');
+  PERFORM pg_temp.ok((SELECT listed->>'status'='cancelled' AND listed->>'cancellation_reason'='Field closed'
+        AND listed->'sign_up_open'='false'::jsonb
+      FROM jsonb_array_elements(public.list_sessions()->'sessions') listed WHERE (listed->>'id')::uuid=s2),
+    'a cancelled session people had signed up for stays on the list, so that they see it is off');
   PERFORM pg_temp.fails(format('SELECT public.finalise_session(%L,0,0)',s2),'P0001','session_conflict');
   PERFORM pg_temp.fails(format('SELECT public.mark_session_attendance(%L,ARRAY[%L]::uuid[],''present'')',
     s2,pg_temp.sid(604)),'P0001','session_conflict');
@@ -635,6 +649,22 @@ BEGIN
   PERFORM pg_temp.ok(public.session_detail(s4)->'attendees'->1->>'display_name'='Member B'
     AND public.session_detail(s4)->'waitlist'->0->>'display_name'='Member C','the waiting player was seated first');
   PERFORM public.mark_session_attendance(s3,ARRAY[pg_temp.sid(604)],'present');
+  -- The list is the attendance: until someone marks the second player, they count as having played.
+  report := public.attendance_report(current_date - 2,current_date + 60);
+  PERFORM pg_temp.ok((SELECT (listed->>'played')::integer=2 AND (listed->>'present')::integer=1
+        AND (listed->>'unmarked')::integer=1 AND listed->'started'='true'::jsonb AND listed->>'status'<>'locked'
+      FROM jsonb_array_elements(report->'sessions') listed WHERE (listed->>'id')::uuid=s3)
+    AND (SELECT (listed->>'pickup')::integer=2 AND (listed->>'absent')::integer=0
+      FROM jsonb_array_elements(report->'players') listed WHERE listed->>'display_name'='Member D')
+    AND (SELECT (listed->>'played')::integer=0 AND (listed->>'signed_up')::integer=2 AND listed->'started'='false'::jsonb
+      FROM jsonb_array_elements(report->'sessions') listed WHERE (listed->>'id')::uuid=s4),
+    'once a session has started an unmarked player counts as having played; before kick-off nobody has');
+  preview := public.preview_session_charges(s3);
+  PERFORM pg_temp.ok((preview->>'players')::integer=2 AND (preview->>'total')::numeric=10
+    AND preview->'charged'->1->>'kind'='game_fee' AND preview->'charged'->1->'unmarked'='true'::jsonb
+    AND preview->'charged'->0->'unmarked'='false'::jsonb AND preview->'not_charged'='[]'::jsonb,
+    'an unmarked player is previewed as having played');
+  PERFORM public.mark_session_attendance(s3,ARRAY[pg_temp.sid(608)],'absent');
   preview := public.preview_session_charges(s3);
   PERFORM pg_temp.ok((preview->>'players')::integer=2 AND (preview->>'total')::numeric=8
     AND preview->'charged'->0->>'kind'='game_fee' AND (preview->'charged'->0->>'amount')::numeric=5
@@ -653,6 +683,8 @@ BEGIN
         FROM jsonb_array_elements(report->'players') listed WHERE listed->>'display_name'='Member B')
     AND (SELECT (listed->>'pickup')::integer=1 AND (listed->>'absent')::integer=1
         FROM jsonb_array_elements(report->'players') listed WHERE listed->>'display_name'='Member D')
+    AND (SELECT (listed->>'pickup')::integer=1 AND (listed->>'absent')::integer=0
+        FROM jsonb_array_elements(report->'players') listed WHERE listed->>'display_name'='Member C')
     AND (SELECT (listed->>'excused')::integer=1
         FROM jsonb_array_elements(report->'players') listed WHERE listed->>'display_name'='Parent P'),
     'the report counts sessions per player');
@@ -698,14 +730,14 @@ SELECT set_config('request.jwt.claims','{}',true);
 INSERT INTO public.fee_schedules(name,game_type,amount,effective_from)
   VALUES('Synthetic pickup fee, raised','pickup',7,current_date - 300);
 SELECT pg_temp.ok(public.resolve_game_fee(state.id)=7
-  AND (SELECT count(*)=4 AND sum(c.amount)=20 FROM public.charges c WHERE c.game_id=state.id),
+  AND (SELECT count(*)=5 AND sum(c.amount)=25 FROM public.charges c WHERE c.game_id=state.id),
   'the fee list changed and the written charges did not')
   FROM pg_temp.session_state state WHERE state.label='s1';
-SELECT pg_temp.ok((SELECT count(*)=6 AND sum(c.amount)=28 FROM public.charges c)
+SELECT pg_temp.ok((SELECT count(*)=7 AND sum(c.amount)=33 FROM public.charges c)
   AND (SELECT count(*)=1 AND min(c.amount)=3 FROM public.charges c WHERE c.kind='no_show')
   AND NOT EXISTS(SELECT 1 FROM public.charges c JOIN pg_temp.session_state state ON state.id=c.game_id
                  WHERE state.label IN ('t1','s2','s4')),
-  'six charges in all: none for the free, cancelled or unfinished sessions');
+  'seven charges in all: none for the free, cancelled or unfinished sessions');
 -- The club's own process: teams inside a pickup, names added without an account,
 -- weekend games, organisers moving and adding players, and admins.
 SET LOCAL ROLE authenticated;

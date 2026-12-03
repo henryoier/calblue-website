@@ -247,6 +247,8 @@ body {
   min-width: 0;
 }
 .app-sign-in-form label { font-weight: 700; }
+.app-sign-in-code { margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid #cbd5e1; }
+.app-sign-in-code h2 { margin: 0; }
 .app-sign-in-form input {
   width: 100%;
   min-width: 0;

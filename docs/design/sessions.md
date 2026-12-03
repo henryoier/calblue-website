@@ -22,7 +22,9 @@ What the app adds is the record: who signed up, who came, and from that the fee 
 ## 2. How a session runs
 
 1. An admin (or a team's organiser) creates a session as a draft. A draft is visible to nobody
-   else and takes no sign-ups. The admin publishes it when sign-up should start.
+   else and takes no sign-ups. The admin publishes it when sign-up should start. The "Drafts from
+   the schedule" page suggests the drafts to create: the weekly training and pickup, and the
+   league games on the club's site.
 2. People put themselves on the list:
    - **with an account:** they sign in once and stay signed in. One tap signs them up as themselves.
    - **without an account:** they type their name. The phone remembers it, so next time it is
@@ -31,9 +33,12 @@ What the app adds is the record: who signed up, who came, and from that the fee 
    join the waitlist. When someone leaves, the longest waiter gets that place.
 4. An admin can add anyone by name, take a name off, and move a player to another team or from
    the waitlist into a team.
-5. At the field, an admin or the session's captain marks who came.
-6. After kick-off they press **Finish session**, see who will be charged, and confirm. The
-   database writes one charge for each player who played and locks the session.
+5. The club does not take roll: the list is the attendance. It is locked at kick-off. After
+   that nobody can be taken off it, and everyone on it counts as having played. An admin can
+   still add someone who played without signing up.
+6. After kick-off they press **Finish session**, see who played, and confirm. The database makes
+   that final and locks the session. When a fee is set, it also writes one charge for each
+   player who played.
 
 ## 3. States
 
@@ -43,11 +48,12 @@ What the app adds is the record: who signed up, who came, and from that the fee 
 | Open (`published`) | People can sign up |
 | Sign-up closed (`reg_closed`) | The organiser closed sign-up. People can still cancel |
 | Played (`completed`) | Attendance can no longer be marked. Charges are not written yet |
-| Finished (`locked`) | Attendance is final and charges are written. Nothing changes again |
+| Finished (`locked`) | Attendance is final. Charges are written if the session has a fee. Nothing changes again |
 | Cancelled | Kept with its sign-ups and the reason. Never charged |
 
 A sign-up is **signed up**, **waiting** (with a position) or **cancelled**. Attendance is kept
-apart from it: **not marked**, **present**, **absent** or **excused**.
+apart from it: **not marked**, **present**, **absent** or **excused**. Once the session has
+started, not marked counts as having played (rule 8).
 
 ## 4. Rules
 
@@ -69,9 +75,12 @@ The database enforces every rule. Each has a case in `supabase/tests/0006_sessio
    players. Adding or moving someone into a full team or a full session is the organiser's
    decision: that limit goes up by one, and nobody who has a place loses it. The place a moved
    player left goes to the longest waiter.
-7. Only admins and the session's captains mark attendance.
-8. A session can be finished only after kick-off. Finishing writes one charge for each player
-   marked present and nothing for anyone else. Anyone left unmarked is recorded as absent.
+7. Nobody is ticked off at the field: no screen marks attendance. The database can still record
+   an absence or an excuse (`mark_session_attendance`, for admins and the session's captains),
+   and the screens show and count one that exists.
+8. The list is the attendance. Once a session has started, everyone signed up played. A session
+   can be finished only after kick-off. Finishing records everyone on the list as present, and
+   when the session has a fee it writes one charge for each of them.
 9. The fee is the one in force on the session's date. It is copied into the charge, so a later
    fee change never alters a charge already written.
 10. Finishing a session twice changes nothing. A cancelled session never produces a charge.
@@ -102,7 +111,13 @@ first admin is set once in the database by the owner.
 
 ## 6. Fees
 
-The database decides the fee for a session in this order and uses the first it finds:
+The club works its money out at the end of each quarter, from the attendance report: the number
+of times each player took part, times a price per session that is decided then (owner, Dec 1).
+Until then no fee needs to be set. Sessions run and are finished without one, no charge is
+written, and no member page mentions a fee.
+
+The fee list remains for a session that should write a charge when it is finished. The database
+decides the fee for a session in this order and uses the first it finds:
 
 1. A fee set on that one session by an admin (the fee override on the Manage sessions form).
 2. The fee list for that type of session, as in force on the session's date. The Fees page adds
@@ -115,11 +130,12 @@ No-shows and late cancellations are recorded and not charged.
 
 | Address | Who | What |
 |---|---|---|
-| `#/sessions` (and `#/games`) | Everyone | Sessions that are open and have not started |
+| `#/sessions` (and `#/games`) | Everyone | Sessions that have not started: the open ones, and a cancelled one somebody is still signed up for, marked as cancelled |
 | `#/sessions/<id>` | Everyone | One session: details, the list of names, sign-up with an account or by name, teams |
 | `#/sessions/run` | Admins and captains | Sessions past kick-off that are waiting to be finished |
-| `#/sessions/<id>/check-in` | Admins and captains | The roster: move players, add and remove names (admins), mark attendance, preview the charges, finish |
+| `#/sessions/<id>/check-in` | Admins and captains | The roster: move players, add and remove names (admins; removing only before kick-off), see who played, finish |
 | `#/manage/pickup` | Admins and team organisers | "Manage sessions": create training, pickup or a game, with or without teams; publish, close, cancel, copy to a new date |
+| `#/manage/drafts` | Admins and team organisers | "Drafts from the schedule": the sessions of the next eight days and the coming league games that do not exist yet, created as drafts with one button |
 | `#/admin/fees` | Admins | The fee for each type, and a form to change it from a date |
 | `#/admin/attendance` | Admins | Attendance between two dates, by player and by session, with CSV downloads |
 | `#/admin/admins` | Admins | Who is an admin; make another account an admin |
@@ -161,8 +177,11 @@ Migration 0006, described in [supabase/0006-sessions.md](../../supabase/0006-ses
 | 6 | Games are plain lists open to anyone | Limit league games to the season roster |
 | 7 | No messages are sent | Wait for notifications |
 | 8 | All wording on the screens | The owner's edits |
+| 9 | The club does not take roll: the list is the attendance, locked at kick-off; everyone on it played (owner, Dec 1) | Count only the players an organiser marked present |
+| 10 | Money is worked out at the end of a quarter from the attendance report, with a price per session decided then (owner, Dec 1) | Set a fee before each session and write a charge when it is finished |
+| 11 | A cancelled session that somebody is signed up for stays on the list until its kick-off | It leaves the list at once |
 
-Still needed from the owner: the fee for a training session, a pickup and a game (or that it is free).
+No fee is set for now: the price per session is decided at the end of the quarter.
 
 ## 10. History: what changed after the first build
 
@@ -172,15 +191,23 @@ later. The owner then described how the club runs sign-ups today, and the build 
 it: names without an account, teams inside a session, games as plain lists, open name lists,
 organisers moving and adding players, and an Admins page.
 
+On Dec 1, after the screens had been used end to end in a browser, the owner chose attendance
+first: the app keeps who took part, and attendance and the money owed follow from that. The
+first build counted only players an organiser had marked present and recorded everyone else as
+absent when the session was finished. Now the list is the attendance (rule 8), a session with
+no fee is finished without a word about charges, and the report counts the same way. The same
+evening the owner added that the club does not take roll and that the list is locked at
+kick-off: the buttons that marked a player present, absent or excused were removed.
+
 Smaller differences from that design: the row "a quarter is closed before a session in it is
 finished" cannot happen, because the released database refuses to close a quarter with an
-unfinished session; a walk-in is marked present when the organiser ticks "they are here now";
-and a preview (`?preview=sessions` on the app's address) turns the screens on in one browser so
+unfinished session; and a preview (`?preview=sessions` on the app's address) turns the screens on in one browser so
 they can be tried before the switch is flipped.
 
 ## 11. Not built yet
 
-- Creating drafts from the schedule (weekly training and pickup, weekend fixtures).
+- Creating drafts with nobody pressing a button. The drafts page suggests them and an organiser
+  creates them; a job that creates them on its own would run in the database and is not built.
 - Sign-in with a typed code, for browsers inside chat apps where an email link opens elsewhere.
 - Voiding a charge and adding a missed game fee from a screen. They follow the member-management
   pull request, which has the account page.
@@ -188,6 +215,8 @@ they can be tried before the switch is flipped.
 - Fees for no-shows and late cancellations. They are recorded, so a fee can be added later.
 - Turning a name added without an account into an account, with its history.
 - A screen for giving out captain grants.
+- Amounts in the attendance report: a price per session for the quarter, typed in at its end,
+  times each player's count.
 - Closing a quarter, and payment reports.
 
 ## 12. Tests
@@ -211,9 +240,9 @@ they can be tried before the switch is flipped.
 3. Apply migration 0006 to the scratch project, run its two check scripts, then apply it to
    production. Guide: [supabase/0006-sessions.md](../../supabase/0006-sessions.md).
 4. Open the app with `?preview=sessions` added to its address, sign in as an admin, make the
-   other organisers admins, and set the fees.
-5. Do the pass by hand, each phone with the preview on. Give the test session a fee of 0 unless
-   a real charge is wanted: no screen voids a charge yet.
+   other organisers admins. Setting fees is optional (section 6).
+5. Do the pass by hand, each phone with the preview on. Leave the fees unset unless a real
+   charge is wanted: no screen voids a charge yet.
 6. Set `SESSIONS_ENABLED` to `true` in `app/config.js`.
 
 Anyone can use any of this only once the app is hosted at its production address (`DESIGN.md`

@@ -44,6 +44,14 @@ Add each line to `"text"` in `i18n/zh.js` with its Chinese, or to `"keep"` when 
 
 Two limits: link previews in chat apps read a page's title and description from the HTML itself, so they stay in English; and hand-written news posts are shown as written.
 
+### The members app in Chinese
+
+The members app (`app/`) uses the same switch with its own dictionary, `i18n/zh-app.js`. The link to the other language is the last item of the app's menu, and a choice made on the public site carries over. Nothing in the app's screens is written twice: `i18n/lang.js` swaps what they draw.
+
+The app draws most of its text with a name, a number or a date in it, so most of that dictionary is patterns: `"^Cancel (.+)'s place$"` becomes `"取消 $1 的报名"`. Names of people, teams and fields, and what an organiser typed, stay as written.
+
+What keeps it complete: while the app's browser tests run (`app/tests/`), `app/tests/zh.recorder.js` notes every piece of text the screens show, and the last test (`app/tests/zh.guard.js`) fails for text with no Chinese, listing each piece as a line to paste into `i18n/zh-app.js`. It holds the suites named in `ZH_SUITES` to this; a suite joins the list when its screens are translated. Text that is test data (an invented player or field) is listed in `FIXTURE_DATA` there. `i18n/tests/app-samples.json` holds sentences with their exact Chinese.
+
 ## Supabase daily activity
 
 The separate **Supabase daily activity** workflow makes a small anonymous,
@@ -167,6 +175,7 @@ designs/switcher.css               Theme-neutral picker styling
 design-preview.html                Multi-page desktop/mobile review tool
 i18n/lang.js             Language switch: the pages as written, or in Chinese
 i18n/zh.js               The Chinese text, keyed by the English text
+i18n/zh-app.js           The members app's Chinese text
 i18n/lang.css            Language switch styling and adjustments for Chinese type
 i18n/tests/              Browser tests for the language switch
 script.js                Navigation and small UI behavior
