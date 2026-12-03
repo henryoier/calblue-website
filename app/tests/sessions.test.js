@@ -865,3 +865,6 @@ testAsync("[session page] a long list of avatars fits a phone's width", async (t
     t.assert(firstRow >= 3, `only ${firstRow} avatars to a row at 360px`);
   });
 });
+
+// For the suites in other files that draw a session's page (sessions.league.test.js).
+export { withDetail as sessionTestWithDetail, sessionTestProfiles, sessionNameForm, sessionSubmitName, sessionLine };

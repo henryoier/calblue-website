@@ -10,8 +10,8 @@ The league's list of players is not in the database. The site publishes it
 
 It creates no role, no account and no data. Migrations 0001–0006 stay byte-for-byte unchanged.
 Source: section 14 of `docs/design/schema.sql`; generated output:
-[0007_league_link.sql](migrations/0007_league_link.sql). The screens that
-use it come in the pull request after this one.
+[0007_league_link.sql](migrations/0007_league_link.sql). The app's side is in
+[app/league.md](../app/league.md).
 
 **Order:** 0007 needs 0006. Apply 0006 first (its own guide: [0006-sessions.md](0006-sessions.md)).
 
@@ -153,13 +153,22 @@ Never run either on the production project: they insert and roll back synthetic 
 
 ## 4. After production
 
-Nothing in the app calls these functions yet. The screens that do (picking yourself from the
-league's players, and the photo on the lists) come in the pull request after this one, behind
-their own switch, with their own guide.
+The picker stays hidden until `LEAGUE_LINK_ENABLED` in `app/config.js` is `true`. A browser with
+the sessions preview on (`?preview=sessions`) shows it before that.
 
-Applying 0007 before then changes one thing the app can see: each name `session_detail` returns
-carries one more field, `photo_url`, which the app of today ignores. The contract check in CI
-proves that: with 0007 installed, the released screens' code accepts every answer of the database.
+1. Check that the site publishes the league's lists: `https://calbluefc.com/data/nccsf-league.json`
+   holds teams. Without them the picker says the lists are not available, and people type a name
+   as before.
+2. One pass by hand with two phones, each with the preview on. On the first, sign in with an
+   account that has no identity, open a session, choose "Find yourself in the league", pick a
+   player and sign up: the photo stands on the list. On the second, with another account, the
+   same player says "Linked to another account". On the first, remove the link in My identity:
+   the photo leaves the list and the second phone can pick that player.
+3. Set `LEAGUE_LINK_ENABLED` to `true` in `app/config.js` (a one-line pull request).
+
+The switch and the preview only show or hide the picker. They are not access control. Once 0007
+is applied, the database answers these functions for any signed-in account, within the rules
+above.
 
 ## Boundaries
 

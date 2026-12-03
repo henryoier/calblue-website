@@ -1,5 +1,6 @@
 import { html, mount } from "../js/dom.js";
 import { validateIdentity, identityToday, IDENTITY_LIMITS } from "../js/identity.js";
+import { identityLeague } from "./identity-league.js";
 
 const LABELS = {
   display_name: "Display name", legal_name: "Legal name", date_of_birth: "Date of birth",
@@ -63,7 +64,9 @@ function field(name, type = "text", hint = "") {
 }
 
 // `sessions`: the session screens are on, so signing up is no longer described as a future feature.
-export function identityView(mainEl, { service, context = {}, sessions = false } = {}) {
+// `league` is the league service (js/league.js). With it, the member can link their own identity to
+// the NCCSF league's record of them (views/identity-league.js).
+export function identityView(mainEl, { service, context = {}, sessions = false, league = null } = {}) {
   let disposed = false;
   let listGeneration = 0;
   let detailGeneration = 0;
@@ -95,6 +98,7 @@ export function identityView(mainEl, { service, context = {}, sessions = false }
       <p data-identity-status role="status" aria-live="polite" aria-atomic="true" tabindex="-1"></p>
       <div class="app-error" data-identity-error role="alert" tabindex="-1" hidden></div>
       <div data-identity-list aria-busy="true"><p role="status">Loading your identities...</p></div>
+      <div data-identity-league></div>
       <section class="app-state app-identity-detail" data-identity-detail aria-label="Private identity details" tabindex="-1"></section>
     </section>
   `);
@@ -105,6 +109,7 @@ export function identityView(mainEl, { service, context = {}, sessions = false }
   const failure = section.querySelector("[data-identity-error]");
   const reload = section.querySelector('[data-identity-action="reload"]');
   const switchHelp = section.querySelector("[data-identity-switch-help]");
+  const leagueBlock = league ? identityLeague(section.querySelector("[data-identity-league]"), { league, isCurrent: () => isCurrent() }) : null;
   const isCurrent = () => routeCurrent() && mainEl.contains(section) && section.isConnected;
   const available = ["list", "load", "create", "update"].every((method) => typeof service?.[method] === "function");
 
@@ -172,6 +177,8 @@ export function identityView(mainEl, { service, context = {}, sessions = false }
       </section>
     `);
     syncControls();
+    if (rows.own) leagueBlock?.show(rows.own.display_name);
+    else leagueBlock?.hide();
   }
 
   async function loadList() {
@@ -183,6 +190,7 @@ export function identityView(mainEl, { service, context = {}, sessions = false }
     closeEditor();
     listBusy = true;
     rows = null;
+    leagueBlock?.hide();
     announce("");
     mount(list, html`<p role="status">Loading your identities...</p>`);
     list.setAttribute("aria-busy", "true");
@@ -422,6 +430,7 @@ export function identityView(mainEl, { service, context = {}, sessions = false }
     section.removeEventListener("submit", save);
     section.removeEventListener("change", change);
     context?.signal?.removeEventListener("abort", cleanup);
+    leagueBlock?.dispose();
     clearValues(section);
     editor = rows = failedSelection = null;
     section.replaceChildren();

@@ -25,6 +25,9 @@ See the [session guide](sessions.md) for sign-up with an account or by name, tea
 check-in, finishing, fees, the attendance report and admins, for training, pickup and games
 (issues #34–#38, migration 0006). Those screens are switched off by `SESSIONS_ENABLED` in
 `config.js`; until it is on, the Games page stays a placeholder.
+See the [league guide](league.md) for finding yourself in the NCCSF league: a member links their
+identity to the league's record of them, and the league's photo shows on the session lists
+(migration 0007). It is switched off by `LEAGUE_LINK_ENABLED` in `config.js`.
 
 ## The one rule
 
