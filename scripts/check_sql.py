@@ -24,7 +24,8 @@ MONEY = "0002_money.sql"
 POLICIES = "0003_rls.sql"
 VERIFICATION = "0004_player_verification.sql"
 PICKUP = "0005_pickup_games.sql"
-LANDED_TARGETS = (CORE, MONEY, POLICIES, VERIFICATION, PICKUP)
+SESSIONS = "0006_sessions.sql"
+LANDED_TARGETS = (CORE, MONEY, POLICIES, VERIFICATION, PICKUP, SESSIONS)
 CORE_TABLES = {
     "profiles", "players", "venues", "clubs", "teams", "competitions",
     "games", "role_grants", "competition_registrations", "game_registrations",
@@ -67,6 +68,58 @@ CHARGE_INSERT_COLUMNS = {
     "kind", "description", "amount", "charge_date", "source",
 }
 ROSTER_COLUMNS = ("id", "display_name", "preferred_number", "default_positions", "photo_url")
+# 0006: helpers nobody may call, two reads and the two sign-up-by-name calls anyone may make, and
+# the calls a signed-in account may make. Each function authorizes its caller itself; the lists
+# only bound who may reach it.
+SESSION_HELPERS = {
+    "session_game(uuid)", "session_summary(uuid)", "session_my_sign_ups(uuid,text)",
+    "session_my_players(text)", "session_sign_up_result(uuid)",
+    "session_attendance_counts(uuid)", "session_charge_lines(uuid)",
+    "session_teams_json(uuid)", "session_fill_teams(uuid)", "session_sync_limits(uuid)", "session_team_details(jsonb)",
+    "session_device_hash(text)", "session_sign_up_open(uuid)", "session_seat(uuid,uuid,uuid)",
+    "session_unseat(uuid,uuid)", "guard_session_team()",
+}
+# The one function 0006 creates that runs as its caller: a row guard, like the released ones.
+SESSION_INVOKER = {"guard_session_team()"}
+SESSION_PUBLIC_READS = {"list_sessions(integer,text)", "session_detail(uuid,text)"}
+SESSION_PUBLIC_WRITES = {"sign_up_by_name(uuid,text,uuid,text,uuid)", "cancel_sign_up_by_name(uuid,text,uuid)"}
+SESSION_SIGNED_IN_CALLS = {
+    "sign_up_for_session(uuid,uuid,uuid)", "cancel_session_sign_up(uuid,uuid)",
+    "mark_session_attendance(uuid,uuid[],text)", "add_session_player(uuid,uuid,uuid,boolean)",
+    "move_session_player(uuid,uuid,uuid)",
+    "list_sessions_to_finish()", "preview_session_charges(uuid)",
+    "finalise_session(uuid,integer,numeric)", "attendance_report(date,date)",
+    "list_managed_sessions(integer)",
+}
+# The only statements 0006 may run besides functions, privileges on them and one policy: two
+# tables that no client can reach, their indexes, one column, and two triggers. Each exactly once.
+SESSION_DDL = (
+    r"create table public\.session_teams \(.*\)",
+    r"create table public\.session_guests \(.*\)",
+    r"create index session_teams_by_game on public\.session_teams\(game_id, slot\)",
+    r"create index session_guests_by_device on public\.session_guests\(device_hash\)",
+    r"create index session_guests_recent on public\.session_guests\(created_at\)",
+    r"create index greg_by_session_team on public\.game_registrations\(session_team_id\) "
+    r"where session_team_id is not null",
+    r"create trigger session_teams_touch before update on public\.session_teams "
+    r"for each row execute function public\.touch_updated_at\(\)",
+    r"create trigger greg_team_guard before insert or update on public\.game_registrations "
+    r"for each row execute function public\.guard_session_team\(\)",
+    r"alter table public\.session_teams enable row level security",
+    r"alter table public\.session_guests enable row level security",
+    r"revoke all on table public\.session_teams from public, anon, authenticated",
+    r"revoke all on table public\.session_guests from public, anon, authenticated",
+    r"alter table public\.game_registrations add column session_team_id uuid, "
+    r"add constraint greg_session_team_fk foreign key \(game_id, session_team_id\) "
+    r"references public\.session_teams\(game_id, id\) on delete set null \(session_team_id\)",
+)
+# The 0005 functions whose bodies 0006 replaces. Their privileges stay as 0005 left them.
+SESSION_REPLACED = {
+    "guard_pickup_game_write()": "invoker",
+    "validate_pickup_game_details(jsonb)": "definer",
+    "save_pickup_game(uuid,timestamptz,jsonb)": "definer",
+    "transition_pickup_game(uuid,timestamptz,text,text)": "definer",
+}
 DOLLAR = re.compile(r"\$(?:[A-Za-z_][A-Za-z_0-9]*)?\$")
 
 
@@ -845,13 +898,130 @@ def pickup_checks(scan, problems):
         problems.append(f"{PICKUP}: exactly one pickup row guard is required")
 
 
+def session_checks(scan, problems):
+    """Bounded 0006 DDL/ACL checks. Behaviour is proved by the scratch-database scripts."""
+    parts = list(statements(scan))
+    plain = [statement.strip().lower() for _, _, statement in parts]
+    if not plain or plain[0] != "begin" or plain[-1] != "commit":
+        problems.append(f"{SESSIONS}: session installation needs one BEGIN/COMMIT transaction")
+    if any(matches(r"^(begin|commit|rollback|start\s+transaction)\b", text) for text in plain[1:-1]):
+        problems.append(f"{SESSIONS}: transaction boundaries cannot appear inside installation")
+    public_calls = SESSION_PUBLIC_READS | SESSION_PUBLIC_WRITES
+    created = SESSION_HELPERS | public_calls | SESSION_SIGNED_IN_CALLS
+    callable_functions = public_calls | SESSION_SIGNED_IN_CALLS
+    functions, revoked = set(), {}
+    granted = {"anon": set(), "authenticated": set()}
+    policy_count = 0
+    ddl_seen = [0] * len(SESSION_DDL)
+    policy_pattern = (
+        r"^\s*create\s+policy\s+games_session_staff_read\s+on\s+public\.games\s+"
+        r"for\s+select\s+to\s+authenticated\s+using\s*\(\s*game_type\s+in\s*\(\s*(?-i:'training')\s*,"
+        r"\s*(?-i:'friendly')\s*\)\s+and\s+public\.can_manage_pickup_team\s*\(\s*team_id\s*\)\s*\)\s*$"
+    )
+    for start, end, statement in parts:
+        normal = re.sub(r"\s+", " ", scan.comments_removed[start:end]).strip().lower()
+        ddl = [index for index, pattern in enumerate(SESSION_DDL) if re.fullmatch(pattern, normal, re.S)]
+        if ddl:
+            ddl_seen[ddl[0]] += 1
+            continue
+        function = matches(FUNCTION, statement)
+        if function:
+            signature = function_signature(function[1], function[2], declaration=True)
+            replaces = bool(matches(r"^\s*create\s+or\s+replace\s+function\b", statement))
+            bodies = [(pos, body) for pos, _, body in scan.bodies if start <= pos < end]
+            expected_mode = SESSION_REPLACED.get(signature, "invoker" if signature in SESSION_INVOKER else "definer")
+            if (len(bodies) != 1 or signature in functions
+                    or signature not in (SESSION_REPLACED if replaces else created)):
+                problems.append(f"{SESSIONS}: {signature} is not a function this migration may "
+                                f"{'replace' if replaces else 'create'}, or it appears twice")
+                continue
+            functions.add(signature)
+            position, source = bodies[0]
+            declaration = scan.clean[start:position]
+            modes = re.findall(r"\bsecurity\s+(definer|invoker)\b", declaration, re.I)
+            if [mode.lower() for mode in modes] != [expected_mode]:
+                problems.append(f"{SESSIONS}: {signature} must be SECURITY {expected_mode.upper()}")
+            paths = list(re.finditer(r"\bset\s+search_path\s*(?:=|to)", declaration, re.I))
+            fixed_path = len(paths) == 1 and bool(matches(
+                r"^\s*''\s*(?=as\b|language\b|security\b|stable\b|volatile\b|immutable\b|$)",
+                scan.comments_removed[start + paths[0].end():position],
+            ))
+            if not fixed_path:
+                problems.append(f"{SESSIONS}: {signature} needs fixed empty search_path")
+            body = scan_sql(source)
+            for pos, issue in body.problems:
+                problems.append(f"{SESSIONS}: {signature} body line {line_of(source, pos)}: {issue}")
+            check_parens(f"{SESSIONS}: {signature} body", body.clean, problems)
+            # Only the released row guard may compare current_user (it trusts the table owner).
+            if (signature != "guard_pickup_game_write()" and signature not in SESSION_INVOKER
+                    and matches(r"\bcurrent_user\b", body.clean)):
+                problems.append(f"{SESSIONS}: {signature} must not authorize its SECURITY DEFINER owner")
+            # A function a client can reach reads its caller from the JWT.
+            if signature in callable_functions and not matches(r"\bauth\.uid\s*\(\s*\)", body.clean):
+                problems.append(f"{SESSIONS}: {signature} must read the caller with auth.uid()")
+            continue
+        if matches(r"^\s*(grant|revoke)\b", statement):
+            is_revoke = bool(matches(r"^\s*revoke\b", statement))
+            parsed = parse_grant(statement, revoke=is_revoke)
+            if not parsed:
+                problems.append(f"{SESSIONS}: unsupported privilege change")
+                continue
+            kind, roles, targets, privileges = parsed
+            if is_revoke:
+                if not (kind == "function" and set(targets) <= created and set(roles) <= API_ROLES
+                        and privileges == [("all", ())]):
+                    problems.append(f"{SESSIONS}: only this migration's own functions may be revoked, in full")
+                    continue
+                for target in targets:
+                    revoked.setdefault(target, set()).update(roles)
+                    for role in roles:
+                        granted.get(role, set()).discard(target)
+                continue
+            allowed = public_calls if "anon" in roles else callable_functions
+            if not (kind == "function" and set(targets) <= allowed and privileges == [("execute", ())]
+                    and set(roles) <= {"anon", "authenticated"} and "authenticated" in roles):
+                problems.append(f"{SESSIONS}: privileges may expose two reads and the two sign-up-by-name calls "
+                                "to anon and authenticated, and the other session calls to authenticated only")
+                continue
+            for target in targets:
+                if revoked.get(target, set()) != API_ROLES:
+                    problems.append(f"{SESSIONS}: {target} must revoke PUBLIC/anon/authenticated before its grant")
+                for role in roles:
+                    granted[role].add(target)
+            continue
+        if matches(r"^\s*create\s+policy\b", statement):
+            if not matches(policy_pattern, scan.comments_removed[start:end]):
+                problems.append(f"{SESSIONS}: only the authenticated session-team SELECT policy is allowed")
+            else:
+                policy_count += 1
+            continue
+        if not matches(r"^\s*(?:begin|commit)\s*$", statement):
+            problems.append(f"{SESSIONS}: statement is outside the additive session contract")
+    for signature in sorted(created | set(SESSION_REPLACED)):
+        if signature not in functions:
+            problems.append(f"{SESSIONS}: missing function {signature}")
+    for signature in sorted(created):
+        if revoked.get(signature, set()) != API_ROLES:
+            problems.append(f"{SESSIONS}: {signature} must revoke PUBLIC/anon/authenticated")
+    if granted["anon"] != public_calls:
+        problems.append(f"{SESSIONS}: anon may execute exactly the two public reads and the two sign-up-by-name calls")
+    if granted["authenticated"] != callable_functions:
+        problems.append(f"{SESSIONS}: authenticated execution grants are incomplete or too wide")
+    if policy_count != 1:
+        problems.append(f"{SESSIONS}: exactly one session-team SELECT policy is required")
+    for pattern, seen in zip(SESSION_DDL, ddl_seen):
+        if seen != 1:
+            problems.append(f"{SESSIONS}: expected exactly one statement like {pattern[:60]!r}, found {seen}")
+
+
 def check_migrations(migrations, required_targets=LANDED_TARGETS):
     """Return findings; focused fixtures may explicitly require only core."""
     problems = []
     for target in required_targets:
         if target not in migrations:
             stage = ("core" if target == CORE else "money" if target == MONEY
-                     else "RLS" if target == POLICIES else "pickup" if target == PICKUP else target)
+                     else "RLS" if target == POLICIES else "pickup" if target == PICKUP
+                     else "sessions" if target == SESSIONS else target)
             problems.append(f"{target}: required {stage} migration is missing")
     seen, all_rls = set(), set()
     for name, sql in sorted(migrations.items()):
@@ -894,6 +1064,8 @@ def check_migrations(migrations, required_targets=LANDED_TARGETS):
             verification_checks(scan, problems)
         if name == PICKUP:
             pickup_checks(scan, problems)
+        if name == SESSIONS:
+            session_checks(scan, problems)
     if POLICIES in migrations:
         for table in sorted(seen - all_rls):
             problems.append(f"{POLICIES}: public.{table} never has row-level security enabled")

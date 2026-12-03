@@ -13,6 +13,11 @@ Apply migrations in order, once each:
 5. [0005_pickup_games.sql](migrations/0005_pickup_games.sql): issue #33. Read the
    [pickup migration and test guide](0005-pickup-games.md). Team-scoped checked pickup RPCs;
    no accounts, role grants, teams, venues or seed data are created.
+6. [0006_sessions.sql](migrations/0006_sessions.sql): issues #34–#38. Read the
+   [session migration and test guide](0006-sessions.md). Sign-up with an account or by name,
+   teams, waitlist, organiser moves, check-in, finishing and the attendance report for training,
+   pickup and games; needs 0005. It adds functions, two tables no client can reach, one column
+   and one read policy, and creates no account, role grant or data.
 
 Migrations 0001–0004 have owner-reported scratch verification; PR #107 recorded the results and
 remaining manual coverage. Migration 0005 still needs its own owner-run execution checks. On a

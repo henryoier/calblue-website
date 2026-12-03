@@ -3,12 +3,13 @@
 
     python3 scripts/run_db_tests.py smoke --db-url postgresql://postgres:postgres@127.0.0.1:54322/postgres
     python3 scripts/run_db_tests.py seed  --db-url postgresql://postgres:postgres@127.0.0.1:54322/postgres
+    python3 scripts/run_db_tests.py race  --db-url postgresql://postgres:postgres@127.0.0.1:54322/postgres
 
 Each command needs an EMPTY database that looks like a new Supabase project: the `auth` schema and
 the `anon` and `authenticated` roles, and nothing of ours in `public`. CI starts one inside its
 runner with the Supabase CLI and throws it away afterwards. The address must be on this machine:
 anything but a loopback host is refused, because `smoke` applies migrations and `seed` commits
-demo data.
+demo data and `race` commits its fixtures.
 
 smoke  Apply each migration in order and, straight after it, run the scripts written for it
        (supabase/tests/NNNN_*.sql). Every script must finish without an error, say that it is
@@ -17,11 +18,18 @@ smoke  Apply each migration in order and, straight after it, run the scripts wri
 seed   Apply the migrations the seed was written for. Check that the seed refuses to run without
        its opt-in line, run it with the line enabled, verify, run it again and verify again: the
        two fingerprints must match. Then apply the later migrations on top of that data.
+race   Apply every migration, then make real simultaneous calls from separate connections. Twenty
+       accounts sign up at the same moment for a session with one place left: one must get the
+       place and nineteen must queue, each in a position of their own. Five callers finish one
+       played session at the same moment: its charges must be written once. The fixtures stay in
+       the database afterwards, so give this command a database of its own.
 
 Needs `psql` and nothing else. No hosted project is ever contacted.
 """
 
 import argparse
+import concurrent.futures
+import json
 import os
 import pathlib
 import re
@@ -44,6 +52,49 @@ REFUSAL = "seed_disposable_confirmation_required"
 FINGERPRINT = re.compile(r"^([0-9a-f]{32})\|Fixture and read-access assertions passed", re.MULTILINE)
 NOTICE = re.compile(r"NOTICE:\s+(.*)")
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
+GATE = 4242           # advisory lock every simultaneous caller waits on
+RACE_SIGN_UPS = 20    # accounts that go for the one free place
+RACE_FINISHES = 5     # callers that finish the same session
+
+
+def race_id(number):
+    return f"c0350000-0000-4000-8000-{number:012d}"
+
+
+RACE_SESSION, RACE_PLAYED = race_id(2001), race_id(2002)
+# Accounts 1-24, each with a player 1001-1024. Players 1001-1020 race for a place; 1021 holds the
+# other place; 1022-1024 played the session that the finishers race to finish.
+RACE_FIXTURES = f"""
+insert into auth.users(id,email,raw_user_meta_data,raw_app_meta_data,created_at,updated_at)
+select ('c0350000-0000-4000-8000-' || lpad(listed.account::text,12,'0'))::uuid,
+       'race-' || listed.account || '@example.invalid','{{}}','{{}}',now(),now()
+  from generate_series(1,24) as listed(account);
+insert into public.players(id,account_id,display_name)
+select ('c0350000-0000-4000-8000-' || lpad((1000 + listed.account)::text,12,'0'))::uuid,
+       ('c0350000-0000-4000-8000-' || lpad(listed.account::text,12,'0'))::uuid,
+       'Race player ' || listed.account
+  from generate_series(1,24) as listed(account);
+insert into public.fee_schedules(name,game_type,amount,effective_from)
+  values('Race pickup fee','pickup',5,current_date - 30);
+insert into public.games(id,game_type,title,start_time,status,capacity) values
+  ('{RACE_SESSION}','pickup','Race for one place',now() + interval '7 days','published',2),
+  ('{RACE_PLAYED}','pickup','Race to finish',now() - interval '2 hours','published',null);
+insert into public.game_registrations(game_id,player_id) values('{RACE_SESSION}','{race_id(1021)}');
+insert into public.game_registrations(game_id,player_id,attendance)
+select '{RACE_PLAYED}',('c0350000-0000-4000-8000-' || lpad((1000 + listed.account)::text,12,'0'))::uuid,'present'
+  from generate_series(22,24) as listed(account);
+"""
+GATE_HELD = (f"select count(*) from pg_locks l where l.locktype = 'advisory' and l.classid = 0 "
+             f"and l.objid = {GATE} and l.granted and l.mode = 'ExclusiveLock'")
+# registered | waitlisted | distinct sign-up times among the waitlisted (their queue positions)
+SIGN_UP_STATE = (f"select count(*) filter (where r.status = 'registered') || '|' "
+                 f"|| count(*) filter (where r.status = 'waitlisted') || '|' "
+                 f"|| count(distinct r.registered_at) filter (where r.status = 'waitlisted') "
+                 f"from public.game_registrations r where r.game_id = '{RACE_SESSION}'")
+# session status | charges | their total
+FINISH_STATE = (f"select (select g.status from public.games g where g.id = '{RACE_PLAYED}') || '|' "
+                f"|| count(*) || '|' || coalesce(sum(c.amount), 0)::numeric(10,2) "
+                f"from public.charges c where c.game_id = '{RACE_PLAYED}'")
 
 
 class Failure(Exception):
@@ -102,6 +153,13 @@ class Database:
 
     def file(self, path):
         return self._psql("-f", str(path))
+
+    def commands(self, *sql):
+        """Run each string in one session, in order. One string is one transaction."""
+        arguments = []
+        for statement in sql:
+            arguments += ["-c", statement]
+        return self._psql(*arguments)
 
     def value(self, sql):
         code, output, errors = self._psql("-c", sql)
@@ -221,10 +279,83 @@ def run_seed(database, root, say):
             f"{len(later)} later migration(s) applied over the data")
 
 
+def as_caller(account, roles, call):
+    """One transaction that makes `call` the way the API would for that signed-in account."""
+    claims = json.dumps({"sub": race_id(account), "role": "authenticated", "app_metadata": {"roles": roles}})
+    return (f"begin; select set_config('request.jwt.claims', '{claims}', true); "
+            f"set local role authenticated; {call}; commit;")
+
+
+def together(database, calls, label):
+    """Make every call at the same moment, each from its own connection.
+
+    One connection takes an advisory lock. Every caller first asks for the same lock and waits.
+    When all of them are waiting the lock is released, and they all proceed at once.
+    """
+    count = len(calls)
+    hold = (
+        f"select pg_advisory_lock({GATE})",
+        f"do $$ declare arrived integer; begin for attempt in 1..600 loop "
+        f"select count(*) into arrived from pg_locks l where l.locktype = 'advisory' and l.classid = 0 "
+        f"and l.objid = {GATE} and not l.granted; exit when arrived >= {count}; perform pg_sleep(0.1); "
+        f"end loop; if arrived < {count} then raise exception 'only % of {count} callers reached the gate', "
+        f"arrived; end if; end $$",
+        f"select pg_advisory_unlock({GATE})",
+    )
+    with concurrent.futures.ThreadPoolExecutor(max_workers=count + 1) as pool:
+        gate = pool.submit(database.commands, *hold)
+        deadline = time.monotonic() + 30
+        while database.value(GATE_HELD) != "1":
+            if gate.done() or time.monotonic() > deadline:
+                raise Failure(f"{label}: the gate that starts the callers together was never held"
+                              f"\n{tail(gate.result()[2]) if gate.done() else ''}".rstrip())
+            time.sleep(0.2)
+        callers = [pool.submit(database.commands, f"select pg_advisory_lock_shared({GATE})", call)
+                   for call in calls]
+        results = [caller.result() for caller in callers]
+        gate_code, _, gate_errors = gate.result()
+    if gate_code != 0:
+        raise Failure(f"{label}: the {count} callers did not all start together\n{tail(gate_errors)}")
+    failed = [errors for code, _, errors in results if code != 0]
+    if failed:
+        raise Failure(f"{label}: {len(failed)} of {count} simultaneous calls failed\n{tail(failed[0])}")
+
+
+def run_race(database, root, say):
+    require_empty(database)
+    ordered = migrations(root)
+    for _, migration in ordered:
+        apply(database, migration, say)
+    code, _, errors = database.commands(RACE_FIXTURES)
+    if code != 0:
+        raise Failure(f"the race fixtures did not install (psql exit {code})\n{tail(errors)}")
+    say("  ok    fixtures: a session with one place left, and a played session with three present")
+
+    together(database, [as_caller(account, [], f"select public.sign_up_for_session("
+                                               f"'{RACE_SESSION}', '{race_id(1000 + account)}')")
+                        for account in range(1, RACE_SIGN_UPS + 1)], "sign-up race")
+    state = database.value(SIGN_UP_STATE)
+    wanted = f"2|{RACE_SIGN_UPS - 1}|{RACE_SIGN_UPS - 1}"
+    if state != wanted:
+        raise Failure(f"sign-up race: expected {wanted} (places taken | waiting | distinct queue positions), "
+                      f"found {state}")
+    say(f"  ok    {RACE_SIGN_UPS} simultaneous sign-ups for the last place: 1 seated, "
+        f"{RACE_SIGN_UPS - 1} queued, each in a position of their own")
+
+    together(database, [as_caller(21, ["admin"], f"select public.finalise_session('{RACE_PLAYED}', 3, 15)")
+                        for _ in range(RACE_FINISHES)], "finish race")
+    state = database.value(FINISH_STATE)
+    if state != "locked|3|15.00":
+        raise Failure(f"finish race: expected locked|3|15.00 (status | charges | total), found {state}")
+    say(f"  ok    {RACE_FINISHES} simultaneous finishes of one session: 3 charges of $5.00, written once")
+    return (f"race: {len(ordered)} migrations applied; {RACE_SIGN_UPS} simultaneous sign-ups filled exactly "
+            f"the one free place; {RACE_FINISHES} simultaneous finishes charged once")
+
+
 def main(argv=None, out=None, run=subprocess.run):
     out = sys.stdout if out is None else out
     parser = argparse.ArgumentParser(description="Run migrations and their SQL checks on a throwaway local database.")
-    parser.add_argument("command", choices=("smoke", "seed"))
+    parser.add_argument("command", choices=("smoke", "seed", "race"))
     parser.add_argument("--db-url", required=True, help="postgresql:// address of an EMPTY local Supabase database")
     parser.add_argument("--psql", default="psql", help="psql executable (default: psql)")
     parser.add_argument("--root", default=str(ROOT), help="repository root (default: this repository)")
@@ -235,7 +366,8 @@ def main(argv=None, out=None, run=subprocess.run):
 
     try:
         database = Database(args.db_url, args.psql, run)
-        summary = (run_smoke if args.command == "smoke" else run_seed)(database, args.root, say)
+        command = {"smoke": run_smoke, "seed": run_seed, "race": run_race}[args.command]
+        summary = command(database, args.root, say)
     except Failure as failure:
         say(f"run_db_tests: FAILED — {failure}")
         return 1
