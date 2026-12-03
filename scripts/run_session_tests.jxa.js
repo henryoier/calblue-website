@@ -58,7 +58,7 @@ function run(argv) {
   evaluate(source("app/tests/supabase.logic.js"));
   evaluate(source("app/tests/supabase.test.js"));
   evaluate(source("app/js/auth.js"));
-  evaluate(`var auth = { safeReturnTo, allowedRedirectUrl, normalizeEmail, parseAuthCallback, createAuthFlow };`);
+  evaluate(`var auth = { safeReturnTo, allowedRedirectUrl, normalizeEmail, parseAuthCallback, createAuthFlow, get PASSWORD_LIMITS() { return PASSWORD_LIMITS; } };`);
   evaluate(source("app/tests/auth.logic.js"));
   evaluate(source("app/tests/auth.test.js"));
   evaluate(source("app/js/identity.js"));
