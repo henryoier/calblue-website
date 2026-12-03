@@ -1,0 +1,226 @@
+// Runs after the app's own modules (app/js/sessions.js, fees.js, pickup.js), with:
+//   SAMPLES     what the real database answered for each call, by name
+//   FACTS       the ids and dates the calls used
+//   SIGNATURES  the parameter names of each database function, read from the database
+// Each answer goes through the real service the screens use. The services refuse any answer that
+// is not exactly as they expect, so "accepted" here means a screen would show it.
+const results = [];
+let current = null;
+
+function answering(functions = {}, tables = {}) {
+  const answer = (data) => {
+    const builder = { then(resolve, reject) { return Promise.resolve({ data, error: null }).then(resolve, reject); } };
+    for (const step of ["abortSignal", "select", "is", "in", "ilike", "order", "limit", "insert", "single", "contains", "containedBy",
+      "eq", "update"]) builder[step] = () => builder;
+    return builder;
+  };
+  const own = (source, name) => Object.prototype.hasOwnProperty.call(source, name);
+  return {
+    rpc(name, parameters) {
+      if (!own(functions, name)) throw new Error(`unexpected function ${name}`);
+      // The API finds a function by its name and parameter names: they must match exactly.
+      const sent = Object.keys(parameters || {}).sort().join(", ");
+      const takes = own(SIGNATURES, name) ? [...SIGNATURES[name]].sort().join(", ") : null;
+      if (sent !== takes) current.problems.push(`calls ${name}(${sent}) but the database function takes (${takes})`);
+      return answer(functions[name]);
+    },
+    from(name) { if (!own(tables, name)) throw new Error(`unexpected table ${name}`); return answer(tables[name]); },
+  };
+}
+
+async function accepted(sample, run, facts = {}) {
+  const record = { sample, problems: [] };
+  results.push(record);
+  current = record;
+  if (!Object.prototype.hasOwnProperty.call(SAMPLES, sample)) {
+    record.problems.push("the database returned nothing for this call");
+    return;
+  }
+  let value;
+  try { value = await run(SAMPLES[sample]); } catch (error) {
+    record.problems.push(`the screen code refused the answer (${error && error.code ? error.code : String(error)})`);
+    return;
+  }
+  for (const [label, holds] of Object.entries(facts)) {
+    let ok = false;
+    try { ok = holds(value) === true; } catch { ok = false; }
+    if (!ok) record.problems.push(`read wrongly: ${label}`);
+  }
+}
+
+const sessions = (name, data) => createSessionService({ client: answering({ [name]: data }) });
+// The same service on the phone that added names: it sends that phone's secret.
+const phoneDevice = { get: () => FACTS.phone, ensure: () => FACTS.phone };
+const onPhone = (name, data) => createSessionService({ client: answering({ [name]: data }), device: phoneDevice });
+const { open, played, cancelled, sam, pat, lee, guest, from, to, teams, black, white, name_1, name_2, kim } = FACTS;
+
+(async () => {
+  await accepted("list.signed_out", (data) => sessions("list_sessions", data).list(), {
+    "signed out": (list) => list.signedIn === false && list.players.length === 0,
+    "the open pickup first, then the game": (list) => list.sessions.length === 2 && list.sessions[0].id === open
+      && list.sessions[1].id === teams && list.sessions[1].game_type === "friendly",
+    "the fee from the fee list": (list) => list.sessions[0].fee === 5,
+    "two places, none taken": (list) => list.sessions[0].capacity === 2 && list.sessions[0].places_taken === 0,
+  });
+  await accepted("detail.signed_out", (data) => sessions("session_detail", data).detail(open), {
+    "the open list, empty, and no roster for a signed-out visitor": (detail) => detail.attendees.length === 0
+      && detail.waitlist.length === 0 && detail.roster === null,
+    "the organiser's notes for everyone": (detail) => detail.session.notes === "Bring both shirts",
+    "signed out": (detail) => detail.viewer.signedIn === false && detail.viewer.canCheckIn === false,
+  });
+  await accepted("sign_up.place", (data) => sessions("sign_up_for_session", data).signUp(open, sam), {
+    "a place": (result) => result.status === "registered" && result.waitlistPosition === null,
+  });
+  await accepted("sign_up.repeat", (data) => sessions("sign_up_for_session", data).signUp(open, sam), {
+    "the same place": (result) => result.status === "registered" && result.waitlistPosition === null,
+  });
+  await accepted("sign_up.parent", (data) => sessions("sign_up_for_session", data).signUp(open, pat), {
+    "the last place": (result) => result.status === "registered",
+  });
+  await accepted("sign_up.waitlist", (data) => sessions("sign_up_for_session", data).signUp(open, lee), {
+    "first on the waitlist": (result) => result.status === "waitlisted" && result.waitlistPosition === 1,
+  });
+  await accepted("list.member", (data) => sessions("list_sessions", data).list(), {
+    "signed in with two players": (list) => list.signedIn === true && list.players.length === 2,
+    "full with one waiting": (list) => list.sessions[0].places_taken === 2 && list.sessions[0].waiting === 1,
+  });
+  await accepted("detail.parent", (data) => sessions("session_detail", data).detail(open), {
+    "the parent has a place and the child is first in the queue": (detail) => detail.signUps.length === 2 && detail.players.length === 2,
+    "the names for a parent who is not verified": (detail) => detail.attendees.length === 2,
+  });
+  await accepted("detail.names", (data) => sessions("session_detail", data).detail(open), {
+    "the names for a member": (detail) => detail.attendees.length === 2 && detail.waitlist.length === 1,
+    "no check-in roster for a member": (detail) => detail.roster === null && detail.viewer.canCheckIn === false,
+  });
+  await accepted("detail.no_names", (data) => sessions("session_detail", data).detail(open), {
+    "the names for a member who is not verified": (detail) => detail.attendees.length === 2 && detail.roster === null,
+  });
+  await accepted("cancel", (data) => sessions("cancel_session_sign_up", data).cancel(open, sam), {
+    "cancelled in time": (result) => result.status === "cancelled" && result.lateCancel === false,
+  });
+  await accepted("detail.cancelled", (data) => sessions("session_detail", data).detail(cancelled), {
+    "a cancelled session": (detail) => detail.session.status === "cancelled",
+  });
+  await accepted("detail.staff", (data) => sessions("session_detail", data).detail(played), {
+    "the roster for an admin": (detail) => detail.viewer.canCheckIn === true && detail.viewer.isAdmin === true
+      && detail.roster.length === 3,
+  });
+  await accepted("mark", (data) => sessions("mark_session_attendance", data).mark(played, [sam, lee], "present"), {
+    "two present, one not marked": (counts) => counts.present === 2 && counts.unmarked === 1 && counts.signed_up === 3,
+  });
+  await accepted("walk_in", (data) => sessions("add_session_player", data).addPlayer(played, guest, { present: true }), {
+    "the guest has a place and is present": (counts) => counts.signed_up === 4 && counts.present === 3
+      && counts.capacity === null && counts.teams.length === 0,
+  });
+  await accepted("detail.marked", (data) => sessions("session_detail", data).detail(played), {
+    "the roster after check-in": (detail) => detail.roster.length === 4
+      && detail.roster.filter((row) => row.attendance === "present").length === 3,
+    "the guest cannot be billed": (detail) => detail.roster.some((row) => row.player_id === guest && row.billable === false),
+  });
+  await accepted("to_finish", (data) => sessions("list_sessions_to_finish", data).toFinish(), {
+    "one session to finish, with its counts": (due) => due.sessions.length === 1 && due.sessions[0].id === played
+      && due.sessions[0].counts.present === 3,
+  });
+  await accepted("preview", (data) => sessions("preview_session_charges", data).preview(played), {
+    "three charges of the session's own fee": (preview) => preview.players === 3 && preview.total === 10.5 && preview.fee === 3.5,
+    "can be finished": (preview) => preview.canFinish === true && preview.finished === false,
+    "the unmarked player is not charged": (preview) => preview.notCharged.length === 1 && preview.notCharged[0].reason === "unmarked",
+    "the child is billed to the parent": (preview) => preview.charged.some((line) => line.player_id === lee
+      && line.via_guardian === true && line.payer_name === "Pat Example" && line.billable === true),
+    "the guest is billed to nobody": (preview) => preview.charged.some((line) => line.player_id === guest && line.billable === false),
+  });
+  await accepted("finish", (data) => sessions("finalise_session", data).finish(played, 3, 10.5), {
+    "written once": (done) => done.alreadyFinished === false && done.players === 3 && done.total === 10.5,
+  });
+  await accepted("finish.again", (data) => sessions("finalise_session", data).finish(played, 3, 10.5), {
+    "nothing written twice": (done) => done.alreadyFinished === true && done.players === 3 && done.total === 10.5,
+  });
+  await accepted("preview.finished", (data) => sessions("preview_session_charges", data).preview(played), {
+    "what was charged": (preview) => preview.finished === true && preview.players === 3 && preview.total === 10.5,
+    "the unmarked player was recorded as absent": (preview) => preview.notCharged.length === 1 && preview.notCharged[0].reason === "absent",
+  });
+  await accepted("detail.finished", (data) => sessions("session_detail", data).detail(played), {
+    "a finished session": (detail) => detail.session.status === "locked" && detail.roster.length === 4,
+    "the unmarked player is recorded as absent": (detail) => detail.roster.filter((row) => row.attendance === "absent").length === 1,
+  });
+  await accepted("report", (data) => sessions("attendance_report", data).report(from, to), {
+    "the open, the finished and the game session, not the cancelled one": (report) => report.sessions.length === 3,
+    "training attendance per player": (report) => report.players.filter((player) => player.training === 1).length === 3,
+    "who has no account": (report) => report.players.filter((player) => !player.has_account).length === 1,
+  });
+  await accepted("managed", async (data) => {
+    const service = createPickupService({ sessions: true,
+      client: answering({ pickup_game_options: SAMPLES.options, list_managed_sessions: data }) });
+    await service.options();
+    return service.list();
+  }, {
+    "four sessions with their types and teams": (page) => page.rows.length === 4
+      && page.rows.filter((row) => row.game_type === "training").length === 1
+      && page.rows.filter((row) => row.game_type === "friendly" && row.teams.length === 2).length === 1,
+  });
+  await accepted("fees", (data) => createFeeService({ client: answering({}, { fee_schedules: data }) }).list(), {
+    "the pickup fee": (rows) => rows.length === 1 && rows[0].game_type === "pickup" && rows[0].amount === 5,
+  });
+  await accepted("fee.set", (data) => createFeeService({ client: answering({}, { fee_schedules: data }) })
+    .set("training", "3.5", "2031-01-01"), {
+    "the new training fee": (row) => row.amount === 3.5 && row.effective_from === "2031-01-01",
+  });
+  await accepted("people", (data) => createSessionPeopleService({ client: answering({}, { players: data }) }).find("example"), {
+    "six players found by name": (people) => people.length === 6,
+  });
+  await accepted("guest", (data) => createSessionPeopleService({ client: answering({}, { players: data }) }).addGuest("Guest Two"), {
+    "the guest as recorded": (person) => person.display_name === "Guest Two",
+  });
+  // A game with two teams of two, and names added from a phone with no account.
+  await accepted("team.join", (data) => sessions("sign_up_for_session", data).signUp(teams, sam, { team: black }), {
+    "a place in the chosen team": (result) => result.status === "registered" && result.teamId === black,
+  });
+  for (const sample of ["name.add", "name.again"]) {
+    await accepted(sample, (data) => onPhone("sign_up_by_name", data).signUpByName(teams, { player: name_1, team: black }), {
+      "the name has the second place in that team": (result) => result.status === "registered" && result.teamId === black
+        && result.playerId === name_1,
+    });
+  }
+  await accepted("name.second", (data) => onPhone("sign_up_by_name", data).signUpByName(teams, { player: name_2 }), {
+    "with no team named, the other team": (result) => result.status === "registered" && result.teamId === white,
+  });
+  await accepted("team.detail", (data) => onPhone("session_detail", data).detail(teams), {
+    "a game with two teams": (detail) => detail.session.game_type === "friendly" && detail.session.teams.length === 2
+      && detail.session.teams[0].taken === 2 && detail.session.teams[1].taken === 1 && detail.session.capacity === 4,
+    "the phone's two names, and their sign-ups": (detail) => detail.players.length === 2
+      && detail.players.every((player) => player.by_name && player.can_sign_up && !player.is_self)
+      && detail.signUps.length === 2 && detail.signUps.every((signUp) => signUp.team_id !== null),
+    "the names by team, for a signed-out visitor": (detail) => detail.viewer.signedIn === false && detail.roster === null
+      && detail.attendees.length === 3 && detail.attendees.filter((entry) => entry.team_id === black).length === 2,
+  });
+  await accepted("team.list", (data) => onPhone("list_sessions", data).list(), {
+    "the phone's names in the list": (list) => list.players.length === 2 && list.signedIn === false,
+    "the game with its teams": (list) => list.sessions.some((session) => session.id === teams && session.teams.length === 2
+      && session.my_sign_ups.length === 2),
+  });
+  await accepted("name.cancel", (data) => onPhone("cancel_sign_up_by_name", data).cancelByName(teams, name_2), {
+    "the name is off the list": (result) => result.status === "cancelled" && result.teamId === null,
+  });
+  await accepted("team.move", (data) => sessions("move_session_player", data).move(teams, sam, white), {
+    "the player is in the other team": (counts) => counts.teams[0].taken === 1 && counts.teams[1].taken === 1 && counts.capacity === 4,
+  });
+  await accepted("team.add", (data) => sessions("add_session_player", data).addPlayer(teams, kim, { team: white }), {
+    "added to a team, not marked present": (counts) => counts.signed_up === 3 && counts.present === 0 && counts.teams[1].taken === 2,
+  });
+  await accepted("team.roster", (data) => sessions("session_detail", data).detail(teams), {
+    "the roster with each player's team": (detail) => detail.roster.filter((row) => row.status === "registered").length === 3
+      && detail.roster.filter((row) => row.team_id === white).length === 2,
+    "the name with no account cannot be billed": (detail) => detail.roster.some((row) => row.player_id === name_1 && !row.billable),
+  });
+  const accounts = (data) => createAdminService({ client: answering({}, { profiles: data }) });
+  await accepted("admins.list", (data) => accounts(data).list(), {
+    "the one admin": (list) => list.length === 1 && list[0].id === FACTS.admin_account && list[0].admin === true,
+  });
+  await accepted("admins.find", (data) => accounts(data).find("contract-3"), {
+    "six accounts found by email": (list) => list.length === 6 && list.every((account) => account.email.includes("contract-3")),
+  });
+  await accepted("admins.set", (data) => accounts(data).setAdmin(FACTS.sam_account, true, { roles: [], self: FACTS.admin_account }), {
+    "the account is now an admin": (account) => account.id === FACTS.sam_account && account.admin === true,
+  });
+  process.stdout.write(JSON.stringify(results));
+})().catch((error) => { process.stderr.write(String(error && error.stack ? error.stack : error)); process.exitCode = 1; });

@@ -8,8 +8,13 @@ import textwrap
 import unittest
 from pathlib import Path
 
-from scripts.run_db_tests import (GATE, OPT_IN_OFF, OPT_IN_ON, RACE_FIXTURES, Failure, as_caller, check_local, main,
-                                  migrations, race_id, scripts_for)
+import datetime
+import re
+
+from scripts.run_db_tests import (CONTRACT_FIXTURES, CONTRACT_FUNCTIONS, CONTRACT_MARK, CONTRACT_SOURCES, GATE,
+                                  OPT_IN_OFF, OPT_IN_ON,
+                                  RACE_FIXTURES, Failure, as_api, as_caller, check_local, contract_calls,
+                                  contract_facts, main, migrations, race_id, scripts_for)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -46,6 +51,30 @@ if "-c" in args:
         out = str(state["accounts"])
     elif "from pg_locks" in sql:
         out = "0" if "race gate never held" in faults else "1"
+    elif "current_date::text" in sql:
+        out = "2026-12-01"
+    elif "from public.session_guests where player_id" in sql:
+        import hashlib
+        out = "c" * 64 if "contract secret stored raw" in faults else hashlib.sha256(b"c" * 64).hexdigest()
+    elif "p.proargnames" in sql:
+        names = [name for name in sql.split("array[")[1].split("]")[0].replace("'", "").split(",")]
+        if "contract function missing" in faults:
+            names.remove("finalise_session")
+        out = json.dumps({name: ["p_session"] for name in names})
+    elif "'contract-'" in sql:
+        state["log"].append("contract fixtures")
+        if "contract fixtures fail" in faults:
+            code, err = 3, "ERROR:  null value in column violates not-null constraint"
+    elif "CONTRACT:" in sql:
+        state["log"].append("contract call")
+        if "contract call fails" in faults:
+            code, err = 3, "ERROR:  session_forbidden"
+        elif "contract silent" in faults:
+            out = '{"role": "anon"}'
+        elif "contract not json" in faults:
+            out = '{"role": "anon"}\nCONTRACT:not json'
+        else:
+            out = '{"role": "anon"}\nCONTRACT:{"answered": true}'
     elif "insert into auth.users" in sql:
         state["log"].append("race fixtures")
         if "race fixtures fail" in faults:
@@ -94,6 +123,28 @@ sys.exit(code)
 '''
 
 
+# Behaves like Node for the contract command: reads the script from standard input and reports on
+# every answer it was handed, the way scripts/contract_harness.js does.
+STAND_IN_NODE = r'''
+import json, pathlib, re, sys
+faults = json.loads(pathlib.Path(__file__).with_name("faults.json").read_text())
+script = sys.stdin.read()
+if "contract harness crashes" in faults:
+    sys.stderr.write("ReferenceError: createSessionService is not defined\n")
+    sys.exit(1)
+samples = json.loads(re.search(r"^const SAMPLES = (.*);$", script, re.M).group(1))
+names = [name for name in samples if name != "options"]
+if "contract unread" in faults:
+    names.remove("guest")
+records = [{"sample": name, "problems": []} for name in names]
+if "contract screen refuses" in faults:
+    records[0]["problems"] = ["the screen code refused the answer (load_failed)"]
+if "contract misread" in faults:
+    records[1]["problems"] = ["read wrongly: no names for a signed-out visitor"]
+sys.stdout.write(json.dumps(records))
+'''
+
+
 class Scratch:
     """A repository with four migrations, their checks and a seed, plus the stand-in psql."""
 
@@ -121,10 +172,20 @@ class Scratch:
         self.psql.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{tools / "stand_in_psql.py"}" "$@"\n',
                              encoding="utf-8")
         self.psql.chmod(0o755)
+        # The contract command also runs the app's own modules through Node.
+        (tools / "stand_in_node.py").write_text(textwrap.dedent(STAND_IN_NODE), encoding="utf-8")
+        self.node = tools / "node"
+        self.node.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{tools / "stand_in_node.py"}" "$@"\n',
+                             encoding="utf-8")
+        self.node.chmod(0o755)
+        for name in (*CONTRACT_SOURCES, "scripts/contract_harness.js"):
+            (self.root / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / name).write_text("export const placeholder = 1;\n", encoding="utf-8")
 
-    def run(self, command, url=LOCAL):
+    def run(self, command, url=LOCAL, node=None):
         out = io.StringIO()
-        code = main([command, "--db-url", url, "--psql", str(self.psql), "--root", str(self.root)], out=out)
+        code = main([command, "--db-url", url, "--psql", str(self.psql), "--root", str(self.root),
+                     "--node", str(node or self.node)], out=out)
         return code, out.getvalue()
 
     @property
@@ -316,6 +377,137 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("the race fixtures did not install (psql exit 3)", text)
         self.assertIn("duplicate key value", text)
+
+    def test_contract_asks_every_call_and_runs_the_screens_code_over_each_answer(self):
+        scratch = self.scratch()
+        code, text = scratch.run("contract")
+        self.assertEqual(code, 0, text)
+        self.assertEqual(scratch.log[:5], ["apply 0001_core.sql", "apply 0002_money.sql", "apply 0003_rls.sql",
+                                           "apply 0004_player_verification.sql", "contract fixtures"])
+        self.assertEqual(scratch.log[5:], ["contract call"] * 42)
+        self.assertIn("ok    42 calls answered by the database, as signed out, a member, a parent and an admin", text)
+        self.assertIn("ok    41 answers accepted and read correctly by the code the screens use, "
+                      "each call sent with the parameter names the database function has", text)
+        self.assertIn("run_db_tests: ok — contract: 4 migrations applied; 42 database answers, "
+                      "each accepted by the screens' own code", text)
+
+    def test_contract_can_save_the_answers_it_was_given(self):
+        scratch = self.scratch()
+        saved = scratch.root / "answers.json"
+        out = io.StringIO()
+        code = main(["contract", "--db-url", LOCAL, "--psql", str(scratch.psql), "--root", str(scratch.root),
+                     "--node", str(scratch.node), "--save", str(saved)], out=out)
+        self.assertEqual(code, 0, out.getvalue())
+        written = json.loads(saved.read_text(encoding="utf-8"))
+        self.assertEqual(len(written["samples"]), 42)
+        self.assertEqual(written["samples"]["list.signed_out"], {"answered": True})
+        self.assertEqual(written["facts"]["today"], "2026-12-01")
+        self.assertEqual(written["facts"]["open"], race_id(3001))
+
+    def test_contract_fails_when_the_database_refuses_a_call(self):
+        code, text = self.scratch("contract call fails").run("contract")
+        self.assertEqual(code, 1)
+        self.assertIn("contract call list.signed_out failed in the database (psql exit 3)", text)
+        self.assertIn("session_forbidden", text)
+
+    def test_contract_fails_when_a_call_gives_no_answer_or_not_json(self):
+        code, text = self.scratch("contract silent").run("contract")
+        self.assertEqual(code, 1)
+        self.assertIn("contract call list.signed_out returned 0 answers, expected one", text)
+        code, text = self.scratch("contract not json").run("contract")
+        self.assertEqual(code, 1)
+        self.assertIn("contract call list.signed_out did not return JSON", text)
+
+    def test_contract_fails_when_the_screens_refuse_or_misread_an_answer(self):
+        code, text = self.scratch("contract screen refuses", "contract misread").run("contract")
+        self.assertEqual(code, 1)
+        self.assertIn("2 of 41 database answers are not what the screens accept", text)
+        self.assertIn("    list.signed_out: the screen code refused the answer (load_failed)", text)
+        self.assertIn("    detail.signed_out: read wrongly: no names for a signed-out visitor", text)
+
+    def test_contract_fails_when_an_answer_is_never_read_by_screen_code(self):
+        code, text = self.scratch("contract unread").run("contract")
+        self.assertEqual(code, 1)
+        self.assertIn("no screen code read these answers: guest", text)
+
+    def test_contract_fails_when_the_harness_stops_or_node_is_missing(self):
+        code, text = self.scratch("contract harness crashes").run("contract")
+        self.assertEqual(code, 1)
+        self.assertIn("the contract harness stopped (exit 1)", text)
+        self.assertIn("createSessionService is not defined", text)
+        scratch = self.scratch()
+        code, text = scratch.run("contract", node=scratch.root / "tools" / "no-such-node")
+        self.assertEqual(code, 1)
+        self.assertIn("was not found; the contract check runs the app's own JavaScript and needs Node", text)
+
+    def test_contract_fails_when_a_function_the_screens_call_is_not_in_the_database(self):
+        code, text = self.scratch("contract function missing").run("contract")
+        self.assertEqual(code, 1)
+        self.assertIn("the database has no function named finalise_session", text)
+
+    def test_contract_fails_when_a_phones_secret_is_stored_as_it_was_sent(self):
+        code, text = self.scratch("contract secret stored raw").run("contract")
+        self.assertEqual(code, 1)
+        self.assertIn("the phone's secret is not stored as its SHA-256 hash", text)
+
+    def test_contract_fails_when_its_fixtures_do_not_install(self):
+        scratch = self.scratch("contract fixtures fail")
+        code, text = scratch.run("contract")
+        self.assertEqual(code, 1)
+        self.assertIn("the contract fixtures did not install (psql exit 3)", text)
+        self.assertNotIn("contract call", scratch.log)
+
+    def test_a_contract_call_runs_signed_out_or_as_one_account_and_prints_one_marked_line(self):
+        signed_out = as_api(None, [], "select 1")
+        self.assertIn("set local role anon;", signed_out)
+        self.assertNotIn('"sub"', signed_out)
+        admin = as_api(31, ["admin"], "select 1")
+        self.assertIn(f'"sub": "{race_id(31)}"', admin)
+        self.assertIn('"roles": ["admin"]', admin)
+        self.assertIn("set local role authenticated;", admin)
+        for call in (signed_out, admin):
+            self.assertTrue(call.startswith("begin; ") and call.endswith(" commit;"), call)
+        calls = contract_calls(datetime.date(2026, 12, 1))
+        self.assertEqual(len(calls), 42)
+        self.assertEqual(len({name for name, *_ in calls}), 42)
+        for name, account, roles, statement in calls:
+            self.assertEqual(statement.count(f"'{CONTRACT_MARK}' ||"), 1, name)
+            # One line per answer: raw line breaks are removed from the JSON text.
+            self.assertIn("E'\\n', '')", statement, name)
+            self.assertIn(roles, ([], ["admin"]), name)
+        facts = contract_facts(datetime.date(2026, 12, 1))
+        self.assertEqual((facts["from"], facts["to"]), ("2026-10-22", "2027-01-10"))
+        report = next(statement for name, _, _, statement in calls if name == "report")
+        self.assertIn("date '2026-10-22', date '2027-01-10'", report)
+
+    def test_the_contract_covers_every_database_function_and_table_the_screens_use(self):
+        statements = " ".join(statement for _, _, _, statement in contract_calls(datetime.date(2026, 12, 1)))
+        sessions = (ROOT / "app/js/sessions.js").read_text(encoding="utf-8")
+        called = set(re.findall(r'(?:call|staffChange|change)\("([a-z_]+)"', sessions))
+        self.assertEqual(called, {"list_sessions", "session_detail", "sign_up_for_session", "cancel_session_sign_up",
+                                  "sign_up_by_name", "cancel_sign_up_by_name", "list_sessions_to_finish",
+                                  "attendance_report", "mark_session_attendance", "add_session_player",
+                                  "move_session_player", "preview_session_charges", "finalise_session"})
+        for name in sorted(called | {"list_managed_sessions", "pickup_game_options"}):
+            self.assertIn(f"public.{name}(", statements, name)
+        self.assertEqual(set(CONTRACT_FUNCTIONS), called | {"list_managed_sessions", "pickup_game_options"})
+        tables = set(re.findall(r'client\.from\("([a-z_]+)"\)', sessions + (ROOT / "app/js/fees.js").read_text(encoding="utf-8")))
+        tables |= set(re.findall(r'client\.from\("([a-z_]+)"\)', (ROOT / "app/js/admins.js").read_text(encoding="utf-8")))
+        self.assertEqual(tables, {"players", "fee_schedules", "profiles"})
+        for table in sorted(tables):
+            self.assertIn(f"from public.{table} ", statements, table)
+            self.assertIn(f"update public.{table} set" if table == "profiles" else f"insert into public.{table}(", statements, table)
+        harness = (ROOT / "scripts/contract_harness.js").read_text(encoding="utf-8")
+        for name, *_ in contract_calls(datetime.date(2026, 12, 1)):
+            self.assertIn(f'"{name}"' if name != "options" else "SAMPLES.options", harness, name)
+
+    def test_contract_fixtures_hold_an_open_a_played_and_a_cancelled_session(self):
+        self.assertIn("generate_series(31,36)", CONTRACT_FIXTURES)
+        for wanted in ("'pickup','Evening pickup'", "'training','Team training'", "'cancelled','Field closed'",
+                       "interval '7 days 19 hours'",
+                       "'Guest Example'", "'Lee Example',current_date - 3000", "'Contract pickup fee','pickup',5",
+                       "'friendly','League game vs Example FC'", "1,'Black',2", "2,'White',2"):
+            self.assertIn(wanted, CONTRACT_FIXTURES, wanted)
 
     def test_a_simultaneous_caller_acts_as_one_signed_in_account_in_one_transaction(self):
         call = as_caller(7, ["admin"], "select 1")
