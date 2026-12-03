@@ -52,7 +52,7 @@ export function authLogicTests(auth, t) {
 
   t.test("return destinations allow the session list and one session by its id, and nothing near them", () => {
     const session = "/sessions/c0340000-0000-4000-8000-000000000001";
-    for (const route of ["/sessions", "/sessions/run", session, session + "/check-in"]) {
+    for (const route of ["/sessions", "/sessions/run", "/admin/attendance", "/admin/fees", "/admin/admins", session, session + "/check-in"]) {
       t.equal(auth.safeReturnTo(route), "#" + route);
       t.equal(auth.safeReturnTo("#" + route), "#" + route);
     }

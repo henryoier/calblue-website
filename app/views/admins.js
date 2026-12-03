@@ -1,0 +1,137 @@
+// The Admins page: who is an admin, and making another signed-up account one.
+// All wording here is new copy.
+import { html, mount } from "../js/dom.js";
+
+function adminProblem(code) {
+  switch (code) {
+    case "stale_request": return "";
+    case "access_denied": return "Only admins can see and change who is an admin.";
+    case "invalid_search": return "Type at least two letters of the name or email.";
+    case "own_role": return "You cannot change your own admin role. Ask another admin.";
+    case "changed": return "This account changed since the list was loaded. The list is reloaded; check it and try again.";
+    case "busy": return "A change is already in progress. Wait for its result.";
+    case "unconfirmed": return "We could not confirm that change. The list is reloaded; check it before trying again.";
+    default: return "Accounts could not be loaded. Check your connection and reload.";
+  }
+}
+const adminName = (account) => account.display_name.trim() || account.email;
+
+export function adminsView(mainEl, { service, context = {}, self = null } = {}) {
+  mount(mainEl, html`
+    <section class="app-sessions app-sessions-admin" aria-labelledby="admins-title">
+      <header class="app-state">
+        <p class="app-eyebrow">Club</p><h1 id="admins-title">Admins</h1>
+        <p>Admins create and publish sessions, run check-in, move and add players, set fees and make other admins.</p>
+        <p class="app-muted">Someone has to sign in to the app once before they can be made an admin. After the change
+          they use "Refresh my access", or sign out and in again, to get the admin screens.</p>
+      </header>
+      <p data-sessions-status role="status" aria-live="polite" tabindex="-1"></p>
+      <div data-sessions-error class="app-error" role="alert" tabindex="-1" hidden></div>
+      <section class="app-state" aria-labelledby="admins-current"><h2 id="admins-current">Current admins</h2>
+        <div data-admins-list aria-busy="true"></div></section>
+      <section class="app-state" aria-labelledby="admins-add"><h2 id="admins-add">Make someone an admin</h2>
+        <form data-admins-search class="app-sessions-fields">
+          <div class="app-sessions-field"><label for="admins-q">Find an account by name or email</label>
+            <input id="admins-q" name="q" type="search" autocomplete="off" maxlength="80"></div>
+          <button type="submit" class="app-button">Search</button>
+        </form>
+        <div data-admins-found></div></section>
+    </section>
+  `);
+  const section = mainEl.querySelector(".app-sessions");
+  const list = section.querySelector("[data-admins-list]");
+  const foundEl = section.querySelector("[data-admins-found]");
+  const status = section.querySelector("[data-sessions-status]");
+  const failure = section.querySelector("[data-sessions-error]");
+  const available = ["list", "find", "setAdmin"].every((name) => typeof service?.[name] === "function");
+  const controllers = new Set();
+  let disposed = false;
+  let admins = null;
+  let found = null;
+  let busy = false;
+  let generation = 0;
+  const current = () => !disposed && !context.signal?.aborted && mainEl.contains(section)
+    && (typeof context.isCurrent !== "function" || context.isCurrent());
+  const signal = () => { const controller = new AbortController(); controllers.add(controller); return controller.signal; };
+  function say(message = "", error = false, focus = false) {
+    status.textContent = error ? "" : message;
+    failure.textContent = error ? message : "";
+    failure.hidden = !error;
+    if (focus && message) (error ? failure : status).focus();
+  }
+  function controls() {
+    for (const control of section.querySelectorAll("button, input")) control.disabled = busy || !available;
+    list.setAttribute("aria-busy", busy ? "true" : "false");
+  }
+  const line = (account, action) => html`<li data-admin-account="${account.id}">
+    <span>${adminName(account)}${account.display_name.trim() ? html` <span class="app-muted">${account.email}</span>` : null}</span>
+    ${action}</li>`;
+  function render() {
+    mount(list, !admins ? null : admins.length === 0 ? html`<p>No account is an admin.</p>`
+      : html`<ul class="app-sessions-found">${admins.map((account) => line(account, account.id === self
+        ? html`<span class="app-muted" data-admin-self>you</span>`
+        : html`<button type="button" class="app-button" data-admin-remove="${account.id}">Remove admin</button>`))}</ul>`);
+    mount(foundEl, found === null ? null : found.length === 0 ? html`<p data-admins-none>No account matches. They need to sign in to the app once first.</p>`
+      : html`<ul class="app-sessions-found" data-admins-results>${found.map((account) => line(account, account.admin
+        ? html`<span class="app-muted">already an admin</span>`
+        : html`<button type="button" class="app-button" data-admin-add="${account.id}">Make ${adminName(account)} an admin</button>`))}</ul>`);
+    controls();
+  }
+  async function load(message = "", failed = false) {
+    if (!current() || !available) return;
+    const ticket = ++generation;
+    busy = true; controls();
+    if (!message) say("Loading admins…");
+    try {
+      const loaded = await service.list({ signal: signal() });
+      if (ticket !== generation || !current()) return;
+      admins = loaded; busy = false; render();
+      say(message, failed, Boolean(message));
+    } catch (error) {
+      if (ticket !== generation || !current()) return;
+      admins = null; busy = false; render();
+      say(adminProblem(error?.code), true);
+    }
+  }
+  async function change(account, admin) {
+    if (busy || !account) return;
+    busy = true; controls();
+    say("Saving…");
+    let message = "";
+    let failed = false;
+    try {
+      const saved = await service.setAdmin(account.id, admin, { roles: account.roles, self, signal: signal() });
+      message = admin ? `${adminName(saved)} is now an admin.` : `${adminName(saved)} is no longer an admin.`;
+    } catch (error) {
+      message = adminProblem(error?.code);
+      failed = true;
+    }
+    if (!current()) return;
+    found = null; busy = false;
+    await load(message, failed);
+  }
+  section.addEventListener("click", (event) => {
+    const button = event.target.closest("button");
+    if (!button || button.disabled || button.type === "submit" || !current()) return;
+    if (button.dataset.adminAdd) void change(found?.find((account) => account.id === button.dataset.adminAdd), true);
+    else if (button.dataset.adminRemove) void change(admins?.find((account) => account.id === button.dataset.adminRemove), false);
+  });
+  section.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (busy || !current() || !available) return;
+    busy = true; controls();
+    say("Searching…");
+    service.find(event.target.elements.namedItem("q").value, { signal: signal() }).then((results) => {
+      if (!current()) return;
+      found = results; busy = false; render();
+      say(results.length ? `${results.length} found.` : "No account matches.", false, true);
+    }, (error) => {
+      if (!current()) return;
+      busy = false; controls();
+      say(adminProblem(error?.code), true, true);
+    });
+  });
+  if (!available) say(adminProblem("load_failed"), true);
+  else void load();
+  return () => { disposed = true; generation += 1; for (const controller of controllers) controller.abort(); };
+}

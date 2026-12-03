@@ -5,7 +5,9 @@ import { html, mount } from "../js/dom.js";
 import { testAsync } from "./runner.js";
 import { sessionTestService, sessionTestSettle, sessionTestId, SESSION_TEST_ME } from "./sessions.test.js";
 import { sessionRunTestService, sessionRunTestPeople } from "./session-run.test.js";
+import { feeTestService, reportTestService } from "./session-admin.test.js";
 import { pickupTestService, pickupTestRow } from "./pickup.test.js";
+import { adminTestService } from "./admins.test.js";
 
 const SESSION_APP_ACCOUNT_A = "c0340000-0000-4000-8000-000000000701";
 const SESSION_APP_ACCOUNT_B = "c0340000-0000-4000-8000-000000000702";
@@ -39,7 +41,8 @@ function sessionAppFactory() {
   return factory;
 }
 function sessionAppFixture({ hash = "#/sessions", session = sessionAppSession(), factory = sessionAppFactory(),
-  client = {}, enabled = true, peopleFactory = null, pickupFactory = null, preview = null } = {}) {
+  client = {}, enabled = true, peopleFactory = null, feeFactory = null, pickupFactory = null, preview = null,
+  adminFactory = null } = {}) {
   const originalUrl = location.href; const originalTitle = document.title; const previousFocus = document.activeElement;
   history.replaceState(null, "", hash);
   const root = document.createElement("div");
@@ -55,8 +58,10 @@ function sessionAppFixture({ hash = "#/sessions", session = sessionAppSession(),
       requestLink: async () => { throw new Error("This test must not request an email link."); } },
     createSessions: factory };
   if (peopleFactory) options.createSessionPeople = peopleFactory;
+  if (feeFactory) options.createFees = feeFactory;
   if (pickupFactory) options.createPickup = pickupFactory;
   if (preview) options.preview = preview;
+  if (adminFactory) options.createAdmins = adminFactory;
   // The tests never touch this browser's real storage for names added without an account.
   options.sessionDevice = { get: () => null, ensure: () => "t".repeat(64) };
   // "shipped" leaves the switch out, which proves what app/config.js does on its own.
@@ -283,4 +288,72 @@ testAsync("[sessions app] the management screen handles training only when sessi
       t.equal(document.title.startsWith(title), true, document.title);
     } finally { view.dispose(); }
   }
+});
+
+testAsync("[sessions app] Fees and Attendance are admin screens, in the navigation for admins only", async (t) => {
+  for (const hash of ["#/admin/fees", "#/admin/attendance"]) {
+    const signedOut = sessionAppFixture({ hash });
+    try {
+      await signedOut.app.start(); await sessionTestSettle();
+      t.equal(signedOut.main.querySelector("h1").textContent, "Sign in required", hash);
+    } finally { signedOut.dispose(); }
+    const member = sessionAppFixture({ hash, session: sessionAppSession({ authenticated: true }) });
+    try {
+      await member.app.start(); await sessionTestSettle();
+      t.equal(member.main.querySelector("h1").textContent, "You do not have access", hash);
+      t.equal(member.factory.instances.length, 0, hash);
+      t.assert(!member.nav().includes("Fees") && !member.nav().includes("Attendance"), member.nav().join(","));
+    } finally { member.dispose(); }
+    const off = sessionAppFixture({ hash, enabled: false, session: sessionAppSession({ authenticated: true, roles: ["admin"] }) });
+    try {
+      await off.app.start(); await sessionTestSettle();
+      t.equal(off.main.querySelector("h1").textContent, "Page not found", hash);
+      t.assert(!off.nav().includes("Fees") && !off.nav().includes("Attendance") && !off.nav().includes("Run sessions"), off.nav().join(","));
+    } finally { off.dispose(); }
+  }
+  const admin = () => sessionAppSession({ authenticated: true, roles: ["admin"] });
+  const fees = [];
+  const feeScreen = sessionAppFixture({ hash: "#/admin/fees", session: admin(),
+    feeFactory: (scope) => { const service = feeTestService(); fees.push({ scope, service }); return service; } });
+  try {
+    await feeScreen.app.start(); await sessionTestSettle();
+    t.equal(feeScreen.main.querySelector("h1").textContent, "Fees");
+    t.equal(fees.length, 1);
+    t.equal(fees[0].scope.isCurrent(), true);
+    t.assert(["Run sessions", "Attendance", "Fees"].every((label) => feeScreen.nav().includes(label)), feeScreen.nav().join(","));
+    feeScreen.session.set({ roles: [] });
+    await sessionTestSettle();
+    t.equal(fees[0].scope.isCurrent(), false, "the screen stops being current when the admin role goes");
+    t.equal(feeScreen.main.querySelector("h1").textContent, "You do not have access");
+  } finally { feeScreen.dispose(); }
+  const reports = [];
+  const reportScreen = sessionAppFixture({ hash: "#/admin/attendance", session: admin(),
+    factory: (scope) => { const service = reportTestService(); reports.push({ scope, service }); return service; } });
+  try {
+    await reportScreen.app.start(); await sessionTestSettle();
+    t.equal(reportScreen.main.querySelector("h1").textContent, "Attendance");
+    t.equal(reports[0].service.calls.report.length, 1);
+    t.equal(reportScreen.root.querySelector('#app-nav a[href="#/admin/attendance"]').getAttribute("aria-current"), "page");
+  } finally { reportScreen.dispose(); }
+});
+
+testAsync("[sessions app] the Admins page is for admins only and knows which account is signed in", async (t) => {
+  const member = sessionAppFixture({ hash: "#/admin/admins", session: sessionAppSession({ authenticated: true }) });
+  try {
+    await member.app.start(); await sessionTestSettle();
+    t.equal(member.main.querySelector("h1").textContent, "You do not have access");
+    t.assert(!member.nav().includes("Admins"), member.nav().join(","));
+  } finally { member.dispose(); }
+  const built = [];
+  const admin = sessionAppFixture({ hash: "#/admin/admins", session: sessionAppSession({ authenticated: true, roles: ["admin"] }),
+    adminFactory: (scope) => { const service = adminTestService(); built.push({ scope, service }); return service; } });
+  try {
+    await admin.app.start(); await sessionTestSettle();
+    t.equal(admin.main.querySelector("h1").textContent, "Admins");
+    t.equal(built.length, 1);
+    t.assert(admin.nav().includes("Admins"), admin.nav().join(","));
+    // The invented admin has the id of the fixture's signed-in account: the page must know it is them.
+    t.equal(admin.main.querySelector("[data-admin-self]").textContent, "you");
+    t.equal(admin.main.querySelectorAll("[data-admin-remove]").length, 0, "nobody removes their own admin role");
+  } finally { admin.dispose(); }
 });

@@ -1,8 +1,7 @@
-# Session sign-up, attendance and fees
+# Session sign-up, attendance and fees: as built
 
-**Status:** being built in a chain of pull requests: the database first (migration 0006), then
-the app's calls to it, then the screens. Migration 0006 is applied to no hosted project yet, and
-nothing here is visible to a member until the switch in `app/config.js` is turned on.
+**Status:** built and tested in CI, switched off. Migration 0006 is applied to no hosted project
+yet. Nothing here is visible to a member until the switch in `app/config.js` is turned on.
 
 All wording on the screens is new copy and is waiting for the owner's review.
 Names, times and amounts in the examples are placeholders.

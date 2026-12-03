@@ -1,0 +1,111 @@
+# Session sign-up, teams, check-in and fees
+
+Screens for training sessions, pickups and games, on top of migration 0006. The rules and the
+reasons are in [docs/design/sessions.md](../docs/design/sessions.md); the database functions and
+how to apply them are in [supabase/0006-sessions.md](../supabase/0006-sessions.md).
+
+**Switched off.** `SESSIONS_ENABLED` in `config.js` is `false`, so none of these screens or their
+navigation entries exist for anyone. Every word on them is new copy that the owner has not
+reviewed.
+
+## Screens
+
+| Address | For | File |
+|---|---|---|
+| `#/sessions`, `#/games` | Everyone | `views/sessions.js` |
+| `#/sessions/<id>` | Everyone | `views/sessions.js` |
+| `#/sessions/run` | Admins and captains | `views/session-run.js` |
+| `#/sessions/<id>/check-in` | Admins and captains | `views/session-run.js` |
+| `#/manage/pickup` | Admins and team organisers | `views/pickup.js`: every type of session, teams, "Copy to a new date" |
+| `#/admin/fees` | Admins | `views/session-admin.js` |
+| `#/admin/attendance` | Admins | `views/session-admin.js` |
+| `#/admin/admins` | Admins | `views/admins.js` |
+
+| Module | What it talks to |
+|---|---|
+| `js/sessions.js` | The session functions of 0006 |
+| `js/device.js` | This browser's storage: the secret for names added without an account |
+| `js/pickup.js` | The management functions of 0005 and 0006 |
+| `js/fees.js` | The fee list |
+| `js/admins.js` | Account rows, for the Admins page |
+| `js/preview.js` | The preview link |
+
+Each module checks every field of every answer and refuses an answer that is not exactly as
+expected, so a screen never shows half-understood data.
+
+## Signing up, two ways
+
+- **With an account.** The person signs in once and stays signed in. One tap signs them up as
+  themselves; the button names the team in a session with teams.
+- **By name, without an account.** The session page has a name field. The first time, the browser
+  makes a random secret and keeps it (`calblue.sessions.device` in its storage). The database
+  stores only a hash of it. From then on that browser gets its names back, signs them up with one
+  tap, and is the only one, besides the admins, that can take them off a list.
+
+Clearing the browser's storage loses the secret: the names stay on their lists, and only an
+admin can take them off. A name added this way has no account, so its fee reaches nobody's bill.
+
+## The switch and the preview link
+
+- `SESSIONS_ENABLED = true` in `config.js` turns the screens on for everyone.
+- `?preview=sessions` on the app's address (for example
+  `http://localhost:8080/app/?preview=sessions`) turns them on in one browser while the switch is
+  off. A banner says so and has a button to turn it off; `?preview=off` does the same.
+
+Neither is access control. They show or hide screens. What anyone may read or do is decided by
+the database, whether or not a screen for it is shown.
+
+With the switch off and no preview, the app behaves exactly as before this work: the Games
+placeholder, and "Manage pickup" with pickup games only.
+
+## What the screens rely on
+
+- Sign-up, cancel, teams, moves, check-in, finishing, the to-finish list, the report and the
+  management list call the functions of migration 0006.
+- The Fees page reads and adds rows of `fee_schedules`. The Admins page reads and updates rows of
+  `profiles`. Finding a member by name and recording a guest at check-in read and add rows of
+  `players`. The released rules let only admins do these for other people.
+  `supabase/tests/0006_sessions_smoke.sql` pins each, for an admin and for a member.
+
+## Behaviour worth knowing
+
+- **One tap, one answer.** A sign-up that lands on the waitlist says so with the position. A
+  repeat tap returns the same sign-up. A typed name keeps the same id until its sign-up is
+  confirmed, so a lost answer never adds the name twice.
+- **Teams.** A team that is full is not offered. When every team is full the button joins the
+  waitlist. A player in a team can move to another team that has room while sign-up is open.
+- **Unclear answers are not retried blindly.** When a change may or may not have reached the
+  database, the screen says it could not confirm and reads the current state again.
+- **Organisers.** On the roster page an admin adds a member or a guest (ticking "they are here
+  now" marks them present), takes a name off before kick-off, and moves players; a captain moves
+  players and marks attendance.
+- **Finishing shows before it writes.** "Finish session" shows who will be charged and how much.
+  "Finalise and write charges" sends that count and total back. If attendance changed in between,
+  nothing is written and the new preview is shown.
+- **Admins.** Nobody changes their own admin role, so the last admin cannot lock everyone out.
+  A change is refused when the account's roles changed since the list was loaded.
+- **Copy to a new date** opens a new draft with the same details and teams and every time moved
+  one week later. Nothing is saved until the form is saved.
+- **Times** are shown in the session's own timezone, not the browser's.
+- **CSV downloads** put a `'` before a cell that starts with `=`, `+`, `-` or `@`, so a
+  spreadsheet does not run a player's name as a formula.
+
+## Tests
+
+```bash
+python3 scripts/run_js_tests.py          # logic: sessions, device, fees, preview and the rest
+python3 scripts/run_async_js_tests.py    # services against exact doubles of the database calls
+python3 scripts/run_browser_tests.py     # every screen in headless Chrome
+```
+
+The browser suites use invented in-memory services: no Auth, database or network call is made.
+The database side is tested separately against a real Postgres in CI.
+
+One CI check joins the two sides: `python3 scripts/run_db_tests.py contract` asks the real
+database everything a screen asks and passes each answer through the modules above. It also
+compares the parameter names each call sends with the names the database function has. If a
+function and the code that calls it ever drift apart, that check fails instead of a member
+seeing "Sessions could not be loaded".
+
+Not covered by any automated test: real Auth sessions, the Supabase client library on the wire,
+and the screens on real phones. That is what the pass by hand is for.

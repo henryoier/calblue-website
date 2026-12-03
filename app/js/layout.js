@@ -21,6 +21,9 @@ export const SESSIONS_NAV_ITEM = { href: "#/sessions", path: "/sessions", label:
 // note on the session list. Admins also get it in the navigation.
 export const SESSIONS_ADMIN_NAV_ITEMS = [
   { href: "#/sessions/run", path: "/sessions/run", label: "Run sessions", roles: ["admin"] },
+  { href: "#/admin/attendance", path: "/admin/attendance", label: "Attendance", roles: ["admin"] },
+  { href: "#/admin/fees", path: "/admin/fees", label: "Fees", roles: ["admin"] },
+  { href: "#/admin/admins", path: "/admin/admins", label: "Admins", roles: ["admin"] },
 ];
 
 export function visibleNavItems({ authenticated = false, roles = [], sessionsEnabled = false } = {}) {
