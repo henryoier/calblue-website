@@ -12,7 +12,8 @@ import { recordedText } from "./zh.recorder.js";
 /** The suites whose screens are in Chinese. A suite joins this list when its screens are translated. */
 export const ZH_SUITES = Object.freeze(["layout", "home", "sign-in", "sign-in code", "sign-in code app", "sessions list",
   "session page", "messages", "sessions app", "app", "identity view", "verification view", "pickup view", "pickup app",
-  "pickup sessions", "manage sessions", "check-in", "run list", "attendance", "fees", "admins", "drafts", "(unnamed)"]);
+  "pickup sessions", "manage sessions", "check-in", "run list", "attendance", "fees", "admins", "drafts", "league picker",
+  "identity league", "avatar", "(unnamed)"]);
 
 // Test data that stands on a screen by itself: invented people, sessions, fields and addresses.
 // A whole piece of text must match; a sentence that only contains a name needs a pattern in the

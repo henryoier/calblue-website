@@ -4,6 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
+<!-- No test fetches a picture from another site. A player's league photo is addressed at the
+     league's own site; here the browser refuses it, and the screen falls back to the initials. -->
+<meta http-equiv="Content-Security-Policy" content="img-src 'self' data: blob:">
 <title>CalBlue app tests</title>
 <link rel="stylesheet" href="../../styles.css">
 <link rel="stylesheet" href="../css/app.css">
@@ -56,6 +59,9 @@
       await import("./sessions.suites.test.js");
       await import("./sessions.test.js");
       await import("./league.suites.test.js");
+      await import("./league-picker.test.js");
+      await import("./sessions.league.test.js");
+      await import("./identity-league.test.js");
       await import("./session-run.test.js");
       await import("./fees.suites.test.js");
       await import("./preview.suites.test.js");

@@ -20,6 +20,13 @@ export const SESSIONS_ENABLED = false;
 // app/sign-in.md, "Sign-in with a code".
 export const SIGN_IN_CODE_ENABLED = false;
 
+// Linking an identity to the NCCSF league's record of the player, so that their name and photo are
+// filled in (migration 0007). Keep this false until 0007 is applied to the production project and
+// the site publishes the league's player lists: app/league.md.
+export const LEAGUE_LINK_ENABLED = false;
+// The league's player lists the public site publishes (scripts/sync_league.py writes them).
+// The address is relative to the app's page.
+export const LEAGUE_SOURCE = "../data/nccsf-league.json";
 // The league schedules the public site publishes (its sync jobs write them). The drafts screen
 // reads them to suggest the coming games. The addresses are relative to the app's page.
 export const FIXTURE_SOURCES = Object.freeze([

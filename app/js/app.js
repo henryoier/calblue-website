@@ -10,7 +10,8 @@ import { createFeeService } from "./fees.js";
 import { sessionDeviceFromPage } from "./device.js";
 import { createAdminService } from "./admins.js";
 import { draftLoadFixtures } from "./drafts.js";
-import { FIXTURE_SOURCES, SESSIONS_ENABLED, SIGN_IN_CODE_ENABLED } from "../config.js";
+import { createLeagueService } from "./league.js";
+import { FIXTURE_SOURCES, LEAGUE_LINK_ENABLED, LEAGUE_SOURCE, SESSIONS_ENABLED, SIGN_IN_CODE_ENABLED } from "../config.js";
 import * as defaultSession from "./session.js";
 import { createRouter, navigate, buildHash } from "./router.js";
 import { renderLayout, renderLoading, renderError, renderAccessDenied, renderConnectionStatus } from "./layout.js";
@@ -34,11 +35,15 @@ export function createApp({ root = document, session = defaultSession, loadClien
   createFees = createFeeService, sessionsEnabled: sessionsForEveryone = SESSIONS_ENABLED, preview = null,
   sessionDevice = sessionDeviceFromPage(), createAdmins = createAdminService,
   loadFixtures = ({ signal } = {}) => draftLoadFixtures((url, init) => fetch(url, init), FIXTURE_SOURCES, { signal }),
-  signInCode = SIGN_IN_CODE_ENABLED } = {}) {
+  signInCode = SIGN_IN_CODE_ENABLED, leagueLink = LEAGUE_LINK_ENABLED,
+  createLeague = (options) => createLeagueService({ fetcher: (url, init) => fetch(url, init), url: LEAGUE_SOURCE, ...options }) } = {}) {
   // The session screens are shown when they are switched on for everyone, or when this browser
   // asked to preview them (js/preview.js). Either way the database decides what an account may do.
   const previewing = sessionsForEveryone !== true && preview?.on === true;
   const sessionsEnabled = sessionsForEveryone === true || previewing;
+  // Linking to a league player is part of the session screens: on for everyone when it is switched
+  // on, and in a preview.
+  const leagueEnabled = sessionsEnabled && (leagueLink === true || previewing);
   // Creating the flow captures and removes callback credentials BEFORE getClient.
   // auth-js 2.65.0 can auto-exchange PKCE even with detectSessionInUrl: false.
   const headerEl = root.querySelector("#app-header");
@@ -94,7 +99,10 @@ export function createApp({ root = document, session = defaultSession, loadClien
       isCurrent: () => context.isCurrent() && client === identityClient
         && session.isAuthenticated() && session.getSession()?.user?.id === accountId,
     });
-    return identityView(mainEl, { service, context, sessions: sessionsEnabled === true });
+    const league = leagueEnabled && identityClient && accountId
+      ? createLeague({ client: identityClient, isCurrent: () => context.isCurrent() && client === identityClient
+        && session.isAuthenticated() && session.getSession()?.user?.id === accountId }) : null;
+    return identityView(mainEl, { service, context, sessions: sessionsEnabled === true, league });
   }
 
   function verificationIsCurrent() {
@@ -165,7 +173,10 @@ export function createApp({ root = document, session = defaultSession, loadClien
       const profiles = createIdentity({ client: sessionsClient, accountId, isCurrent: sessionsContext.isCurrent });
       return (await profiles.create("self", { display_name: name }, { signal })).id;
     };
-    return view(mainEl, { service, context: sessionsContext, signInHref: signInHref(), createProfile, ...options });
+    // For that first sign-up too: picking oneself from the league's players.
+    const league = leagueEnabled && sessionsClient && accountId
+      ? createLeague({ client: sessionsClient, isCurrent: sessionsContext.isCurrent }) : null;
+    return view(mainEl, { service, context: sessionsContext, signInHref: signInHref(), createProfile, league, ...options });
   }
   const renderSessions = (_params, _query, context) => sessionScreen(sessionsView, {}, context);
   const renderSession = (params, _query, context) => sessionScreen(sessionDetailView, { session: params.session }, context);

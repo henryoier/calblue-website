@@ -444,8 +444,24 @@ body {
 /* An avatar is a photo, or two characters of the name (data-initials) on one of eight colours. */
 .app-avatar { display: grid; place-items: center; width: 3rem; height: 3rem; border-radius: 50%; overflow: hidden;
   background: var(--navy, #071b3f); color: #fff; font-size: 1rem; font-weight: 700; line-height: 1; }
+.app-avatar { position: relative; }
 .app-avatar::before { content: attr(data-initials); }
-.app-avatar img { width: 100%; height: 100%; object-fit: cover; }
+/* The photo lies over the characters; they show while it loads and when it cannot be loaded. */
+.app-avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+/* Picking yourself from the league's players: a team, then its faces. */
+.app-league { display: grid; gap: 0.6rem; margin-top: 0.75rem; padding-top: 0.75rem; border-top: 1px solid #e2e8f0; min-width: 0; }
+.app-league p { margin: 0; }
+.app-league select { font: inherit; padding: 0.5rem 0.65rem; border: 1px solid #94a3b8; border-radius: 0.4rem; min-width: 0; max-width: 100%; }
+.app-league-faces { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(5.25rem, 1fr)); gap: 0.5rem; }
+.app-league-face { display: grid; justify-items: center; align-content: start; gap: 0.3rem; width: 100%; min-height: 6rem; padding: 0.5rem 0.25rem;
+  border: 1px solid #cbd5e1; border-radius: 0.5rem; background: #fff; color: inherit; font: inherit; font-size: 0.85rem; line-height: 1.25;
+  text-align: center; overflow-wrap: anywhere; cursor: pointer; }
+.app-league-face:hover, .app-league-face:focus-visible { border-color: var(--blue, #1268e8); outline: 2px solid var(--blue, #1268e8); outline-offset: 1px; }
+.app-league-face-taken { cursor: default; background: #f1f5f9; color: #475569; }
+.app-league-face-taken:hover { border-color: #cbd5e1; outline: none; }
+.app-league-face-taken .app-avatar { opacity: 0.55; }
+.app-league-taken { font-size: 0.75rem; }
+.app-league-picked { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
 .app-avatar-0 { background: #071b3f; } .app-avatar-1 { background: #1d4ed8; } .app-avatar-2 { background: #0f766e; }
 .app-avatar-3 { background: #7c2d12; } .app-avatar-4 { background: #6d28d9; } .app-avatar-5 { background: #b45309; }
 .app-avatar-6 { background: #be123c; } .app-avatar-7 { background: #15803d; }

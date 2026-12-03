@@ -4,7 +4,9 @@
 // All wording here is new copy.
 import { html, mount } from "../js/dom.js";
 import { createNotice } from "../js/notice.js";
-import { SESSION_LIMITS, sessionId, sessionActionLabel, sessionAvatar, sessionChoice, sessionClockText, sessionDayText,
+import { avatarTemplate, avatarFallback } from "./avatar.js";
+import { leaguePicker } from "./league-picker.js";
+import { SESSION_LIMITS, sessionId, sessionActionLabel, sessionChoice, sessionClockText, sessionDayText,
   sessionFeeText, sessionListName, sessionPlacesText, sessionProblemText, sessionResultText, sessionStateText,
   sessionTypeLabel } from "../js/sessions.js";
 
@@ -241,6 +243,12 @@ export function sessionsView(mainEl, { service, context = {}, signInHref = "#/si
 }
 
 // What to say when a member's first sign-up stopped at saving their name (the identity service's failures).
+// When the league player a member picked could not be linked. The sign-up itself went through.
+const LEAGUE_PROBLEMS = {
+  taken: "That league player is already linked to another account, so your photo was not added. If that is you, tell an organiser.",
+  other: "Your league photo could not be added. You can add it later in My identity.",
+};
+
 const PROFILE_PROBLEMS = {
   invalid_identity: "Type a name of 1 to 40 characters.",
   identity_exists: "Your account already has a player profile. Use the button above.",
@@ -251,8 +259,10 @@ const PROFILE_PROBLEMS = {
 
 // `createProfile(name, { signal })` saves the signed-in member's player profile and resolves to its
 // id. With it, a member who has no profile yet is asked for a name once, here, and signed up with it.
+// `league` is the league service (js/league.js). With it, that member can pick themselves from the
+// NCCSF league's players instead of typing, and their league photo is linked to the new profile.
 export function sessionDetailView(mainEl, { service, context = {}, session: requested, signInHref = "#/sign-in",
-  createProfile = null } = {}) {
+  createProfile = null, league = null } = {}) {
   mount(mainEl, html`
     <section class="app-sessions app-sessions-detail" aria-labelledby="session-title">
       <p><a href="#/sessions">All sessions</a></p>
@@ -270,13 +280,35 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
   const controllers = { read: null, write: null };
   const key = sessionId(requested);
   const available = ["detail", "signUp", "cancel"].every((name) => typeof service?.[name] === "function");
+  const stopPhotos = avatarFallback(section);
+  const leagueOn = typeof league?.link === "function";
   let data = null;
   let generation = 0;
   let busy = false;
+  // The league picker keeps what it shows while the page around it is drawn again.
+  let leagueRoot = null;
+  let picker = null;
+  let leaguePick = null;
+  let leagueNote = "";
 
   function controls() {
     for (const button of section.querySelectorAll("button")) button.disabled = busy || !available || !key;
     body.setAttribute("aria-busy", busy ? "true" : "false");
+  }
+
+  function placePicker() {
+    const slot = body.querySelector("[data-session-league]");
+    if (!slot) return;
+    if (!picker) {
+      leagueRoot = mainEl.ownerDocument.createElement("div");
+      picker = leaguePicker(leagueRoot, { league, isCurrent: view.current,
+        onPick(player) {
+          leaguePick = player;
+          const input = section.querySelector("#session-name");
+          if (input && player) input.value = player.name.slice(0, 40);
+        } });
+    }
+    slot.append(leagueRoot);
   }
 
   function times(session) {
@@ -289,14 +321,13 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
   }
 
   // The list is in sign-up order and numbered, as the club's group-chat lists are. Each name has a
-  // round avatar over it: two characters of the name on a colour. The characters are drawn by the
-  // stylesheet from data-initials, so they are not part of the page's text.
+  // round avatar over it: the league's photo of the player when they linked one, else two characters
+  // of the name on a colour. The characters are drawn by the stylesheet, so they are not page text.
   function people() {
     const { session, attendees, waitlist } = data;
     const person = (entry) => {
-      const avatar = sessionAvatar(entry.display_name);
       // No white space between the two: an item's text is the name and nothing else.
-      return html`<li><span class="app-avatar app-avatar-${avatar.tone}" aria-hidden="true" data-initials="${avatar.text}"></span><span
+      return html`<li>${avatarTemplate(entry.display_name, entry.photo_url)}<span
         class="app-sessions-face-name">${entry.jersey_number == null ? null
           : html`<span class="app-sessions-number">#${entry.jersey_number}</span> `}${
           entry.display_name.trim() || "Unnamed player"}${entry.participation === "keeper" ? " (keeper)" : ""}</span></li>`;
@@ -331,9 +362,11 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
     if (full && !session.waitlist_enabled) return null;
     const open = full ? [] : teamsOf(session).filter(roomIn);
     const first = players.length === 0;
-    // The one name this phone already uses is offered, unless that name is on this list already.
-    const known = member && players.length === 1 && !signUps.some((signUp) => signUp.player_id === players[0].id)
-      ? players[0].display_name.trim() : "";
+    // The name picked from the league is offered; else the one name this phone already uses, unless
+    // that name is on this list already.
+    const known = member && leaguePick ? leaguePick.name.slice(0, 40)
+      : member && players.length === 1 && !signUps.some((signUp) => signUp.player_id === players[0].id)
+        ? players[0].display_name.trim() : "";
     return html`<form data-session-name-form="${member ? "member" : "name"}" class="app-sessions-fields" autocomplete="off" novalidate>
       <div class="app-sessions-field"><label for="session-name">${member ? "Your name on the list" : first ? "Your name" : "Add another name"}</label>
         <input id="session-name" name="name" type="text" maxlength="40" value="${known}"></div>
@@ -342,7 +375,8 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
           data-name-team="${team.id}">Join ${team.name}</button>`)
         : html`<button type="submit" class="app-button">${member ? "Sign up" : first ? "Add my name" : "Add this name"}</button>`}
       ${member
-        ? html`<p class="app-muted" data-session-first-time>You are asked this once. The name is saved with your account, and from then on one tap signs you up. You can change it in <a href="#/identity">My identity</a>.</p>`
+        ? html`<p class="app-muted" data-session-first-time>You are asked this once. The name is saved with your account, and from then on one tap signs you up. You can change it in <a href="#/identity">My identity</a>.</p>
+          ${leagueOn ? html`<div data-session-league></div>` : null}`
         : html`<p class="app-muted">No account needed. This phone remembers the name, so only this phone and the organisers can take it off the list.</p>`}
     </form>`;
   }
@@ -362,6 +396,15 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
       if (member) {
         // Two steps. If the second fails the profile stays, and the page then offers the one-tap button.
         const player = await createProfile(shown, { signal: controller.signal });
+        // In between: the league player they picked. A link that fails never stops the sign-up.
+        const wanted = leagueOn ? leaguePick : null;
+        leagueNote = "";
+        if (wanted) {
+          try { await league.link(wanted.ref, wanted.extension, { signal: controller.signal }); }
+          catch (error) { leagueNote = LEAGUE_PROBLEMS[error?.code === "taken" ? "taken" : "other"]; }
+          leaguePick = null;
+          picker?.reset();
+        }
         const result = await service.signUp(key, player, { team, signal: controller.signal });
         message = sessionResultText(result, { display_name: shown, is_self: true });
       } else {
@@ -407,12 +450,14 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
         ${viewer.signedIn && !firstTime() && !players.some((player) => !player.by_name)
           ? html`<p>To sign up with your account, first add your player profile in <a href="#/identity">My identity</a>.</p>` : null}
         ${nameForm()}
+        ${leagueNote ? html`<p class="app-muted" data-session-league-note>${leagueNote}</p>` : null}
         ${!viewer.signedIn ? html`<p data-session-sign-in>Have an account? <a href="${signInHref}">Sign in</a> to sign up with it.</p>` : null}
       </section>
       <section class="app-state" aria-labelledby="session-people-title">
         <h2 id="session-people-title">Who's coming (${session.places_taken})</h2>
         ${people()}
       </section>`);
+    placePicker();
   }
 
   async function load() {
@@ -465,5 +510,7 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
     generation += 1;
     controllers.read?.abort();
     controllers.write?.abort();
+    stopPhotos();
+    picker?.dispose();
   };
 }

@@ -9,6 +9,7 @@ import { feeTestService, reportTestService } from "./session-admin.test.js";
 import { pickupTestService, pickupTestRow } from "./pickup.test.js";
 import { adminTestService } from "./admins.test.js";
 import { draftTestService } from "./session-drafts.test.js";
+import { leagueTestService } from "./league-picker.test.js";
 
 const SESSION_APP_ACCOUNT_A = "c0340000-0000-4000-8000-000000000701";
 const SESSION_APP_ACCOUNT_B = "c0340000-0000-4000-8000-000000000702";
@@ -43,7 +44,7 @@ function sessionAppFactory() {
 }
 function sessionAppFixture({ hash = "#/sessions", session = sessionAppSession(), factory = sessionAppFactory(),
   client = {}, enabled = true, peopleFactory = null, feeFactory = null, pickupFactory = null, preview = null,
-  adminFactory = null, loadFixtures = null, identityFactory = null } = {}) {
+  adminFactory = null, loadFixtures = null, identityFactory = null, leagueFactory = null, leagueLink = "shipped" } = {}) {
   const originalUrl = location.href; const originalTitle = document.title; const previousFocus = document.activeElement;
   history.replaceState(null, "", hash);
   const root = document.createElement("div");
@@ -64,6 +65,10 @@ function sessionAppFixture({ hash = "#/sessions", session = sessionAppSession(),
   if (preview) options.preview = preview;
   if (adminFactory) options.createAdmins = adminFactory;
   if (identityFactory) options.createIdentity = identityFactory;
+  // The tests never fetch the public site's league lists: without a double there is no league service.
+  options.createLeague = leagueFactory || (() => null);
+  // "shipped" leaves the switch out, which proves what app/config.js does on its own.
+  if (leagueLink !== "shipped") options.leagueLink = leagueLink;
   // The tests never fetch the public site's schedule files.
   options.loadFixtures = loadFixtures || (async () => ({ fixtures: [], failed: [] }));
   // The tests never touch this browser's real storage for names added without an account.
@@ -483,4 +488,63 @@ testAsync("[sessions app] a visitor who is not signed in is given no way to save
     t.equal(made.length, 0);
     t.equal(factory.instances[factory.instances.length - 1].service.calls.signUpByName.length, 1);
   } finally { view.dispose(); }
+});
+
+// ---- Finding yourself in the league ------------------------------------------------------------
+
+function sessionAppFirstTimer() {
+  const factory = (scope) => { const service = sessionTestService({ players: [] }); factory.instances.push({ scope, service }); return service; };
+  factory.instances = [];
+  return factory;
+}
+function sessionAppLeague() {
+  const factory = (scope) => { const league = leagueTestService(); factory.made.push({ scope, league }); return league; };
+  factory.made = [];
+  return factory;
+}
+
+testAsync("[sessions app] finding yourself in the league is off as shipped, and on when it is switched on or in a preview", async (t) => {
+  const page = { hash: `#/sessions/${sessionTestId(1)}` };
+  const member = () => sessionAppSession({ authenticated: true });
+  for (const [label, setup, shown] of [
+    ["as shipped", { session: member() }, false],
+    ["switched off", { session: member(), leagueLink: false }, false],
+    ["switched on", { session: member(), leagueLink: true }, true],
+    ["in a preview", { session: member(), enabled: false, preview: { on: true, end() {} } }, true],
+    ["switched on, signed out", { leagueLink: true }, false],
+  ]) {
+    const leagueFactory = sessionAppLeague();
+    const view = sessionAppFixture({ ...page, factory: sessionAppFirstTimer(), leagueFactory, ...setup });
+    try {
+      await view.app.start(); await sessionTestSettle();
+      t.equal(view.main.querySelector("[data-session-name-form]") !== null, true, `${label}: the page has its name form`);
+      t.equal(view.main.querySelector("[data-session-league] [data-league]") !== null, shown, label);
+      t.equal(leagueFactory.made.length > 0, shown, `${label}: a league service is made only when it is used`);
+      if (shown) {
+        const { scope, league } = leagueFactory.made[leagueFactory.made.length - 1];
+        t.equal(typeof scope.isCurrent, "function");
+        t.assert(scope.client !== undefined && scope.client !== null, "the service is bound to the account's client");
+        t.equal(league.calls.lists.length + league.calls.links.length, 0, "nothing is asked until the member opens the picker");
+      }
+    } finally { view.dispose(); }
+  }
+});
+
+testAsync("[sessions app] My identity has the league block when finding yourself in the league is on", async (t) => {
+  const own = { id: sessionTestId(978), account_id: SESSION_APP_ACCOUNT_A, guardian_account_id: null, display_name: "Demo Member",
+    verification_status: "pending", is_public: false, default_positions: [], preferred_number: null };
+  const identityFactory = () => ({ list: async () => ({ own, children: [] }), load: async () => { throw new Error("not used"); },
+    create: async () => { throw new Error("not used"); }, update: async () => { throw new Error("not used"); } });
+  for (const [leagueLink, shown] of [[true, true], [false, false], ["shipped", false]]) {
+    const leagueFactory = sessionAppLeague();
+    const view = sessionAppFixture({ hash: "#/identity", session: sessionAppSession({ authenticated: true }), identityFactory,
+      leagueFactory, leagueLink });
+    try {
+      await view.app.start(); await sessionTestSettle(); await sessionTestSettle();
+      t.equal(view.main.querySelector("h1").textContent, "My identity");
+      t.equal(view.main.querySelector("[data-identity-league] h2")?.textContent || null, shown ? "League photo" : null, String(leagueLink));
+      t.equal(leagueFactory.made.length, shown ? 1 : 0);
+      if (shown) t.equal(leagueFactory.made[0].league.calls.links.length, 1, "the member's own link is read");
+    } finally { view.dispose(); }
+  }
 });

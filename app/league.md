@@ -1,0 +1,78 @@
+# Finding yourself in the NCCSF league
+
+A member who plays in the NCCSF league can pick their own record from the league's player lists.
+Their name is filled in from it, and the league's small photo of them shows beside their name on
+the session lists. The database side is migration 0007:
+[supabase/0007-league-link.md](../supabase/0007-league-link.md).
+
+**Switched off.** `LEAGUE_LINK_ENABLED` in `config.js` is `false`, so nobody is offered the picker.
+A browser with the sessions preview on (`?preview=sessions`) is offered it. Every word on it is
+new copy that the owner has not reviewed.
+
+## Where it shows
+
+| Where | For | File |
+|---|---|---|
+| A session's page, in the name form | A signed-in member with no identity yet, signing up for the first time | `views/sessions.js`, `views/league-picker.js` |
+| My identity, the "League photo" block | A member with an identity of their own | `views/identity-league.js`, `views/league-picker.js` |
+| Every session's list of names | Everyone: a linked player's avatar is their league photo | `views/avatar.js` |
+
+| Module | What it talks to |
+|---|---|
+| `js/league.js` | The three league functions of 0007, and the league's lists that the site publishes |
+
+## How it goes
+
+On a session's page a first-time member sees the one field for their name, as before, and under
+it "Find yourself in the league". They choose their team and tap their own face. The name field
+is filled with the league's name and can still be changed. Signing up then does three things in
+order: saves the identity, links it to the league player, signs them up. A link that fails never
+stops the sign-up; the page says in one line why there is no photo.
+
+A league player linked to one account cannot be picked by another: the face stays in the list,
+greyed, with "Linked to another account". In My identity a member links, or removes their link.
+
+## Where the players come from
+
+`LEAGUE_SOURCE` in `config.js` is the address of the league's lists, relative to the app's page:
+`../data/nccsf-league.json`, which `scripts/sync_league.py` builds from the league's public team
+pages once a day. `leagueCleanLists` in `js/league.js` accepts the file only as that script writes
+it. An empty file, a missing one or a damaged one gives "The league's player lists are not
+available right now", and people type a name as before.
+
+Team and player names are the league's and are not translated (`translate="no"`).
+
+## Photos
+
+- The only photo address the app ever puts into a picture is the league's small photo of a
+  player: `https://nccsf.org/en/img/player/photo/<folder>/thumb-<id>.jpg`, `.jpeg` or `.png`
+  (`sessionPhoto` in `js/sessions.js`). The database lets only such an address out to a list, and
+  the app checks it again. Anything else is left out, and the name's initials show.
+- The browser loads the photo from the league's site when the list is shown. The app's page sends
+  no referrer. A photo that does not load is taken away, and the initials under it show.
+- The initials are always there, under the photo: they show while it loads.
+
+## Behaviour worth knowing
+
+- Nothing proves that a member is the player they picked. First come, first served; an admin can
+  remove a link in the database (the guide to 0007 says how). No screen does that yet.
+- The picker asks for nothing until it is opened. Opening it fetches the league's lists and asks
+  the database which players are taken.
+- The league's name can be longer than the 40 characters a list name may have. The name field
+  takes its first 40.
+- A member who already has an identity is not offered the picker on a session's page. They link
+  in My identity.
+- A parent links their own identity, never a child's.
+
+## Tests
+
+| File | What it covers |
+|---|---|
+| `tests/league.logic.js` | What is accepted from the league file and from the database, what is sent, the refusals by name (also run from the command line) |
+| `tests/league-picker.test.js` | The picker: closed, teams, faces, a taken player, lists that fail or are empty, a late answer; the avatar with a photo |
+| `tests/sessions.league.test.js` | A first sign-up with a pick: the order of the three steps, a link that fails, a profile that cannot be saved; photos on the list |
+| `tests/identity-league.test.js` | My identity's block: linking, removing, each refusal in words |
+| `tests/sessions.app.test.js` | Off as shipped, on with the switch and in a preview, never for a signed-out visitor |
+
+The test page refuses pictures from other sites (its Content-Security-Policy), so no test fetches
+a photo from the league. A list drawn with photos is checked in a document that loads nothing.
