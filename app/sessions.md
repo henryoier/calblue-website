@@ -36,6 +36,14 @@ reviewed.
 Each module checks every field of every answer and refuses an answer that is not exactly as
 expected, so a screen never shows half-understood data.
 
+## The list of who is coming
+
+The names are in sign-up order and numbered, grouped by team in a session with teams. Each name
+has a round avatar over it: two characters of the name on one of eight colours (`sessionAvatar` in
+`js/sessions.js`), so the same name looks the same everywhere. The stylesheet draws the characters
+from `data-initials`; they are not part of the page's text, are skipped by screen readers, and need
+no translation.
+
 ## Signing up, two ways
 
 - **With an account.** The person signs in once and stays signed in. One tap signs them up as

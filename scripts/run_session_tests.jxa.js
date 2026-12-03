@@ -96,7 +96,7 @@ function run(argv) {
   evaluate(source("app/tests/sessions.data.test.js"));
   evaluate(`
     var sessions = { SESSION_LIMITS, createSessionPeopleService, createSessionService, sessionActionLabel,
-      sessionAttendanceLabel, sessionChargeText, sessionChoice, sessionCleanDetail, sessionCleanList,
+      sessionAttendanceLabel, sessionAvatar, sessionChargeText, sessionChoice, sessionCleanDetail, sessionCleanList,
       sessionCleanPreview, sessionCleanReport, sessionCleanToFinish, sessionClockText, sessionClubToday,
       sessionCountsText, sessionDate, sessionDayText, sessionFeeText, sessionGuestName, sessionId, sessionListName,
       sessionNamePattern, sessionNotPlayedText, sessionPlacesText, sessionPlayedText,

@@ -809,3 +809,59 @@ testAsync("[sessions list] a member with no player profile is told that the firs
     t.equal(add.getAttribute("href"), `#/sessions/${sessionTestId(1)}`);
   });
 });
+
+// ---- Avatars on the list of who is coming -------------------------------------------------------
+
+testAsync("[session page] each name on the list has a round avatar with two characters of the name", async (t) => {
+  const service = sessionTestService({ players: [], signedIn: false, sessions: [withTeams(2, 1)],
+    attendees: [{ display_name: "Sam Example", jersey_number: 7, participation: "player", team_id: TEAM_BLACK },
+      { display_name: "Kim Example", jersey_number: null, participation: "keeper", team_id: TEAM_WHITE },
+      { display_name: "Lee Example", jersey_number: null, participation: "player", team_id: TEAM_BLACK }],
+    waitlist: [{ display_name: "Pat Example" }] });
+  await withDetail({ service }, async (view) => {
+    const faces = [...view.main.querySelectorAll(".app-sessions-faces li")];
+    t.equal(faces.length, 4, "three on the list and one waiting");
+    const avatars = faces.map((face) => face.querySelector(".app-avatar"));
+    t.equal(avatars.map((avatar) => avatar.dataset.initials).join("|"), "SE|LE|KE|PE", "by team: Black, then White, then the waitlist");
+    for (const avatar of avatars) {
+      t.equal(avatar.getAttribute("aria-hidden"), "true", "the avatar repeats the name, so a screen reader skips it");
+      t.equal(avatar.textContent, "", "the characters are drawn by the stylesheet, not written into the page");
+      t.assert(/^app-avatar app-avatar-[0-7]$/.test(avatar.className), avatar.className);
+      const style = getComputedStyle(avatar);
+      t.equal(style.borderRadius, "50%");
+      t.equal(style.width, style.height);
+      t.equal(getComputedStyle(avatar, "::before").content, `"${avatar.dataset.initials}"`);
+    }
+    // What the list says is what it said before the avatars.
+    const text = faces.map((face) => face.textContent.replace(/\s+/g, " ").trim());
+    t.equal(text.join("|"), "#7 Sam Example|Lee Example|Kim Example (keeper)|Pat Example");
+  });
+});
+
+testAsync("[session page] the same name has the same avatar wherever it stands, and a typed name stays text", async (t) => {
+  const odd = "<img src=x onerror=alert(1)>";
+  const service = sessionTestService({ players: [], signedIn: false,
+    attendees: [{ display_name: "Sam Example", jersey_number: null, participation: "player", team_id: null },
+      { display_name: odd, jersey_number: null, participation: "player", team_id: null }],
+    waitlist: [{ display_name: "Sam Example" }] });
+  await withDetail({ service }, async (view) => {
+    const avatars = [...view.main.querySelectorAll(".app-sessions-faces .app-avatar")];
+    t.equal(avatars[0].className, avatars[2].className);
+    t.equal(avatars[0].dataset.initials, avatars[2].dataset.initials);
+    t.equal(view.main.querySelectorAll(".app-sessions-faces img").length, 0, "nothing typed into a name becomes an element");
+    t.assert(view.text().includes(odd), "the typed name is shown as it was typed");
+  });
+});
+
+testAsync("[session page] a long list of avatars fits a phone's width", async (t) => {
+  const attendees = Array.from({ length: 22 }, (_, index) => ({ display_name: `Invented Player ${index + 1}`,
+    jersey_number: null, participation: "player", team_id: null }));
+  await withDetail({ service: sessionTestService({ players: [], signedIn: false, attendees }) }, async (view) => {
+    view.main.style.width = "360px";
+    t.assert(view.main.scrollWidth <= 360, `the list is ${view.main.scrollWidth}px wide`);
+    const faces = [...view.main.querySelectorAll(".app-sessions-faces li")];
+    t.equal(faces.length, 22);
+    const firstRow = faces.filter((face) => face.getBoundingClientRect().top === faces[0].getBoundingClientRect().top).length;
+    t.assert(firstRow >= 3, `only ${firstRow} avatars to a row at 360px`);
+  });
+});
