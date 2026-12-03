@@ -1,0 +1,601 @@
+import { sessionsView, sessionDetailView } from "../views/sessions.js";
+import { testAsync } from "./runner.js";
+
+// Native DOM tests with an invented in-memory service. No Auth, RPC, database or network call.
+const sessionTestTick = () => new Promise((resolve) => setTimeout(resolve, 0));
+export async function sessionTestSettle() { for (let turn = 0; turn < 4; turn += 1) await sessionTestTick(); }
+export function sessionTestGate() {
+  let resolve; let reject;
+  const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
+}
+export const sessionTestId = (index) => `c0340000-0000-4000-8000-${String(index).padStart(12, "0")}`;
+export const SESSION_TEST_ME = { id: sessionTestId(901), display_name: "Sam Example", is_self: true, can_sign_up: true };
+export const SESSION_TEST_CHILD = { id: sessionTestId(902), display_name: "Lee Example", is_self: false, can_sign_up: true, by_name: false };
+// Session 1: 7:00 PM on Saturday 15 June 2030 in Los Angeles. Session 2: the next morning.
+export function sessionTestSummary(index = 1, overrides = {}) {
+  return { id: sessionTestId(index), game_type: "pickup", title: `Invented pickup ${index}`,
+    venue: { name: "Invented Park", address: "1 Invented Road", map_url: "https://maps.example.invalid/park" },
+    field_label: "Field 2", timezone: "America/Los_Angeles", gather_time: "2030-06-16T01:45:00+00:00",
+    start_time: "2030-06-16T02:00:00+00:00", end_time: "2030-06-16T04:00:00+00:00", game_date: "2030-06-15",
+    capacity: 16, waitlist_enabled: true, registration_opens_at: null, registration_closes_at: null,
+    kit_color: "White and dark", notes: "Bring both shirts", status: "published", cancellation_reason: null,
+    fee: 5, places_taken: 12, waiting: 0, sign_up_open: true, started: false, teams: [], ...overrides };
+}
+export function sessionTestError(code) { const error = new Error(code); error.code = code; return error; }
+
+// Behaves like the real service for one viewer: places fill up, then the waitlist, a cancellation
+// gives the place back, a team is joined or changed, and a name is added without an account.
+export function sessionTestService({ sessions = [sessionTestSummary()], players = [SESSION_TEST_ME], signedIn = true,
+  viewer = {}, attendees = [], waitlist = [] } = {}, overrides = {}) {
+  const records = sessions.map((session) => ({ ...session, teams: (session.teams || []).map((team) => ({ ...team })) }));
+  const known = players.map((player) => ({ by_name: false, ...player }));
+  const signUps = new Map(records.map((session) => [session.id, []]));
+  const calls = { list: [], detail: [], signUp: [], cancel: [], signUpByName: [], cancelByName: [] };
+  const copy = (session) => ({ ...session, teams: session.teams.map((team) => ({ ...team })) });
+  const withMine = (session) => ({ ...copy(session), my_sign_ups: signUps.get(session.id).map((entry) => ({ ...entry })) });
+  const find = (id) => {
+    const session = records.find((candidate) => candidate.id === id);
+    if (!session) throw sessionTestError("not_found");
+    return session;
+  };
+  const answer = (entry) => ({ playerId: entry.player_id, status: entry.status, waitlistPosition: entry.waitlist_position,
+    teamId: entry.team_id, lateCancel: false });
+  function seat(id, playerId, team) {
+    const session = find(id);
+    const player = known.find((candidate) => candidate.id === playerId);
+    const mine = signUps.get(id);
+    const existing = mine.find((candidate) => candidate.player_id === playerId);
+    if (existing) {
+      if (existing.status === "registered" && team && existing.team_id !== team) {
+        const next = session.teams.find((candidate) => candidate.id === team);
+        if (next.taken >= next.capacity) throw sessionTestError("team_full");
+        const previous = session.teams.find((candidate) => candidate.id === existing.team_id);
+        if (previous) previous.taken -= 1;
+        next.taken += 1; existing.team_id = team;
+      }
+      return answer(existing);
+    }
+    const full = session.capacity !== null && session.places_taken >= session.capacity;
+    let placed = null;
+    if (!full && session.teams.length) {
+      const wanted = team ? session.teams.find((candidate) => candidate.id === team)
+        : [...session.teams].sort((left, right) => (right.capacity - right.taken) - (left.capacity - left.taken))[0];
+      if (wanted.taken >= wanted.capacity) throw sessionTestError("team_full");
+      wanted.taken += 1; placed = wanted.id;
+    }
+    const entry = { player_id: playerId, display_name: player.display_name, attendance: "unknown", team_id: placed,
+      status: full ? "waitlisted" : "registered", waitlist_position: full ? session.waiting + 1 : null };
+    if (full) session.waiting += 1; else session.places_taken += 1;
+    mine.push(entry);
+    return answer(entry);
+  }
+  function unseat(id, playerId) {
+    const session = find(id);
+    const mine = signUps.get(id);
+    const entry = mine.find((candidate) => candidate.player_id === playerId);
+    if (entry.status === "registered") session.places_taken -= 1; else session.waiting -= 1;
+    const team = session.teams.find((candidate) => candidate.id === entry.team_id);
+    if (team) team.taken -= 1;
+    mine.splice(mine.indexOf(entry), 1);
+    return { playerId, status: "cancelled", waitlistPosition: null, teamId: null, lateCancel: false };
+  }
+  const implementations = {
+    list: async ({ offset = 0 } = {}) => ({ sessions: records.slice(offset, offset + 20).map(withMine),
+      hasMore: records.length > offset + 20, players: known.map((player) => ({ ...player })), signedIn }),
+    detail: async (id) => {
+      const session = find(id);
+      return { session: copy(session), signUps: signUps.get(id).map((entry) => ({ ...entry })),
+        players: known.map((player) => ({ ...player })), attendees, waitlist,
+        viewer: { signedIn, canCheckIn: false, isAdmin: false, ...viewer } };
+    },
+    signUp: async (id, playerId, { team = null } = {}) => seat(id, playerId, team),
+    cancel: async (id, playerId) => unseat(id, playerId),
+    signUpByName: async (id, { player = null, name = "", team = null } = {}) => {
+      let playerId = player;
+      if (!playerId) {
+        playerId = sessionTestId(950 + known.length);
+        known.push({ id: playerId, display_name: name.replace(/\s+/g, " ").trim(), is_self: false, can_sign_up: true, by_name: true });
+      }
+      return seat(id, playerId, team);
+    },
+    cancelByName: async (id, playerId) => unseat(id, playerId),
+    ...overrides,
+  };
+  const service = { calls, records, signUps, players: known };
+  for (const name of Object.keys(calls)) service[name] = (...args) => {
+    calls[name].push(args);
+    return Promise.resolve().then(() => implementations[name](...args));
+  };
+  return service;
+}
+
+async function withView(render, setup, run) {
+  const previousFocus = document.activeElement;
+  const main = document.createElement("main"); main.className = "app-main"; document.body.append(main);
+  const service = setup.service === undefined ? sessionTestService() : setup.service;
+  const cleanup = render(main, { ...setup, service });
+  const view = { main, service, cleanup,
+    rows: () => [...main.querySelectorAll("[data-session-row]")],
+    action: (action, playerId) => main.querySelector(
+      `[data-session-action="${action}"]${playerId ? `[data-player-id="${playerId}"]` : ""}`),
+    page: (action) => main.querySelector(`[data-sessions-action="${action}"]`),
+    status: () => main.querySelector("[data-sessions-status]"),
+    error: () => main.querySelector("[data-sessions-error]"),
+    text: () => main.textContent.replace(/\s+/g, " ").trim() };
+  try { await sessionTestSettle(); await run(view); }
+  finally {
+    cleanup(); main.remove();
+    if (previousFocus?.isConnected && typeof previousFocus.focus === "function") previousFocus.focus();
+  }
+}
+const withList = (setup, run) => withView(sessionsView, setup, run);
+const withDetail = (setup, run) => withView(sessionDetailView, { session: sessionTestId(1), ...setup }, run);
+
+testAsync("[sessions list] sessions are grouped by day with time, place, places and fee", async (t) => {
+  const service = sessionTestService({ sessions: [sessionTestSummary(1),
+    sessionTestSummary(2, { game_type: "training", title: "Invented training", fee: 0, capacity: null, places_taken: 3,
+      venue: null, field_label: null, start_time: "2030-06-16T16:00:00+00:00", game_date: "2030-06-16" })] });
+  await withList({ service }, async (view) => {
+    t.equal(view.main.querySelector("h1").textContent, "Sessions");
+    t.equal([...view.main.querySelectorAll(".app-sessions-day")].map((day) => day.textContent).join("|"),
+      "Sat, Jun 15, 2030|Sun, Jun 16, 2030");
+    t.equal(view.rows().length, 2);
+    const first = view.rows()[0].textContent.replace(/\s+/g, " ");
+    t.assert(first.includes("Pickup") && first.includes("Invented pickup 1"), first);
+    t.assert(/7:00 PM (PDT|GMT-7) · Invented Park, Field 2/.test(first), first);
+    t.assert(first.includes("12 of 16 places taken · $5.00"), first);
+    const second = view.rows()[1].textContent.replace(/\s+/g, " ");
+    t.assert(second.includes("Training") && second.includes("Place to be confirmed"), second);
+    t.assert(second.includes("3 signed up · No fee"), second);
+    t.equal(view.rows()[0].querySelector("h3 a").getAttribute("href"), `#/sessions/${sessionTestId(1)}`);
+    t.equal(service.calls.list.length, 1);
+    t.equal(service.calls.list[0][0].offset, 0);
+    t.equal(view.error().hidden, true);
+    t.equal(view.main.querySelector("[data-sessions-list]").getAttribute("aria-busy"), "false");
+  });
+});
+
+testAsync("[sessions list] a signed-out visitor sees sessions and a sign-in link, and no buttons", async (t) => {
+  const service = sessionTestService({ players: [], signedIn: false });
+  await withList({ service, signInHref: "#/sign-in?returnTo=%23%2Fsessions" }, async (view) => {
+    t.equal(view.rows().length, 1);
+    t.assert(view.text().includes("Open a session to add your name. Sign in to sign up with your account."), view.text());
+    t.equal(view.main.querySelector("[data-sessions-hint] a").getAttribute("href"), "#/sign-in?returnTo=%23%2Fsessions");
+    t.equal(view.main.querySelectorAll("[data-session-action]").length, 0);
+    const add = [...view.rows()[0].querySelectorAll("a")].find((anchor) => anchor.textContent === "Add your name");
+    t.equal(add.getAttribute("href"), `#/sessions/${sessionTestId(1)}`);
+  });
+});
+
+testAsync("[sessions list] an account with no player profile is pointed to My identity", async (t) => {
+  await withList({ service: sessionTestService({ players: [] }) }, async (view) => {
+    t.assert(view.text().includes("To sign up with your account, first add your player profile in My identity. Or open a session and add your name."), view.text());
+    t.equal(view.main.querySelector("[data-sessions-hint] a").getAttribute("href"), "#/identity");
+    t.equal(view.main.querySelectorAll("[data-session-action]").length, 0);
+  });
+});
+
+testAsync("[sessions list] one tap signs the member up and the row then offers to cancel", async (t) => {
+  await withList({}, async (view) => {
+    const button = view.action("sign_up");
+    t.equal(button.textContent, "Sign up");
+    button.click();
+    t.assert(view.page("reload").disabled, "controls are disabled while the change is sent");
+    await sessionTestSettle();
+    t.equal(JSON.stringify(view.service.calls.signUp[0].slice(0, 2)), JSON.stringify([sessionTestId(1), SESSION_TEST_ME.id]));
+    t.equal(view.service.calls.list.length, 2);
+    t.equal(view.status().textContent, "You're in.");
+    t.equal(document.activeElement, view.status());
+    t.assert(view.rows()[0].textContent.includes("13 of 16 places taken"), view.rows()[0].textContent);
+    t.assert(view.rows()[0].textContent.includes("You're in."));
+    t.equal(view.action("sign_up"), null);
+    t.equal(view.action("cancel").textContent, "Cancel my place");
+    view.action("cancel").click();
+    await sessionTestSettle();
+    t.equal(JSON.stringify(view.service.calls.cancel[0].slice(0, 2)), JSON.stringify([sessionTestId(1), SESSION_TEST_ME.id]));
+    t.equal(view.status().textContent, "Your sign-up is cancelled.");
+    t.assert(view.rows()[0].textContent.includes("12 of 16 places taken"));
+    t.equal(view.action("sign_up").textContent, "Sign up");
+  });
+});
+
+testAsync("[sessions list] a full session offers the waitlist and reports the position", async (t) => {
+  const service = sessionTestService({ sessions: [sessionTestSummary(1, { places_taken: 16, waiting: 1 })] });
+  await withList({ service }, async (view) => {
+    t.assert(view.rows()[0].textContent.includes("Full, 1 waiting"));
+    t.equal(view.action("join_waitlist").textContent, "Join the waitlist");
+    view.action("join_waitlist").click();
+    await sessionTestSettle();
+    t.equal(view.status().textContent,
+      "The session is full. You're number 2 on the waitlist, and you move in automatically if a place opens.");
+    t.assert(view.rows()[0].textContent.includes("You're number 2 on the waitlist. If a place opens you move in automatically."));
+    t.equal(view.action("leave_waitlist").textContent, "Leave the waitlist");
+    view.action("leave_waitlist").click();
+    await sessionTestSettle();
+    t.equal(view.status().textContent, "Your sign-up is cancelled.");
+    t.assert(view.rows()[0].textContent.includes("Full, 1 waiting"));
+  });
+});
+
+testAsync("[sessions list] the place the database gives is what the member is told", async (t) => {
+  // The list said there was room; by the time of the tap the last place had gone.
+  const service = sessionTestService({}, { signUp: async (_id, playerId) => (
+    { playerId, status: "waitlisted", waitlistPosition: 1, lateCancel: false }) });
+  await withList({ service }, async (view) => {
+    view.action("sign_up").click();
+    await sessionTestSettle();
+    t.assert(view.status().textContent.startsWith("The session is full. You're number 1 on the waitlist"), view.status().textContent);
+  });
+});
+
+testAsync("[sessions list] a parent chooses who to sign up on the session's page", async (t) => {
+  const service = sessionTestService({ players: [SESSION_TEST_ME, SESSION_TEST_CHILD] });
+  service.signUps.get(sessionTestId(1)).push({ player_id: SESSION_TEST_CHILD.id, display_name: "Lee Example",
+    status: "registered", waitlist_position: null, attendance: "unknown" });
+  await withList({ service }, async (view) => {
+    t.equal(view.main.querySelectorAll("[data-session-action]").length, 0);
+    t.assert(view.rows()[0].textContent.includes("Lee Example is in."), view.rows()[0].textContent);
+    t.assert(!view.rows()[0].textContent.includes("You're in."));
+    const link = [...view.rows()[0].querySelectorAll("a")].find((anchor) => anchor.textContent === "Choose who to sign up");
+    t.equal(link.getAttribute("href"), `#/sessions/${sessionTestId(1)}`);
+  });
+});
+
+testAsync("[sessions list] reasons replace the button when sign-up is not possible", async (t) => {
+  const service = sessionTestService({ sessions: [
+    sessionTestSummary(1, { status: "reg_closed", sign_up_open: false }),
+    sessionTestSummary(2, { places_taken: 16, waitlist_enabled: false }),
+    sessionTestSummary(3, { sign_up_open: false, registration_opens_at: "2030-06-10T16:00:00+00:00" })] });
+  await withList({ service }, async (view) => {
+    t.equal(view.main.querySelectorAll("[data-session-action]").length, 0);
+    t.assert(view.rows()[0].textContent.includes("Sign-up is closed."));
+    t.assert(view.rows()[1].textContent.includes("This session is full."));
+    t.assert(view.rows()[2].textContent.includes("Sign-up opens Mon, Jun 10, 2030 at 9:00 AM."), view.rows()[2].textContent);
+  });
+});
+
+testAsync("[sessions list] a refused sign-up is explained and the list is read again", async (t) => {
+  const service = sessionTestService({}, { signUp: async () => { throw sessionTestError("closed"); } });
+  await withList({ service }, async (view) => {
+    view.action("sign_up").click();
+    await sessionTestSettle();
+    t.equal(view.error().hidden, false);
+    t.equal(view.error().textContent, "Sign-up for this session is closed.");
+    t.equal(view.status().textContent, "");
+    t.equal(document.activeElement, view.error());
+    t.equal(service.calls.list.length, 2);
+    t.assert(!view.action("sign_up").disabled, "the member can try again");
+  });
+});
+
+testAsync("[sessions list] an unconfirmed change says that trying again is safe", async (t) => {
+  const service = sessionTestService({}, { cancel: async () => { throw sessionTestError("unconfirmed"); } });
+  await withList({ service }, async (view) => {
+    view.action("sign_up").click();
+    await sessionTestSettle();
+    view.action("cancel").click();
+    await sessionTestSettle();
+    t.assert(view.error().textContent.includes("We could not confirm that change.")
+      && view.error().textContent.includes("Trying again is safe."), view.error().textContent);
+    t.equal(view.action("cancel").textContent, "Cancel my place");
+  });
+});
+
+testAsync("[sessions list] a list that cannot load says so, and Reload reads it again", async (t) => {
+  let fail = true;
+  const service = sessionTestService({}, { list: async () => {
+    if (fail) throw sessionTestError("load_failed");
+    return { sessions: [], hasMore: false, players: [SESSION_TEST_ME], signedIn: true };
+  } });
+  await withList({ service }, async (view) => {
+    t.equal(view.error().textContent, "Sessions could not be loaded. Check your connection and reload.");
+    t.equal(view.rows().length, 0);
+    t.assert(!view.page("reload").disabled);
+    fail = false;
+    view.page("reload").click();
+    await sessionTestSettle();
+    t.equal(view.error().hidden, true);
+    t.assert(view.text().includes("No sessions are open for sign-up right now."), view.text());
+  });
+});
+
+testAsync("[sessions list] pages move twenty sessions at a time", async (t) => {
+  const service = sessionTestService({ sessions: Array.from({ length: 23 }, (_, index) => sessionTestSummary(index + 1)) });
+  await withList({ service }, async (view) => {
+    t.equal(view.rows().length, 20);
+    t.assert(view.page("previous").disabled);
+    t.assert(!view.page("next").disabled);
+    view.page("next").click();
+    await sessionTestSettle();
+    t.equal(service.calls.list[1][0].offset, 20);
+    t.equal(view.rows().length, 3);
+    t.assert(view.page("next").disabled);
+    t.assert(!view.page("previous").disabled);
+    view.page("previous").click();
+    await sessionTestSettle();
+    t.equal(service.calls.list[2][0].offset, 0);
+    t.equal(view.rows().length, 20);
+  });
+});
+
+testAsync("[sessions list] text from the database is shown as text", async (t) => {
+  const hostile = '<img src=x onerror="window.__sessionsEscaped = true">';
+  const service = sessionTestService({ sessions: [sessionTestSummary(1, { title: hostile,
+    venue: { name: hostile, address: null, map_url: null }, field_label: hostile })] });
+  await withList({ service }, async (view) => {
+    t.equal(view.main.querySelectorAll("img").length, 0);
+    t.equal(view.rows()[0].querySelector("h3 a").textContent, hostile);
+    t.equal(window.__sessionsEscaped, undefined);
+  });
+});
+
+testAsync("[sessions list] an answer that arrives after the screen is left changes nothing", async (t) => {
+  const pending = sessionTestGate();
+  const service = sessionTestService({}, { list: () => pending.promise });
+  await withList({ service }, async (view) => {
+    view.cleanup();
+    pending.resolve({ sessions: [sessionTestSummary(1)], hasMore: false, players: [SESSION_TEST_ME], signedIn: true });
+    await sessionTestSettle();
+    t.equal(view.rows().length, 0);
+    const signal = service.calls.list[0][0].signal;
+    t.assert(signal.aborted, "the read is aborted when the screen is left");
+  });
+});
+
+testAsync("[sessions list] a missing service is reported instead of a blank screen", async (t) => {
+  await withList({ service: null }, async (view) => {
+    t.equal(view.error().textContent, "Sessions could not be loaded. Check your connection and reload.");
+    t.equal(view.error().hidden, false);
+    t.equal(view.rows().length, 0);
+  });
+});
+
+testAsync("[session page] the session's details, times, map link and fee are shown", async (t) => {
+  await withDetail({}, async (view) => {
+    t.equal(view.main.querySelector("h1").textContent, "Invented pickup 1");
+    t.equal(view.service.calls.detail[0][0], sessionTestId(1));
+    const text = view.text();
+    t.assert(/Sat, Jun 15, 2030: be there 6:45 PM, kick-off 7:00 PM (PDT|GMT-7), ends 9:00 PM\./.test(text), text);
+    t.assert(text.includes("Invented Park, Field 2 (map)") && text.includes("1 Invented Road"), text);
+    t.assert(text.includes("Kit: White and dark") && text.includes("Bring both shirts"), text);
+    t.assert(text.includes("Fee: $5.00, charged after the session to those who played."), text);
+    t.equal(view.main.querySelector("[data-session-places]").textContent, "12 of 16 places taken");
+    const map = [...view.main.querySelectorAll("a")].find((anchor) => anchor.textContent === "map");
+    t.equal(map.getAttribute("href"), "https://maps.example.invalid/park");
+    t.equal(map.getAttribute("rel"), "noopener noreferrer");
+    t.equal(view.main.querySelector('a[href="#/sessions"]').textContent, "All sessions");
+  });
+});
+
+testAsync("[session page] a free session with no venue says so plainly", async (t) => {
+  const service = sessionTestService({ sessions: [sessionTestSummary(1, { fee: 0, venue: null, field_label: null,
+    gather_time: null, end_time: null, kit_color: null, notes: null, capacity: null })] });
+  await withDetail({ service }, async (view) => {
+    const text = view.text();
+    t.assert(/Sat, Jun 15, 2030: kick-off 7:00 PM (PDT|GMT-7)\./.test(text), text);
+    t.assert(text.includes("Place to be confirmed") && text.includes("No fee."), text);
+    t.assert(!text.includes("Kit:") && !text.includes("(map)"), text);
+    t.equal(view.main.querySelector("[data-session-places]").textContent, "12 signed up");
+  });
+});
+
+testAsync("[session page] the list of names is open to everyone and numbered in sign-up order", async (t) => {
+  await withDetail({ service: sessionTestService({ players: [], signedIn: false }) }, async (view) => {
+    t.assert(view.text().includes("Nobody has signed up yet."), view.text());
+    t.assert(!view.text().includes("verified members"), view.text());
+  });
+  const service = sessionTestService({ players: [], signedIn: false,
+    attendees: [{ display_name: "Sam Example", jersey_number: 7, participation: "player", team_id: null },
+      { display_name: "Kim Example", jersey_number: null, participation: "keeper", team_id: null }],
+    waitlist: [{ display_name: "Lee Example" }] });
+  await withDetail({ service }, async (view) => {
+    const lists = view.main.querySelectorAll(".app-sessions-people");
+    t.equal(lists.length, 2);
+    t.equal(lists[0].tagName, "OL");
+    t.equal([...lists[0].children].map((item) => item.textContent.replace(/\s+/g, " ").trim()).join("|"),
+      "#7 Sam Example|Kim Example (keeper)");
+    t.equal(lists[1].children[0].textContent, "Lee Example");
+    t.assert(view.text().includes("Who's coming (12)") && view.text().includes("Waiting (1)"), view.text());
+  });
+});
+
+const TEAM_BLACK = sessionTestId(801);
+const TEAM_WHITE = sessionTestId(802);
+const withTeams = (black = 9, white = 11) => sessionTestSummary(1, { capacity: 22, places_taken: black + white,
+  teams: [{ id: TEAM_BLACK, name: "Black", capacity: 11, taken: black }, { id: TEAM_WHITE, name: "White", capacity: 11, taken: white }] });
+const sessionAct = (view, selector) => { view.main.querySelector(selector).click(); return sessionTestSettle(); };
+const sessionLine = (view, player) => view.main.querySelector(`[data-player-line="${player}"]`).textContent.replace(/\s+/g, " ").trim();
+
+testAsync("[session page] a session with teams offers each team that has room, and joining names the team", async (t) => {
+  const service = sessionTestService({ sessions: [withTeams(9, 11)] });
+  await withDetail({ service }, async (view) => {
+    const offered = [...view.main.querySelectorAll('[data-session-action="join_team"]')].map((button) => button.textContent);
+    t.equal(offered.join("|"), "Join Black", "the full team is not offered");
+    t.equal(view.main.querySelector('[data-session-action="sign_up"]'), null);
+    await sessionAct(view, `[data-session-action="join_team"][data-team-id="${TEAM_BLACK}"]`);
+    t.equal(service.calls.signUp[0][0], sessionTestId(1));
+    t.equal(service.calls.signUp[0][1], SESSION_TEST_ME.id);
+    t.equal(service.calls.signUp[0][2].team, TEAM_BLACK);
+    t.assert(sessionLine(view, SESSION_TEST_ME.id).startsWith("You're in: Black."), sessionLine(view, SESSION_TEST_ME.id));
+    t.equal(view.main.querySelectorAll('[data-session-action="join_team"]').length, 0, "no other team has room");
+    t.equal(view.main.querySelector('[data-session-action="cancel"]').textContent, "Cancel my place");
+  });
+});
+
+testAsync("[session page] a player in a team moves to another team that has room", async (t) => {
+  const service = sessionTestService({ sessions: [withTeams(9, 5)] });
+  await withDetail({ service }, async (view) => {
+    await sessionAct(view, `[data-session-action="join_team"][data-team-id="${TEAM_BLACK}"]`);
+    const move = view.main.querySelector(`[data-session-action="join_team"][data-team-id="${TEAM_WHITE}"]`);
+    t.equal(move.textContent, "Move to White");
+    move.click(); await sessionTestSettle();
+    t.equal(service.calls.signUp[1][2].team, TEAM_WHITE);
+    t.assert(sessionLine(view, SESSION_TEST_ME.id).startsWith("You're in: White."), sessionLine(view, SESSION_TEST_ME.id));
+    t.equal(service.records[0].teams[0].taken, 9, "the place in the first team was given back");
+  });
+});
+
+testAsync("[session page] a full team is explained and the page shows where things stand", async (t) => {
+  const service = sessionTestService({ sessions: [withTeams(9, 5)] },
+    { signUp: async () => { throw sessionTestError("team_full"); } });
+  await withDetail({ service }, async (view) => {
+    await sessionAct(view, `[data-session-action="join_team"][data-team-id="${TEAM_BLACK}"]`);
+    t.equal(view.main.querySelector("[data-sessions-error]").textContent, "That team is full. Pick another team.");
+    t.equal(service.calls.detail.length, 2);
+  });
+});
+
+testAsync("[session page] with teams, the names are grouped by team", async (t) => {
+  const service = sessionTestService({ sessions: [withTeams(2, 1)], players: [], signedIn: false,
+    attendees: [{ display_name: "Sam Example", jersey_number: 7, participation: "player", team_id: TEAM_BLACK },
+      { display_name: "Kim Example", jersey_number: null, participation: "player", team_id: TEAM_WHITE },
+      { display_name: "Pat Example", jersey_number: null, participation: "player", team_id: TEAM_BLACK },
+      { display_name: "Lee Example", jersey_number: null, participation: "player", team_id: null }] });
+  await withDetail({ service }, async (view) => {
+    const headings = [...view.main.querySelectorAll("[data-session-team]")].map((heading) => heading.textContent);
+    t.equal(headings.join("|"), "Black (2 of 11)|White (1 of 11)|No team yet (1)");
+    const lists = [...view.main.querySelectorAll(".app-sessions-people")].map((list) => (
+      [...list.children].map((item) => item.textContent.replace(/\s+/g, " ").trim()).join(",")));
+    t.equal(lists.join("|"), "#7 Sam Example,Pat Example|Kim Example|Lee Example");
+  });
+});
+
+testAsync("[session page] a visitor adds a name without an account, and can take it off again", async (t) => {
+  const service = sessionTestService({ players: [], signedIn: false });
+  await withDetail({ service, signInHref: "#/sign-in?returnTo=here" }, async (view) => {
+    const form = () => view.main.querySelector("[data-session-name-form]");
+    t.equal(form().querySelector("label").textContent, "Your name");
+    t.equal(form().querySelector('button[type="submit"]').textContent, "Add my name");
+    t.assert(view.text().includes("No account needed."), view.text());
+    t.equal(view.main.querySelector("[data-session-sign-in] a").getAttribute("href"), "#/sign-in?returnTo=here");
+    form().elements.namedItem("name").value = "  Guest   One ";
+    form().dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await sessionTestSettle();
+    t.equal(service.calls.signUpByName[0][0], sessionTestId(1));
+    t.equal(service.calls.signUpByName[0][1].name, "  Guest   One ");
+    t.equal(service.calls.signUpByName[0][1].team, null);
+    t.equal(view.main.querySelector("[data-sessions-status]").textContent, "Guest One is in.");
+    const guest = service.players[0].id;
+    t.assert(sessionLine(view, guest).startsWith("Guest One is in."), sessionLine(view, guest));
+    t.equal(form().querySelector("label").textContent, "Add another name");
+    t.equal(form().elements.namedItem("name").value, "", "the field is empty again");
+    const cancel = view.main.querySelector('[data-session-action="cancel"]');
+    t.equal(cancel.textContent, "Cancel Guest One's place");
+    cancel.click(); await sessionTestSettle();
+    t.equal(service.calls.cancelByName[0][1], guest);
+    t.equal(service.calls.cancel.length, 0, "a name is cancelled with the phone, not with an account");
+    t.equal(service.calls.signUp.length, 0);
+  });
+});
+
+testAsync("[session page] in a session with teams a name joins the team that was tapped", async (t) => {
+  const service = sessionTestService({ sessions: [withTeams(9, 11)], players: [], signedIn: false });
+  await withDetail({ service }, async (view) => {
+    const teams = [...view.main.querySelectorAll("[data-name-team]")].map((button) => button.textContent);
+    t.equal(teams.join("|"), "Join Black");
+    view.main.querySelector("#session-name").value = "Guest One";
+    await sessionAct(view, `[data-name-team="${TEAM_BLACK}"]`);
+    t.equal(service.calls.signUpByName[0][1].team, TEAM_BLACK);
+    t.assert(sessionLine(view, service.players[0].id).startsWith("Guest One is in: Black."), sessionLine(view, service.players[0].id));
+  });
+});
+
+testAsync("[session page] an empty name is refused before anything is sent, and a full session takes names for the waitlist", async (t) => {
+  const service = sessionTestService({ players: [], signedIn: false });
+  await withDetail({ service }, async (view) => {
+    view.main.querySelector("[data-session-name-form]").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await sessionTestSettle();
+    t.equal(view.main.querySelector("[data-sessions-error]").textContent, "Type a name of 1 to 40 characters.");
+    t.equal(service.calls.signUpByName.length, 0);
+  });
+  const full = sessionTestService({ sessions: [sessionTestSummary(1, { places_taken: 16 })], players: [], signedIn: false });
+  await withDetail({ service: full }, async (view) => {
+    const form = view.main.querySelector("[data-session-name-form]");
+    t.equal(form.querySelector('button[type="submit"]').textContent, "Join the waitlist");
+    form.elements.namedItem("name").value = "Guest One";
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await sessionTestSettle();
+    t.assert(view.main.querySelector("[data-sessions-status]").textContent.startsWith("The session is full. Guest One is number 1 on the waitlist"),
+      view.main.querySelector("[data-sessions-status]").textContent);
+  });
+  const closed = sessionTestService({ sessions: [sessionTestSummary(1, { sign_up_open: false })], players: [], signedIn: false });
+  await withDetail({ service: closed }, async (view) => {
+    t.equal(view.main.querySelector("[data-session-name-form]"), null, "no names once sign-up is closed");
+  });
+});
+
+testAsync("[sessions list] a session with teams sends the player to its page to choose a team", async (t) => {
+  await withList({ service: sessionTestService({ sessions: [withTeams(9, 5)] }) }, async (view) => {
+    t.equal(view.main.querySelectorAll("[data-session-action]").length, 0);
+    const choose = [...view.rows()[0].querySelectorAll("a")].find((anchor) => anchor.textContent === "Choose a team");
+    t.equal(choose.getAttribute("href"), `#/sessions/${sessionTestId(1)}`);
+  });
+});
+
+testAsync("[session page] a parent signs up a child and themselves separately", async (t) => {
+  const service = sessionTestService({ players: [SESSION_TEST_ME, SESSION_TEST_CHILD] });
+  await withDetail({ service }, async (view) => {
+    t.equal(view.action("sign_up", SESSION_TEST_ME.id).textContent, "Sign up");
+    t.equal(view.action("sign_up", SESSION_TEST_CHILD.id).textContent, "Sign up Lee Example");
+    view.action("sign_up", SESSION_TEST_CHILD.id).click();
+    await sessionTestSettle();
+    t.equal(JSON.stringify(service.calls.signUp[0].slice(0, 2)), JSON.stringify([sessionTestId(1), SESSION_TEST_CHILD.id]));
+    t.equal(view.status().textContent, "Lee Example is in.");
+    t.equal(service.calls.detail.length, 2);
+    t.equal(view.action("cancel", SESSION_TEST_CHILD.id).textContent, "Cancel Lee Example's place");
+    t.equal(view.action("sign_up", SESSION_TEST_ME.id).textContent, "Sign up");
+    t.equal(view.main.querySelector("[data-session-places]").textContent, "13 of 16 places taken");
+  });
+});
+
+testAsync("[session page] a child with their own login is told to ask a parent", async (t) => {
+  const service = sessionTestService({ players: [{ ...SESSION_TEST_ME, can_sign_up: false }] });
+  await withDetail({ service }, async (view) => {
+    t.equal(view.main.querySelectorAll("[data-session-action]").length, 0);
+    t.assert(view.text().includes("Players under 18 are signed up by a parent or guardian, from the parent's account."), view.text());
+  });
+});
+
+testAsync("[session page] a signed-out visitor is offered sign-in, with the way back", async (t) => {
+  const service = sessionTestService({ players: [], signedIn: false });
+  await withDetail({ service, signInHref: "#/sign-in?returnTo=here" }, async (view) => {
+    const link = [...view.main.querySelectorAll("a")].find((anchor) => anchor.textContent === "Sign in");
+    t.equal(link.getAttribute("href"), "#/sign-in?returnTo=here");
+    t.equal(view.main.querySelectorAll("[data-session-action]").length, 0);
+  });
+});
+
+testAsync("[session page] a cancelled session shows its reason and no sign-up button", async (t) => {
+  const service = sessionTestService({ sessions: [sessionTestSummary(1, { status: "cancelled", sign_up_open: false,
+    cancellation_reason: "Field closed" })] });
+  await withDetail({ service }, async (view) => {
+    t.equal(view.main.querySelector("[data-session-cancelled]").textContent, "This session is cancelled. Reason: Field closed");
+    t.equal(view.main.querySelectorAll("[data-session-action]").length, 0);
+    t.assert(view.text().includes("This session is cancelled."));
+  });
+});
+
+testAsync("[session page] an address that is not a session id never reaches the service", async (t) => {
+  const service = sessionTestService();
+  await withDetail({ service, session: "not-an-id" }, async (view) => {
+    t.equal(service.calls.detail.length, 0);
+    t.equal(view.error().textContent, "This session is not available. It may have been removed.");
+    t.assert(view.page("reload").disabled);
+  });
+});
+
+testAsync("[session page] a session the database does not have is reported, and a refusal is explained", async (t) => {
+  await withDetail({ session: sessionTestId(77) }, async (view) => {
+    t.equal(view.error().textContent, "This session is not available. It may have been removed.");
+    t.equal(view.main.querySelectorAll("[data-session-action]").length, 0);
+  });
+  const service = sessionTestService({ sessions: [sessionTestSummary(1, { places_taken: 16, waitlist_enabled: true })] },
+    { signUp: async () => { throw sessionTestError("full"); } });
+  await withDetail({ service }, async (view) => {
+    view.action("join_waitlist").click();
+    await sessionTestSettle();
+    t.equal(view.error().textContent, "This session is full and has no waitlist.");
+    t.equal(service.calls.detail.length, 2);
+  });
+});

@@ -37,6 +37,7 @@ SUITES = [
     (APP / "js" / "pickup.js", APP / "tests" / "pickup.logic.js", "pickupLogicTests"),
     (APP / "js" / "sessions.js", APP / "tests" / "sessions.logic.js", "sessionLogicTests"),
     (APP / "js" / "fees.js", APP / "tests" / "fees.logic.js", "feeLogicTests"),
+    (APP / "js" / "preview.js", APP / "tests" / "preview.logic.js", "previewLogicTests"),
     (APP / "js" / "device.js", APP / "tests" / "device.logic.js", "deviceLogicTests"),
 ]
 

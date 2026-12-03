@@ -10,3 +10,7 @@ export const SUPABASE_ANON_KEY = "sb_publishable_E6Nev6Kb2-8WF5YC0ZNJkA_2reaQUvU
 // Pin the only external browser dependency so upgrades are explicit and
 // reviewable instead of changing underneath the no-build application.
 export const SUPABASE_CLIENT_VERSION = "2.45.4";
+
+// Session sign-up, check-in and finishing (migration 0006). Keep this false until 0006 is
+// applied to the production project: the screens call database functions it creates.
+export const SESSIONS_ENABLED = false;
