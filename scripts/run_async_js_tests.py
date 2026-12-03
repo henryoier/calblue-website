@@ -33,6 +33,8 @@ SOURCES = [
     "app/tests/pickup.logic.js",
     "app/tests/pickup.data.test.js",
     "app/tests/pickup.sessions.data.test.js",
+    "app/js/drafts.js",
+    "app/tests/drafts.logic.js",
     "app/js/sessions.js",
     "app/tests/sessions.logic.js",
     "app/tests/sessions.data.test.js",
@@ -66,6 +68,7 @@ const pickup = { createPickupService, validatePickupDetails, pickupLocalInput, p
 pickupLogicTests(pickup, { test, assert, equal });
 pickupDataTests(pickup, { testAsync });
 pickupSessionDataTests(pickup, { testAsync });
+draftLogicTests({ DRAFT_LIMITS, DRAFT_CLUB_ZONE, draftCleanFixtures, draftLoadFixtures, draftSuggestions }, { test, assert, equal, testAsync });
 const sessions = { SESSION_LIMITS, createSessionPeopleService, createSessionService, sessionActionLabel,
   sessionAttendanceLabel, sessionChargeText, sessionChoice, sessionCleanDetail, sessionCleanList,
   sessionCleanPreview, sessionCleanReport, sessionCleanToFinish, sessionClockText, sessionClubToday,

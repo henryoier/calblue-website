@@ -25,7 +25,7 @@ race   Apply every migration, then make real simultaneous calls from separate co
        the database afterwards, so give this command a database of its own.
 contract  Apply every migration, add a few sessions and accounts, and make every call a screen
        makes: signed out, as a member, as a parent and as an admin. Each real answer is then
-       handed to the app's own code (app/js/sessions.js, fees.js, pickup.js), which refuses any
+       handed to the app's own code (app/js/sessions.js, fees.js, pickup.js, drafts.js), which refuses any
        answer that is not exactly what it expects. This is the only check that joins the two
        halves: the SQL checks never run the screens' code, and the screens' tests use invented
        answers. Needs Node as well as psql. The fixtures stay in the database afterwards.
@@ -163,14 +163,31 @@ insert into public.session_teams(id,game_id,slot,name,capacity) values
 CONTRACT_FUNCTIONS = ("list_sessions", "session_detail", "sign_up_for_session", "cancel_session_sign_up",
                       "list_sessions_to_finish", "attendance_report", "mark_session_attendance", "add_session_player",
                       "move_session_player", "sign_up_by_name", "cancel_sign_up_by_name",
-                      "preview_session_charges", "finalise_session", "list_managed_sessions", "pickup_game_options")
+                      "preview_session_charges", "finalise_session", "list_managed_sessions", "pickup_game_options",
+                      "save_pickup_game")
 CONTRACT_SIGNATURES = (
     "select replace(coalesce(json_object_agg(p.proname, coalesce(to_json(p.proargnames[1:p.pronargs]), '[]'::json)), "
     "'{}'::json)::text, E'\\n', '') from pg_catalog.pg_proc p join pg_catalog.pg_namespace n on n.oid = p.pronamespace "
     "where n.nspname = 'public' and p.proname = any(array["
     + ",".join(f"'{name}'" for name in CONTRACT_FUNCTIONS) + "])")
 # The app modules the contract harness runs, in the order they are loaded.
-CONTRACT_SOURCES = ("app/js/sessions.js", "app/js/fees.js", "app/js/pickup.js", "app/js/device.js", "app/js/admins.js")
+CONTRACT_SOURCES = ("app/js/sessions.js", "app/js/fees.js", "app/js/pickup.js", "app/js/device.js", "app/js/admins.js",
+                    "app/js/drafts.js")
+
+
+def contract_draft(today):
+    """A league fixture twelve days ahead, as the public site's schedule files hold one, and the
+    draft the app must build for it (app/js/drafts.js): the same details, key for key."""
+    day = today + datetime.timedelta(days=12)
+    fixture = {"id": "3455", "startsAt": f"{day}T01:00:00Z", "status": "scheduled", "competition": "Invented League",
+               "round": "Sun-10", "home": {"name": "Invented Rovers"}, "away": {"name": "CalBlue"},
+               "venue": {"name": "Invented Park", "mapUrl": "https://maps.example.invalid/park"}}
+    details = {"team_id": race_id(3201), "venue_id": None, "title": "Invented Rovers vs CalBlue", "field_label": None,
+               "timezone": "America/Los_Angeles", "gather_time": f"{day}T00:30:00Z", "start_time": f"{day}T01:00:00Z",
+               "end_time": None, "capacity": None, "registration_opens_at": None, "registration_closes_at": None,
+               "kit_color": None, "notes": "Invented League, Sun-10\nVenue: Invented Park\nMap: https://maps.example.invalid/park",
+               "game_type": "friendly", "teams": []}
+    return fixture, details
 
 
 def contract_calls(today):
@@ -191,6 +208,7 @@ def contract_calls(today):
     sign_up = lambda number: answer(f"public.sign_up_for_session('{CONTRACT_OPEN}','{player(number)}')")
     admin = ["admin"]
     teams, phone, name_1, name_2 = CONTRACT_TEAMS, CONTRACT_PHONE, race_id(3501), race_id(3502)
+    draft = json.dumps(contract_draft(today)[1]).replace("'", "''")
     return [
         ("list.signed_out", None, [], answer("public.list_sessions(0)")),
         ("detail.signed_out", None, [], answer(f"public.session_detail('{CONTRACT_OPEN}')")),
@@ -247,12 +265,17 @@ def contract_calls(today):
                                   f"where id = '{race_id(32)}' and roles @> array[]::text[] and roles <@ array[]::text[] "
                                   f"returning id,display_name,email,roles) select '{CONTRACT_MARK}' || "
                                   f"replace(coalesce(json_agg(written), '[]'::json)::text, E'\\n', '') from written"),
+        # Drafts from the schedule: the draft the app builds for a league fixture, saved by the database.
+        ("draft.save", 31, admin, rows(f"select * from public.save_pickup_game(null, null, '{draft}'::jsonb)")),
+        ("draft.listed", 31, admin, rows("select * from public.list_managed_sessions(0)")),
     ]
 
 
 def contract_facts(today):
     player = lambda number: race_id(1000 + number)
-    return {"teams": CONTRACT_TEAMS, "black": CONTRACT_BLACK, "white": CONTRACT_WHITE, "phone": CONTRACT_PHONE,
+    fixture, details = contract_draft(today)
+    noon = datetime.datetime.combine(today, datetime.time(12), tzinfo=datetime.timezone.utc)
+    return {"draft_fixture": fixture, "draft_details": details, "now_ms": int(noon.timestamp() * 1000),"teams": CONTRACT_TEAMS, "black": CONTRACT_BLACK, "white": CONTRACT_WHITE, "phone": CONTRACT_PHONE,
             "name_1": race_id(3501), "name_2": race_id(3502), "kim": player(36),
             "admin_account": race_id(31), "sam_account": race_id(32),
             "open": CONTRACT_OPEN, "played": CONTRACT_PLAYED, "cancelled": CONTRACT_CANCELLED,

@@ -104,12 +104,13 @@ function pickupPageTemplate(sessions) {
       <header class="app-state">
         <p class="app-eyebrow">Organize a game</p><h1 id="pickup-heading">${sessions ? "Manage sessions" : "Manage pickup games"}</h1>
         <p>Create a draft, review its local times, then publish it. Organizers manage only their assigned teams; fee overrides require an administrator.</p>
-        ${sessions ? html`<p class="app-muted">Pickup and training sessions are managed here. Members sign up on the Sessions page once a session is published.</p>`
+        ${sessions ? html`<p class="app-muted">Training, pickup and games are managed here. Members sign up on the Sessions page once a session is published.</p>`
           : html`<p class="app-muted">Member game browsing and registration are separate upcoming features. This screen manages pickup games only.</p>`}
       </header>
       <div class="app-pickup-actions">
         <button type="button" class="app-button app-pickup-primary" data-pickup-action="new">${sessions ? "Create a session" : "Create pickup"}</button>
         <button type="button" class="app-button" data-pickup-action="reload">Reload games</button>
+        ${sessions ? html`<a href="#/manage/drafts" data-pickup-drafts>Drafts from the schedule</a>` : null}
       </div>
       <p data-pickup-status role="status" aria-live="polite" tabindex="-1"></p>
       <div data-pickup-error class="app-error" role="alert" tabindex="-1" hidden></div>

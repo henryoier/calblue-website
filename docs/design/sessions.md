@@ -22,7 +22,9 @@ What the app adds is the record: who signed up, who came, and from that the fee 
 ## 2. How a session runs
 
 1. An admin (or a team's organiser) creates a session as a draft. A draft is visible to nobody
-   else and takes no sign-ups. The admin publishes it when sign-up should start.
+   else and takes no sign-ups. The admin publishes it when sign-up should start. The "Drafts from
+   the schedule" page suggests the drafts to create: the weekly training and pickup, and the
+   league games on the club's site.
 2. People put themselves on the list:
    - **with an account:** they sign in once and stay signed in. One tap signs them up as themselves.
    - **without an account:** they type their name. The phone remembers it, so next time it is
@@ -120,6 +122,7 @@ No-shows and late cancellations are recorded and not charged.
 | `#/sessions/run` | Admins and captains | Sessions past kick-off that are waiting to be finished |
 | `#/sessions/<id>/check-in` | Admins and captains | The roster: move players, add and remove names (admins), mark attendance, preview the charges, finish |
 | `#/manage/pickup` | Admins and team organisers | "Manage sessions": create training, pickup or a game, with or without teams; publish, close, cancel, copy to a new date |
+| `#/manage/drafts` | Admins and team organisers | "Drafts from the schedule": the sessions of the next eight days and the coming league games that do not exist yet, created as drafts with one button |
 | `#/admin/fees` | Admins | The fee for each type, and a form to change it from a date |
 | `#/admin/attendance` | Admins | Attendance between two dates, by player and by session, with CSV downloads |
 | `#/admin/admins` | Admins | Who is an admin; make another account an admin |
@@ -180,7 +183,8 @@ they can be tried before the switch is flipped.
 
 ## 11. Not built yet
 
-- Creating drafts from the schedule (weekly training and pickup, weekend fixtures).
+- Creating drafts with nobody pressing a button. The drafts page suggests them and an organiser
+  creates them; a job that creates them on its own would run in the database and is not built.
 - Sign-in with a typed code, for browsers inside chat apps where an email link opens elsewhere.
 - Voiding a charge and adding a missed game fee from a screen. They follow the member-management
   pull request, which has the account page.

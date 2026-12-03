@@ -9,7 +9,8 @@ import { createSessionService, createSessionPeopleService } from "./sessions.js"
 import { createFeeService } from "./fees.js";
 import { sessionDeviceFromPage } from "./device.js";
 import { createAdminService } from "./admins.js";
-import { SESSIONS_ENABLED } from "../config.js";
+import { draftLoadFixtures } from "./drafts.js";
+import { FIXTURE_SOURCES, SESSIONS_ENABLED } from "../config.js";
 import * as defaultSession from "./session.js";
 import { createRouter, navigate, buildHash } from "./router.js";
 import { renderLayout, renderLoading, renderError, renderAccessDenied, renderConnectionStatus } from "./layout.js";
@@ -23,6 +24,7 @@ import { sessionsView, sessionDetailView } from "../views/sessions.js";
 import { sessionsRunView, sessionCheckInView } from "../views/session-run.js";
 import { feesView, attendanceView } from "../views/session-admin.js";
 import { adminsView } from "../views/admins.js";
+import { sessionDraftsView } from "../views/session-drafts.js";
 import { placeholderView } from "../views/placeholder.js";
 
 export function createApp({ root = document, session = defaultSession, loadClient = getClient,
@@ -30,7 +32,8 @@ export function createApp({ root = document, session = defaultSession, loadClien
   createVerification = createVerificationService, createPickup = createPickupService,
   createSessions = createSessionService, createSessionPeople = createSessionPeopleService,
   createFees = createFeeService, sessionsEnabled: sessionsForEveryone = SESSIONS_ENABLED, preview = null,
-  sessionDevice = sessionDeviceFromPage(), createAdmins = createAdminService } = {}) {
+  sessionDevice = sessionDeviceFromPage(), createAdmins = createAdminService,
+  loadFixtures = ({ signal } = {}) => draftLoadFixtures((url, init) => fetch(url, init), FIXTURE_SOURCES, { signal }) } = {}) {
   // The session screens are shown when they are switched on for everyone, or when this browser
   // asked to preview them (js/preview.js). Either way the database decides what an account may do.
   const previewing = sessionsForEveryone !== true && preview?.on === true;
@@ -129,6 +132,22 @@ export function createApp({ root = document, session = defaultSession, loadClien
     return cleanup;
   }
 
+  // Drafts from the schedule: the management service, bound like the management screen, and the
+  // public site's schedule files. The database decides who may create a session.
+  function renderDrafts(_params, _query, context) {
+    const accountId = session.getSession()?.user?.id;
+    const draftsClient = client;
+    const roleKey = JSON.stringify(session.getRoles());
+    const draftsContext = { ...context, isCurrent: () => context.isCurrent()
+      && client === draftsClient && session.isAuthenticated()
+      && session.getSession()?.user?.id === accountId && JSON.stringify(session.getRoles()) === roleKey };
+    let service = null;
+    if (draftsClient) {
+      try { service = createPickup({ client: draftsClient, isCurrent: draftsContext.isCurrent, sessions: true }); } catch { service = null; }
+    }
+    return sessionDraftsView(mainEl, { service, context: draftsContext, loadFixtures });
+  }
+
   // Sessions are public to read. The service is bound to the account that opened the screen,
   // so an answer that arrives after a sign-in, sign-out or account switch is dropped.
   function sessionScreen(view, extra, context) {
@@ -207,6 +226,7 @@ export function createApp({ root = document, session = defaultSession, loadClien
       { pattern: "/admin/attendance", title: "Attendance", auth: true, roles: ["admin"], view: renderAttendance },
       { pattern: "/admin/fees", title: "Fees", auth: true, roles: ["admin"], view: renderFees },
       { pattern: "/admin/admins", title: "Admins", auth: true, roles: ["admin"], view: renderAdmins },
+      { pattern: "/manage/drafts", title: "Drafts from the schedule", auth: true, view: renderDrafts },
       { pattern: "/games", title: "Sessions", view: renderSessions },
     ] : [
       { pattern: "/games", title: "Games", view: placeholder({

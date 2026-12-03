@@ -1,4 +1,4 @@
-// Runs after the app's own modules (app/js/sessions.js, fees.js, pickup.js), with:
+// Runs after the app's own modules (app/js/sessions.js, fees.js, pickup.js, device.js, admins.js, drafts.js), with:
 //   SAMPLES     what the real database answered for each call, by name
 //   FACTS       the ids and dates the calls used
 //   SIGNATURES  the parameter names of each database function, read from the database
@@ -221,6 +221,42 @@ const { open, played, cancelled, sam, pat, lee, guest, from, to, teams, black, w
   });
   await accepted("admins.set", (data) => accounts(data).setAdmin(FACTS.sam_account, true, { roles: [], self: FACTS.admin_account }), {
     "the account is now an admin": (account) => account.id === FACTS.sam_account && account.admin === true,
+  });
+  // Drafts from the schedule. The draft the app builds for a league fixture is, key for key, the
+  // one the database was sent; the database's answer to it is accepted; and once the draft exists
+  // the fixture is no longer suggested.
+  const canonical = (value) => JSON.stringify(value, (_key, item) => (item && typeof item === "object" && !Array.isArray(item)
+    ? Object.fromEntries(Object.keys(item).sort().map((name) => [name, item[name]])) : item));
+  const gamesToSuggest = async (managed) => {
+    const service = createPickupService({ sessions: true,
+      client: answering({ pickup_game_options: SAMPLES.options, list_managed_sessions: managed }) });
+    const options = await service.options();
+    const { rows } = await service.list();
+    const { fixtures } = draftCleanFixtures({ fixtures: [FACTS.draft_fixture] }, "NCCSF");
+    return draftSuggestions({ rows, fixtures, options, now: FACTS.now_ms }).filter((item) => item.kind === "fixture");
+  };
+  await accepted("draft.save", async (data) => {
+    const [suggestion] = await gamesToSuggest(SAMPLES.managed);
+    let sent = null;
+    const answers = answering({ pickup_game_options: SAMPLES.options, save_pickup_game: data });
+    const client = { from: answers.from, rpc(name, parameters) {
+      if (name === "save_pickup_game") sent = parameters;
+      return answers.rpc(name, parameters);
+    } };
+    const service = createPickupService({ client, sessions: true });
+    await service.options();
+    const saved = await service.save(suggestion.details, { row: null, type: suggestion.type, teams: suggestion.teams });
+    return { suggestion, sent, saved };
+  }, {
+    "the fixture is suggested as a game": ({ suggestion }) => suggestion.type === "friendly"
+      && suggestion.key === `fixture:NCCSF:${FACTS.draft_fixture.id}`,
+    "what the app sends is what the database was sent": ({ sent }) => sent.p_game_id === null
+      && sent.p_expected_updated_at === null && canonical(sent.p_details) === canonical(FACTS.draft_details),
+    "it comes back as a draft game at that kick-off": ({ saved }) => saved.status === "draft" && saved.game_type === "friendly"
+      && saved.title === "Invented Rovers vs CalBlue" && Date.parse(saved.start_time) === Date.parse(FACTS.draft_details.start_time),
+  });
+  await accepted("draft.listed", (data) => gamesToSuggest(data), {
+    "once the draft exists the fixture is not suggested again": (suggestions) => suggestions.length === 0,
   });
   process.stdout.write(JSON.stringify(results));
 })().catch((error) => { process.stderr.write(String(error && error.stack ? error.stack : error)); process.exitCode = 1; });

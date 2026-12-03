@@ -62,8 +62,8 @@ def check_app_shell(root):
     errors = []
     required = (
         "index.html", "config.js", "css/app.css", "js/app.js", "js/router.js",
-        "js/session.js", "js/supabase.js", "js/layout.js", "js/dom.js", "js/identity.js", "js/verification.js", "js/pickup.js", "js/sessions.js", "js/fees.js", "js/preview.js", "js/device.js", "js/admins.js", "js/notice.js",
-        "views/home.js", "views/sign-in.js", "views/identity.js", "views/verification.js", "views/pickup.js", "views/sessions.js", "views/session-run.js", "views/session-admin.js", "views/admins.js", "views/not-found.js", "views/placeholder.js",
+        "js/session.js", "js/supabase.js", "js/layout.js", "js/dom.js", "js/identity.js", "js/verification.js", "js/pickup.js", "js/sessions.js", "js/fees.js", "js/preview.js", "js/device.js", "js/admins.js", "js/notice.js", "js/drafts.js",
+        "views/home.js", "views/sign-in.js", "views/identity.js", "views/verification.js", "views/pickup.js", "views/sessions.js", "views/session-run.js", "views/session-admin.js", "views/admins.js", "views/session-drafts.js", "views/not-found.js", "views/placeholder.js",
         "tests/index.html", "tests/runner.js", "tests/app.test.js",
     )
     for name in required:

@@ -88,6 +88,9 @@ function run(argv) {
     pickupDataTests(pickup, { testAsync });
     pickupSessionDataTests(pickup, { testAsync });
   `);
+  evaluate(source("app/js/drafts.js"));
+  evaluate(source("app/tests/drafts.logic.js"));
+  evaluate(`draftLogicTests({ DRAFT_LIMITS, DRAFT_CLUB_ZONE, draftCleanFixtures, draftLoadFixtures, draftSuggestions }, { test, assert, equal, testAsync });`);
   evaluate(source("app/js/sessions.js"));
   evaluate(source("app/tests/sessions.logic.js"));
   evaluate(source("app/tests/sessions.data.test.js"));

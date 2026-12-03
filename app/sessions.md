@@ -17,6 +17,7 @@ reviewed.
 | `#/sessions/run` | Admins and captains | `views/session-run.js` |
 | `#/sessions/<id>/check-in` | Admins and captains | `views/session-run.js` |
 | `#/manage/pickup` | Admins and team organisers | `views/pickup.js`: every type of session, teams, "Copy to a new date" |
+| `#/manage/drafts` | Admins and team organisers | `views/session-drafts.js`: suggested sessions, created as drafts |
 | `#/admin/fees` | Admins | `views/session-admin.js` |
 | `#/admin/attendance` | Admins | `views/session-admin.js` |
 | `#/admin/admins` | Admins | `views/admins.js` |
@@ -26,6 +27,7 @@ reviewed.
 | `js/sessions.js` | The session functions of 0006 |
 | `js/device.js` | This browser's storage: the secret for names added without an account |
 | `js/pickup.js` | The management functions of 0005 and 0006 |
+| `js/drafts.js` | Nothing: works out which sessions to suggest. Reads the public site's schedule files |
 | `js/fees.js` | The fee list |
 | `js/admins.js` | Account rows, for the Admins page |
 | `js/preview.js` | The preview link |
@@ -89,6 +91,13 @@ placeholder, and "Manage pickup" with pickup games only.
   nothing is written and the new preview is shown.
 - **Admins.** Nobody changes their own admin role, so the last admin cannot lock everyone out.
   A change is refused when the account's roles changed since the list was loaded.
+- **Drafts from the schedule.** The page lists what is coming up and does not exist yet: each
+  weekly training and pickup of the next eight days, as a copy of the latest one on that weekday
+  and time, with its teams; and each league game of the next four weeks listed in the public
+  site's `data/nccsf.json` and `data/swpl.json` (`FIXTURE_SOURCES` in `config.js`). One button
+  creates the ticked ones as drafts. Nothing is created on its own, and a draft takes no sign-ups
+  until someone publishes it on Manage sessions. A game's venue goes into its notes unless the
+  club has saved a venue of that name.
 - **Copy to a new date** opens a new draft with the same details and teams and every time moved
   one week later. Nothing is saved until the form is saved.
 - **Times** are shown in the session's own timezone, not the browser's.
