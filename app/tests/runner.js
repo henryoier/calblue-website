@@ -40,6 +40,10 @@ export function throws(fn, message) {
   }
 }
 
+let beforeEach = null;
+/** One hook that runs, and is waited for, before every async test. The test page paces address changes with it. */
+export function beforeEachAsync(hook) { beforeEach = hook; }
+
 export function testAsync(name, fn) {
   const record = { name, failures: [] };
   results.push(record);
@@ -56,7 +60,7 @@ export function testAsync(name, fn) {
     },
   };
   // Router/DOM tests share one browser URL and document; run async cases in order.
-  pending = pending.then(() => fn(scoped)).catch((error) => {
+  pending = pending.then(() => (beforeEach ? beforeEach() : undefined)).then(() => fn(scoped)).catch((error) => {
     record.failures.push(`threw: ${error && error.message ? error.message : error}`);
   });
 }
