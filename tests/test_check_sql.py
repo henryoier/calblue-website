@@ -318,6 +318,7 @@ class PickupMigrationPresenceTest(unittest.TestCase):
             "0005_pickup_games.sql: required pickup migration is missing",
             "0006_sessions.sql: required sessions migration is missing",
             "0007_league_link.sql: required league link migration is missing",
+            "0008_session_presets.sql: required session presets migration is missing",
         ])
 
     def test_explicit_historic_target_set_does_not_require_pickup(self):
