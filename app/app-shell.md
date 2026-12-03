@@ -37,6 +37,8 @@ the role matrix; real Auth/email callback verification belongs to #30.
 The SDK uses PKCE settings but **does not detect or exchange callback URLs yet**. Loading the
 app restores an existing session only. Production hosting at `app.calbluefc.com` and verification
 of the actual production policies remain prerequisites before live private member workflows.
+(Since December 2026 the app can be used at `https://calbluefc.com/app/` for a try-out before
+that origin exists: `sign-in.md`, "The app at calbluefc.com/app/".)
 All frontend assets and public configuration are public; hidden navigation is not authorization.
 
 ## Routes and current access
