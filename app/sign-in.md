@@ -95,6 +95,80 @@ Not tested: an email delivered to a real inbox, and the browser inside a chat ap
 switching it on, try it once: request an email, type its code without opening the link, and
 check that you are signed in.
 
+## Sign-in with a password
+
+An email each time is slow, and inside a chat app's browser the link often cannot finish the
+sign-in at all. With a password a member signs in on the page they are on, and the browser keeps
+them signed in afterwards, as it does today.
+
+**Switched off.** `PASSWORD_SIGN_IN_ENABLED` in `config.js` is `false`. The sign-in page and My
+identity are then exactly as before, and nothing mentions a password.
+
+What a person sees when it is on:
+
+- **The sign-in page** starts with "Sign in with your password": email address and password. The
+  email link follows under its own heading, and the code form after it when that is on.
+- **"Create an account instead"** turns the same form into the one for a new account. Where the
+  project confirms addresses, the page then says that an email is on its way; opening its link in
+  the same browser, or typing its code, finishes the account and signs the person in. Where the
+  project confirms nothing, the person is signed in at once.
+- **My identity** gets a "Password" block: one field, "Save password". An account that has only
+  ever used the email link has no password; this sets its first. It also replaces an old one.
+- **A forgotten password** needs no flow of its own: sign in with the email link (or its code),
+  then set a new password in My identity. The sign-in page says so under the password form.
+
+How it works:
+
+- `signInWithPassword`, `createAccount` and `setPassword` in `js/auth.js` call Supabase's
+  `signInWithPassword`, `signUp` and `updateUser`. Supabase stores the password hashed, checks it
+  and limits the attempts. The app keeps a password in no variable that outlives the one call,
+  stores it nowhere, and clears the field whatever the answer.
+- The account is the email address. There are no user names.
+- A wrong password and an address with no account get the same sentence. The provider's own
+  message, which can hold an address, never reaches the page.
+- The app asks for 8 to 72 characters. The project's own rule may differ (the club's test project
+  asks for 6 or more); when the project refuses a password the page says it was refused as too
+  weak.
+- A confirmation link comes back to the app like a sign-in link, so creating an account keeps the
+  same short record in the browser that asking for a link does, and has the same one-minute pause.
+- A password signs in at any address the app is served from and with browser storage blocked. It
+  needs no redirect address.
+
+**Before switching it on, the owner decides how a new address is confirmed.** In the Supabase
+dashboard, under Authentication, the Email provider has a "Confirm email" switch:
+
+- **"Confirm email" on** (as the test project is today): a new account must open the link in an
+  email, or type its code, before its password works. This is the setting to launch with. It
+  needs emails that arrive: the built-in mail service sends very few per hour, so set up custom
+  SMTP first (the same step the code needs).
+- **"Confirm email" off**: anyone can create an account for any address, their own or not, and is
+  signed in at once. The page then also tells an address that has an account from one that has
+  not ("This email address has an account already"). Not for launch.
+
+Then set `PASSWORD_SIGN_IN_ENABLED` to `true` in `config.js` (a one-line pull request).
+
+Tried in a real browser against a local Supabase (its Auth service and its mail catcher, "Confirm
+email" on, both templates with the code line): a new account is told that an email is on its way;
+before the address is confirmed its password is refused and the page says why; the confirmation
+link opened in the same browser signs in, and so does the code from that email; after signing out
+the email address and the password sign in with no email; a wrong password and an address with no
+account are refused with the same sentence; an account that had only used the email link sets a
+password in My identity and signs in with it; the form and the password block read in Chinese.
+
+Not tested: the hosted project, a real inbox, a password manager's own behaviour, and the
+browser inside a chat app.
+
+Things to know:
+
+- Creating an account for an address that already has one changes nothing about that account and
+  sends it no email: its own password still signs in, and the password typed for the new account
+  does not. On the local stack the page then says "This email address has an account already.
+  Sign in instead.", so it does tell someone who types an address whether that address has an
+  account. A hosted project may answer differently; that was not tried.
+- If the project's "Secure password change" is on, setting a password needs a recent sign-in. The
+  page then says to sign out, sign in again and set it.
+- Changing the account's email address is not built.
+
 ## Before testing real email
 
 Use your own dedicated test account and an owner-approved project with the existing schema/RLS.

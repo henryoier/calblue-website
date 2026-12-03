@@ -11,7 +11,8 @@ import { sessionDeviceFromPage } from "./device.js";
 import { createAdminService } from "./admins.js";
 import { draftLoadFixtures } from "./drafts.js";
 import { createLeagueService } from "./league.js";
-import { FIXTURE_SOURCES, LEAGUE_LINK_ENABLED, LEAGUE_SOURCE, SESSIONS_ENABLED, SIGN_IN_CODE_ENABLED } from "../config.js";
+import { FIXTURE_SOURCES, LEAGUE_LINK_ENABLED, LEAGUE_SOURCE, PASSWORD_SIGN_IN_ENABLED, SESSIONS_ENABLED,
+  SIGN_IN_CODE_ENABLED } from "../config.js";
 import * as defaultSession from "./session.js";
 import { createRouter, navigate, buildHash } from "./router.js";
 import { renderLayout, renderLoading, renderError, renderAccessDenied, renderConnectionStatus } from "./layout.js";
@@ -35,7 +36,7 @@ export function createApp({ root = document, session = defaultSession, loadClien
   createFees = createFeeService, sessionsEnabled: sessionsForEveryone = SESSIONS_ENABLED, preview = null,
   sessionDevice = sessionDeviceFromPage(), createAdmins = createAdminService,
   loadFixtures = ({ signal } = {}) => draftLoadFixtures((url, init) => fetch(url, init), FIXTURE_SOURCES, { signal }),
-  signInCode = SIGN_IN_CODE_ENABLED, leagueLink = LEAGUE_LINK_ENABLED,
+  signInCode = SIGN_IN_CODE_ENABLED, passwordSignIn = PASSWORD_SIGN_IN_ENABLED, leagueLink = LEAGUE_LINK_ENABLED,
   createLeague = (options) => createLeagueService({ fetcher: (url, init) => fetch(url, init), url: LEAGUE_SOURCE, ...options }) } = {}) {
   // The session screens are shown when they are switched on for everyone, or when this browser
   // asked to preview them (js/preview.js). Either way the database decides what an account may do.
@@ -102,7 +103,11 @@ export function createApp({ root = document, session = defaultSession, loadClien
     const league = leagueEnabled && identityClient && accountId
       ? createLeague({ client: identityClient, isCurrent: () => context.isCurrent() && client === identityClient
         && session.isAuthenticated() && session.getSession()?.user?.id === accountId }) : null;
-    return identityView(mainEl, { service, context, sessions: sessionsEnabled === true, league });
+    // A password for this account, where passwords are on. The password goes straight to the Auth service.
+    const setPassword = passwordSignIn === true && identityClient && typeof authFlow.setPassword === "function"
+      ? (password) => authFlow.setPassword(identityClient, password) : null;
+    return identityView(mainEl, { service, context, sessions: sessionsEnabled === true, league, setPassword,
+      email: session.getSession()?.user?.email || "" });
   }
 
   function verificationIsCurrent() {
@@ -227,6 +232,19 @@ export function createApp({ root = document, session = defaultSession, loadClien
       // The code from the same email signs in on this page; then the person goes where they were going.
       verifyCode: signInCode === true && typeof authFlow.verifyCode === "function" ? async (email, code) => {
         const result = await authFlow.verifyCode(client, email, code, safeReturnTo(query.returnTo));
+        callbackError = "";
+        if (!destroyed && result?.signedIn) window.location.hash = safeReturnTo(result.returnTo);
+        return result;
+      } : null,
+      // A password signs in on this page too. A new account may first need its address confirmed.
+      signInWithPassword: passwordSignIn === true && typeof authFlow.signInWithPassword === "function" ? async (email, password) => {
+        const result = await authFlow.signInWithPassword(client, email, password, safeReturnTo(query.returnTo));
+        callbackError = "";
+        if (!destroyed && result?.signedIn) window.location.hash = safeReturnTo(result.returnTo);
+        return result;
+      } : null,
+      createAccount: passwordSignIn === true && typeof authFlow.createAccount === "function" ? async (email, password) => {
+        const result = await authFlow.createAccount(client, email, password, safeReturnTo(query.returnTo));
         callbackError = "";
         if (!destroyed && result?.signedIn) window.location.hash = safeReturnTo(result.returnTo);
         return result;

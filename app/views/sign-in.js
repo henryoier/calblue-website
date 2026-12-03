@@ -46,6 +46,41 @@ function codeErrorMessage(error) {
   }
 }
 
+// `creating` is true when the form was making a new account; `withCode` when the code form is on the page.
+function passwordErrorMessage(error, creating, withCode) {
+  switch (error?.code) {
+    case "invalid_email":
+      return "Enter a valid email address.";
+    case "password_missing":
+      return "Enter your password.";
+    case "password_failed":
+      return "The email or password is not right. If this account has no password yet, sign in with an email link below, then set one in My identity.";
+    case "email_not_confirmed":
+      return withCode
+        ? "This email address is not confirmed yet. Open the link in the email that was sent to it, or type that email's code below."
+        : "This email address is not confirmed yet. Open the link in the email that was sent to it.";
+    case "password_weak":
+      return "Use a password of 8 to 72 characters.";
+    case "password_refused":
+      return "That password was refused as too weak. Choose a longer or less common one.";
+    case "account_exists":
+      return "This email address has an account already. Sign in instead.";
+    case "sign_up_closed":
+      return "New accounts cannot be created right now. Contact a CalBlue administrator.";
+    case "rate_limited":
+      return "Too many attempts. Wait at least one minute, then try again.";
+    case "auth_busy":
+      return "Another sign-in request is still finishing. Wait a moment, then try again.";
+    case "storage_unavailable":
+      return "Allow browser storage for this website, then reload the page and try again.";
+    case "unsupported_origin":
+      return "New accounts cannot be created at this website address. Open the official CalBlue members app, or contact a CalBlue administrator for the correct link.";
+    default:
+      return creating ? "The account could not be created. Check your connection and try again."
+        : "Sign-in could not be completed. Check your connection and try again.";
+  }
+}
+
 function callbackErrorMessage(error, authenticated) {
   if (error?.code === "storage_unavailable" || error?.code === "unsupported_origin") {
     return requestErrorMessage(error) + (authenticated ? " Your existing account is still signed in." : "");
@@ -63,6 +98,8 @@ export function signInView(mainEl, {
   available = true,
   requestLink,
   verifyCode = null,
+  signInWithPassword = null,
+  createAccount = null,
   context = {},
 } = {}) {
   let disposed = false;
@@ -73,6 +110,9 @@ export function signInView(mainEl, {
   const canRequest = available === true && typeof requestLink === "function";
   // Offered only when the app is told the emails carry a code (SIGN_IN_CODE_ENABLED).
   const canVerify = available === true && typeof verifyCode === "function";
+  // Offered only when the app is told passwords are on (PASSWORD_SIGN_IN_ENABLED).
+  const canPassword = available === true && typeof signInWithPassword === "function";
+  const canCreate = canPassword && typeof createAccount === "function";
   mount(mainEl, html`
     <section class="app-state app-sign-in" aria-labelledby="app-sign-in-title">
       <p class="app-eyebrow">Account access</p>
@@ -87,6 +127,26 @@ export function signInView(mainEl, {
       ${authenticated
         ? html`<p>You are already signed in.</p><a class="app-link-primary" href="${continueHref(returnTo)}">Continue to the members app</a>`
         : html`
+          ${canPassword ? html`
+            <form class="app-sign-in-form app-sign-in-password" aria-labelledby="app-sign-in-password-title" aria-busy="false" novalidate>
+              <h2 id="app-sign-in-password-title">Sign in with your password</h2>
+              <label for="app-sign-in-password-email">Email address</label>
+              <input id="app-sign-in-password-email" name="email" type="email" autocomplete="username"
+                inputmode="email" autocapitalize="none" spellcheck="false" maxlength="254">
+              <label for="app-sign-in-password">Password</label>
+              <input id="app-sign-in-password" name="password" type="password" autocomplete="current-password"
+                autocapitalize="none" spellcheck="false" maxlength="200" aria-describedby="app-sign-in-password-help">
+              <p id="app-sign-in-password-help" class="app-muted app-sign-in-help" hidden>Use 8 characters or more.</p>
+              <div class="app-sign-in-actions">
+                <button class="app-button app-sign-in-password-submit" type="submit">Sign in</button>
+                ${canCreate ? html`<button class="app-button app-sign-in-password-mode" type="button">Create an account instead</button>` : null}
+              </div>
+              <p class="app-sign-in-password-status" role="status" aria-live="polite" aria-atomic="true" tabindex="-1"></p>
+              <p class="app-error app-sign-in-password-error" role="alert" tabindex="-1" hidden></p>
+              <p class="app-muted app-sign-in-password-forgot">No password yet, or forgot it? Sign in with an email link below, then set a password in My identity.</p>
+            </form>
+            <h2 id="app-sign-in-link-title">Or sign in with an email link</h2>
+          ` : null}
           <p>Enter your email address to receive a secure sign-in link. No password is needed.</p>
           ${!canRequest ? html`<p class="app-error" role="status">Sign-in is temporarily unavailable on this page. Reload the page to try again, or contact a CalBlue administrator.</p>` : null}
           <form class="app-sign-in-form" aria-labelledby="app-sign-in-title" aria-busy="false">
@@ -132,7 +192,8 @@ export function signInView(mainEl, {
   if (authenticated) return () => { disposed = true; };
 
   const section = mainEl.querySelector(".app-sign-in");
-  const form = section.querySelector("form");
+  // The form that asks for a link: the first one that is neither the password form nor the code form.
+  const form = section.querySelector("form:not(.app-sign-in-password):not(.app-sign-in-code)");
   const emailInput = form.querySelector("input");
   const submitButton = form.querySelector(".app-sign-in-submit");
   const retryButton = form.querySelector(".app-sign-in-retry");
@@ -232,9 +293,100 @@ export function signInView(mainEl, {
     }
   }
 
+  const passwordForm = section.querySelector(".app-sign-in-password");
+  const passwordParts = passwordForm ? {
+    title: passwordForm.querySelector("h2"), email: passwordForm.querySelector('input[name="email"]'),
+    password: passwordForm.querySelector('input[name="password"]'), help: passwordForm.querySelector(".app-sign-in-help"),
+    submit: passwordForm.querySelector(".app-sign-in-password-submit"), mode: passwordForm.querySelector(".app-sign-in-password-mode"),
+    status: passwordForm.querySelector(".app-sign-in-password-status"), error: passwordForm.querySelector(".app-sign-in-password-error"),
+    forgot: passwordForm.querySelector(".app-sign-in-password-forgot") } : null;
+  let creating = false;
+  let passwordBusy = false;
+
+  // One form, two uses: signing in, or making a new account with a password.
+  function passwordMode(next) {
+    creating = next;
+    const parts = passwordParts;
+    parts.title.textContent = creating ? "Create an account" : "Sign in with your password";
+    parts.submit.textContent = creating ? "Create account" : "Sign in";
+    if (parts.mode) parts.mode.textContent = creating ? "I have an account: sign in" : "Create an account instead";
+    parts.password.setAttribute("autocomplete", creating ? "new-password" : "current-password");
+    parts.help.hidden = !creating;
+    parts.forgot.hidden = creating;
+    parts.status.textContent = "";
+    parts.status.classList.remove("app-success");
+    parts.error.textContent = "";
+    parts.error.hidden = true;
+  }
+
+  async function submitPassword(event) {
+    event.preventDefault();
+    if (!isCurrent() || !canPassword || passwordBusy) return;
+    const parts = passwordParts;
+    const making = creating;
+    parts.email.value = parts.email.value.trim();
+    parts.error.hidden = true;
+    parts.error.textContent = "";
+    parts.status.classList.remove("app-success");
+    parts.status.textContent = making ? "Creating your account..." : "Signing in...";
+    passwordBusy = true;
+    passwordForm.setAttribute("aria-busy", "true");
+    parts.submit.disabled = true;
+    if (parts.mode) parts.mode.disabled = true;
+    // The password is read once and handed on. It is cleared from the page whatever the answer.
+    const typed = parts.password.value;
+    try {
+      const result = await (making ? createAccount : signInWithPassword)(parts.email.value, typed);
+      if (!isCurrent()) return;
+      if (result?.error) throw result.error;
+      parts.password.value = "";
+      if (result?.signedIn) {
+        // The app shows the signed-in page next; this line is for the moment in between.
+        parts.status.textContent = "Signed in.";
+      } else {
+        // The code form is for the same address.
+        if (codeEmail && !codeEmail.value) codeEmail.value = parts.email.value;
+        parts.status.textContent = canVerify
+          ? "Almost done. If this address can have a new account, an email is on its way to it. Open its link in this browser, or type its code below, to finish. If you already have an account, sign in instead."
+          : "Almost done. If this address can have a new account, an email is on its way to it. Open its link in this browser to finish. If you already have an account, sign in instead.";
+        parts.status.classList.add("app-success");
+        parts.status.focus();
+      }
+    } catch (error) {
+      if (!isCurrent()) return;
+      parts.password.value = "";
+      parts.status.textContent = "";
+      parts.error.textContent = passwordErrorMessage(error, making, canVerify);
+      parts.error.hidden = false;
+      parts.error.focus();
+    } finally {
+      passwordBusy = false;
+      if (isCurrent()) {
+        passwordForm.setAttribute("aria-busy", "false");
+        parts.submit.disabled = false;
+        if (parts.mode) parts.mode.disabled = false;
+      }
+    }
+  }
+
+  function togglePasswordMode() {
+    if (!isCurrent() || passwordBusy || !canCreate) return;
+    passwordMode(!creating);
+    passwordParts.password.value = "";
+    passwordParts.password.focus();
+  }
+
   function cleanup() {
     if (disposed) return;
     disposed = true;
+    if (passwordForm) {
+      passwordForm.removeEventListener("submit", submitPassword);
+      passwordParts.mode?.removeEventListener("click", togglePasswordMode);
+      passwordParts.password.value = "";
+      for (const control of [passwordParts.email, passwordParts.password, passwordParts.submit, passwordParts.mode]) {
+        if (control) control.disabled = true;
+      }
+    }
     if (codeForm) {
       codeForm.removeEventListener("submit", submitCode);
       codeEmail.disabled = true; codeInput.disabled = true; codeButton.disabled = true;
@@ -251,6 +403,10 @@ export function signInView(mainEl, {
 
   form.addEventListener("submit", submit);
   if (codeForm) codeForm.addEventListener("submit", submitCode);
+  if (passwordForm) {
+    passwordForm.addEventListener("submit", submitPassword);
+    passwordParts.mode?.addEventListener("click", togglePasswordMode);
+  }
   retryButton.addEventListener("click", retry);
   context?.signal?.addEventListener("abort", cleanup, { once: true });
   return cleanup;

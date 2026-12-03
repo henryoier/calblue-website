@@ -249,6 +249,18 @@ body {
 .app-sign-in-form label { font-weight: 700; }
 .app-sign-in-code { margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid #cbd5e1; }
 .app-sign-in-code h2 { margin: 0; }
+/* Sign-in with a password comes first on the page; the email link follows under its own heading. */
+.app-sign-in-password h2 { margin: 0; }
+.app-sign-in-password .app-sign-in-password-forgot { margin: 0; }
+.app-sign-in-password-status:empty { display: none; }
+#app-sign-in-link-title { margin: 1.5rem 0 0; padding-top: 1rem; border-top: 1px solid #cbd5e1; }
+/* My identity: the block that sets a password. */
+.app-password form { display: grid; gap: 0.6rem; justify-items: start; min-width: 0; }
+.app-password form p { margin: 0; }
+.app-password label { font-weight: 700; }
+.app-password input[type="password"] { font: inherit; padding: 0.5rem 0.65rem; border: 1px solid #94a3b8; border-radius: 0.4rem;
+  min-width: 0; width: min(22rem, 100%); }
+.app-password button:disabled { cursor: not-allowed; background: #e2e8f0; color: #475569; border-color: #94a3b8; }
 .app-sign-in-form input {
   width: 100%;
   min-width: 0;
@@ -270,7 +282,8 @@ body {
   gap: 0.75rem;
   margin-top: 0.35rem;
 }
-.app-sign-in-submit {
+.app-sign-in-submit,
+.app-sign-in-password-submit {
   background: var(--navy, #071b3f);
   color: #fff;
   border-color: var(--navy, #071b3f);
