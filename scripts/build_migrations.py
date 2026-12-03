@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate supabase/migrations/*.sql from docs/design/schema.sql.
 
-    python3 scripts/build_migrations.py           # write landed migrations 0001 through 0007
+    python3 scripts/build_migrations.py           # write landed migrations 0001 through 0008
     python3 scripts/build_migrations.py --check   # fail if any is missing or has drifted
     python3 scripts/build_migrations.py --target 0003_rls.sql  # explicitly select one migration
 
@@ -22,6 +22,7 @@ as one idea:
     0005_pickup_games  checked team-scoped pickup management RPCs
     0006_sessions  session sign-up, waitlist, check-in, finishing and training management
     0007_league_link  linking an identity to a league player, and the photo lists may show
+    0008_session_presets  what an admin types again every week, kept under a name
 
 Phase-2 sections (9 hosted tournaments, 10 push/notifications) are not emitted yet; their later
 migration numbers will be assigned when those milestones land. Generation is reproducible; executing a generated
@@ -47,9 +48,10 @@ PLAN = {
     "0005_pickup_games.sql": ("team-scoped pickup game management", [12]),
     "0006_sessions.sql": ("session sign-up, attendance and finishing", [13]),
     "0007_league_link.sql": ("linking an identity to a league player", [14]),
+    "0008_session_presets.sql": ("session presets for admins", [15]),
 }
 LANDED_TARGETS = ("0001_core.sql", "0002_money.sql", "0003_rls.sql", "0004_player_verification.sql", "0005_pickup_games.sql",
-                  "0006_sessions.sql", "0007_league_link.sql")
+                  "0006_sessions.sql", "0007_league_link.sql", "0008_session_presets.sql")
 
 BANNER = re.compile(r"^--[ \t]+(\d+)\.[ \t]+\S.*$")
 NUMBERED_COMMENT = re.compile(r"^--[ \t]*\d+(?:\.|[ \t]|$)")

@@ -24,6 +24,11 @@ Apply migrations in order, once each:
    photo shows on session lists; needs 0006. It adds one column with its rule, one guard, three
    functions for signed-in accounts, and one more field in what `session_detail` returns. It
    creates no account, role grant or data.
+8. [0008_session_presets.sql](migrations/0008_session_presets.sql): the owner's request of 2026-12-02. Read
+   the [session presets migration and test guide](0008-session-presets.md). An admin keeps a session's
+   details under a name and starts a draft from it with only the date left to check; needs 0007. It adds
+   one table no client can reach and three functions that refuse everyone but an admin, and creates no
+   account, role grant or data.
 
 Migrations 0001–0004 have owner-reported scratch verification; PR #107 recorded the results and
 remaining manual coverage. Migration 0005 still needs its own owner-run execution checks. On a
@@ -83,8 +88,8 @@ python3 scripts/check_sql.py
 python3 -m unittest discover -s tests -v
 ```
 
-Default generation/checking now requires **0001 through 0007**. Sections 11 to 14 append
-forward-only verification, pickup, session and league-link changes without rewriting released sections. Future files require explicit repeatable
+Default generation/checking now requires **0001 through 0008**. Sections 11 to 15 append
+forward-only verification, pickup, session, league-link and preset changes without rewriting released sections. Future files require explicit repeatable
 `--target` selections; they are not silently created as part of this issue. `--check` never writes
 files or creates directories and fails if a required file is missing or different.
 

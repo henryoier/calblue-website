@@ -26,7 +26,8 @@ VERIFICATION = "0004_player_verification.sql"
 PICKUP = "0005_pickup_games.sql"
 SESSIONS = "0006_sessions.sql"
 LEAGUE = "0007_league_link.sql"
-LANDED_TARGETS = (CORE, MONEY, POLICIES, VERIFICATION, PICKUP, SESSIONS, LEAGUE)
+PRESETS = "0008_session_presets.sql"
+LANDED_TARGETS = (CORE, MONEY, POLICIES, VERIFICATION, PICKUP, SESSIONS, LEAGUE, PRESETS)
 CORE_TABLES = {
     "profiles", "players", "venues", "clubs", "teams", "competitions",
     "games", "role_grants", "competition_registrations", "game_registrations",
@@ -916,6 +917,24 @@ LEAGUE_CONTRACT = {
 }
 
 
+# 0008: one table that only functions reach, one helper nobody may call, and three calls for a
+# signed-in account. Each call refuses everyone but an admin; the scratch-database scripts prove it.
+PRESET_CONTRACT = {
+    "helpers": {"session_preset_json(uuid)"},
+    "invoker": set(),
+    "calls": {"list_session_presets()", "save_session_preset(uuid,text,boolean)", "delete_session_preset(uuid)"},
+    "replaced": {},
+    "ddl": (
+        r"create table public\.session_presets \(.*\)",
+        r"create unique index session_presets_name on public\.session_presets \(lower\(name\)\)",
+        r"create trigger session_presets_touch before update on public\.session_presets "
+        r"for each row execute function public\.touch_updated_at\(\)",
+        r"alter table public\.session_presets enable row level security",
+        r"revoke all on table public\.session_presets from public, anon, authenticated",
+    ),
+}
+
+
 def additive_checks(name, scan, problems, contract):
     """Bounded checks for a migration that adds functions for signed-in accounts to released tables.
 
@@ -1142,7 +1161,8 @@ def check_migrations(migrations, required_targets=LANDED_TARGETS):
         if target not in migrations:
             stage = ("core" if target == CORE else "money" if target == MONEY
                      else "RLS" if target == POLICIES else "pickup" if target == PICKUP
-                     else "sessions" if target == SESSIONS else "league link" if target == LEAGUE else target)
+                     else "sessions" if target == SESSIONS else "league link" if target == LEAGUE
+                     else "session presets" if target == PRESETS else target)
             problems.append(f"{target}: required {stage} migration is missing")
     seen, all_rls = set(), set()
     for name, sql in sorted(migrations.items()):
@@ -1189,6 +1209,8 @@ def check_migrations(migrations, required_targets=LANDED_TARGETS):
             session_checks(scan, problems)
         if name == LEAGUE:
             additive_checks(name, scan, problems, LEAGUE_CONTRACT)
+        if name == PRESETS:
+            additive_checks(name, scan, problems, PRESET_CONTRACT)
     if POLICIES in migrations:
         for table in sorted(seen - all_rls):
             problems.append(f"{POLICIES}: public.{table} never has row-level security enabled")
