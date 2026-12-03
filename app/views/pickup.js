@@ -1,16 +1,67 @@
+// The "Manage pickup" screen: where an admin or a team's organiser creates a pickup game, changes
+// its details, publishes it, closes its registration and cancels it.
+//
+// With `sessions: true` (migration 0006 in place) the same screen is "Manage sessions": it also
+// manages training sessions and games, shows the type and the teams of each row, lets a session be
+// split into teams, and copies a session to a new date. Without it nothing here changes.
+//
+// The screen has three parts, from the top:
+//   - a status line and an error box, where every action says what came of it;
+//   - the list of the games this account manages, 20 to a page, newest created first;
+//   - the editor, which is empty, or holds one game's details, or the confirmation step of one
+//     change (publish, close registration, cancel).
+//
+// Rules this code keeps:
+//   - One thing at a time. While the editor is open, the list and its buttons are locked.
+//   - Nothing is sent twice. A change on its way locks the editor until its answer is here.
+//   - No blind retry. When an answer is lost, the change may or may not have been made. The editor
+//     stays locked, and the only way on is "Reload games to check", which reads the list from its
+//     first page (a new draft would be at its top).
+//   - Times are shown and typed in the game's time zone, never the browser's.
+//   - What people typed (titles, notes, reasons) reaches the page as text only.
+//   - When the screen is left, what was typed is cleared and late answers are dropped.
+
 import { html, mount } from "../js/dom.js";
 import { PICKUP_LIMITS, PICKUP_SESSION_TYPES, PICKUP_TEAM_LIMITS, validatePickupDetails, pickupLocalInput, pickupShiftLocal,
   pickupTeams } from "../js/pickup.js";
 
+// ---------------------------------------------------------------------------------------------
+// Words
+
+const PICKUP_STATUS_WORDS = { draft: "Draft", published: "Published", reg_closed: "Registration closed",
+  cancelled: "Cancelled", completed: "Completed", locked: "Attendance locked" };
+const PICKUP_KNOWN_STATUSES = ["draft", "published", "reg_closed", "completed", "locked", "cancelled"];
+const PICKUP_TIME_INPUTS = ["gather_time", "start_time", "end_time", "registration_opens_at", "registration_closes_at"];
+// The fields of the form after the team, the venue and the time zone: name, label, kind of input,
+// and the longest text for the two kinds that have one.
+const PICKUP_INPUTS = [
+  ["title", "Game title", "text", 200], ["field_label", "Field / location label", "text", 200],
+  ["gather_time", "Gather time (optional)", "datetime-local"], ["start_time", "Kick-off time", "datetime-local"],
+  ["end_time", "End time (optional)", "datetime-local"], ["capacity", "Player capacity (blank means unlimited)", "number"],
+  ["registration_opens_at", "Registration opens (optional)", "datetime-local"],
+  ["registration_closes_at", "Registration closes (optional)", "datetime-local"],
+  ["kit_color", "Kit color (optional)", "text", 100],
+];
+// The three changes of a game's state, with the words of each one's confirmation step.
+const PICKUP_STEPS = {
+  publish: { heading: "Publish game", confirm: "publication", done: "Game published.",
+    effect: "This makes the game visible to members and public game readers. Check the venue and local times before confirming." },
+  close: { heading: "Close registration", confirm: "registration closure", done: "Registration closed.",
+    effect: "This stops new registrations. Existing registrations are kept." },
+  cancel: { heading: "Cancel game", confirm: "cancellation", done: "Game cancelled. Existing registrations were kept.",
+    effect: "Cancellation keeps existing registrations for the record. A cancelled game cannot be finalized or generate attendance charges. This screen cannot reopen it." },
+};
+
 const pickupText = (value) => typeof value === "string" ? value : "";
-const pickupStatus = (value) => ({ draft: "Draft", published: "Published", reg_closed: "Registration closed",
-  cancelled: "Cancelled", completed: "Completed", locked: "Attendance locked" })[value] || "Unavailable";
+const pickupStatus = (value) => PICKUP_STATUS_WORDS[value] || "Unavailable";
+/** A game can be changed until it is completed, locked or cancelled. */
 const pickupEditable = (row) => ["draft", "published", "reg_closed"].includes(row?.status);
-const pickupDates = ["gather_time", "start_time", "end_time", "registration_opens_at", "registration_closes_at"];
+const pickupTitle = (row) => row.title.trim() || "Untitled pickup";
 const pickupOptionLabel = (option, kind) => option.name.trim() || `Unnamed ${kind} (${option.id.slice(0, 8)})`;
 const pickupTypeLabel = (type) => ({ training: "Training", friendly: "Game" })[type] || "Pickup";
 
-function pickupViewError(error, writing = false) {
+/** What to tell the person about a failure. `changing`: it happened while a change was being sent. */
+function pickupViewError(error, changing = false) {
   switch (error?.code) {
     case "access_denied": return "Pickup management requires administrator access or an organizer grant on the game's team. Your access could not be confirmed.";
     case "invalid_pickup": return "Check the highlighted game details before continuing.";
@@ -19,34 +70,36 @@ function pickupViewError(error, writing = false) {
     case "save_conflict": return "This game changed after you opened it. Reload and review its current details before trying again.";
     case "stale_request": return "This screen is no longer current. Reload games before continuing.";
     case "save_unconfirmed": return "We could not confirm whether the change was saved. Reload and check the game before retrying. For a new draft, look for it in the list to avoid creating a duplicate.";
-    default: return writing
+    default: return changing
       ? "We could not confirm whether the change was saved. Reload and check the game before retrying. Leaving this page does not undo a change already sent."
       : "Pickup games could not be loaded. Check your connection and reload games.";
   }
 }
 
-// With `sessions: true` (migration 0006 in place) this screen also manages training sessions, shows
-// the type of each row and can copy a session to a new date. Without it nothing here changes.
-export function pickupView(mainEl, { service, context = {}, sessions = false } = {}) {
-  let disposed = false;
-  let generation = 0;
-  let accessGeneration = 0;
-  let readController = null;
-  let writeController = null;
-  let accessController = null;
-  let options = null;
-  let rows = [];
-  let offset = 0;
-  let hasMore = false;
-  let ready = false;
-  let loading = false;
-  let checkingAccess = false;
-  let editor = null;
-  let recoveryRequired = false;
-  const routeCurrent = () => !disposed && !context.signal?.aborted
-    && (typeof context.isCurrent !== "function" || context.isCurrent());
-  if (!routeCurrent()) return () => {};
-  mount(mainEl, html`
+/** Whether a game's kick-off is now or earlier. A time this browser cannot read counts as not yet. */
+function pickupHasStarted(row) {
+  // Without its fraction of a second, a stored instant is a date every browser reads.
+  const kickoff = Date.parse(pickupText(row.start_time).replace(/\.\d+/, ""));
+  return Number.isFinite(kickoff) && kickoff <= Date.now();
+}
+
+/** A stored instant as the screen shows it: "2030-06-15 13:00 (America/Los_Angeles)". */
+function pickupClockText(value, zone) {
+  if (!value) return "Not set";
+  try { return `${pickupLocalInput(value, zone).replace("T", " ")} (${zone})`; }
+  catch { return "Time unavailable"; }
+}
+
+// ---------------------------------------------------------------------------------------------
+// What is drawn
+
+/** The place under a field where its problem is written. */
+function pickupFieldError(name) {
+  return html`<p id="pickup-${name}-error" class="app-pickup-field-error" data-pickup-field-error="${name}" hidden></p>`;
+}
+
+function pickupPageTemplate(sessions) {
+  return html`
     <section class="app-pickup" aria-labelledby="pickup-heading">
       <header class="app-state">
         <p class="app-eyebrow">Organize a game</p><h1 id="pickup-heading">${sessions ? "Manage sessions" : "Manage pickup games"}</h1>
@@ -72,7 +125,160 @@ export function pickupView(mainEl, { service, context = {}, sessions = false } =
       </section>
       <section class="app-state" data-pickup-editor tabindex="-1" aria-label="Pickup game details"></section>
     </section>
-  `);
+  `;
+}
+
+/** One game of the list, with the buttons its state allows. With sessions: its type, a copy button and its teams. */
+function pickupRowTemplate(row, venues, sessions) {
+  const venue = row.venue_id ? venues.find((item) => item.id === row.venue_id) : null;
+  return html`
+      <li class="app-pickup-row">
+        ${sessions ? html`<p class="app-sessions-type" data-pickup-type>${pickupTypeLabel(row.game_type)}</p>` : null}
+        <h3>${pickupTitle(row)}</h3><p><strong>${pickupStatus(row.status)}</strong></p>
+        <p>Gather: ${pickupClockText(row.gather_time, row.timezone)}<br>Kick-off: ${pickupClockText(row.start_time, row.timezone)}</p>
+        <p>${venue ? pickupOptionLabel(venue, "venue") : "No saved venue"}${row.field_label ? ` · ${row.field_label}` : ""}</p>
+        ${row.status === "cancelled" ? html`<p class="app-pickup-reason">Cancellation reason: ${row.cancellation_reason || "Not recorded"}</p>` : null}
+        <div class="app-pickup-actions">
+          <button type="button" class="app-button" data-pickup-action="open" data-pickup-id="${row.id}">${pickupEditable(row) ? "Edit details" : "View details"}</button>
+          ${row.status === "draft" ? html`<button type="button" class="app-button" data-pickup-action="publish" data-pickup-id="${row.id}">Review publication</button>` : null}
+          ${row.status === "published" ? html`<button type="button" class="app-button" data-pickup-action="close" data-pickup-id="${row.id}">Close registration</button>` : null}
+          ${pickupEditable(row) ? html`<button type="button" class="app-button" data-pickup-action="cancel" data-pickup-id="${row.id}">Cancel game</button>` : null}
+          ${sessions ? html`<button type="button" class="app-button" data-pickup-action="copy" data-pickup-id="${row.id}">Copy to a new date</button>` : null}
+        </div>
+        ${sessions && row.teams?.length ? html`<p data-pickup-teams-line>Teams: ${row.teams.map((team) => `${team.name} ${team.taken}/${team.capacity}`).join(" · ")}</p>` : null}
+      </li>`;
+}
+
+/** A game that can no longer be changed: completed, locked or cancelled. */
+function pickupReadOnlyTemplate(row) {
+  return html`<h2>${pickupTitle(row)}</h2><p><strong>${pickupStatus(row.status)}</strong> — read only</p>
+        <p>Gather: ${pickupClockText(row.gather_time, row.timezone)}<br>Kick-off: ${pickupClockText(row.start_time, row.timezone)}<br>End: ${pickupClockText(row.end_time, row.timezone)}</p>
+        <p>Cancellation reason: ${row.cancellation_reason || "Not recorded"}</p><p class="app-pickup-notes">${row.notes || "No notes"}</p>
+        <button type="button" class="app-button" data-pickup-action="discard">Close details</button>`;
+}
+
+/** What the form is called: by what is being done and, with sessions, by the type of what is edited. */
+function pickupFormHeading(row, copy, sessions) {
+  if (!sessions) return row ? "Edit pickup game" : "Create a pickup draft";
+  if (row) return row.game_type === "friendly" ? "Edit game" : `Edit ${pickupTypeLabel(row.game_type).toLowerCase()} session`;
+  return copy ? "Copy to a new date" : "Create a session draft";
+}
+
+/**
+ * The details form: for a new draft (`row` null) or for the game `row`. Its values are filled in
+ * afterwards. With sessions it also has the type (chosen once, for a new draft) and the teams.
+ * `copy` is the session a new draft is copied from.
+ */
+function pickupFormTemplate(row, options, { sessions = false, copy = null } = {}) {
+  return html`<h2>${pickupFormHeading(row, copy, sessions)}</h2>
+        <p>${row ? "Saving details does not change this game's publication status." : "A new game is private until you separately confirm publication."}</p>
+        ${copy ? html`<p data-pickup-copy-note>The details are copied from "${pickupTitle(copy)}" and every time is moved one week later. Check the dates before saving.${
+          (copy.teams || []).length ? " Each team keeps the limit it has now, including any place an organiser added: check the limits too." : ""}</p>` : null}
+        <form data-pickup-form autocomplete="off" novalidate>
+          <fieldset><legend>Game details</legend>
+            <div class="app-pickup-grid">
+              ${!sessions ? null : row ? html`<p data-pickup-type-fixed>Type: ${pickupTypeLabel(row.game_type)}. The type is fixed once a session is created.</p>`
+                : html`<div><label for="pickup-game_type">Session type</label><select id="pickup-game_type" name="game_type">
+                  ${PICKUP_SESSION_TYPES.map((type) => html`<option value="${type}">${pickupTypeLabel(type)}</option>`)}</select></div>`}
+              <div><label for="pickup-team_id">Organizing team</label><select id="pickup-team_id" name="team_id" aria-describedby="pickup-team_id-error">
+                ${options.can_override_fee ? html`<option value="">No team (administrator only)</option>` : null}
+                ${options.teams.map((team) => html`<option value="${team.id}">${pickupOptionLabel(team, "team")}</option>`)}</select>${pickupFieldError("team_id")}</div>
+              <div><label for="pickup-venue_id">Saved venue (optional)</label><select id="pickup-venue_id" name="venue_id" aria-describedby="pickup-venue_id-error">
+                <option value="">No saved venue — use the location label</option>${options.venues.map((venue) => html`<option value="${venue.id}">${pickupOptionLabel(venue, "venue")}</option>`)}</select>${pickupFieldError("venue_id")}</div>
+              <div><label for="pickup-timezone">IANA timezone</label><input id="pickup-timezone" name="timezone" type="text" maxlength="100" aria-describedby="pickup-timezone-help pickup-timezone-error">
+                <p id="pickup-timezone-help" class="app-muted">All times below use this timezone, not your browser's. A saved venue sets it automatically. Review the times if you change venue or timezone.</p>${pickupFieldError("timezone")}</div>
+              ${PICKUP_INPUTS.map(([name, label, type, max]) => html`<div><label for="pickup-${name}">${label}</label>
+                <input id="pickup-${name}" name="${name}" type="${type}" maxlength="${max ? max * 2 : 100}" aria-describedby="pickup-${name}-error">${pickupFieldError(name)}</div>`)}
+              ${options.can_override_fee ? html`<div><label for="pickup-fee_override">Game fee override (optional, administrator only)</label>
+                <input id="pickup-fee_override" name="fee_override" type="number" aria-describedby="pickup-fee-help pickup-fee_override-error">
+                <p id="pickup-fee-help" class="app-muted">Blank inherits the applicable fee schedule; 0 makes the game free.</p>${pickupFieldError("fee_override")}</div>`
+                : html`<p>Fee override: ${row?.fee_override == null ? "Inherited from the fee schedule" : row.fee_override}. Only an administrator can change fees.</p>`}
+            </div>
+            ${!sessions ? null : html`<fieldset class="app-pickup-teams" data-pickup-teams><legend>Teams (optional)</legend>
+              <p class="app-muted">Leave empty for one plain sign-up list. With teams, each player joins a team, and the session's limit is the sum of the team limits.</p>
+              <div data-pickup-team-rows></div>
+              <button type="button" class="app-button" data-pickup-action="team-add">Add a team</button>
+              ${pickupFieldError("teams")}</fieldset>`}
+            <label for="pickup-notes">Operational notes (optional)</label><textarea id="pickup-notes" name="notes" rows="4" maxlength="8000" aria-describedby="pickup-notes-help pickup-notes-error"></textarea>
+            <p id="pickup-notes-help" class="app-muted">Published game notes may be visible to signed-in members. Do not include medical or personal contact details.</p>${pickupFieldError("notes")}
+            <div class="app-pickup-actions"><button type="submit" class="app-button app-pickup-primary">${row ? "Save details" : "Save draft"}</button>
+              <button type="button" class="app-button" data-pickup-action="discard">Discard unsaved changes</button></div>
+          </fieldset>
+          <div data-pickup-recovery class="app-error" hidden><p>Reloading discards this draft. Check the current game before retrying a change; a lost response does not undo it.</p>
+            <button type="button" class="app-button" data-pickup-action="recover">Reload games to check</button></div>
+        </form>`;
+}
+
+/** One team of the form: its name and its limit. `team.id` is set for a team the session already has. */
+function pickupTeamTemplate(team, number) {
+  return html`<div class="app-pickup-team" data-pickup-team data-team-id="${team?.id || ""}">
+      <label>Team name <input type="text" data-team-name maxlength="${PICKUP_TEAM_LIMITS.name}" value="${team?.name ?? `Team ${number}`}"></label>
+      <label>Limit <input type="number" data-team-capacity min="1" max="${PICKUP_TEAM_LIMITS.capacity}" value="${team?.capacity ?? 11}"></label>
+      <button type="button" class="app-button" data-pickup-action="team-remove">Remove</button></div>`;
+}
+
+/** The confirmation step of publish, close or cancel: what it does, and for a cancellation its reason. */
+function pickupConfirmTemplate(row, action) {
+  const step = PICKUP_STEPS[action];
+  return html`<h2>${step.heading}: ${pickupTitle(row)}</h2>
+      <p>Gather: ${pickupClockText(row.gather_time, row.timezone)}<br>Kick-off: ${pickupClockText(row.start_time, row.timezone)}</p>
+      <p>${step.effect}</p>
+      <form data-pickup-transition autocomplete="off" novalidate><fieldset><legend>Confirm the change</legend>
+        ${action === "cancel" ? html`<label for="pickup-reason">Cancellation reason (required)</label><textarea id="pickup-reason" name="reason" rows="3" maxlength="4000" required aria-describedby="pickup-reason-error"></textarea>
+          <p class="app-muted">This reason appears on the game. Do not include private personal information.</p>${pickupFieldError("reason")}` : null}
+        <div class="app-pickup-actions"><button type="submit" class="app-button app-pickup-primary">Confirm ${step.confirm}</button>
+          <button type="button" class="app-button" data-pickup-action="discard">Go back without changing the game</button></div>
+      </fieldset><div data-pickup-recovery class="app-error" hidden><p>Reload and check the current game before trying again.</p>
+        <button type="button" class="app-button" data-pickup-action="recover">Reload games to check</button></div></form>`;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The screen
+
+/**
+ * Draws the screen into `mainEl` and returns the function that removes it.
+ *
+ * `service` is the pickup service of app/js/pickup.js (or a stand-in with the same four calls).
+ * `context` comes from the router: `signal` is aborted and `isCurrent()` turns false when the
+ * person leaves the screen. The returned function has `refreshAccess()`, which the app calls after
+ * the account's access may have changed.
+ *
+ * `sessions: true` makes it the "Manage sessions" screen (see the top of this file); the service
+ * must then be one made with `sessions: true` as well.
+ */
+export function pickupView(mainEl, { service, context = {}, sessions = false } = {}) {
+  let disposed = false;
+
+  // The list.
+  let options = null;            // the teams and venues this account may use, as last read
+  let rows = [];                 // the games of the page on show
+  let offset = 0;                // where that page starts
+  let hasMore = false;           // whether there is a next page
+  let loading = false;           // a read of the list is on its way
+  let ready = false;             // the list on show can be acted on
+  let generation = 0;            // goes up with every read: an answer to an older read is dropped
+  let readController = null;
+
+  // The editor: null, or what is open in it.
+  //   { kind: "details", row, busy, uncertain, formOriginalRow, initialTimezone, initialTimes }
+  //   { kind: "transition", row, action, busy, uncertain }
+  // `busy`: its change is on its way. `uncertain`: the answer was lost.
+  let editor = null;
+  let writeController = null;
+  // After a lost answer or a failed read, the list must be read from its first page before
+  // anything else can be done.
+  let recoveryRequired = false;
+
+  // A check, asked for by the app, of whether this account's access is still what the list shows.
+  let checkingAccess = false;
+  let accessGeneration = 0;
+  let accessController = null;
+
+  const routeCurrent = () => !disposed && !context.signal?.aborted
+    && (typeof context.isCurrent !== "function" || context.isCurrent());
+  if (!routeCurrent()) return () => {};
+
+  mount(mainEl, pickupPageTemplate(sessions));
   const section = mainEl.querySelector(".app-pickup");
   const list = section.querySelector("[data-pickup-list]");
   const panel = section.querySelector("[data-pickup-editor]");
@@ -83,23 +289,32 @@ export function pickupView(mainEl, { service, context = {}, sessions = false } =
   const current = () => routeCurrent() && mainEl.contains(section) && section.isConnected;
   const button = (action) => section.querySelector(`[data-pickup-action="${action}"]`);
 
+  /**
+   * Says what happened. A plain message goes to the status line. A problem goes to the error box,
+   * and `confirmed` then keeps on the status line what did succeed before it.
+   */
   function announce(message = "", error = false, focus = false, confirmed = "") {
     status.textContent = error ? confirmed : message;
     failure.textContent = error ? message : "";
     failure.hidden = !error;
     if (focus) (error ? failure : status).focus();
   }
+
+  /** Empties every field under `root`, so that nothing typed outlives the form it was typed in. */
   function clearInputs(root) {
     for (const input of root.querySelectorAll("input, textarea, select")) {
       input.value = "";
       if ("defaultValue" in input) input.defaultValue = "";
     }
   }
+
   function emptyEditor() {
     clearInputs(panel); editor = null;
     mount(panel, html`<h2>Game details</h2><p>Create a draft or open a game above. Unsaved details stay only on this page; leaving it or signing out discards them.</p>`);
     panel.setAttribute("aria-busy", "false");
   }
+
+  /** Switches every button on or off for the state the screen is in. Called after each change of state. */
   function controls() {
     const blocked = !available || loading || checkingAccess || Boolean(editor);
     button("new").disabled = blocked || !ready || recoveryRequired;
@@ -112,64 +327,55 @@ export function pickupView(mainEl, { service, context = {}, sessions = false } =
     const recover = panel.querySelector('[data-pickup-action="recover"]');
     if (recover) recover.disabled = Boolean(editor?.busy || checkingAccess);
   }
-  function clock(value, zone) {
-    if (!value) return "Not set";
-    try { return `${pickupLocalInput(value, zone).replace("T", " ")} (${zone})`; }
-    catch { return "Time unavailable"; }
-  }
+
+  // ---- The list
+
   function renderRows() {
     page.textContent = `Page ${Math.floor(offset / PICKUP_LIMITS.page) + 1} · ${rows.length} shown`;
-    mount(list, rows.length ? html`<ul class="app-pickup-rows">${rows.map((row) => html`
-      <li class="app-pickup-row">
-        ${sessions ? html`<p class="app-sessions-type" data-pickup-type>${pickupTypeLabel(row.game_type)}</p>` : null}
-        <h3>${row.title.trim() || "Untitled pickup"}</h3><p><strong>${pickupStatus(row.status)}</strong></p>
-        <p>Gather: ${clock(row.gather_time, row.timezone)}<br>Kick-off: ${clock(row.start_time, row.timezone)}</p>
-        <p>${row.venue_id && options?.venues.some((venue) => venue.id === row.venue_id)
-          ? pickupOptionLabel(options.venues.find((venue) => venue.id === row.venue_id), "venue")
-          : "No saved venue"}${row.field_label ? ` · ${row.field_label}` : ""}</p>
-        ${row.status === "cancelled" ? html`<p class="app-pickup-reason">Cancellation reason: ${row.cancellation_reason || "Not recorded"}</p>` : null}
-        <div class="app-pickup-actions">
-          <button type="button" class="app-button" data-pickup-action="open" data-pickup-id="${row.id}">${pickupEditable(row) ? "Edit details" : "View details"}</button>
-          ${row.status === "draft" ? html`<button type="button" class="app-button" data-pickup-action="publish" data-pickup-id="${row.id}">Review publication</button>` : null}
-          ${row.status === "published" ? html`<button type="button" class="app-button" data-pickup-action="close" data-pickup-id="${row.id}">Close registration</button>` : null}
-          ${pickupEditable(row) ? html`<button type="button" class="app-button" data-pickup-action="cancel" data-pickup-id="${row.id}">Cancel game</button>` : null}
-          ${sessions ? html`<button type="button" class="app-button" data-pickup-action="copy" data-pickup-id="${row.id}">Copy to a new date</button>` : null}
-        </div>
-        ${sessions && row.teams?.length ? html`<p data-pickup-teams-line>Teams: ${row.teams.map((team) => `${team.name} ${team.taken}/${team.capacity}`).join(" · ")}</p>` : null}
-      </li>`)}</ul>` : html`<p>No pickup games on this page. Create a draft to start.</p>`);
+    mount(list, rows.length ? html`<ul class="app-pickup-rows">${rows.map((row) => pickupRowTemplate(row, options.venues, sessions))}</ul>`
+      : html`<p>No pickup games on this page. Create a draft to start.</p>`);
   }
+
   function checkedOptions(value) {
     if (!value || typeof value.can_override_fee !== "boolean" || !Array.isArray(value.teams)
         || !Array.isArray(value.venues)) throw new Error("invalid options");
     return value;
   }
+
+  /** The service is a stand-in in tests and could be anything: the page is checked before it is shown. */
+  function checkedPage(result) {
+    if (!result || !Array.isArray(result.rows) || result.rows.length > PICKUP_LIMITS.page || typeof result.hasMore !== "boolean"
+        || result.rows.some((row) => !row || typeof row.id !== "string" || typeof row.title !== "string"
+          || typeof row.updated_at !== "string" || !PICKUP_KNOWN_STATUSES.includes(row.status))
+        || new Set(result.rows.map((row) => row.id)).size !== result.rows.length) throw new Error("invalid games");
+    return result;
+  }
+
+  /** This account may not manage pickup (any more): nothing is shown, and only a reload leads on. */
   function denyAccess() {
     options = null; rows = []; ready = false; hasMore = false; recoveryRequired = true;
     emptyEditor(); mount(list, html`<p>Pickup management access could not be confirmed. Reload games after your access has been restored.</p>`);
     page.textContent = "";
   }
+
+  /** Reads the options and one page of games. `confirmed` is the result of a change to keep on show. */
   async function loadPage(nextOffset = offset, confirmed = "") {
     if (!current() || !available || editor || checkingAccess) return;
-    // An uncertain create may have committed on the newest page. Recovery,
-    // including after an access refresh clears its editor, must inspect there.
+    // After a lost answer, a new draft may be at the top of the first page: look there.
     if (recoveryRequired) nextOffset = 0;
     const ticket = ++generation;
     readController?.abort();
     const controller = new AbortController(); readController = controller;
     loading = true; ready = false; rows = []; offset = nextOffset; hasMore = false;
-    recoveryRequired = true;
+    recoveryRequired = true;   // until this read has succeeded
     announce(confirmed); mount(list, html`<p role="status">Loading pickup games…</p>`);
     list.setAttribute("aria-busy", "true"); controls();
     const active = () => current() && ticket === generation && !controller.signal.aborted;
     try {
       const nextOptions = checkedOptions(await service.options({ signal: controller.signal }));
       if (!active()) return;
-      const result = await service.list({ offset, signal: controller.signal });
+      const result = checkedPage(await service.list({ offset, signal: controller.signal }));
       if (!active()) return;
-      if (!result || !Array.isArray(result.rows) || result.rows.length > PICKUP_LIMITS.page || typeof result.hasMore !== "boolean"
-          || result.rows.some((row) => !row || typeof row.id !== "string" || typeof row.title !== "string"
-            || typeof row.updated_at !== "string" || !["draft", "published", "reg_closed", "completed", "locked", "cancelled"].includes(row.status))
-          || new Set(result.rows.map((row) => row.id)).size !== result.rows.length) throw new Error("invalid games");
       options = nextOptions; rows = result.rows; hasMore = result.hasMore; ready = true; recoveryRequired = false;
       renderRows(); announce(confirmed, false, Boolean(confirmed));
     } catch (error) {
@@ -182,39 +388,9 @@ export function pickupView(mainEl, { service, context = {}, sessions = false } =
     }
   }
 
-  const fields = [
-    ["title", "Game title", "text", 200], ["field_label", "Field / location label", "text", 200],
-    ["gather_time", "Gather time (optional)", "datetime-local"], ["start_time", "Kick-off time", "datetime-local"],
-    ["end_time", "End time (optional)", "datetime-local"], ["capacity", "Player capacity (blank means unlimited)", "number"],
-    ["registration_opens_at", "Registration opens (optional)", "datetime-local"],
-    ["registration_closes_at", "Registration closes (optional)", "datetime-local"],
-    ["kit_color", "Kit color (optional)", "text", 100],
-  ];
-  // One row of the teams editor. `team.id` is set for a team the session already has.
-  function addTeamRow(team = null) {
-    const rowsEl = panel.querySelector("[data-pickup-team-rows]");
-    if (!rowsEl || rowsEl.children.length >= PICKUP_TEAM_LIMITS.teams) return;
-    const number = rowsEl.children.length + 1;
-    const holder = document.createElement("div");
-    mount(holder, html`<div class="app-pickup-team" data-pickup-team data-team-id="${team?.id || ""}">
-      <label>Team name <input type="text" data-team-name maxlength="${PICKUP_TEAM_LIMITS.name}" value="${team?.name ?? `Team ${number}`}"></label>
-      <label>Limit <input type="number" data-team-capacity min="1" max="${PICKUP_TEAM_LIMITS.capacity}" value="${team?.capacity ?? 11}"></label>
-      <button type="button" class="app-button" data-pickup-action="team-remove">Remove</button></div>`);
-    rowsEl.append(holder.firstElementChild);
-  }
-  function formTeams() {
-    return [...panel.querySelectorAll("[data-pickup-team]")].map((rowEl) => ({ id: rowEl.dataset.teamId || null,
-      name: rowEl.querySelector("[data-team-name]").value, capacity: rowEl.querySelector("[data-team-capacity]").value }));
-  }
-  // With teams the session's limit is their sum, so the single limit is shown and not typed.
-  function syncCapacity() {
-    const input = panel.querySelector('[name="capacity"]');
-    const teams = formTeams();
-    if (!input) return;
-    input.readOnly = teams.length > 0;
-    if (teams.length) input.value = String(teams.reduce((sum, team) => sum + (Number(team.capacity) || 0), 0));
-  }
-  function fieldError(name) { return html`<p id="pickup-${name}-error" class="app-pickup-field-error" data-pickup-field-error="${name}" hidden></p>`; }
+  // ---- The editor: one game's details
+
+  /** Puts a game's values (or the starting values of a new draft) into the form and sets its limits. */
   function fillForm(form, row) {
     for (const name of ["title", "team_id", "venue_id", "field_label", "timezone", "capacity", "kit_color", "notes", "fee_override"]) {
       const input = form.elements.namedItem(name);
@@ -222,35 +398,68 @@ export function pickupView(mainEl, { service, context = {}, sessions = false } =
     }
     const team = form.elements.namedItem("team_id");
     if (!row && !options.can_override_fee && options.teams.length) team.value = options.teams[0].id;
+
+    // A saved venue decides the time zone. If its zone changed since the game was saved, the times
+    // are shown in the new zone: the same instants, at other hours on the clock.
     const venue = options.venues.find((item) => item.id === row?.venue_id);
     const timezone = venue?.timezone || row?.timezone || "America/Los_Angeles";
     form.elements.namedItem("timezone").value = timezone;
-    // The display baseline may use a venue's newly changed zone, while the
-    // service/CAS row stays untouched. Preserve known instants in DST folds.
     editor.formOriginalRow = row ? { ...row, timezone } : null;
     editor.initialTimezone = timezone;
+
+    // A date-and-time field keeps milliseconds; the database keeps microseconds. What each field
+    // shows is remembered beside the full value, so that a time left alone is sent back whole.
     editor.initialTimes = {};
-    for (const name of pickupDates) {
+    for (const name of PICKUP_TIME_INPUTS) {
       const full = row?.[name] ? pickupLocalInput(row[name], timezone) : "";
       const input = form.elements.namedItem(name);
-      // Native datetime-local controls support milliseconds, not PostgreSQL's
-      // six fractional digits. Restore the full value only if left unchanged.
       input.value = full.replace(/(\.\d{3})\d+$/, "$1");
       editor.initialTimes[name] = { full, displayed: input.value };
     }
+
     form.elements.namedItem("timezone").readOnly = Boolean(form.elements.namedItem("venue_id").value);
     form.elements.namedItem("title").required = true;
     form.elements.namedItem("start_time").required = true;
     form.elements.namedItem("timezone").required = true;
     form.elements.namedItem("capacity").min = "1"; form.elements.namedItem("capacity").max = "10000";
-    for (const name of pickupDates) form.elements.namedItem(name).step = "any";
+    for (const name of PICKUP_TIME_INPUTS) form.elements.namedItem(name).step = "any";
     const fee = form.elements.namedItem("fee_override");
     if (fee) { fee.min = "0"; fee.max = "99999999.99"; fee.step = "0.01"; }
     if (row && timezone !== row.timezone) {
       announce("The saved venue's timezone changed. Times below show the existing instants in its current timezone. Review every time before saving.", true);
     }
   }
-  // `copy` is a session whose details start a new draft one week later; `row` stays null for it.
+
+  // ---- The editor: the teams of a session
+
+  /** Adds one team to the form: a team the session has, or a new one named "Team N" with a limit of 11. */
+  function addTeamRow(team = null) {
+    const rowsEl = panel.querySelector("[data-pickup-team-rows]");
+    if (!rowsEl || rowsEl.children.length >= PICKUP_TEAM_LIMITS.teams) return;
+    const holder = document.createElement("div");
+    mount(holder, pickupTeamTemplate(team, rowsEl.children.length + 1));
+    rowsEl.append(holder.firstElementChild);
+  }
+
+  /** The teams as the form holds them, unchecked. */
+  function formTeams() {
+    return [...panel.querySelectorAll("[data-pickup-team]")].map((rowEl) => ({ id: rowEl.dataset.teamId || null,
+      name: rowEl.querySelector("[data-team-name]").value, capacity: rowEl.querySelector("[data-team-capacity]").value }));
+  }
+
+  /** With teams the session's limit is their sum, so the single limit is shown and not typed. */
+  function syncCapacity() {
+    const input = panel.querySelector('[name="capacity"]');
+    const teams = formTeams();
+    if (!input) return;
+    input.readOnly = teams.length > 0;
+    if (teams.length) input.value = String(teams.reduce((sum, team) => sum + (Number(team.capacity) || 0), 0));
+  }
+
+  /**
+   * Opens the details of `row`, or the form of a new draft. `copy` is a session whose details
+   * start a new draft one week later; `row` stays null for it.
+   */
   function openEditor(row = null, copy = null) {
     if (!current() || editor || !ready || loading || checkingAccess || recoveryRequired) return;
     const source = row || copy;
@@ -262,51 +471,9 @@ export function pickupView(mainEl, { service, context = {}, sessions = false } =
     }
     editor = { kind: "details", row: row ? { ...row } : null, busy: false, uncertain: false };
     announce("");
-    if (row && !pickupEditable(row)) {
-      mount(panel, html`<h2>${row.title.trim() || "Untitled pickup"}</h2><p><strong>${pickupStatus(row.status)}</strong> — read only</p>
-        <p>Gather: ${clock(row.gather_time, row.timezone)}<br>Kick-off: ${clock(row.start_time, row.timezone)}<br>End: ${clock(row.end_time, row.timezone)}</p>
-        <p>Cancellation reason: ${row.cancellation_reason || "Not recorded"}</p><p class="app-pickup-notes">${row.notes || "No notes"}</p>
-        <button type="button" class="app-button" data-pickup-action="discard">Close details</button>`);
-    } else {
-      mount(panel, html`<h2>${!sessions ? (row ? "Edit pickup game" : "Create a pickup draft")
-        : row ? (row.game_type === "friendly" ? "Edit game" : `Edit ${pickupTypeLabel(row.game_type).toLowerCase()} session`)
-        : copy ? "Copy to a new date" : "Create a session draft"}</h2>
-        <p>${row ? "Saving details does not change this game's publication status." : "A new game is private until you separately confirm publication."}</p>
-        ${copy ? html`<p data-pickup-copy-note>The details are copied from "${copy.title.trim() || "Untitled pickup"}" and every time is moved one week later. Check the dates before saving.${
-          (copy.teams || []).length ? " Each team keeps the limit it has now, including any place an organiser added: check the limits too." : ""}</p>` : null}
-        <form data-pickup-form autocomplete="off" novalidate>
-          <fieldset><legend>Game details</legend>
-            <div class="app-pickup-grid">
-              ${!sessions ? null : row ? html`<p data-pickup-type-fixed>Type: ${pickupTypeLabel(row.game_type)}. The type is fixed once a session is created.</p>`
-                : html`<div><label for="pickup-game_type">Session type</label><select id="pickup-game_type" name="game_type">
-                  ${PICKUP_SESSION_TYPES.map((type) => html`<option value="${type}">${pickupTypeLabel(type)}</option>`)}</select></div>`}
-              <div><label for="pickup-team_id">Organizing team</label><select id="pickup-team_id" name="team_id" aria-describedby="pickup-team_id-error">
-                ${options.can_override_fee ? html`<option value="">No team (administrator only)</option>` : null}
-                ${options.teams.map((team) => html`<option value="${team.id}">${pickupOptionLabel(team, "team")}</option>`)}</select>${fieldError("team_id")}</div>
-              <div><label for="pickup-venue_id">Saved venue (optional)</label><select id="pickup-venue_id" name="venue_id" aria-describedby="pickup-venue_id-error">
-                <option value="">No saved venue — use the location label</option>${options.venues.map((venue) => html`<option value="${venue.id}">${pickupOptionLabel(venue, "venue")}</option>`)}</select>${fieldError("venue_id")}</div>
-              <div><label for="pickup-timezone">IANA timezone</label><input id="pickup-timezone" name="timezone" type="text" maxlength="100" aria-describedby="pickup-timezone-help pickup-timezone-error">
-                <p id="pickup-timezone-help" class="app-muted">All times below use this timezone, not your browser's. A saved venue sets it automatically. Review the times if you change venue or timezone.</p>${fieldError("timezone")}</div>
-              ${fields.map(([name, label, type, max]) => html`<div><label for="pickup-${name}">${label}</label>
-                <input id="pickup-${name}" name="${name}" type="${type}" maxlength="${max ? max * 2 : 100}" aria-describedby="pickup-${name}-error">${fieldError(name)}</div>`)}
-              ${options.can_override_fee ? html`<div><label for="pickup-fee_override">Game fee override (optional, administrator only)</label>
-                <input id="pickup-fee_override" name="fee_override" type="number" aria-describedby="pickup-fee-help pickup-fee_override-error">
-                <p id="pickup-fee-help" class="app-muted">Blank inherits the applicable fee schedule; 0 makes the game free.</p>${fieldError("fee_override")}</div>`
-                : html`<p>Fee override: ${row?.fee_override == null ? "Inherited from the fee schedule" : row.fee_override}. Only an administrator can change fees.</p>`}
-            </div>
-            ${!sessions ? null : html`<fieldset class="app-pickup-teams" data-pickup-teams><legend>Teams (optional)</legend>
-              <p class="app-muted">Leave empty for one plain sign-up list. With teams, each player joins a team, and the session's limit is the sum of the team limits.</p>
-              <div data-pickup-team-rows></div>
-              <button type="button" class="app-button" data-pickup-action="team-add">Add a team</button>
-              ${fieldError("teams")}</fieldset>`}
-            <label for="pickup-notes">Operational notes (optional)</label><textarea id="pickup-notes" name="notes" rows="4" maxlength="8000" aria-describedby="pickup-notes-help pickup-notes-error"></textarea>
-            <p id="pickup-notes-help" class="app-muted">Published game notes may be visible to signed-in members. Do not include medical or personal contact details.</p>${fieldError("notes")}
-            <div class="app-pickup-actions"><button type="submit" class="app-button app-pickup-primary">${row ? "Save details" : "Save draft"}</button>
-              <button type="button" class="app-button" data-pickup-action="discard">Discard unsaved changes</button></div>
-          </fieldset>
-          <div data-pickup-recovery class="app-error" hidden><p>Reloading discards this draft. Check the current game before retrying a change; a lost response does not undo it.</p>
-            <button type="button" class="app-button" data-pickup-action="recover">Reload games to check</button></div>
-        </form>`);
+    if (row && !pickupEditable(row)) mount(panel, pickupReadOnlyTemplate(row));
+    else {
+      mount(panel, pickupFormTemplate(row, options, { sessions, copy }));
       try {
         const form = panel.querySelector("form");
         fillForm(form, source);
@@ -318,7 +485,7 @@ export function pickupView(mainEl, { service, context = {}, sessions = false } =
         if (copy) {
           // A copy is a new draft: no stored instants to preserve, and every local time moves a week.
           editor.formOriginalRow = null;
-          for (const name of pickupDates) {
+          for (const name of PICKUP_TIME_INPUTS) {
             const input = form.elements.namedItem(name);
             input.value = pickupShiftLocal(input.value, 7);
             editor.initialTimes[name] = { full: input.value, displayed: input.value };
@@ -330,25 +497,26 @@ export function pickupView(mainEl, { service, context = {}, sessions = false } =
     }
     controls(); panel.focus();
   }
+
+  // ---- The editor: confirming a change of state
+
   function openTransition(row, action) {
     if (!current() || editor || !ready || loading || checkingAccess || recoveryRequired || !pickupEditable(row)) return;
     if ((action === "publish" && row.status !== "draft") || (action === "close" && row.status !== "published")) return;
+    // The database publishes a game only before its kick-off, and answers a late attempt the way it
+    // answers a game that someone else changed. Said here, the reason is the true one.
+    if (action === "publish" && pickupHasStarted(row)) {
+      announce("This game's kick-off time has passed, so it cannot be published. Edit its details and choose a kick-off time that is still to come.", true, true);
+      return;
+    }
     editor = { kind: "transition", row: { ...row }, action, busy: false, uncertain: false };
-    const label = ({ publish: "Publish game", close: "Close registration", cancel: "Cancel game" })[action];
-    mount(panel, html`<h2>${label}: ${row.title.trim() || "Untitled pickup"}</h2>
-      <p>Gather: ${clock(row.gather_time, row.timezone)}<br>Kick-off: ${clock(row.start_time, row.timezone)}</p>
-      <p>${action === "publish" ? "This makes the game visible to members and public game readers. Check the venue and local times before confirming."
-        : action === "close" ? "This stops new registrations. Existing registrations are kept."
-          : "Cancellation keeps existing registrations for the record. A cancelled game cannot be finalized or generate attendance charges. This screen cannot reopen it."}</p>
-      <form data-pickup-transition autocomplete="off" novalidate><fieldset><legend>Confirm the change</legend>
-        ${action === "cancel" ? html`<label for="pickup-reason">Cancellation reason (required)</label><textarea id="pickup-reason" name="reason" rows="3" maxlength="4000" required aria-describedby="pickup-reason-error"></textarea>
-          <p class="app-muted">This reason appears on the game. Do not include private personal information.</p>${fieldError("reason")}` : null}
-        <div class="app-pickup-actions"><button type="submit" class="app-button app-pickup-primary">Confirm ${action === "publish" ? "publication" : action === "close" ? "registration closure" : "cancellation"}</button>
-          <button type="button" class="app-button" data-pickup-action="discard">Go back without changing the game</button></div>
-      </fieldset><div data-pickup-recovery class="app-error" hidden><p>Reload and check the current game before trying again.</p>
-        <button type="button" class="app-button" data-pickup-action="recover">Reload games to check</button></div></form>`);
+    mount(panel, pickupConfirmTemplate(row, action));
     announce(""); controls(); panel.focus();
   }
+
+  // ---- Sending what the editor holds
+
+  /** Writes each field's problem under it (none clears them) and moves to the first field with one. */
   function fieldErrors(errors = {}) {
     for (const output of panel.querySelectorAll("[data-pickup-field-error]")) {
       const name = output.dataset.pickupFieldError;
@@ -359,6 +527,42 @@ export function pickupView(mainEl, { service, context = {}, sessions = false } =
     if (pickupText(errors._form)) announce(errors._form, true);
     panel.querySelector('[aria-invalid="true"]')?.focus();
   }
+
+  /** The details the form holds, checked, and with sessions its teams: { data, teams }; null after showing what is wrong. */
+  function readDetails(form, state) {
+    const values = Object.fromEntries(new FormData(form));
+    let teams = null;
+    if (sessions) {
+      teams = pickupTeams(formTeams());
+      if (!teams) {
+        announce("Check the teams before continuing.", true);
+        fieldErrors({ teams: "Give each team a name and a limit from 1 to 200. Names must differ." }); return null;
+      }
+      // The limit of a session with teams is their sum; the service sets it.
+      if (teams.length) values.capacity = "";
+    }
+    if (values.timezone === state.initialTimezone) {
+      for (const name of PICKUP_TIME_INPUTS) {
+        if (values[name] === state.initialTimes[name].displayed) values[name] = state.initialTimes[name].full;
+      }
+    }
+    const checked = validatePickupDetails(values, { ...options, originalRow: state.formOriginalRow });
+    if (Object.keys(checked.errors).length) {
+      announce("Check the highlighted game details before continuing.", true); fieldErrors(checked.errors); return null;
+    }
+    return { data: checked.data, teams };
+  }
+
+  /** The reason typed for a cancellation; null after asking for one. */
+  function readReason(form) {
+    const reason = form.elements.namedItem("reason").value.trim();
+    if (!reason || [...reason].length > 2000) {
+      announce("Enter a cancellation reason before confirming.", true);
+      fieldErrors({ reason: "Enter a reason of 1–2000 characters." }); return null;
+    }
+    return reason;
+  }
+
   async function submit(event) {
     const form = event.target;
     if (!form.matches("[data-pickup-form], [data-pickup-transition]") || !panel.contains(form)) return;
@@ -368,46 +572,30 @@ export function pickupView(mainEl, { service, context = {}, sessions = false } =
     let data = null; let reason = null; let teams = null;
     fieldErrors();
     if (state.kind === "details") {
-      const values = Object.fromEntries(new FormData(form));
-      if (sessions) {
-        teams = pickupTeams(formTeams());
-        if (!teams) {
-          announce("Check the teams before continuing.", true);
-          fieldErrors({ teams: "Give each team a name and a limit from 1 to 200. Names must differ." }); return;
-        }
-        // The limit of a session with teams is their sum; the service sets it.
-        if (teams.length) values.capacity = "";
-      }
-      if (values.timezone === state.initialTimezone) {
-        for (const name of pickupDates) {
-          if (values[name] === state.initialTimes[name].displayed) values[name] = state.initialTimes[name].full;
-        }
-      }
-      const checked = validatePickupDetails(values, { ...options, originalRow: state.formOriginalRow });
-      if (Object.keys(checked.errors).length) {
-        announce("Check the highlighted game details before continuing.", true); fieldErrors(checked.errors); return;
-      }
-      data = checked.data;
+      const read = readDetails(form, state);
+      if (!read) return;
+      ({ data, teams } = read);
     } else if (state.action === "cancel") {
-      reason = form.elements.namedItem("reason").value.trim();
-      if (!reason || [...reason].length > 2000) {
-        announce("Enter a cancellation reason before confirming.", true);
-        fieldErrors({ reason: "Enter a reason of 1–2000 characters." }); return;
-      }
+      reason = readReason(form);
+      if (!reason) return;
     }
+
     const controller = new AbortController(); writeController = controller;
     const ticket = generation;
     state.busy = true; panel.setAttribute("aria-busy", "true"); controls(); announce("Saving the game…");
+    // The answer counts only while this editor is still the one on show.
     const active = () => current() && editor === state && ticket === generation && !controller.signal.aborted;
     try {
       const saved = state.kind === "details"
         ? await service.save(data, { row: state.row, signal: controller.signal,
+          // With sessions: the teams, and for a new draft the type chosen on the form.
           ...(sessions ? { teams, ...(state.row ? {} : { type: form.elements.namedItem("game_type")?.value }) } : {}) })
         : await service.transition(state.row, state.action, reason, { signal: controller.signal });
       if (!active()) return;
       if (!saved || typeof saved.id !== "string" || (state.row && saved.id !== state.row.id)) throw { code: "save_unconfirmed" };
-      let confirmation = state.kind === "details" ? (state.row ? "Game details saved." : "Draft saved. Open Review publication when you are ready to publish it.")
-        : state.action === "publish" ? "Game published." : state.action === "close" ? "Registration closed." : "Game cancelled. Existing registrations were kept.";
+      let confirmation = state.kind === "details"
+        ? (state.row ? "Game details saved." : "Draft saved. Open Review publication when you are ready to publish it.")
+        : PICKUP_STEPS[state.action].done;
       if (state.kind === "transition" && saved.timezone !== state.row.timezone) {
         confirmation += " The saved venue's current timezone was applied; existing game times kept their instants.";
       }
@@ -417,8 +605,10 @@ export function pickupView(mainEl, { service, context = {}, sessions = false } =
       state.busy = false; panel.setAttribute("aria-busy", "false");
       if (error?.code === "access_denied") { denyAccess(); announce(pickupViewError(error), true, true); }
       else if (error?.code === "invalid_pickup") {
+        // The database refused the details: nothing changed, and the form stays open for a correction.
         announce(pickupViewError(error), true, true); fieldErrors(error.fields || {});
       } else {
+        // Anything else may hide a change that was made. Lock the editor and offer the reload.
         state.uncertain = true; recoveryRequired = true;
         panel.querySelector("[data-pickup-recovery]").hidden = false;
         announce(pickupViewError(error, true), true, true);
@@ -426,22 +616,28 @@ export function pickupView(mainEl, { service, context = {}, sessions = false } =
       controls();
     }
   }
+
+  // ---- Buttons and fields
+
   function click(event) {
     const control = event.target.closest("button[data-pickup-action]");
     if (!control || !section.contains(control) || control.disabled || !current()) return;
     const action = control.dataset.pickupAction;
+    // The two buttons inside the editor.
     if (action === "discard" && editor && !editor.busy && !editor.uncertain && !checkingAccess) {
       emptyEditor(); controls(); announce("Closed without changing the game.", false, true); return;
     }
     if (action === "recover" && editor?.uncertain && !editor.busy && !checkingAccess) {
       emptyEditor(); void loadPage(0); return;
     }
+    // The teams of the form, while it can be edited.
     if (["team-add", "team-remove"].includes(action)) {
       if (editor?.kind !== "details" || editor.busy || editor.uncertain || checkingAccess) return;
       if (action === "team-add") addTeamRow(); else control.closest("[data-pickup-team]")?.remove();
       syncCapacity();
       return;
     }
+    // Everything else belongs to the list, which is locked while the editor is open.
     if (editor || loading || checkingAccess || !available) return;
     if (action === "reload") void loadPage(offset);
     else if (action === "new") openEditor();
@@ -456,6 +652,8 @@ export function pickupView(mainEl, { service, context = {}, sessions = false } =
       }
     }
   }
+
+  /** Choosing a saved venue sets the time zone to the venue's and locks the field. A team's limit changes the session's. */
   function change(event) {
     if (!current() || editor?.kind !== "details" || editor.busy || editor.uncertain || checkingAccess) return;
     if (event.target.matches("[data-team-capacity]")) { syncCapacity(); return; }
@@ -467,6 +665,11 @@ export function pickupView(mainEl, { service, context = {}, sessions = false } =
       announce("Review all local times after changing the venue or timezone.");
     }
   }
+
+  /**
+   * Reads the options again. When they are what the list was read with, nothing changes, and an
+   * open draft stays. When they differ, or access is gone, the editor is cleared first.
+   */
   async function refreshAccess() {
     if (!current() || !available || loading || editor?.busy) return;
     const ticket = ++accessGeneration;
@@ -486,6 +689,8 @@ export function pickupView(mainEl, { service, context = {}, sessions = false } =
       denyAccess(); announce(pickupViewError(error), true);
     } finally { if (active()) { checkingAccess = false; controls(); } }
   }
+
+  /** Leaves the screen: requests are aborted, late answers dropped, and what was typed is cleared. */
   function cleanup() {
     if (disposed) return;
     disposed = true; generation += 1; accessGeneration += 1;
@@ -494,6 +699,7 @@ export function pickupView(mainEl, { service, context = {}, sessions = false } =
     context.signal?.removeEventListener("abort", cleanup);
     clearInputs(section); rows = []; options = null; editor = null; section.replaceChildren();
   }
+
   cleanup.refreshAccess = refreshAccess;
   section.addEventListener("click", click); section.addEventListener("submit", submit); section.addEventListener("change", change);
   context.signal?.addEventListener("abort", cleanup, { once: true });

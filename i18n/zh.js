@@ -214,6 +214,7 @@ window.CALBLUE_ZH = {
     "Group stage": "小组赛",
     "Group Stage": "小组赛",
     "Third-place match": "季军赛",
+    "Abronzino Cup group stage": "Abronzino Cup 小组赛",
 
     // ---- Competition pages -----------------------------------------------------------------------
     "2026 NCCSF Fall League": "2026 NCCSF 秋季联赛",
@@ -276,9 +277,9 @@ window.CALBLUE_ZH = {
     // ---- Gallery, albums, players and the news page ------------------------------------------------
     "Match Galleries": "比赛相册",
     "Bay Area": "湾区",
-    "Fifteen match days captured from the sideline, spanning SWPL, the Kylin Cup, UPSL California Cup, NCCSF Tournament, and Beyond the Game league play.": "十五个比赛日，从场边记录下来：SWPL、Kylin Cup、UPSL 加州杯、NCCSF 锦标赛，以及 Beyond the Game 联赛。",
+    "Sixteen match days captured from the sideline, spanning SWPL, the Kylin Cup, UPSL California Cup, NCCSF Tournament, and Beyond the Game league play.": "十六个比赛日，从场边记录下来：SWPL、Kylin Cup、UPSL 加州杯、NCCSF 锦标赛，以及 Beyond the Game 联赛。",
     "Match archive": "比赛存档",
-    "Explore all 1,825 photographs from SWPL, the Kylin Cup, UPSL, NCCSF, and Beyond the Game. Each album loads optimized images as you scroll, with original media linked from its source.": "浏览来自 SWPL、Kylin Cup、UPSL、NCCSF 和 Beyond the Game 的全部 1,825 张照片。每本相册会在你滚动时载入优化过的图片，原始文件可以从来源处打开。",
+    "Explore all 1,951 photographs from SWPL, the Kylin Cup, UPSL, NCCSF, and Beyond the Game. Each album loads optimized images as you scroll, with original media linked from its source.": "浏览来自 SWPL、Kylin Cup、UPSL、NCCSF 和 Beyond the Game 的全部 1,951 张照片。每本相册会在你滚动时载入优化过的图片，原始文件可以从来源处打开。",
     "Gallery categories": "相册分类",
     "SWPL fixtures and roster": "SWPL 赛程与名单",
     "Complete album": "完整相册",
@@ -312,6 +313,7 @@ window.CALBLUE_ZH = {
     "Previous image": "上一张",
     "Next image": "下一张",
     "CalBlue match-day photograph": "CalBlue 比赛日照片",
+    "CalBlue squad together after the Abronzino Cup home win over South San Francisco AC": "Abronzino Cup 主场战胜 South San Francisco AC 之后，CalBlue 全队合影",
     "CalBlue squad lined up before the SWPL home match against Legends SC": "SWPL 主场对阵 Legends SC 赛前，CalBlue 全队合影",
     "CalBlue teammates on the pitch during the November 8 SWPL away match at South San Francisco AC": "11月8日 SWPL 客场对阵 South San Francisco AC，CalBlue 队友在场上",
     "CalBlue squad lined up before the SWPL away match at Albion SC Silicon Valley": "SWPL 客场对阵 Albion SC Silicon Valley 赛前，CalBlue 全队合影",
@@ -361,6 +363,7 @@ window.CALBLUE_ZH = {
     "301 photographs from CalBlue's first SWPL away night, against Albion SC Silicon Valley at Red Morton Park in Redwood City, captured by Kevin Zhao — from warmups under the lights to the final whistle.": "CalBlue 第一个 SWPL 客场之夜的 301 张照片：在 Redwood City 的 Red Morton Park 对阵 Albion SC Silicon Valley，由 Kevin Zhao 拍摄，从灯光下的热身到终场哨响。",
     "341 photographs from CalBlue's home SWPL match against Bay Area United at Fair Oaks Park, captured by Kevin Zhao and Matt Duan — from warmups to full-time.": "CalBlue 在 Fair Oaks Park 主场对阵 Bay Area United 的 SWPL 比赛的 341 张照片，由 Kevin Zhao 和 Matt Duan 拍摄，从热身到终场。",
     "159 photographs from CalBlue's home SWPL match against Legends SC at Fair Oaks Park on a Saturday night in Sunnyvale — from warmups under the lights to full-time.": "周六夜晚，CalBlue 在 Sunnyvale 的 Fair Oaks Park 主场对阵 Legends SC 的 SWPL 比赛的 159 张照片，从灯光下的热身到终场。",
+    "126 photographs from CalBlue's 3-2 home win over South San Francisco AC in the Abronzino Cup group stage, at Fair Oaks Park on a Sunday night in Sunnyvale — from warmups under the lights to the squad photo after full-time.": "周日夜晚，CalBlue 在 Sunnyvale 的 Fair Oaks Park 主场 3-2 战胜 South San Francisco AC 的 Abronzino Cup 小组赛的 126 张照片，从灯光下的热身到终场后的全队合影。",
     "Ninety-nine photographs from CalBlue's first SWPL match of the season, from the team warmup to the action against SF Glens.": "CalBlue 本赛季第一场 SWPL 比赛的九十九张照片，从全队热身到对阵 SF Glens 的比赛画面。",
     "301 photographs from CalBlue's 3-2 away win over South San Francisco AC at El Camino High School Stadium on a Sunday morning in South San Francisco — from warmups to the final whistle.": "周日上午，CalBlue 在 South San Francisco 的 El Camino High School Stadium 客场 3-2 战胜 South San Francisco AC 的 301 张照片，从热身到终场哨响。",
     "The complete final match-day collection, including the buildup, action, and championship celebration.": "决赛日的完整照片集，有赛前的铺垫、比赛画面和夺冠后的庆祝。",
@@ -413,7 +416,7 @@ window.CALBLUE_ZH = {
     { "en": ["Leagues &", "tournaments."], "zh": ["联赛与", "锦标赛。"] },
     // Gallery, players and news pages
     { "en": ["CalBlue Match", "Galleries."], "zh": ["CalBlue", "比赛相册。"] },
-    { "en": ["Eighteen complete", "match albums."], "zh": ["十八本完整的", "比赛相册。"] },
+    { "en": ["Nineteen complete", "match albums."], "zh": ["十九本完整的", "比赛相册。"] },
     { "en": ["The story", "at a glance."], "zh": ["一眼看完", "这段故事。"] },
     { "en": ["One badge.", "One team."], "zh": ["同一枚队徽，", "同一支球队。"] },
     { "en": ["Latest from", "CalBlue."], "zh": ["CalBlue", "最新动态。"] },
