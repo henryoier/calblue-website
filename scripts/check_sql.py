@@ -25,7 +25,8 @@ POLICIES = "0003_rls.sql"
 VERIFICATION = "0004_player_verification.sql"
 PICKUP = "0005_pickup_games.sql"
 SESSIONS = "0006_sessions.sql"
-LANDED_TARGETS = (CORE, MONEY, POLICIES, VERIFICATION, PICKUP, SESSIONS)
+LEAGUE = "0007_league_link.sql"
+LANDED_TARGETS = (CORE, MONEY, POLICIES, VERIFICATION, PICKUP, SESSIONS, LEAGUE)
 CORE_TABLES = {
     "profiles", "players", "venues", "clubs", "teams", "competitions",
     "games", "role_grants", "competition_registrations", "game_registrations",
@@ -898,6 +899,126 @@ def pickup_checks(scan, problems):
         problems.append(f"{PICKUP}: exactly one pickup row guard is required")
 
 
+# 0007: one column and its rule, one row guard, two helpers nobody may call, three calls for a
+# signed-in account, and the released session_detail with one more field.
+LEAGUE_CONTRACT = {
+    "helpers": {"league_photo_url(text,text)", "list_photo_url(text)", "guard_player_league_link()"},
+    "invoker": {"guard_player_league_link()"},
+    "calls": {"link_league_player(text,text)", "unlink_league_player(uuid)", "league_links()"},
+    "replaced": {"session_detail(uuid,text)": "definer"},
+    "ddl": (
+        r"alter table public\.players add column league_ref text, add constraint players_league_ref_format "
+        r"check \(league_ref is null or league_ref ~ '\^nccsf:\[1-9\]\[0-9\]\{0,8\}\$'\)",
+        r"create unique index players_league_ref on public\.players\(league_ref\) where league_ref is not null",
+        r"create trigger players_league_link_guard before insert or update on public\.players "
+        r"for each row execute function public\.guard_player_league_link\(\)",
+    ),
+}
+
+
+def additive_checks(name, scan, problems, contract):
+    """Bounded checks for a migration that adds functions for signed-in accounts to released tables.
+
+    `contract` names everything the migration may hold: `helpers` (functions no API role may call),
+    `invoker` (the helpers that run as their caller: row guards), `calls` (functions a signed-in
+    account may call, each of which reads its caller from the JWT), `replaced` (released functions
+    whose bodies it replaces, with the security mode each keeps; their privileges are not touched)
+    and `ddl` (the only other statements, each exactly once). Behaviour is proved by the
+    scratch-database scripts.
+    """
+    parts = list(statements(scan))
+    plain = [statement.strip().lower() for _, _, statement in parts]
+    if not plain or plain[0] != "begin" or plain[-1] != "commit":
+        problems.append(f"{name}: installation needs one BEGIN/COMMIT transaction")
+    if any(matches(r"^(begin|commit|rollback|start\s+transaction)\b", text) for text in plain[1:-1]):
+        problems.append(f"{name}: transaction boundaries cannot appear inside installation")
+    helpers, invoker, calls = contract["helpers"], contract["invoker"], contract["calls"]
+    replaced, ddl_patterns = contract["replaced"], contract["ddl"]
+    created = helpers | calls
+    functions, revoked, granted = set(), {}, set()
+    ddl_seen = [0] * len(ddl_patterns)
+    for start, end, statement in parts:
+        normal = re.sub(r"\s+", " ", scan.comments_removed[start:end]).strip().lower()
+        ddl = [index for index, pattern in enumerate(ddl_patterns) if re.fullmatch(pattern, normal, re.S)]
+        if ddl:
+            ddl_seen[ddl[0]] += 1
+            continue
+        function = matches(FUNCTION, statement)
+        if function:
+            signature = function_signature(function[1], function[2], declaration=True)
+            replaces = bool(matches(r"^\s*create\s+or\s+replace\s+function\b", statement))
+            bodies = [(pos, body) for pos, _, body in scan.bodies if start <= pos < end]
+            if len(bodies) != 1 or signature in functions or signature not in (replaced if replaces else created):
+                problems.append(f"{name}: {signature} is not a function this migration may "
+                                f"{'replace' if replaces else 'create'}, or it appears twice")
+                continue
+            functions.add(signature)
+            expected_mode = replaced.get(signature, "invoker" if signature in invoker else "definer")
+            position, source = bodies[0]
+            declaration = scan.clean[start:position]
+            modes = re.findall(r"\bsecurity\s+(definer|invoker)\b", declaration, re.I)
+            if [mode.lower() for mode in modes] != [expected_mode]:
+                problems.append(f"{name}: {signature} must be SECURITY {expected_mode.upper()}")
+            paths = list(re.finditer(r"\bset\s+search_path\s*(?:=|to)", declaration, re.I))
+            fixed_path = len(paths) == 1 and bool(matches(
+                r"^\s*''\s*(?=as\b|language\b|security\b|stable\b|volatile\b|immutable\b|$)",
+                scan.comments_removed[start + paths[0].end():position],
+            ))
+            if not fixed_path:
+                problems.append(f"{name}: {signature} needs fixed empty search_path")
+            body = scan_sql(source)
+            for pos, issue in body.problems:
+                problems.append(f"{name}: {signature} body line {line_of(source, pos)}: {issue}")
+            check_parens(f"{name}: {signature} body", body.clean, problems)
+            # Only a row guard may compare current_user (it trusts the table's owner).
+            if signature not in invoker and matches(r"\bcurrent_user\b", body.clean):
+                problems.append(f"{name}: {signature} must not authorize its SECURITY DEFINER owner")
+            # A function a client can reach reads its caller from the JWT.
+            if signature in calls and not matches(r"\bauth\.uid\s*\(\s*\)", body.clean):
+                problems.append(f"{name}: {signature} must read the caller with auth.uid()")
+            continue
+        if matches(r"^\s*(grant|revoke)\b", statement):
+            is_revoke = bool(matches(r"^\s*revoke\b", statement))
+            parsed = parse_grant(statement, revoke=is_revoke)
+            if not parsed:
+                problems.append(f"{name}: unsupported privilege change")
+                continue
+            kind, roles, targets, privileges = parsed
+            if is_revoke:
+                if not (kind == "function" and set(targets) <= created and set(roles) <= API_ROLES
+                        and privileges == [("all", ())]):
+                    problems.append(f"{name}: only this migration's own functions may be revoked, in full")
+                    continue
+                for target in targets:
+                    revoked.setdefault(target, set()).update(roles)
+                    if "authenticated" in roles:
+                        granted.discard(target)
+                continue
+            if not (kind == "function" and set(targets) <= calls and privileges == [("execute", ())]
+                    and set(roles) == {"authenticated"}):
+                problems.append(f"{name}: privileges may let signed-in accounts execute this migration's calls, "
+                                "and nothing else")
+                continue
+            for target in targets:
+                if revoked.get(target, set()) != API_ROLES:
+                    problems.append(f"{name}: {target} must revoke PUBLIC/anon/authenticated before its grant")
+                granted.add(target)
+            continue
+        if not matches(r"^\s*(?:begin|commit)\s*$", statement):
+            problems.append(f"{name}: statement is outside the additive contract")
+    for signature in sorted(created | set(replaced)):
+        if signature not in functions:
+            problems.append(f"{name}: missing function {signature}")
+    for signature in sorted(created):
+        if revoked.get(signature, set()) != API_ROLES:
+            problems.append(f"{name}: {signature} must revoke PUBLIC/anon/authenticated")
+    if granted != calls:
+        problems.append(f"{name}: signed-in accounts must be able to execute exactly this migration's calls")
+    for pattern, seen in zip(ddl_patterns, ddl_seen):
+        if seen != 1:
+            problems.append(f"{name}: expected exactly one statement like {pattern[:60]!r}, found {seen}")
+
+
 def session_checks(scan, problems):
     """Bounded 0006 DDL/ACL checks. Behaviour is proved by the scratch-database scripts."""
     parts = list(statements(scan))
@@ -1021,7 +1142,7 @@ def check_migrations(migrations, required_targets=LANDED_TARGETS):
         if target not in migrations:
             stage = ("core" if target == CORE else "money" if target == MONEY
                      else "RLS" if target == POLICIES else "pickup" if target == PICKUP
-                     else "sessions" if target == SESSIONS else target)
+                     else "sessions" if target == SESSIONS else "league link" if target == LEAGUE else target)
             problems.append(f"{target}: required {stage} migration is missing")
     seen, all_rls = set(), set()
     for name, sql in sorted(migrations.items()):
@@ -1066,6 +1187,8 @@ def check_migrations(migrations, required_targets=LANDED_TARGETS):
             pickup_checks(scan, problems)
         if name == SESSIONS:
             session_checks(scan, problems)
+        if name == LEAGUE:
+            additive_checks(name, scan, problems, LEAGUE_CONTRACT)
     if POLICIES in migrations:
         for table in sorted(seen - all_rls):
             problems.append(f"{POLICIES}: public.{table} never has row-level security enabled")
