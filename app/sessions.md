@@ -36,6 +36,19 @@ reviewed.
 Each module checks every field of every answer and refuses an answer that is not exactly as
 expected, so a screen never shows half-understood data.
 
+## Presets
+
+An admin types the same details every week. On Manage sessions, "Save as a preset" on a session
+keeps its details under a name: the type, organising team, place, clock times, limit, kit, notes
+and the teams with their names and limits. A preset holds no date and no fee. "New draft from
+this preset" opens the ordinary form filled in, with the kick-off on the first day from today
+that has the preset's weekday and whose kick-off is still to come; the admin checks the date and
+saves the draft like any other. A name in use is replaced only after a second, explicit press.
+
+Presets need migration 0008 ([the guide](../supabase/0008-session-presets.md)) and are shown to
+an admin when `SESSION_PRESETS_ENABLED` in `config.js` is `true`, or in the sessions preview.
+The code is `js/presets.js` (the service and the draft) and `views/presets.js` (the block).
+
 ## The list of who is coming
 
 The names are in sign-up order and numbered, grouped by team in a session with teams. Each name

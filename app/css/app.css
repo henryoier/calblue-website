@@ -476,6 +476,19 @@ body {
 .app-league-taken { font-size: 0.75rem; }
 .app-league-picked { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
 .app-league-links .app-avatar { flex: none; }
+/* Manage sessions: the presets. A preset's name, what it holds on one wrapping line, then its buttons. */
+.app-presets-list li { justify-content: space-between; gap: 0.5rem 1rem; padding-block: 0.6rem; }
+.app-presets-about { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.1rem 0.75rem; min-width: 0; flex: 1 1 14rem; }
+.app-presets-about strong { flex-basis: 100%; }
+.app-presets-list .app-pickup-actions { margin-block: 0; }
+/* The question before deleting has a line of its own, so its two answers stay side by side. */
+.app-presets-list [data-presets-ask] { flex-basis: 100%; }
+.app-presets [data-presets-save] { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid #cbd5e1; }
+.app-presets [data-presets-save] h3, .app-presets [data-presets-save] p { margin: 0; flex-basis: 100%; }
+/* The name's field takes the row, so a long name is read whole on a phone. */
+.app-presets [data-presets-save] .app-sessions-field { flex: 1 1 100%; }
+.app-presets [data-presets-save] input { font: inherit; padding: 0.5rem 0.65rem; border: 1px solid #94a3b8; border-radius: 0.4rem;
+  min-width: 0; width: min(22rem, 100%); }
 .app-league-links li > span:not(.app-avatar) { flex: 1 1 10rem; min-width: 0; }
 /* The question before removing a link has a line of its own, so its two answers stay side by side. */
 .app-league-links li > span[data-league-links-ask] { flex: 1 1 100%; }

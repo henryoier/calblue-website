@@ -12,7 +12,8 @@ import { createAdminService } from "./admins.js";
 import { draftLoadFixtures } from "./drafts.js";
 import { createLeagueService } from "./league.js";
 import { FIXTURE_SOURCES, LEAGUE_LINK_ENABLED, LEAGUE_SOURCE, PASSWORD_SIGN_IN_ENABLED, SESSIONS_ENABLED,
-  SIGN_IN_CODE_ENABLED } from "../config.js";
+  SESSION_PRESETS_ENABLED, SIGN_IN_CODE_ENABLED } from "../config.js";
+import { createPresetService } from "./presets.js";
 import * as defaultSession from "./session.js";
 import { createRouter, navigate, buildHash } from "./router.js";
 import { renderLayout, renderLoading, renderError, renderAccessDenied, renderConnectionStatus } from "./layout.js";
@@ -37,7 +38,8 @@ export function createApp({ root = document, session = defaultSession, loadClien
   sessionDevice = sessionDeviceFromPage(), createAdmins = createAdminService,
   loadFixtures = ({ signal } = {}) => draftLoadFixtures((url, init) => fetch(url, init), FIXTURE_SOURCES, { signal }),
   signInCode = SIGN_IN_CODE_ENABLED, passwordSignIn = PASSWORD_SIGN_IN_ENABLED, leagueLink = LEAGUE_LINK_ENABLED,
-  createLeague = (options) => createLeagueService({ fetcher: (url, init) => fetch(url, init), url: LEAGUE_SOURCE, ...options }) } = {}) {
+  createLeague = (options) => createLeagueService({ fetcher: (url, init) => fetch(url, init), url: LEAGUE_SOURCE, ...options }),
+  sessionPresets = SESSION_PRESETS_ENABLED, createPresets = createPresetService } = {}) {
   // The session screens are shown when they are switched on for everyone, or when this browser
   // asked to preview them (js/preview.js). Either way the database decides what an account may do.
   const previewing = sessionsForEveryone !== true && preview?.on === true;
@@ -45,6 +47,8 @@ export function createApp({ root = document, session = defaultSession, loadClien
   // Linking to a league player is part of the session screens: on for everyone when it is switched
   // on, and in a preview.
   const leagueEnabled = sessionsEnabled && (leagueLink === true || previewing);
+  // Presets need migration 0008. They are shown when they are switched on, or in the preview.
+  const presetsEnabled = sessionsEnabled && (sessionPresets === true || previewing);
   // Creating the flow captures and removes callback credentials BEFORE getClient.
   // auth-js 2.65.0 can auto-exchange PKCE even with detectSessionInUrl: false.
   const headerEl = root.querySelector("#app-header");
@@ -141,7 +145,12 @@ export function createApp({ root = document, session = defaultSession, loadClien
       && session.getSession()?.user?.id === accountId && JSON.stringify(session.getRoles()) === roleKey };
     // With sessions switched on (migration 0006), the same screen manages every type of session.
     const service = createPickup({ client: pickupClient, isCurrent: pickupContext.isCurrent, sessions: sessionsEnabled === true });
-    const cleanup = pickupView(mainEl, { service, context: pickupContext, sessions: sessionsEnabled === true });
+    // Presets are the admins'. The database decides; the app only offers them to an admin.
+    let presets = null;
+    if (presetsEnabled && pickupClient && session.getRoles().includes("admin")) {
+      try { presets = createPresets({ client: pickupClient, isCurrent: pickupContext.isCurrent }); } catch { presets = null; }
+    }
+    const cleanup = pickupView(mainEl, { service, context: pickupContext, sessions: sessionsEnabled === true, presets });
     activePickup = { context: pickupContext, refreshAccess: cleanup.refreshAccess };
     return cleanup;
   }

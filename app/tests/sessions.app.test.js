@@ -10,6 +10,7 @@ import { pickupTestService, pickupTestRow } from "./pickup.test.js";
 import { adminTestService } from "./admins.test.js";
 import { draftTestService } from "./session-drafts.test.js";
 import { leagueTestService } from "./league-picker.test.js";
+import { presetTestService } from "./presets.test.js";
 
 const SESSION_APP_ACCOUNT_A = "c0340000-0000-4000-8000-000000000701";
 const SESSION_APP_ACCOUNT_B = "c0340000-0000-4000-8000-000000000702";
@@ -44,7 +45,8 @@ function sessionAppFactory() {
 }
 function sessionAppFixture({ hash = "#/sessions", session = sessionAppSession(), factory = sessionAppFactory(),
   client = {}, enabled = true, peopleFactory = null, feeFactory = null, pickupFactory = null, preview = null,
-  adminFactory = null, loadFixtures = null, identityFactory = null, leagueFactory = null, leagueLink = "shipped" } = {}) {
+  adminFactory = null, loadFixtures = null, identityFactory = null, leagueFactory = null, leagueLink = "shipped",
+  presetFactory = null, sessionPresets = "shipped" } = {}) {
   const originalUrl = location.href; const originalTitle = document.title; const previousFocus = document.activeElement;
   history.replaceState(null, "", hash);
   const root = document.createElement("div");
@@ -69,6 +71,8 @@ function sessionAppFixture({ hash = "#/sessions", session = sessionAppSession(),
   options.createLeague = leagueFactory || (() => null);
   // "shipped" leaves the switch out, which proves what app/config.js does on its own.
   if (leagueLink !== "shipped") options.leagueLink = leagueLink;
+  if (presetFactory) options.createPresets = presetFactory;
+  if (sessionPresets !== "shipped") options.sessionPresets = sessionPresets;
   // The tests never fetch the public site's schedule files.
   options.loadFixtures = loadFixtures || (async () => ({ fixtures: [], failed: [] }));
   // The tests never touch this browser's real storage for names added without an account.
@@ -560,6 +564,30 @@ testAsync("[sessions app] the Admins page lists the league links when finding yo
       t.equal(view.main.querySelector("#admins-league")?.textContent || null, shown ? "League links" : null, String(leagueLink));
       t.equal(leagueFactory.made.length, shown ? 1 : 0);
       if (shown) t.equal(typeof leagueFactory.made[0].scope.isCurrent, "function", "bound to the admin's own screen");
+    } finally { view.dispose(); }
+  }
+});
+
+testAsync("[sessions app] Manage sessions has the presets for an admin when they are switched on, and for nobody else", async (t) => {
+  const admin = () => sessionAppSession({ authenticated: true, roles: ["admin"] });
+  for (const [label, setup, shown] of [
+    ["as shipped", { session: admin() }, false],
+    ["switched off", { session: admin(), sessionPresets: false }, false],
+    ["switched on", { session: admin(), sessionPresets: true }, true],
+    ["switched on, a member who is not an admin", { session: sessionAppSession({ authenticated: true, roles: ["player"] }), sessionPresets: true }, false]]) {
+    const made = [];
+    const client = { name: "the client the app loaded" };
+    const view = sessionAppFixture({ hash: "#/manage/pickup", client, pickupFactory: () => pickupTestService([]), ...setup,
+      presetFactory: (scope) => { const service = presetTestService(); made.push({ scope, service }); return service; } });
+    try {
+      await view.app.start(); await sessionTestSettle(); await sessionTestSettle();
+      t.equal(view.main.querySelector("#presets-title")?.textContent || null, shown ? "Presets" : null, label);
+      t.equal(made.length, shown ? 1 : 0, `${label}: a preset service is made only when it is used`);
+      if (shown) {
+        t.equal(made[0].scope.client, client, "with the client the app loaded");
+        t.equal(typeof made[0].scope.isCurrent, "function");
+        t.equal(made[0].service.calls.list.length, 1, "the presets are read");
+      }
     } finally { view.dispose(); }
   }
 });

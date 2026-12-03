@@ -27,6 +27,9 @@ export const LEAGUE_LINK_ENABLED = false;
 // The league's player lists the public site publishes (scripts/sync_league.py writes them).
 // The address is relative to the app's page.
 export const LEAGUE_SOURCE = "../data/nccsf-league.json";
+// Presets on Manage sessions: what an admin types again every week, kept under a name. They need
+// migration 0008 (supabase/0008-session-presets.md). Keep this false until it is installed.
+export const SESSION_PRESETS_ENABLED = false;
 // Sign-in with a password, and creating an account with one. Keep this false until the owner has
 // decided how new addresses are confirmed on the production project: app/sign-in.md, "Sign-in with
 // a password".
