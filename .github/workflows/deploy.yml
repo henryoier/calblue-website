@@ -79,6 +79,32 @@ jobs:
             --goals-file "$nccsf_sync_dir/goals.json"
       - name: Sync official competition rosters
         run: python3 scripts/sync_rosters.py
+      - name: Sync the NCCSF league's player lists (once a day)
+        # For the members app: a new member who plays in the league picks themselves from these lists.
+        # The repository keeps no list of players. What the site publishes now is the previous snapshot:
+        # it is published again while it is less than 20 hours old, so the league's site is asked for
+        # its 15 pages once a day however often this workflow runs. Nothing here can fail the deploy.
+        run: |
+          league_dir=$(mktemp -d)
+          trap 'rm -rf "$league_dir"' EXIT
+          agent='CalBlueRosterSync/1.0 (+https://calbluefc.com/)'
+          curl --fail --silent --show-error --location --max-time 30 --header "User-Agent: $agent" \
+            --output "$league_dir/previous.json" 'https://calbluefc.com/data/nccsf-league.json' || rm -f "$league_dir/previous.json"
+          if python3 scripts/sync_league.py --is-fresh "$league_dir/previous.json"; then
+            cp "$league_dir/previous.json" data/nccsf-league.json
+            echo "The published list is less than 20 hours old: published again, the league's site is not asked."
+            exit 0
+          fi
+          curl --fail --silent --show-error --location --max-time 30 --header "User-Agent: $agent" \
+            --output "$league_dir/teams.html" 'https://nccsf.org/en/league/team?a=teams&lid=36' || rm -f "$league_dir/teams.html"
+          for team in $(python3 scripts/sync_league.py --team-ids "$league_dir/teams.html"); do
+            curl --fail --silent --show-error --location --max-time 30 --header "User-Agent: $agent" \
+              --output "$league_dir/team-$team.html" "https://nccsf.org/en/league/team?a=tp&tid=$team&tab=player" || rm -f "$league_dir/team-$team.html"
+            sleep 1
+          done
+          python3 scripts/sync_league.py --teams-file "$league_dir/teams.html" --pages-dir "$league_dir" \
+            --previous "$league_dir/previous.json" --output data/nccsf-league.json \
+            || echo "::warning::The league's player lists could not be built; the committed empty list is published."
       - name: Sync club Instagram posts
         env:
           IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}

@@ -1,4 +1,6 @@
 User-agent: *
 Allow: /
+# A list of the league's players for the members app, not a page: nothing to index.
+Disallow: /data/nccsf-league.json
 
 Sitemap: https://calbluefc.com/sitemap.xml
