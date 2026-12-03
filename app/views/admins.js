@@ -2,6 +2,7 @@
 // All wording here is new copy.
 import { html, mount } from "../js/dom.js";
 import { createNotice } from "../js/notice.js";
+import { leagueLinksBlock } from "./league-admin.js";
 
 function adminProblem(code) {
   switch (code) {
@@ -17,7 +18,9 @@ function adminProblem(code) {
 }
 const adminName = (account) => account.display_name.trim() || account.email;
 
-export function adminsView(mainEl, { service, context = {}, self = null } = {}) {
+// `league` is the league service (js/league.js). With it, the page also lists who is linked to
+// which league player, and an admin can remove a link (views/league-admin.js).
+export function adminsView(mainEl, { service, context = {}, self = null, league = null } = {}) {
   mount(mainEl, html`
     <section class="app-sessions app-sessions-admin" aria-labelledby="admins-title">
       <header class="app-state">
@@ -37,6 +40,7 @@ export function adminsView(mainEl, { service, context = {}, self = null } = {}) 
           <button type="submit" class="app-button">Search</button>
         </form>
         <div data-admins-found></div></section>
+      <div data-admins-league></div>
     </section>
   `);
   const section = mainEl.querySelector(".app-sessions");
@@ -55,7 +59,10 @@ export function adminsView(mainEl, { service, context = {}, self = null } = {}) 
     && (typeof context.isCurrent !== "function" || context.isCurrent());
   const signal = () => { const controller = new AbortController(); controllers.add(controller); return controller.signal; };
   function controls() {
-    for (const control of section.querySelectorAll("button, input")) control.disabled = busy || !available;
+    // The league links below have their own busy state (views/league-admin.js).
+    for (const control of section.querySelectorAll("button, input")) {
+      if (!control.closest("[data-admins-league]")) control.disabled = busy || !available;
+    }
     list.setAttribute("aria-busy", busy ? "true" : "false");
   }
   const line = (account, action) => html`<li data-admin-account="${account.id}">
@@ -128,5 +135,9 @@ export function adminsView(mainEl, { service, context = {}, self = null } = {}) 
   });
   if (!available) say(adminProblem("load_failed"), true);
   else void load();
-  return () => { disposed = true; notice.dispose(); generation += 1; for (const controller of controllers) controller.abort(); };
+  const leaguePart = league ? leagueLinksBlock(section.querySelector("[data-admins-league]"), { league, isCurrent: current }) : null;
+  return () => {
+    disposed = true; notice.dispose(); generation += 1; for (const controller of controllers) controller.abort();
+    leaguePart?.dispose();
+  };
 }

@@ -548,3 +548,18 @@ testAsync("[sessions app] My identity has the league block when finding yourself
     } finally { view.dispose(); }
   }
 });
+
+testAsync("[sessions app] the Admins page lists the league links when finding yourself in the league is on", async (t) => {
+  for (const [leagueLink, shown] of [[true, true], [false, false], ["shipped", false]]) {
+    const leagueFactory = sessionAppLeague();
+    const view = sessionAppFixture({ hash: "#/admin/admins", session: sessionAppSession({ authenticated: true, roles: ["admin"] }),
+      adminFactory: () => adminTestService(), leagueFactory, leagueLink });
+    try {
+      await view.app.start(); await sessionTestSettle(); await sessionTestSettle();
+      t.equal(view.main.querySelector("h1").textContent, "Admins");
+      t.equal(view.main.querySelector("#admins-league")?.textContent || null, shown ? "League links" : null, String(leagueLink));
+      t.equal(leagueFactory.made.length, shown ? 1 : 0);
+      if (shown) t.equal(typeof leagueFactory.made[0].scope.isCurrent, "function", "bound to the admin's own screen");
+    } finally { view.dispose(); }
+  }
+});

@@ -173,9 +173,8 @@ above.
 ## Boundaries
 
 - Nothing proves that a member is the league player they picked. A link is first come, first
-  served. An admin removes a wrong one with `unlink_league_player(player)`. Until a screen
-  calls it for an admin, the owner can clear a link in the SQL editor:
-  `update public.players set league_ref = null, photo_url = null where id = '<player id>';`
+  served. An admin removes a wrong one on the Admins page ("League links"), which calls
+  `unlink_league_player(player)`.
 - The photo is the league's and stays on the league's site. Each visitor's browser loads it from
   `nccsf.org` when a list is shown. If the league removes it, the list shows the name's initials.
 - The link keeps the league's id for the player. Whether the league keeps a player's id from one

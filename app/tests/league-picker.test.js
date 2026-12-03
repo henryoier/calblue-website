@@ -15,10 +15,11 @@ export const LEAGUE_TEST_TEAMS = [
 export const LEAGUE_TEST_ME = "c0370000-0000-4000-8000-000000000604";
 
 /** A double of the league service: records each call; `fail` names a call and the error it ends with. */
+// `holders` is what an admin is told: [{ playerId, name, ref }]. Without it the answer is a member's.
 export function leagueTestService({ teams = LEAGUE_TEST_TEAMS, taken = [], mine = { playerId: LEAGUE_TEST_ME, ref: null, photo: null },
-  fail = {}, gates = {} } = {}) {
+  fail = {}, gates = {}, holders = null } = {}) {
   const calls = { lists: [], links: [], link: [], unlink: [] };
-  const state = { mine, taken: [...taken] };
+  const state = { mine, taken: [...taken], holders: holders ? holders.map((holder) => ({ ...holder })) : null };
   const answer = async (name, value) => {
     if (gates[name]) await gates[name].promise;
     if (fail[name]) throw sessionTestError(fail[name]);
@@ -26,13 +27,21 @@ export function leagueTestService({ teams = LEAGUE_TEST_TEAMS, taken = [], mine 
   };
   return { calls, state,
     lists: (...args) => { calls.lists.push(args); return answer("lists", () => ({ updatedAt: "2026-12-03T05:00:00+00:00", teams })); },
-    links: (...args) => { calls.links.push(args); return answer("links", () => ({ mine: state.mine, taken: [...state.taken], links: null })); },
+    links: (...args) => { calls.links.push(args); return answer("links", () => ({ mine: state.mine, taken: [...state.taken],
+      links: state.holders ? state.holders.map((holder) => ({ ...holder })) : null })); },
     link: (ref, extension, ...rest) => { calls.link.push([ref, extension, ...rest]); return answer("link", () => {
       const number = Number(ref.slice(6));
       state.mine = { playerId: LEAGUE_TEST_ME, ref, photo: extension ? leagueTestPhoto(number, extension) : null };
       return { ...state.mine };
     }); },
     unlink: (...args) => { calls.unlink.push(args); return answer("unlink", () => {
+      const named = args[0];
+      if (named && state.holders) {
+        const held = state.holders.find((holder) => holder.playerId === named);
+        state.holders = state.holders.filter((holder) => holder.playerId !== named);
+        if (held) state.taken = state.taken.filter((ref) => ref !== held.ref);
+        return { playerId: named, ref: null, photo: null };
+      }
       state.mine = { playerId: LEAGUE_TEST_ME, ref: null, photo: null };
       return { ...state.mine };
     }); },

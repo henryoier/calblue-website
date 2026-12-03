@@ -193,7 +193,7 @@ export function createApp({ root = document, session = defaultSession, loadClien
   }, context);
 
   // Admin screens: bound to this account while it holds the admin role, like player verification.
-  function sessionAdminScreen(view, build, context) {
+  function sessionAdminScreen(view, build, context, extra = null) {
     const accountId = session.getSession()?.user?.id;
     const adminClient = client;
     const adminContext = { ...context, isCurrent: () => context.isCurrent() && client === adminClient
@@ -201,9 +201,12 @@ export function createApp({ root = document, session = defaultSession, loadClien
       && session.getRoles().includes("admin") };
     let service = null;
     if (adminClient) { try { service = build({ client: adminClient, isCurrent: adminContext.isCurrent }); } catch { service = null; } }
-    return view(mainEl, { service, context: adminContext, self: accountId });
+    return view(mainEl, { service, context: adminContext, self: accountId, ...(extra ? extra(adminClient, adminContext) : {}) });
   }
-  const renderAdmins = (_params, _query, context) => sessionAdminScreen(adminsView, createAdmins, context);
+  // The Admins page also lists the links to league players, where those are on.
+  const renderAdmins = (_params, _query, context) => sessionAdminScreen(adminsView, createAdmins, context,
+    (adminClient, adminContext) => ({ league: leagueEnabled && adminClient
+      ? createLeague({ client: adminClient, isCurrent: adminContext.isCurrent }) : null }));
   const renderAttendance = (_params, _query, context) => sessionAdminScreen(attendanceView, createSessions, context);
   const renderFees = (_params, _query, context) => sessionAdminScreen(feesView, createFees, context);
 
