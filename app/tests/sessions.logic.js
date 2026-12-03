@@ -1,0 +1,400 @@
+export function sessionLogicTests(sessions, t) {
+  const one = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const two = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const me = { id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", display_name: "Sam Example", is_self: true, can_sign_up: true, by_name: false };
+  const child = { id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd", display_name: "Lee Example", is_self: false, can_sign_up: true, by_name: false };
+  const black = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+  const white = "ffffffff-ffff-4fff-8fff-ffffffffffff";
+  const teams = [{ id: black, name: "Black", capacity: 11, taken: 9 }, { id: white, name: "White", capacity: 11, taken: 11 }];
+  // 7:00 PM on Saturday 5 December 2026 in Los Angeles.
+  const summary = (values = {}) => ({ id: one, game_type: "pickup", title: "Saturday pickup",
+    venue: { name: "Example Park", address: "1 Example Road", map_url: "https://maps.example/park" },
+    field_label: "Field 2", timezone: "America/Los_Angeles", gather_time: "2026-12-06T02:45:00+00:00",
+    start_time: "2026-12-06T03:00:00+00:00", end_time: "2026-12-06T05:00:00+00:00", game_date: "2026-12-05",
+    capacity: 16, waitlist_enabled: true, registration_opens_at: null, registration_closes_at: null,
+    kit_color: "White and dark", notes: "Bring both shirts", status: "published", cancellation_reason: null,
+    fee: 5, places_taken: 12, waiting: 0, sign_up_open: true, started: false, teams: [], ...values });
+  const signUp = (player, values = {}) => ({ player_id: player.id, display_name: player.display_name,
+    status: "registered", waitlist_position: null, team_id: null, attendance: "unknown", ...values });
+  const listing = (values = {}) => ({ sessions: [{ ...summary(), my_sign_ups: [] }], has_more: false,
+    players: [me], signed_in: true, ...values });
+  const detail = (values = {}) => ({ session: summary(), viewer: { signed_in: true,
+    can_check_in: false, is_admin: false }, my_sign_ups: [], players: [me],
+    attendees: [{ display_name: "Sam Example", jersey_number: 7, participation: "player", team_id: null }],
+    waitlist: [{ display_name: "Lee Example" }], roster: null, ...values });
+  const in2026 = Date.parse("2026-11-30T12:00:00Z");
+
+  t.test("session limits are fixed and match the database page", () => {
+    t.assert(Object.isFrozen(sessions.SESSION_LIMITS));
+    t.equal(sessions.SESSION_LIMITS.page, 20);
+  });
+
+  t.test("session ids are accepted only as UUIDs and are lower-cased", () => {
+    t.equal(sessions.sessionId("AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"), one);
+    for (const bad of [null, undefined, 7, "", "abc", one + "0", " " + one, { toString: () => one }]) {
+      t.equal(sessions.sessionId(bad), null, String(bad));
+    }
+  });
+
+  t.test("session fees are worded in dollars, and a free session says so", () => {
+    t.equal(sessions.sessionFeeText(5), "$5.00");
+    t.equal(sessions.sessionFeeText(5.5), "$5.50");
+    t.equal(sessions.sessionFeeText(0.07), "$0.07");
+    t.equal(sessions.sessionFeeText(1234.5), "$1,234.50");
+    t.equal(sessions.sessionFeeText(0), "No fee");
+    for (const bad of [-1, NaN, Infinity, "5", null, undefined]) t.equal(sessions.sessionFeeText(bad), "Fee unavailable", String(bad));
+  });
+
+  t.test("session type labels cover both types", () => {
+    t.equal(sessions.sessionTypeLabel("pickup"), "Pickup");
+    t.equal(sessions.sessionTypeLabel("training"), "Training");
+    t.equal(sessions.sessionTypeLabel("league"), "Session");
+  });
+
+  t.test("session places are worded for open, full, waiting and unlimited sessions", () => {
+    t.equal(sessions.sessionPlacesText(summary()), "12 of 16 places taken");
+    t.equal(sessions.sessionPlacesText(summary({ places_taken: 16 })), "Full");
+    t.equal(sessions.sessionPlacesText(summary({ places_taken: 16, waiting: 2 })), "Full, 2 waiting");
+    t.equal(sessions.sessionPlacesText(summary({ capacity: null })), "12 signed up");
+    t.equal(sessions.sessionPlacesText(summary({ capacity: null, waiting: 1 })), "12 signed up, 1 waiting");
+    t.equal(sessions.sessionPlacesText(summary({ places_taken: 0 })), "0 of 16 places taken");
+  });
+
+  t.test("session days and times use the session's own timezone", () => {
+    t.equal(sessions.sessionDayText(summary(), in2026), "Sat, Dec 5");
+    t.equal(sessions.sessionDayText(summary(), Date.parse("2027-01-02T12:00:00Z")), "Sat, Dec 5, 2026");
+    t.equal(sessions.sessionClockText("2026-12-06T03:00:00+00:00", "America/Los_Angeles"), "7:00 PM");
+    t.equal(sessions.sessionClockText("2026-12-06T03:00:00+00:00", "America/New_York"), "10:00 PM");
+    t.equal(sessions.sessionDayText(summary({ timezone: "Asia/Tokyo" }), in2026), "Sun, Dec 6");
+    t.assert(/^7:00 PM (PST|GMT-8)$/.test(sessions.sessionClockText("2026-12-06T03:00:00+00:00", "America/Los_Angeles", true)),
+      sessions.sessionClockText("2026-12-06T03:00:00+00:00", "America/Los_Angeles", true));
+    t.equal(sessions.sessionClockText(null, "America/Los_Angeles"), "");
+    t.equal(sessions.sessionClockText("2026-12-06T03:00:00+00:00", "Not/AZone"), "Time unavailable");
+  });
+
+  t.test("session links are kept only when they are plain http or https addresses", () => {
+    t.equal(sessions.sessionSafeUrl("https://maps.example/park?q=1"), "https://maps.example/park?q=1");
+    t.equal(sessions.sessionSafeUrl("http://maps.example/"), "http://maps.example/");
+    for (const bad of ["javascript:alert(1)", "data:text/html,x", "//maps.example", "https://a b", 'https://a"b',
+      "https://a<b", " https://maps.example", "", null, 7, "https://" + "a".repeat(2000)]) {
+      t.equal(sessions.sessionSafeUrl(bad), null, String(bad).slice(0, 30));
+    }
+  });
+
+  t.test("session list answers are copied field by field", () => {
+    const clean = sessions.sessionCleanList(listing({ sessions: [{ ...summary({ surprise: "x" }), my_sign_ups: [signUp(me)] }] }));
+    t.equal(clean.sessions.length, 1);
+    t.equal(clean.sessions[0].title, "Saturday pickup");
+    t.equal(clean.sessions[0].surprise, undefined);
+    t.equal(clean.sessions[0].my_sign_ups[0].player_id, me.id);
+    t.equal(clean.hasMore, false);
+    t.equal(clean.signedIn, true);
+    t.equal(clean.players[0].can_sign_up, true);
+    t.equal(sessions.sessionCleanList(listing({ sessions: [], players: [], signed_in: false })).sessions.length, 0);
+    const unsafe = sessions.sessionCleanList(listing({ sessions: [{ ...summary({ venue: { name: "Park", address: null, map_url: "javascript:alert(1)" } }), my_sign_ups: [] }] }));
+    t.equal(unsafe.sessions[0].venue.map_url, null);
+    t.equal(sessions.sessionCleanList(listing({ sessions: [{ ...summary({ venue: null, capacity: null, notes: null }), my_sign_ups: [] }] })).sessions[0].venue, null);
+  });
+
+  t.test("session list answers that are not as expected are refused whole", () => {
+    const withSession = (values, signUps = []) => listing({ sessions: [{ ...summary(values), my_sign_ups: signUps }] });
+    const bad = {
+      "not an object": null, "an array": [], "sessions missing": { has_more: false, players: [], signed_in: true },
+      "has_more not boolean": listing({ has_more: "no" }), "signed_in missing": listing({ signed_in: undefined }),
+      "players not a list": listing({ players: null }), "player without id": listing({ players: [{ ...me, id: "x" }] }),
+      "duplicate player": listing({ players: [me, me] }),
+      "too many sessions": listing({ sessions: Array.from({ length: 21 }, (_, index) => ({
+        ...summary({ id: `aaaaaaaa-aaaa-4aaa-8aaa-${String(index).padStart(12, "0")}` }), my_sign_ups: [] })) }),
+      "duplicate session": listing({ sessions: [{ ...summary(), my_sign_ups: [] }, { ...summary(), my_sign_ups: [] }] }),
+      "sign-ups missing": listing({ sessions: [summary()] }),
+      "bad id": withSession({ id: "nope" }), "bad type": withSession({ game_type: "league" }),
+      "draft status": withSession({ status: "draft" }), "title not text": withSession({ title: 5 }),
+      "bad start": withSession({ start_time: "tomorrow" }), "start missing": withSession({ start_time: null }),
+      "bad date": withSession({ game_date: "5 Dec" }), "zero capacity": withSession({ capacity: 0 }),
+      "fractional capacity": withSession({ capacity: 2.5 }), "negative fee": withSession({ fee: -1 }),
+      "fee as text": withSession({ fee: "5.00" }), "negative count": withSession({ places_taken: -1 }),
+      "count as text": withSession({ waiting: "2" }), "bad timezone": withSession({ timezone: "Not/AZone" }),
+      "open not boolean": withSession({ sign_up_open: 1 }), "venue as text": withSession({ venue: "Park" }),
+      "venue without name": withSession({ venue: { address: null, map_url: null } }),
+      "waiting without a position": withSession({}, [signUp(me, { status: "waitlisted" })]),
+      "place with a position": withSession({}, [signUp(me, { waitlist_position: 1 })]),
+      "cancelled sign-up": withSession({}, [signUp(me, { status: "cancelled" })]),
+      "bad attendance": withSession({}, [signUp(me, { attendance: "late" })]),
+      "duplicate sign-up": withSession({}, [signUp(me), signUp(me)]),
+    };
+    for (const [label, value] of Object.entries(bad)) t.equal(sessions.sessionCleanList(value), null, label);
+  });
+
+  t.test("session detail answers carry the open list of names for everyone", () => {
+    const clean = sessions.sessionCleanDetail(detail());
+    t.equal(clean.viewer.canCheckIn, false);
+    t.equal(clean.viewer.namesVisible, undefined);
+    t.equal(clean.attendees[0].jersey_number, 7);
+    t.equal(clean.attendees[0].team_id, null);
+    t.equal(clean.waitlist[0].display_name, "Lee Example");
+    const signedOut = sessions.sessionCleanDetail(detail({ players: [],
+      viewer: { signed_in: false, can_check_in: false, is_admin: false } }));
+    t.equal(signedOut.attendees.length, 1);
+    t.equal(signedOut.viewer.signedIn, false);
+    const bad = {
+      "names missing": detail({ attendees: null }), "waiting list missing": detail({ waitlist: null }),
+      "viewer missing": detail({ viewer: null }),
+      "viewer flag missing": detail({ viewer: { signed_in: true, can_check_in: false } }),
+      "shirt number out of range": detail({ attendees: [{ display_name: "Sam", jersey_number: 100, participation: "player", team_id: null }] }),
+      "coach in the player list": detail({ attendees: [{ display_name: "Sam", jersey_number: null, participation: "coach", team_id: null }] }),
+      "team not an id": detail({ attendees: [{ display_name: "Sam", jersey_number: null, participation: "player", team_id: "black" }] }),
+      "team missing": detail({ attendees: [{ display_name: "Sam", jersey_number: null, participation: "player" }] }),
+      "name not text": detail({ waitlist: [{ display_name: 7 }] }), "session missing": detail({ session: null }),
+    };
+    for (const [label, value] of Object.entries(bad)) t.equal(sessions.sessionCleanDetail(value), null, label);
+  });
+
+  t.test("a session's teams, the team of a sign-up and names added without an account are read strictly", () => {
+    const clean = sessions.sessionCleanDetail(detail({ session: summary({ teams }),
+      my_sign_ups: [signUp(me, { team_id: black })],
+      players: [me, { id: two, display_name: "Guest One", is_self: false, can_sign_up: true, by_name: true }],
+      attendees: [{ display_name: "Sam Example", jersey_number: 7, participation: "player", team_id: black }] }));
+    t.equal(clean.session.teams.length, 2);
+    t.equal(clean.session.teams[1].taken, 11);
+    t.equal(clean.signUps[0].team_id, black);
+    t.equal(clean.players[1].by_name, true);
+    t.equal(clean.attendees[0].team_id, black);
+    t.equal(sessions.sessionTypeLabel("friendly"), "Game");
+    t.equal(sessions.sessionCleanDetail(detail({ session: summary({ game_type: "friendly" }) })).session.game_type, "friendly");
+    const bad = {
+      "teams missing": detail({ session: summary({ teams: undefined }) }),
+      "team twice": detail({ session: summary({ teams: [teams[0], teams[0]] }) }),
+      "team without a limit": detail({ session: summary({ teams: [{ id: black, name: "Black", capacity: 0, taken: 0 }] }) }),
+      "team name not text": detail({ session: summary({ teams: [{ id: black, name: 7, capacity: 11, taken: 0 }] }) }),
+      "too many teams": detail({ session: summary({ teams: Array.from({ length: 21 }, () => teams[0]) }) }),
+      "a waiting sign-up with a team": detail({ my_sign_ups: [signUp(me, { status: "waitlisted", waitlist_position: 1, team_id: black })] }),
+      "sign-up team not an id": detail({ my_sign_ups: [signUp(me, { team_id: "x" })] }),
+      "by_name missing": detail({ players: [{ id: two, display_name: "Guest", is_self: false, can_sign_up: true }] }),
+      "a name without an account marked as the account's own": detail({ players: [{ id: two, display_name: "Guest", is_self: true, can_sign_up: true, by_name: true }] }),
+    };
+    for (const [label, value] of Object.entries(bad)) t.equal(sessions.sessionCleanDetail(value), null, label);
+    t.equal(sessions.sessionListName("  Guest   One "), "Guest One");
+    for (const unusable of ["", "   ", "n".repeat(41), "Bad\u0007name", null, 7]) t.equal(sessions.sessionListName(unusable), null);
+    t.equal(sessions.sessionProblemText("team_full"), "That team is full. Pick another team.");
+    t.assert(sessions.sessionProblemText("names_busy").startsWith("Too many names were added"));
+  });
+
+  const rosterRow = (values = {}) => ({ player_id: me.id, display_name: "Sam Example", jersey_number: 7,
+    positions: ["CM"], participation: "player", status: "registered", attendance: "unknown", late_cancel: false,
+    registered_at: "2026-12-01T18:00:00.123456+00:00", billable: true, team_id: null, ...values });
+  const staffViewer = { signed_in: true, can_check_in: true, is_admin: false };
+  const counts = (values = {}) => ({ signed_up: 3, present: 1, absent: 0, excused: 0, unmarked: 2, waiting: 1, ...values });
+  const charge = (values = {}) => ({ player_id: me.id, display_name: "Sam Example", kind: "game_fee", amount: 5,
+    billable: true, payer_name: null, via_guardian: false, ...values });
+  const preview = (values = {}) => ({ session: summary({ started: true, sign_up_open: false }), fee: 5, no_show_fee: 0,
+    can_finish: true, finished: false, charged: [charge()],
+    not_charged: [{ player_id: child.id, display_name: "Lee Example", reason: "unmarked" }], players: 1, total: 5, ...values });
+
+  t.test("the check-in roster comes only with the right to check in", () => {
+    const clean = sessions.sessionCleanDetail(detail({ viewer: staffViewer, roster: [rosterRow(),
+      rosterRow({ player_id: child.id, display_name: "Lee Example", status: "waitlisted", jersey_number: null, positions: [], billable: false })] }));
+    t.equal(clean.roster.length, 2);
+    t.equal(clean.roster[0].positions[0], "CM");
+    t.equal(clean.roster[1].billable, false);
+    t.equal(clean.viewer.canCheckIn, true);
+    t.equal(sessions.sessionCleanDetail(detail()).roster, null);
+    const bad = {
+      "roster without the right": detail({ roster: [rosterRow()] }),
+      "the right without a roster": detail({ viewer: staffViewer }),
+      "duplicate player": detail({ viewer: staffViewer, roster: [rosterRow(), rosterRow()] }),
+      "unknown status": detail({ viewer: staffViewer, roster: [rosterRow({ status: "late" })] }),
+      "unknown attendance": detail({ viewer: staffViewer, roster: [rosterRow({ attendance: "maybe" })] }),
+      "positions not a list": detail({ viewer: staffViewer, roster: [rosterRow({ positions: "CM" })] }),
+      "billable missing": detail({ viewer: staffViewer, roster: [rosterRow({ billable: undefined })] }),
+      "bad sign-up time": detail({ viewer: staffViewer, roster: [rosterRow({ registered_at: "noon" })] }),
+    };
+    for (const [label, value] of Object.entries(bad)) t.equal(sessions.sessionCleanDetail(value), null, label);
+  });
+
+  t.test("the to-finish list carries attendance counts for each session", () => {
+    const clean = sessions.sessionCleanToFinish({ sessions: [{ ...summary({ started: true }), counts: counts() }] });
+    t.equal(clean.sessions[0].counts.unmarked, 2);
+    t.equal(clean.sessions[0].counts.waiting, 1);
+    t.equal(sessions.sessionCleanToFinish({ sessions: [] }).sessions.length, 0);
+    for (const bad of [null, {}, { sessions: [summary()] }, { sessions: [{ ...summary(), counts: counts({ present: -1 }) }] },
+      { sessions: [{ ...summary(), counts: { signed_up: 3 } }] },
+      { sessions: [{ ...summary(), counts: counts() }, { ...summary(), counts: counts() }] }]) {
+      t.equal(sessions.sessionCleanToFinish(bad), null);
+    }
+  });
+
+  t.test("a finishing preview is accepted only when its lines add up to its total", () => {
+    const clean = sessions.sessionCleanPreview(preview());
+    t.equal(clean.players, 1);
+    t.equal(clean.total, 5);
+    t.equal(clean.charged[0].kind, "game_fee");
+    t.equal(clean.notCharged[0].reason, "unmarked");
+    t.equal(clean.canFinish, true);
+    t.equal(clean.noShowFee, 0);
+    const two = sessions.sessionCleanPreview(preview({ no_show_fee: 3, players: 2, total: 8.1, charged: [charge({ amount: 5.1 }),
+      charge({ player_id: child.id, display_name: "Lee Example", kind: "no_show", amount: 3 })], not_charged: [] }));
+    t.equal(two.total, 8.1);
+    t.equal(sessions.sessionCleanPreview(preview({ charged: [], not_charged: [], players: 0, total: 0 })).players, 0);
+    const bad = {
+      "count does not match": preview({ players: 2 }), "total does not match": preview({ total: 6 }),
+      "total a cent off": preview({ total: 5.01 }), "free charge line": preview({ charged: [charge({ amount: 0 })], total: 0 }),
+      "unknown kind": preview({ charged: [charge({ kind: "tip" })] }), "unknown reason": preview({ not_charged: [{ player_id: child.id, display_name: "Lee", reason: "forgiven" }] }),
+      "same player twice": preview({ not_charged: [{ player_id: me.id, display_name: "Sam", reason: "absent" }] }),
+      "negative fee": preview({ fee: -5 }), "flag missing": preview({ can_finish: undefined }),
+      "session missing": preview({ session: null }), "amount as text": preview({ charged: [charge({ amount: "5" })] }),
+    };
+    for (const [label, value] of Object.entries(bad)) t.equal(sessions.sessionCleanPreview(value), null, label);
+  });
+
+  t.test("check-in and finishing words say who pays and why others do not", () => {
+    t.equal(sessions.sessionAttendanceLabel("present"), "Present");
+    t.equal(sessions.sessionAttendanceLabel("unknown"), "Not marked");
+    t.equal(sessions.sessionAttendanceLabel("other"), "Not marked");
+    t.equal(sessions.sessionNotChargedText("unmarked"), "not marked, will be recorded as absent");
+    t.equal(sessions.sessionNotChargedText("excused"), "excused");
+    t.equal(sessions.sessionNotChargedText("no_fee"), "played, and this session has no fee");
+    t.equal(sessions.sessionChargeText(charge()), "$5.00");
+    t.equal(sessions.sessionChargeText(charge({ via_guardian: true, payer_name: "Pat Example" })), "$5.00, billed to Pat Example (parent)");
+    t.equal(sessions.sessionChargeText(charge({ via_guardian: true })), "$5.00, billed to the parent's account (parent)");
+    t.equal(sessions.sessionChargeText(charge({ billable: false })), "$5.00, no account to bill: collect it in person");
+    t.equal(sessions.sessionChargeText(charge({ kind: "no_show", amount: 3 })), "$3.00 no-show fee");
+    t.equal(sessions.sessionProblemText("not_started"), "A session can be finished only after kick-off.");
+    t.assert(sessions.sessionProblemText("changed").startsWith("Attendance changed after this preview was shown."));
+    t.assert(sessions.sessionProblemText("period_closed").includes("already closed"));
+  });
+
+  const reported = (values = {}) => ({ from: "2026-10-01", to: "2026-12-31",
+    sessions: [{ id: one, title: "Saturday pickup", game_type: "pickup", game_date: "2026-12-05", status: "locked",
+      signed_up: 16, present: 14, absent: 1, excused: 1, unmarked: 0, late_cancels: 2 }],
+    players: [{ player_id: me.id, display_name: "Sam Example", has_account: true, pickup: 9, training: 6, games: 2,
+      absent: 1, excused: 0, late_cancels: 0 }],
+    ...values });
+
+  t.test("report dates are real calendar dates, and the default range is the club's current quarter", () => {
+    t.equal(sessions.sessionDate("2026-12-31"), "2026-12-31");
+    for (const bad of ["2026-02-30", "2026-00-10", "12/31/2026", "", null, "1999-01-01", "2026-12-31T00:00"]) {
+      t.equal(sessions.sessionDate(bad), null, String(bad));
+    }
+    t.equal(JSON.stringify(sessions.sessionQuarter("2026-11-30")), JSON.stringify({ from: "2026-10-01", to: "2026-12-31" }));
+    t.equal(JSON.stringify(sessions.sessionQuarter("2026-01-01")), JSON.stringify({ from: "2026-01-01", to: "2026-03-31" }));
+    t.equal(JSON.stringify(sessions.sessionQuarter("2028-05-15")), JSON.stringify({ from: "2028-04-01", to: "2028-06-30" }));
+    t.equal(JSON.stringify(sessions.sessionQuarter("2026-09-30")), JSON.stringify({ from: "2026-07-01", to: "2026-09-30" }));
+    t.equal(sessions.sessionQuarter("soon"), null);
+    // 05:00 UTC on 1 December is still 30 November in California.
+    t.equal(sessions.sessionClubToday(Date.parse("2026-12-01T05:00:00Z")), "2026-11-30");
+    t.equal(sessions.sessionClubToday(Date.parse("2026-12-01T09:00:00Z")), "2026-12-01");
+  });
+
+  t.test("the attendance report is copied field by field or refused whole", () => {
+    const clean = sessions.sessionCleanReport(reported());
+    t.equal(clean.sessions[0].present, 14);
+    t.equal(clean.players[0].training, 6);
+    t.equal(clean.from, "2026-10-01");
+    t.equal(sessions.sessionCleanReport(reported({ sessions: [], players: [] })).players.length, 0);
+    const session = reported().sessions[0];
+    const player = reported().players[0];
+    const bad = {
+      "not an object": null, "bad start": reported({ from: "October" }), "sessions missing": reported({ sessions: null }),
+      "cancelled session": reported({ sessions: [{ ...session, status: "cancelled" }] }),
+      "league session": reported({ sessions: [{ ...session, game_type: "league" }] }),
+      "negative count": reported({ sessions: [{ ...session, present: -1 }] }),
+      "count missing": reported({ players: [{ ...player, excused: undefined }] }),
+      "player without id": reported({ players: [{ ...player, player_id: "x" }] }),
+      "name not text": reported({ players: [{ ...player, display_name: null }] }),
+    };
+    for (const [label, value] of Object.entries(bad)) t.equal(sessions.sessionCleanReport(value), null, label);
+  });
+
+  t.test("the report downloads as CSV that a spreadsheet cannot mistake for a formula", () => {
+    const report = sessions.sessionCleanReport(reported({ players: [
+      { player_id: me.id, display_name: 'Sam "Sammy" Example, Jr', has_account: true, pickup: 9, training: 6, games: 3, absent: 1, excused: 0, late_cancels: 0 },
+      { player_id: child.id, display_name: "=HYPERLINK(1)", has_account: false, pickup: 1, training: 0, games: 0, absent: 0, excused: 0, late_cancels: 1 },
+      { player_id: one, display_name: "-Dash", has_account: true, pickup: 0, training: 2, games: 0, absent: 0, excused: 1, late_cancels: 0 }] }));
+    t.equal(sessions.sessionReportCsv(report, "players"), [
+      "Player,Account,Pickup sessions,Training sessions,Games,Absent,Excused,Late cancellations",
+      '"Sam ""Sammy"" Example, Jr",yes,9,6,3,1,0,0', "'=HYPERLINK(1),no,1,0,0,0,0,1", "'-Dash,yes,0,2,0,0,1,0", ""].join("\r\n"));
+    t.equal(sessions.sessionReportCsv(report, "sessions"), [
+      "Date,Session,Type,Finished,Signed up,Present,Absent,Excused,Not marked,Late cancellations",
+      "2026-12-05,Saturday pickup,Pickup,yes,16,14,1,1,0,2", ""].join("\r\n"));
+    t.equal(sessions.sessionProblemText("invalid_range"), "Choose a start date and an end date, at most a year apart.");
+  });
+
+  t.test("a typed name becomes a pattern that matches that text and nothing wider", () => {
+    t.equal(sessions.sessionNamePattern("  Sam   Ex "), "%Sam Ex%");
+    t.equal(sessions.sessionNamePattern("100%_real\\name"), "%100\\%\\_real\\\\name%");
+    for (const bad of ["", " ", "a", "a".repeat(81), "Sam\u0000", null, 7]) t.equal(sessions.sessionNamePattern(bad), null, String(bad).slice(0, 10));
+    t.equal(sessions.sessionGuestName("  Guest   G  "), "Guest G");
+    t.equal(sessions.sessionGuestName("G"), "G");
+    for (const bad of ["", "   ", "a".repeat(121), "Guest\u0007", null, {}]) t.equal(sessions.sessionGuestName(bad), null);
+    t.assert(sessions.sessionProblemText("guest_unconfirmed").includes("Search for the name before adding it again"));
+    t.assert(sessions.sessionProblemText("guest_not_added").includes("do not record them again"));
+  });
+
+  t.test("session choices follow what the list says, for someone with no sign-up", () => {
+    const choose = (values, player = me) => sessions.sessionChoice(summary(values), player, []);
+    t.equal(choose({}).action, "sign_up");
+    t.equal(choose({ places_taken: 16 }).action, "join_waitlist");
+    t.equal(choose({ places_taken: 16, waitlist_enabled: false }).reason, "full");
+    t.equal(choose({ places_taken: 16, waitlist_enabled: false }).action, null);
+    t.equal(choose({ capacity: null, places_taken: 400 }).action, "sign_up");
+    t.equal(choose({ sign_up_open: false, status: "reg_closed" }).reason, "closed");
+    t.equal(choose({ sign_up_open: false, registration_opens_at: "2999-01-01T00:00:00+00:00" }).reason, "not_open_yet");
+    t.equal(choose({ sign_up_open: false, registration_opens_at: "2000-01-01T00:00:00+00:00" }).reason, "closed");
+    t.equal(choose({ sign_up_open: false, started: true }).reason, "started");
+    t.equal(choose({ sign_up_open: false, status: "locked", started: true }).reason, "started");
+    t.equal(choose({ sign_up_open: false, status: "cancelled" }).reason, "cancelled");
+    t.equal(choose({}, { ...me, can_sign_up: false }).reason, "guardian");
+    t.equal(choose({}, { ...me, can_sign_up: false }).action, null);
+  });
+
+  t.test("session choices for a sign-up allow cancelling until kick-off or check-in", () => {
+    const choose = (values, mine) => sessions.sessionChoice(summary(values), me, [mine]);
+    t.equal(choose({}, signUp(me)).state, "in");
+    t.equal(choose({}, signUp(me)).action, "cancel");
+    t.equal(choose({ status: "reg_closed", sign_up_open: false }, signUp(me)).action, "cancel");
+    t.equal(choose({ started: true, sign_up_open: false }, signUp(me)).action, null);
+    t.equal(choose({}, signUp(me, { attendance: "present" })).action, null);
+    t.equal(choose({ status: "cancelled", sign_up_open: false }, signUp(me)).action, null);
+    const waiting = choose({ places_taken: 16 }, signUp(me, { status: "waitlisted", waitlist_position: 2 }));
+    t.equal(waiting.state, "waiting");
+    t.equal(waiting.position, 2);
+    t.equal(waiting.action, "leave_waitlist");
+    t.equal(sessions.sessionChoice(summary(), child, [signUp(me)]).action, "sign_up");
+  });
+
+  t.test("session buttons and sentences name a child and say you to the member", () => {
+    t.equal(sessions.sessionActionLabel("sign_up", me), "Sign up");
+    t.equal(sessions.sessionActionLabel("join_waitlist", me), "Join the waitlist");
+    t.equal(sessions.sessionActionLabel("cancel", me), "Cancel my place");
+    t.equal(sessions.sessionActionLabel("leave_waitlist", me), "Leave the waitlist");
+    t.equal(sessions.sessionActionLabel("sign_up", child), "Sign up Lee Example");
+    t.equal(sessions.sessionActionLabel("cancel", child), "Cancel Lee Example's place");
+    t.equal(sessions.sessionActionLabel("leave_waitlist", child), "Take Lee Example off the waitlist");
+    t.equal(sessions.sessionActionLabel("erase", me), "");
+    const state = (choice, player = me, values = {}) => sessions.sessionStateText(choice, player, summary(values), in2026);
+    t.equal(state({ state: "in" }), "You're in.");
+    t.equal(state({ state: "in" }, child), "Lee Example is in.");
+    t.equal(state({ state: "waiting", position: 2 }), "You're number 2 on the waitlist. If a place opens you move in automatically.");
+    t.equal(state({ state: "none", reason: "closed" }), "Sign-up is closed.");
+    t.equal(state({ state: "none", reason: "full" }), "This session is full.");
+    t.equal(state({ state: "none", reason: "not_open_yet" }, me, { registration_opens_at: "2026-12-01T17:00:00+00:00" }),
+      "Sign-up opens Tue, Dec 1 at 9:00 AM.");
+    t.equal(state({ state: "none", reason: null }), "");
+  });
+
+  t.test("session results and problems are worded from the database's answer", () => {
+    t.equal(sessions.sessionResultText({ status: "registered" }, me), "You're in.");
+    t.equal(sessions.sessionResultText({ status: "registered" }, child), "Lee Example is in.");
+    t.equal(sessions.sessionResultText({ status: "waitlisted", waitlistPosition: 3 }, me),
+      "The session is full. You're number 3 on the waitlist, and you move in automatically if a place opens.");
+    t.equal(sessions.sessionResultText({ status: "cancelled", lateCancel: false }, me), "Your sign-up is cancelled.");
+    t.equal(sessions.sessionResultText({ status: "cancelled", lateCancel: true }, child),
+      "Lee Example's sign-up is cancelled. It was after the sign-up deadline, so it is recorded as a late cancellation.");
+    t.equal(sessions.sessionProblemText("stale_request"), "");
+    t.equal(sessions.sessionProblemText("full"), "This session is full and has no waitlist.");
+    t.equal(sessions.sessionProblemText("closed"), "Sign-up for this session is closed.");
+    t.assert(sessions.sessionProblemText("unconfirmed").includes("Trying again is safe"));
+    t.equal(sessions.sessionProblemText("anything else", true), "Sessions could not be loaded. Check your connection and reload.");
+    t.equal(sessions.sessionProblemText("anything else"), "That did not work. Check your connection and reload.");
+  });
+}
