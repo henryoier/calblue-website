@@ -55,7 +55,7 @@ function test(name, fn) { testAsync(name, (t) => { current = t; fn(); }); }
 function assert(condition, message) { current.assert(condition, message); }
 function equal(actual, expected, message) { current.equal(actual, expected, message); }
 const supabase = { configurationIsUsable, createClientProvider };
-const auth = { safeReturnTo, allowedRedirectUrl, normalizeEmail, parseAuthCallback, createAuthFlow };
+const auth = { safeReturnTo, allowedRedirectUrl, normalizeEmail, parseAuthCallback, createAuthFlow, get PASSWORD_LIMITS() { return PASSWORD_LIMITS; } };
 """
 
 RUN = """

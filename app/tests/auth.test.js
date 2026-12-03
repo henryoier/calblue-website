@@ -358,3 +358,162 @@ testAsync("[auth] one sign-in operation at a time: a code waits for nothing and 
   late.resolve({ data: { session: { access_token: "synthetic-session", user: { id: "one" } } }, error: null });
   await rejectsCode(waiting, "auth_busy", t);
 });
+
+// ---- Sign-in with a password -------------------------------------------------------------------
+
+const PASSWORD_SESSION = { data: { session: { access_token: "synthetic-session", user: { id: "one" } }, user: { id: "one" } }, error: null };
+function passwordClient(answers = {}) {
+  const calls = [];
+  const answer = (name, fallback) => (answers[name] ? answers[name]() : fallback);
+  return { calls, auth: {
+    async signInWithPassword(options) { calls.push(["signIn", options]); return answer("signIn", PASSWORD_SESSION); },
+    async signUp(options) { calls.push(["signUp", options]); return answer("signUp", { data: { user: { id: "new" }, session: null }, error: null }); },
+    async updateUser(options) { calls.push(["update", options]); return answer("update", { data: { user: { id: "one" } }, error: null }); },
+  } };
+}
+const refusedWith = (status, code, message = "raw provider text for member@example.com") => () => ({ data: { session: null, user: null },
+  error: { status, code, message } });
+
+testAsync("[auth password] a password signs in with the trimmed email and the password exactly as typed", async (t) => {
+  const environment = authTestEnvironment();
+  const client = passwordClient();
+  pending(environment, "#/identity");
+  const result = await auth.createAuthFlow(environment).signInWithPassword(client, "  Member+club@EXAMPLE.COM ", " two words! ", "#/sessions");
+  t.equal(JSON.stringify(client.calls), JSON.stringify([["signIn", { email: "Member+club@example.com", password: " two words! " }]]));
+  t.equal(JSON.stringify(result), JSON.stringify({ signedIn: true, returnTo: "#/sessions" }));
+  t.equal(environment.storage.getItem(pendingKey), null, "a link requested in this browser is no longer needed");
+  const elsewhere = await auth.createAuthFlow(authTestEnvironment()).signInWithPassword(passwordClient(), "member@example.com", "long enough",
+    "https://evil.example");
+  t.equal(elsewhere.returnTo, "#/", "an unsafe destination becomes the home page");
+});
+
+testAsync("[auth password] a password needs no stored request and works at any address", async (t) => {
+  // The page inside a chat app's browser, at an address that is not a redirect address.
+  const environment = authTestEnvironment({ origin: "https://calbluefc.com", pathname: "/app/" });
+  t.equal((await auth.createAuthFlow(environment).signInWithPassword(passwordClient(), "member@example.com", "long enough")).signedIn, true);
+  const blocked = authTestEnvironment();
+  blocked.storage.setItem = () => { throw new Error("blocked"); };
+  t.equal((await auth.createAuthFlow(blocked).signInWithPassword(passwordClient(), "member@example.com", "long enough")).signedIn, true,
+    "blocked storage does not stop a password");
+});
+
+testAsync("[auth password] a wrong password and an unknown address get one answer; other refusals are named", async (t) => {
+  const tried = (answer) => auth.createAuthFlow(authTestEnvironment()).signInWithPassword(passwordClient({ signIn: answer }),
+    "member@example.com", "long enough");
+  const wrong = await rejectsCode(tried(refusedWith(400, "invalid_credentials")), "password_failed", t);
+  t.equal(wrong.message, "The email or password is not right.");
+  t.assert(!wrong.message.includes("member@example.com"), "the provider's text never leaves the service");
+  await rejectsCode(tried(refusedWith(400, undefined, "Invalid login credentials")), "password_failed", t);
+  await rejectsCode(tried(refusedWith(400, "email_not_confirmed")), "email_not_confirmed", t);
+  await rejectsCode(tried(refusedWith(400, undefined, "Email not confirmed")), "email_not_confirmed", t);
+  await rejectsCode(tried(refusedWith(429, "over_request_rate_limit")), "rate_limited", t);
+  await rejectsCode(tried(refusedWith(500, "unexpected_failure")), "password_unavailable", t);
+  await rejectsCode(tried(refusedWith(0, undefined, "Failed to fetch")), "password_unavailable", t);
+  await rejectsCode(tried(() => { throw new Error("offline"); }), "password_unavailable", t);
+  for (const empty of [null, {}, { data: {} }, { data: { session: { user: {} } } }, { data: { session: { access_token: "x", user: {} } } }]) {
+    await rejectsCode(tried(() => empty), "password_unavailable", t);
+  }
+});
+
+testAsync("[auth password] what cannot be an email or a password is never sent", async (t) => {
+  const client = passwordClient();
+  const flow = auth.createAuthFlow(authTestEnvironment());
+  await rejectsCode(flow.signInWithPassword(client, "not-an-email", "long enough"), "invalid_email", t);
+  for (const none of ["", null, undefined, 12345678]) await rejectsCode(flow.signInWithPassword(client, "member@example.com", none), "password_missing", t);
+  await rejectsCode(flow.signInWithPassword(client, "member@example.com", "x".repeat(1001)), "password_failed", t);
+  await rejectsCode(flow.createAccount(client, "not-an-email", "long enough"), "invalid_email", t);
+  for (const weak of ["", "seven77", "x".repeat(73), null, 12345678]) {
+    await rejectsCode(flow.createAccount(client, "member@example.com", weak), "password_weak", t);
+    await rejectsCode(flow.setPassword(client, weak), "password_weak", t);
+  }
+  t.equal(client.calls.length, 0);
+  t.equal(auth.PASSWORD_LIMITS.minimum, 8);
+  t.equal(auth.PASSWORD_LIMITS.maximum, 72);
+  await rejectsCode(flow.signInWithPassword({ auth: {} }, "member@example.com", "long enough"), "password_unavailable", t);
+  await rejectsCode(flow.createAccount({ auth: {} }, "member@example.com", "long enough"), "create_failed", t);
+  await rejectsCode(flow.setPassword({ auth: {} }, "long enough"), "password_not_saved", t);
+});
+
+testAsync("[auth password] a new account whose address must be confirmed: the email's link can come back to this browser", async (t) => {
+  const environment = authTestEnvironment();
+  const client = passwordClient();
+  const result = await auth.createAuthFlow(environment).createAccount(client, " New.Member@EXAMPLE.COM ", "long enough", "#/sessions");
+  t.equal(JSON.stringify(client.calls), JSON.stringify([["signUp", { email: "New.Member@example.com", password: "long enough",
+    options: { emailRedirectTo: "http://localhost:8080/app/" } }]]));
+  t.equal(JSON.stringify(result), JSON.stringify({ signedIn: false, confirm: true }));
+  const kept = JSON.parse(environment.storage.getItem(pendingKey));
+  t.equal(kept.returnTo, "#/sessions", "the confirmation link leads on to where the person was going");
+  t.assert(!JSON.stringify(kept).includes("long enough") && !JSON.stringify(kept).includes("example.com"),
+    "neither the password nor the address is stored");
+});
+
+testAsync("[auth password] a new account on a project that confirms nothing is signed in at once", async (t) => {
+  const environment = authTestEnvironment();
+  const result = await auth.createAuthFlow(environment).createAccount(passwordClient({ signUp: () => PASSWORD_SESSION }),
+    "new@example.com", "long enough", "#/identity");
+  t.equal(JSON.stringify(result), JSON.stringify({ signedIn: true, returnTo: "#/identity" }));
+  t.equal(environment.storage.getItem(pendingKey), null);
+});
+
+testAsync("[auth password] creating an account: each refusal is named, and attempts are a minute apart", async (t) => {
+  const tried = (answer, environment = authTestEnvironment()) => auth.createAuthFlow(environment).createAccount(
+    passwordClient({ signUp: answer }), "new@example.com", "long enough");
+  await rejectsCode(tried(refusedWith(422, "user_already_exists")), "account_exists", t);
+  await rejectsCode(tried(refusedWith(422, "email_exists")), "account_exists", t);
+  await rejectsCode(tried(refusedWith(422, "weak_password")), "password_refused", t);
+  await rejectsCode(tried(refusedWith(422, "signup_disabled")), "sign_up_closed", t);
+  await rejectsCode(tried(refusedWith(429, "over_email_send_rate_limit")), "rate_limited", t);
+  await rejectsCode(tried(refusedWith(500, "unexpected_failure")), "create_failed", t);
+  await rejectsCode(tried(() => { throw new Error("offline"); }), "create_failed", t);
+  await rejectsCode(tried(undefined, authTestEnvironment({ origin: "https://calbluefc.com", pathname: "/app/" })), "unsupported_origin", t);
+  const blocked = authTestEnvironment();
+  blocked.storage.setItem = () => { throw new Error("blocked"); };
+  await rejectsCode(tried(undefined, blocked), "storage_unavailable", t);
+  // A second attempt within a minute sends nothing: each attempt may send an email.
+  const environment = authTestEnvironment();
+  const client = passwordClient();
+  const flow = auth.createAuthFlow(environment);
+  await flow.createAccount(client, "new@example.com", "long enough");
+  await rejectsCode(flow.createAccount(client, "new@example.com", "long enough"), "rate_limited", t);
+  t.equal(client.calls.length, 1);
+  environment.clock += 61 * 1000;
+  t.equal((await flow.createAccount(client, "new@example.com", "long enough")).confirm, true);
+});
+
+testAsync("[auth password] a signed-in account sets a password; each refusal is named", async (t) => {
+  const client = passwordClient();
+  const flow = auth.createAuthFlow(authTestEnvironment({ origin: "https://calbluefc.com", pathname: "/app/" }));
+  t.equal(JSON.stringify(await flow.setPassword(client, "long enough")), JSON.stringify({ saved: true }));
+  t.equal(JSON.stringify(client.calls), JSON.stringify([["update", { password: "long enough" }]]));
+  const tried = (answer) => auth.createAuthFlow(authTestEnvironment()).setPassword(passwordClient({ update: answer }), "long enough");
+  await rejectsCode(tried(refusedWith(422, "same_password")), "password_same", t);
+  await rejectsCode(tried(refusedWith(422, "weak_password")), "password_refused", t);
+  await rejectsCode(tried(refusedWith(400, "reauthentication_needed")), "sign_in_again", t);
+  await rejectsCode(tried(refusedWith(401, "bad_jwt")), "sign_in_again", t);
+  await rejectsCode(tried(refusedWith(403, "session_not_found")), "sign_in_again", t);
+  await rejectsCode(tried(refusedWith(429, "over_request_rate_limit")), "rate_limited", t);
+  await rejectsCode(tried(refusedWith(500, "unexpected_failure")), "password_not_saved", t);
+  await rejectsCode(tried(() => { throw new Error("offline"); }), "password_not_saved", t);
+  await rejectsCode(tried(() => ({ data: { user: null }, error: null })), "password_not_saved", t);
+});
+
+testAsync("[auth password] one sign-in operation at a time, and a cancelled one is not reported as done", async (t) => {
+  const gate = deferredAuth();
+  const client = passwordClient({ signIn: () => gate.promise });
+  const flow = auth.createAuthFlow(authTestEnvironment());
+  const first = flow.signInWithPassword(client, "member@example.com", "long enough");
+  await rejectsCode(flow.signInWithPassword(client, "member@example.com", "another one"), "auth_busy", t);
+  await rejectsCode(flow.createAccount(client, "new@example.com", "long enough"), "auth_busy", t);
+  await rejectsCode(flow.setPassword(client, "long enough"), "auth_busy", t);
+  await rejectsCode(flow.requestLink(client, "member@example.com"), "auth_busy", t);
+  await rejectsCode(flow.verifyCode(client, "member@example.com", "123456"), "auth_busy", t);
+  gate.resolve(PASSWORD_SESSION);
+  t.equal((await first).signedIn, true);
+  t.equal((await flow.setPassword(client, "long enough")).saved, true, "the next one works afterwards");
+  const late = deferredAuth();
+  const cancelled = auth.createAuthFlow(authTestEnvironment());
+  const waiting = cancelled.signInWithPassword(passwordClient({ signIn: () => late.promise }), "member@example.com", "long enough");
+  cancelled.clearPending(); // a sign-out meanwhile
+  late.resolve(PASSWORD_SESSION);
+  await rejectsCode(waiting, "auth_busy", t);
+});

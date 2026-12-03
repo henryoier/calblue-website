@@ -1,13 +1,17 @@
 // Explicit email PKCE flow for the pinned auth-js 2.65.0 client, and sign-in with the code the
 // same email carries, for a browser that never receives the link (one inside a chat app).
+// Also sign-in with a password, for the same accounts: an email each time is then not needed.
 // IMPORTANT: that release auto-detects PKCE even with detectSessionInUrl:false.
 // Construct this service (and scrub its callback) BEFORE constructing the SDK.
-// No passwords, tokens, callback codes or email addresses are stored here.
+// No passwords, tokens, callback codes or email addresses are stored here. A password goes from
+// the caller to one SDK call and is kept in no variable that outlives that call.
 
 const PENDING_KEY = "calblue.magic-link.v1";
 const PROBE_KEY = "calblue.magic-link.storage-probe";
 const RETURN_TTL = 60 * 60 * 1000;
 const RESEND_DELAY = 60 * 1000;
+// What the app asks of a new password. The project may ask for less; bcrypt reads 72 bytes at most.
+export const PASSWORD_LIMITS = Object.freeze({ minimum: 8, maximum: 72 });
 const SAFE_ROUTES = new Set([
   "/", "/games", "/identity", "/admin/verify", "/admin/payments", "/admin/audit", "/admin/clubs", "/sessions",
   "/sessions/run", "/admin/attendance", "/admin/fees", "/admin/admins",
@@ -26,7 +30,42 @@ const MESSAGES = {
   callback_scrub_failed: "The sign-in link could not be cleared safely. Close this tab and open the app again.",
   invalid_code: "Enter the code from the email. It has digits only.",
   code_failed: "That code did not work. Use the code from the newest email, and do not open that email's link first.",
+  password_missing: "Enter your password.",
+  password_failed: "The email or password is not right.",
+  password_unavailable: "Sign-in could not be completed. Check your connection and try again.",
+  email_not_confirmed: "This email address is not confirmed yet. Open the link in the email that was sent to it, or type that email's code.",
+  password_weak: "Use a password of 8 to 72 characters.",
+  password_refused: "That password was refused as too weak. Choose a longer or less common one.",
+  account_exists: "This email address has an account already. Sign in instead.",
+  sign_up_closed: "New accounts cannot be created right now.",
+  create_failed: "The account could not be created. Check your connection and try again.",
+  password_same: "That is the password this account has now.",
+  sign_in_again: "Sign out, sign in again, and then set the password.",
+  password_not_saved: "The password could not be saved. Check your connection and try again.",
 };
+
+// What the Auth service said, as one of this service's own codes. Its message can hold an
+// email address, so only its status and its documented code are read.
+function refusal(error, fallback) {
+  if (!error) return null;
+  const code = typeof error.code === "string" ? error.code : "";
+  const status = typeof error.status === "number" ? error.status : 0;
+  if (status === 429 || code.startsWith("over_")) return "rate_limited";
+  // An older Auth service names this case in its message only. The message is compared, never shown.
+  if (code === "email_not_confirmed" || (!code && /^email not confirmed$/i.test(String(error.message || "")))) return "email_not_confirmed";
+  if (code === "user_already_exists" || code === "email_exists") return "account_exists";
+  // The project's own rules refused it (its minimum length, required characters, or a known leaked password).
+  if (code === "weak_password") return "password_refused";
+  if (code === "same_password") return "password_same";
+  if (code === "signup_disabled" || code === "email_provider_disabled") return "sign_up_closed";
+  if (code === "reauthentication_needed" || code === "reauthentication_not_valid" || code === "session_not_found"
+      || status === 401 || status === 403) return "sign_in_again";
+  return fallback;
+}
+
+function passwordOk(password) {
+  return typeof password === "string" && password.length >= PASSWORD_LIMITS.minimum && password.length <= PASSWORD_LIMITS.maximum;
+}
 
 function failure(code) {
   const error = new Error(MESSAGES[code]);
@@ -116,6 +155,7 @@ export function createAuthFlow({
   let callbackTask = null;
   let callbackRunning = false;
   let verifyTask = null;
+  let passwordTask = null;
   let generation = 0;
   if (storage === undefined) {
     try { storage = globalThis.localStorage; } catch (_) { storage = null; }
@@ -189,7 +229,7 @@ export function createAuthFlow({
   }
 
   function requestLink(client, emailInput, returnTo = "#/") {
-    if (requestTask || callbackRunning || verifyTask) return Promise.reject(failure("auth_busy"));
+    if (requestTask || callbackRunning || verifyTask || passwordTask) return Promise.reject(failure("auth_busy"));
     const email = normalizeEmail(emailInput);
     if (!email) return Promise.reject(failure("invalid_email"));
     if (!redirectTo) return Promise.reject(failure("unsupported_origin"));
@@ -226,7 +266,7 @@ export function createAuthFlow({
     if (captured.kind === "none") return Promise.resolve({ handled: false });
     // The loader may be retried without losing the only in-memory copy of code.
     if (!client?.auth?.exchangeCodeForSession) return Promise.reject(failure("request_failed"));
-    if (requestTask || verifyTask) return Promise.reject(failure("auth_busy"));
+    if (requestTask || verifyTask || passwordTask) return Promise.reject(failure("auth_busy"));
     const callback = captured;
     captured = { kind: "none" };
     const epoch = generation;
@@ -263,7 +303,7 @@ export function createAuthFlow({
   // is typed into, so it needs no stored request and no redirect address. Supabase checks the
   // code, limits the attempts and lets a code work once.
   function verifyCode(client, emailInput, codeInput, returnTo = "#/") {
-    if (requestTask || callbackRunning || verifyTask) return Promise.reject(failure("auth_busy"));
+    if (requestTask || callbackRunning || verifyTask || passwordTask) return Promise.reject(failure("auth_busy"));
     const email = normalizeEmail(emailInput);
     if (!email) return Promise.reject(failure("invalid_email"));
     const code = typeof codeInput === "string" ? codeInput.replace(/[\s-]/g, "") : "";
@@ -287,11 +327,98 @@ export function createAuthFlow({
     return verifyTask;
   }
 
+  // One password operation at a time, and never beside a link request, a callback or a code.
+  // Only this service's own codes leave it: `fallback` stands for anything it does not know.
+  function withPassword(fallback, operation) {
+    const epoch = generation;
+    passwordTask = Promise.resolve().then(() => exclusive(async () => {
+      if (epoch !== generation) throw failure("auth_busy");
+      assertSafeToLoad();
+      const result = await operation();
+      if (epoch !== generation) throw failure("auth_busy");
+      return result;
+    })).catch((error) => {
+      throw failure(Object.prototype.hasOwnProperty.call(MESSAGES, error?.code) ? error.code : fallback);
+    }).finally(() => { passwordTask = null; });
+    return passwordTask;
+  }
+  const occupied = () => Boolean(requestTask || callbackRunning || verifyTask || passwordTask);
+  const signedIn = (data) => Boolean(data?.session?.user?.id && data.session.access_token);
+
+  // Sign-in with the account's password. It needs no email, no stored request and no redirect
+  // address. Supabase checks the password and limits the attempts. A wrong email and a wrong
+  // password get the same answer.
+  function signInWithPassword(client, emailInput, password, returnTo = "#/") {
+    if (occupied()) return Promise.reject(failure("auth_busy"));
+    const email = normalizeEmail(emailInput);
+    if (!email) return Promise.reject(failure("invalid_email"));
+    if (typeof password !== "string" || password.length === 0) return Promise.reject(failure("password_missing"));
+    if (password.length > 1000) return Promise.reject(failure("password_failed"));
+    if (!client?.auth?.signInWithPassword) return Promise.reject(failure("password_unavailable"));
+    return withPassword("password_unavailable", async () => {
+      let result;
+      try { result = await client.auth.signInWithPassword({ email, password }); } catch (_) { throw failure("password_unavailable"); }
+      if (result?.error) {
+        const status = typeof result.error.status === "number" ? result.error.status : 0;
+        // No answer from the service, or a failure of its own, is not a wrong password.
+        throw failure(refusal(result.error, status >= 400 && status < 500 ? "password_failed" : "password_unavailable"));
+      }
+      if (!signedIn(result?.data)) throw failure("password_unavailable");
+      removePending(); // A link requested in this browser is no longer needed.
+      return { signedIn: true, returnTo: safeReturnTo(returnTo) };
+    });
+  }
+
+  // A new account with a password. Where the project confirms addresses, an email goes out with
+  // a link (and the code): the account is usable once that is opened or typed, and until then
+  // nobody is signed in. The link comes back to this browser like a sign-in link, so the same
+  // record is kept for it. Where the project confirms nothing, the person is signed in at once.
+  function createAccount(client, emailInput, password, returnTo = "#/") {
+    if (occupied()) return Promise.reject(failure("auth_busy"));
+    const email = normalizeEmail(emailInput);
+    if (!email) return Promise.reject(failure("invalid_email"));
+    if (!passwordOk(password)) return Promise.reject(failure("password_weak"));
+    if (!redirectTo) return Promise.reject(failure("unsupported_origin"));
+    if (!client?.auth?.signUp) return Promise.reject(failure("create_failed"));
+    return withPassword("create_failed", async () => {
+      probeStorage();
+      const previous = readPending();
+      if (previous && now() - previous.createdAt < RESEND_DELAY) throw failure("rate_limited");
+      writePending(returnTo); // Cool down attempts too: each may send an email.
+      let result;
+      try {
+        result = await client.auth.signUp({ email, password, options: { emailRedirectTo: redirectTo } });
+      } catch (_) { throw failure("create_failed"); }
+      if (result?.error) throw failure(refusal(result.error, "create_failed"));
+      if (signedIn(result?.data)) {
+        removePending();
+        return { signedIn: true, returnTo: safeReturnTo(returnTo) };
+      }
+      return { signedIn: false, confirm: true };
+    });
+  }
+
+  // A new password for the account that is signed in. An account that has only ever used the
+  // email link has none: this sets its first.
+  function setPassword(client, password) {
+    if (occupied()) return Promise.reject(failure("auth_busy"));
+    if (!passwordOk(password)) return Promise.reject(failure("password_weak"));
+    if (!client?.auth?.updateUser) return Promise.reject(failure("password_not_saved"));
+    return withPassword("password_not_saved", async () => {
+      let result;
+      try { result = await client.auth.updateUser({ password }); } catch (_) { throw failure("password_not_saved"); }
+      if (result?.error) throw failure(refusal(result.error, "password_not_saved"));
+      if (!result?.data?.user?.id) throw failure("password_not_saved");
+      return { saved: true };
+    });
+  }
+
   function clearPending() {
     generation += 1;
     captured = { kind: "none" };
     removePending();
   }
 
-  return { assertSafeToLoad, requestLink, completeCallback, verifyCode, clearPending };
+  return { assertSafeToLoad, requestLink, completeCallback, verifyCode, signInWithPassword, createAccount, setPassword,
+    clearPending };
 }
