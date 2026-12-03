@@ -29,6 +29,38 @@ export function sessionLogicTests(sessions, t) {
     t.equal(sessions.SESSION_LIMITS.page, 20);
   });
 
+  t.test("a list shows a photo only when it is the league's small photo of a player", () => {
+    const photo = "https://nccsf.org/en/img/player/photo/11/thumb-1122.jpg";
+    for (const shown of [photo, "https://nccsf.org/en/img/player/photo/0/thumb-7.png",
+      "https://nccsf.org/en/img/player/photo/123/thumb-12345.jpeg"]) t.equal(sessions.sessionPhoto(shown), shown);
+    for (const other of [null, undefined, 7, "", " " + photo, photo + " ", photo + "?next=x", photo + "#x",
+      "http://nccsf.org/en/img/player/photo/11/thumb-1122.jpg", "https://nccsf.org.example.invalid/en/img/player/photo/11/thumb-1122.jpg",
+      "https://example.invalid/https://nccsf.org/en/img/player/photo/11/thumb-1122.jpg",
+      "https://nccsf.org/en/img/player/photo/11/1122_AbCdEf.jpg", "https://nccsf.org/en/img/player/photo/11/thumb-0.jpg",
+      "https://nccsf.org/en/img/player/photo/11/thumb-1122.gif", "https://nccsf.org/en/img/player/photo//11/thumb-1122.jpg",
+      "javascript:alert(1)", "data:image/png;base64,AAAA", { toString: () => photo }]) {
+      t.equal(sessions.sessionPhoto(other), null, String(other));
+    }
+  });
+
+  t.test("a name on a list keeps its league photo, and any other photo address is left out without refusing the list", () => {
+    const photo = "https://nccsf.org/en/img/player/photo/11/thumb-1122.jpg";
+    const named = (values) => ({ display_name: "Sam Example", jersey_number: 7, participation: "player", team_id: null, ...values });
+    const clean = sessions.sessionCleanDetail(detail({
+      attendees: [named({ photo_url: photo }), named({ display_name: "Kim Example", photo_url: null }),
+        named({ display_name: "Pat Example", photo_url: "https://photos.example.invalid/me.jpg" }),
+        named({ display_name: "Lee Example", photo_url: 7 }), named({ display_name: "Guest One" })],
+      waitlist: [{ display_name: "Lee Example", photo_url: photo }, { display_name: "Guest One", photo_url: "javascript:alert(1)" }] }));
+    t.assert(clean !== null, "the list is accepted");
+    t.equal(JSON.stringify(clean.attendees.map((entry) => entry.photo_url || null)), JSON.stringify([photo, null, null, null, null]));
+    t.equal(JSON.stringify(clean.attendees.map((entry) => Object.keys(entry).includes("photo_url"))),
+      JSON.stringify([true, false, false, false, false]), "a name without a photo has no photo_url at all");
+    t.equal(JSON.stringify(clean.waitlist), JSON.stringify([{ display_name: "Lee Example", photo_url: photo }, { display_name: "Guest One" }]));
+    // A database without the league link sends no photo_url: the list is what it was.
+    t.equal(JSON.stringify(sessions.sessionCleanDetail(detail()).attendees),
+      JSON.stringify([{ display_name: "Sam Example", jersey_number: 7, participation: "player", team_id: null }]));
+  });
+
   t.test("session ids are accepted only as UUIDs and are lower-cased", () => {
     t.equal(sessions.sessionId("AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA"), one);
     for (const bad of [null, undefined, 7, "", "abc", one + "0", " " + one, { toString: () => one }]) {

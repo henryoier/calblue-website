@@ -38,6 +38,8 @@ SOURCES = [
     "app/js/sessions.js",
     "app/tests/sessions.logic.js",
     "app/tests/sessions.data.test.js",
+    "app/js/league.js",
+    "app/tests/league.logic.js",
     "app/js/admins.js",
     "app/tests/admins.data.test.js",
     "app/js/fees.js",
@@ -73,11 +75,12 @@ const sessions = { SESSION_LIMITS, createSessionPeopleService, createSessionServ
   sessionAttendanceLabel, sessionAvatar, sessionChargeText, sessionChoice, sessionCleanDetail, sessionCleanList,
   sessionCleanPreview, sessionCleanReport, sessionCleanToFinish, sessionClockText, sessionClubToday,
   sessionCountsText, sessionDate, sessionDayText, sessionFeeText, sessionGuestName, sessionId, sessionListName,
-  sessionNamePattern, sessionNotPlayedText, sessionPlacesText, sessionPlayedText,
+  sessionNamePattern, sessionNotPlayedText, sessionPhoto, sessionPlacesText, sessionPlayedText,
   sessionPlayedTotal, sessionPreviewGroups, sessionProblemText, sessionQuarter, sessionReportCsv, sessionReportState,
   sessionResultText, sessionSafeUrl, sessionStateText, sessionTypeLabel };
 sessionLogicTests(sessions, { test, assert, equal });
 sessionDataTests(sessions, { testAsync });
+leagueLogicTests({ LEAGUE_LIMITS, createLeagueService, leagueCleanLinks, leagueCleanLists, leagueRef }, { test, assert, equal, testAsync });
 const fees = { FEE_LIMITS, FEE_TYPES, createFeeService, feeAmount, feeDate, feeDateText, feeInForce, feeText, feeUpcoming };
 feeLogicTests(fees, { test, assert, equal });
 feeDataTests(fees, { testAsync });
