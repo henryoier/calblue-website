@@ -16,6 +16,7 @@ new copy that the owner has not reviewed.
 | A session's page, in the name form | A signed-in member with no identity yet, signing up for the first time | `views/sessions.js`, `views/league-picker.js` |
 | My identity, the "League photo" block | A member with an identity of their own | `views/identity-league.js`, `views/league-picker.js` |
 | Every session's list of names | Everyone: a linked player's avatar is their league photo | `views/avatar.js` |
+| The Admins page, the "League links" block | Admins: who is linked to which league player, and "Remove the link" | `views/league-admin.js` |
 
 | Module | What it talks to |
 |---|---|
@@ -54,8 +55,11 @@ Team and player names are the league's and are not translated (`translate="no"`)
 
 ## Behaviour worth knowing
 
-- Nothing proves that a member is the player they picked. First come, first served; an admin can
-  remove a link in the database (the guide to 0007 says how). No screen does that yet.
+- Nothing proves that a member is the player they picked. First come, first served. An admin
+  removes a wrong link on the Admins page: the "League links" block lists every link with the
+  member's name and the league player's name and team, and asks before removing one. The member
+  keeps their identity and their sign-ups; the league photo leaves the lists, and the league
+  player can be picked again.
 - The picker asks for nothing until it is opened. Opening it fetches the league's lists and asks
   the database which players are taken.
 - The league's name can be longer than the 40 characters a list name may have. The name field
@@ -72,7 +76,8 @@ Team and player names are the league's and are not translated (`translate="no"`)
 | `tests/league-picker.test.js` | The picker: closed, teams, faces, a taken player, lists that fail or are empty, a late answer; the avatar with a photo |
 | `tests/sessions.league.test.js` | A first sign-up with a pick: the order of the three steps, a link that fails, a profile that cannot be saved; photos on the list |
 | `tests/identity-league.test.js` | My identity's block: linking, removing, each refusal in words |
-| `tests/sessions.app.test.js` | Off as shipped, on with the switch and in a preview, never for a signed-out visitor |
+| `tests/league-admin.test.js` | The admins' block: the links with both names, a league player the lists no longer have, asking before removing, each refusal in words |
+| `tests/sessions.app.test.js` | Off as shipped, on with the switch and in a preview, never for a signed-out visitor; the Admins page has the block only when the league is on |
 
 The test page refuses pictures from other sites (its Content-Security-Policy), so no test fetches
 a photo from the league. A list drawn with photos is checked in a document that loads nothing.

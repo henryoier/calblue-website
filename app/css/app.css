@@ -462,6 +462,10 @@ body {
 .app-league-face-taken .app-avatar { opacity: 0.55; }
 .app-league-taken { font-size: 0.75rem; }
 .app-league-picked { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
+.app-league-links .app-avatar { flex: none; }
+.app-league-links li > span:not(.app-avatar) { flex: 1 1 10rem; min-width: 0; }
+/* The question before removing a link has a line of its own, so its two answers stay side by side. */
+.app-league-links li > span[data-league-links-ask] { flex: 1 1 100%; }
 .app-avatar-0 { background: #071b3f; } .app-avatar-1 { background: #1d4ed8; } .app-avatar-2 { background: #0f766e; }
 .app-avatar-3 { background: #7c2d12; } .app-avatar-4 { background: #6d28d9; } .app-avatar-5 { background: #b45309; }
 .app-avatar-6 { background: #be123c; } .app-avatar-7 { background: #15803d; }
