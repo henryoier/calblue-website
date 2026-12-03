@@ -27,6 +27,15 @@ export function sessionId(value) {
   return typeof value === "string" && SESSION_UUID.test(value) ? value.toLowerCase() : null;
 }
 
+// The only photos a list shows: the NCCSF league's small photo of a player, at the address the
+// site's league lists publish (scripts/sync_league.py) and the database stores (migration 0007).
+const SESSION_PHOTO = /^https:\/\/nccsf\.org\/en\/img\/player\/photo\/[0-9]{1,7}\/thumb-[1-9][0-9]{0,8}\.(?:jpg|jpeg|png)$/;
+
+/** A photo's address when a list may show it, and null for anything else. */
+export function sessionPhoto(value) {
+  return typeof value === "string" && SESSION_PHOTO.test(value) ? value : null;
+}
+
 function sessionText(value, { nullable = false, maximum = SESSION_LIMITS.text } = {}) {
   if (value === null && nullable) return { ok: true, value: null };
   return typeof value === "string" && value.length <= maximum ? { ok: true, value } : { ok: false };
@@ -208,12 +217,16 @@ function sessionCleanNames(source, withNumber) {
   for (const item of source) {
     const name = sessionObject(item) ? sessionText(item.display_name, { maximum: 400 }) : { ok: false };
     if (!name.ok) return undefined;
-    if (!withNumber) { clean.push({ display_name: name.value }); continue; }
+    // A name has a photo_url only when there is a photo to show. A database without migration 0007
+    // sends none, and an address that is not one of the league's photos is left out, not refused.
+    const photo = sessionPhoto(item.photo_url);
+    const shown = photo ? { photo_url: photo } : {};
+    if (!withNumber) { clean.push({ display_name: name.value, ...shown }); continue; }
     const number = item.jersey_number;
     const team = sessionTeamId(item.team_id);
     if (!(number === null || (Number.isInteger(number) && number >= 0 && number <= 99)) || !team.ok
         || !["player", "keeper"].includes(item.participation)) return undefined;
-    clean.push({ display_name: name.value, jersey_number: number, participation: item.participation, team_id: team.value });
+    clean.push({ display_name: name.value, jersey_number: number, participation: item.participation, team_id: team.value, ...shown });
   }
   return clean;
 }

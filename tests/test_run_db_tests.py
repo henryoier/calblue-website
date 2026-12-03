@@ -385,11 +385,11 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(code, 0, text)
         self.assertEqual(scratch.log[:5], ["apply 0001_core.sql", "apply 0002_money.sql", "apply 0003_rls.sql",
                                            "apply 0004_player_verification.sql", "contract fixtures"])
-        self.assertEqual(scratch.log[5:], ["contract call"] * 44)
-        self.assertIn("ok    44 calls answered by the database, as signed out, a member, a parent and an admin", text)
-        self.assertIn("ok    43 answers accepted and read correctly by the code the screens use, "
+        self.assertEqual(scratch.log[5:], ["contract call"] * 50)
+        self.assertIn("ok    50 calls answered by the database, as signed out, a member, a parent and an admin", text)
+        self.assertIn("ok    49 answers accepted and read correctly by the code the screens use, "
                       "each call sent with the parameter names the database function has", text)
-        self.assertIn("run_db_tests: ok — contract: 4 migrations applied; 44 database answers, "
+        self.assertIn("run_db_tests: ok — contract: 4 migrations applied; 50 database answers, "
                       "each accepted by the screens' own code", text)
 
     def test_contract_can_save_the_answers_it_was_given(self):
@@ -400,7 +400,7 @@ class RunnerTests(unittest.TestCase):
                      "--node", str(scratch.node), "--save", str(saved)], out=out)
         self.assertEqual(code, 0, out.getvalue())
         written = json.loads(saved.read_text(encoding="utf-8"))
-        self.assertEqual(len(written["samples"]), 44)
+        self.assertEqual(len(written["samples"]), 50)
         self.assertEqual(written["samples"]["list.signed_out"], {"answered": True})
         self.assertEqual(written["facts"]["today"], "2026-12-01")
         self.assertEqual(written["facts"]["open"], race_id(3001))
@@ -422,7 +422,7 @@ class RunnerTests(unittest.TestCase):
     def test_contract_fails_when_the_screens_refuse_or_misread_an_answer(self):
         code, text = self.scratch("contract screen refuses", "contract misread").run("contract")
         self.assertEqual(code, 1)
-        self.assertIn("2 of 43 database answers are not what the screens accept", text)
+        self.assertIn("2 of 49 database answers are not what the screens accept", text)
         self.assertIn("    list.signed_out: the screen code refused the answer (load_failed)", text)
         self.assertIn("    detail.signed_out: read wrongly: no names for a signed-out visitor", text)
 
@@ -469,8 +469,8 @@ class RunnerTests(unittest.TestCase):
         for call in (signed_out, admin):
             self.assertTrue(call.startswith("begin; ") and call.endswith(" commit;"), call)
         calls = contract_calls(datetime.date(2026, 12, 1))
-        self.assertEqual(len(calls), 44)
-        self.assertEqual(len({name for name, *_ in calls}), 44)
+        self.assertEqual(len(calls), 50)
+        self.assertEqual(len({name for name, *_ in calls}), 50)
         for name, account, roles, statement in calls:
             self.assertEqual(statement.count(f"'{CONTRACT_MARK}' ||"), 1, name)
             # One line per answer: raw line breaks are removed from the JSON text.
@@ -490,9 +490,11 @@ class RunnerTests(unittest.TestCase):
                                   "attendance_report", "mark_session_attendance", "add_session_player",
                                   "move_session_player", "preview_session_charges", "finalise_session"})
         managing = {"list_managed_sessions", "pickup_game_options", "save_pickup_game"}
-        for name in sorted(called | managing):
+        league = set(re.findall(r'(?:call|change)\("([a-z_]+)"', (ROOT / "app/js/league.js").read_text(encoding="utf-8")))
+        self.assertEqual(league, {"league_links", "link_league_player", "unlink_league_player"})
+        for name in sorted(called | managing | league):
             self.assertIn(f"public.{name}(", statements, name)
-        self.assertEqual(set(CONTRACT_FUNCTIONS), called | managing)
+        self.assertEqual(set(CONTRACT_FUNCTIONS), called | managing | league)
         tables = set(re.findall(r'client\.from\("([a-z_]+)"\)', sessions + (ROOT / "app/js/fees.js").read_text(encoding="utf-8")))
         tables |= set(re.findall(r'client\.from\("([a-z_]+)"\)', (ROOT / "app/js/admins.js").read_text(encoding="utf-8")))
         self.assertEqual(tables, {"players", "fee_schedules", "profiles"})

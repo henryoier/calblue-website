@@ -1,4 +1,4 @@
-// Runs after the app's own modules (app/js/sessions.js, fees.js, pickup.js, device.js, admins.js, drafts.js), with:
+// Runs after the app's own modules (app/js/sessions.js, fees.js, pickup.js, device.js, admins.js, drafts.js, league.js), with:
 //   SAMPLES     what the real database answered for each call, by name
 //   FACTS       the ids and dates the calls used
 //   SIGNATURES  the parameter names of each database function, read from the database
@@ -232,6 +232,34 @@ const { open, played, cancelled, sam, pat, lee, guest, from, to, teams, black, w
   // the fixture is no longer suggested.
   const canonical = (value) => JSON.stringify(value, (_key, item) => (item && typeof item === "object" && !Array.isArray(item)
     ? Object.fromEntries(Object.keys(item).sort().map((name) => [name, item[name]])) : item));
+  // Linking to a league player (migration 0007): the app's league service reads each answer.
+  const leagues = (name, data) => createLeagueService({ client: answering({ [name]: data }), url: "",
+    fetcher: async () => { throw new Error("the contract never fetches the league's lists"); } });
+  const leaguePhoto = "https://nccsf.org/en/img/player/photo/123/thumb-12345.jpg";
+  await accepted("league.links.before", (data) => leagues("league_links", data).links(), {
+    "the member's own identity, not linked": (links) => links.mine.playerId === sam && links.mine.ref === null && links.mine.photo === null,
+    "nothing is taken, and a member is told no holders": (links) => links.taken.length === 0 && links.links === null,
+  });
+  await accepted("league.link", (data) => leagues("link_league_player", data).link("nccsf:12345", "jpg"), {
+    "linked, with the league's photo of that player": (link) => link.playerId === sam && link.ref === "nccsf:12345" && link.photo === leaguePhoto,
+  });
+  await accepted("league.links.member", (data) => leagues("league_links", data).links(), {
+    "another member sees it taken, not by whom": (links) => links.taken.join() === "nccsf:12345" && links.links === null
+      && links.mine.playerId === kim && links.mine.ref === null,
+  });
+  await accepted("league.links.admin", (data) => leagues("league_links", data).links(), {
+    "an admin sees who holds it": (links) => links.links.length === 1 && links.links[0].playerId === sam
+      && links.links[0].name === "Sam Example" && links.links[0].ref === "nccsf:12345",
+  });
+  await accepted("league.detail", (data) => onPhone("session_detail", data).detail(teams), {
+    "the linked player's photo is on the list, and nobody else has one": (detail) => {
+      const shown = detail.attendees.filter((entry) => entry.photo_url);
+      return detail.attendees.length === 3 && shown.length === 1 && shown[0].display_name === "Sam Example" && shown[0].photo_url === leaguePhoto;
+    },
+  });
+  await accepted("league.unlink.admin", (data) => leagues("unlink_league_player", data).unlink(sam), {
+    "the link and the league photo are gone": (link) => link.playerId === sam && link.ref === null && link.photo === null,
+  });
   const gamesToSuggest = async (managed) => {
     const service = createPickupService({ sessions: true,
       client: answering({ pickup_game_options: SAMPLES.options, list_managed_sessions: managed }) });

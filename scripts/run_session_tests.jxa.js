@@ -99,12 +99,15 @@ function run(argv) {
       sessionAttendanceLabel, sessionAvatar, sessionChargeText, sessionChoice, sessionCleanDetail, sessionCleanList,
       sessionCleanPreview, sessionCleanReport, sessionCleanToFinish, sessionClockText, sessionClubToday,
       sessionCountsText, sessionDate, sessionDayText, sessionFeeText, sessionGuestName, sessionId, sessionListName,
-      sessionNamePattern, sessionNotPlayedText, sessionPlacesText, sessionPlayedText,
+      sessionNamePattern, sessionNotPlayedText, sessionPhoto, sessionPlacesText, sessionPlayedText,
       sessionPlayedTotal, sessionPreviewGroups, sessionProblemText, sessionQuarter, sessionReportCsv, sessionReportState,
       sessionResultText, sessionSafeUrl, sessionStateText, sessionTypeLabel };
     sessionLogicTests(sessions, { test, assert, equal });
     sessionDataTests(sessions, { testAsync });
   `);
+  evaluate(source("app/js/league.js"));
+  evaluate(source("app/tests/league.logic.js"));
+  evaluate(`leagueLogicTests({ LEAGUE_LIMITS, createLeagueService, leagueCleanLinks, leagueCleanLists, leagueRef }, { test, assert, equal, testAsync });`);
   evaluate(source("app/js/admins.js"));
   evaluate(source("app/tests/admins.data.test.js"));
   evaluate(`adminDataTests({ adminSearchPattern, createAdminService }, { testAsync });`);
