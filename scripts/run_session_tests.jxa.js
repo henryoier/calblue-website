@@ -99,7 +99,7 @@ function run(argv) {
       sessionAttendanceLabel, sessionChargeText, sessionChoice, sessionCleanDetail, sessionCleanList,
       sessionCleanPreview, sessionCleanReport, sessionCleanToFinish, sessionClockText, sessionClubToday,
       sessionCountsText, sessionDate, sessionDayText, sessionFeeText, sessionGuestName, sessionId, sessionListName,
-      sessionMarkText, sessionNamePattern, sessionNotPlayedText, sessionPlacesText, sessionPlayedText,
+      sessionNamePattern, sessionNotPlayedText, sessionPlacesText, sessionPlayedText,
       sessionPlayedTotal, sessionPreviewGroups, sessionProblemText, sessionQuarter, sessionReportCsv, sessionReportState,
       sessionResultText, sessionSafeUrl, sessionStateText, sessionTypeLabel };
     sessionLogicTests(sessions, { test, assert, equal });

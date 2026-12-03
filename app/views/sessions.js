@@ -28,7 +28,7 @@ function playerLines(session, players, signUps, { buttons, teams = false }) {
     const team = mine ? teamOf(session, mine.team_id) : null;
     const name = player.display_name.trim() || "This player";
     const text = choice.state === "in" && team && session.status !== "cancelled"
-      ? (player.is_self ? `You're in: ${team.name}.` : `${name} is in: ${team.name}.`)
+      ? (player.is_self ? `You're in: ${team.name}.` : `${name} is in: ${team.name}.`) + (session.started ? " The list is locked." : "")
       : sessionStateText(choice, player, session);
     if (!text && !choice.action) return null;
     const pick = teamsOf(session).length > 0 && choice.action === "sign_up";
@@ -353,13 +353,13 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
         ${session.kit_color ? html`<p>Kit: ${session.kit_color}</p>` : null}
         ${session.notes ? html`<p class="app-sessions-notes">${session.notes}</p>` : null}
         ${session.fee > 0 ? html`<p data-session-fee>Fee: ${fee}, charged after the session to those who played.</p>` : null}
-        ${viewer.canCheckIn ? html`<p><a href="#/sessions/${session.id}/check-in" data-session-check-in>Run this session: names, teams and check-in</a></p>` : null}
+        ${viewer.canCheckIn ? html`<p><a href="#/sessions/${session.id}/check-in" data-session-check-in>Run this session: the roster and teams</a></p>` : null}
       </header>
       <section class="app-state" aria-labelledby="session-sign-up-title">
         <h2 id="session-sign-up-title">Sign-up</h2>
         <p data-session-places>${sessionPlacesText(session)}</p>
         ${["published", "reg_closed"].includes(session.status) && !session.started
-          ? html`<p class="app-muted" data-session-rule>Everyone on the list counts as taking part. If you cannot come, take your name off before kick-off.</p>` : null}
+          ? html`<p class="app-muted" data-session-rule>The list is locked at kick-off: after that nobody can be taken off, and everyone on it counts as having played.</p>` : null}
         ${playerLines(session, players, signUps, { buttons: true, teams: true })}
         ${viewer.signedIn && !players.some((player) => !player.by_name)
           ? html`<p>To sign up with your account, first add your player profile in <a href="#/identity">My identity</a>.</p>` : null}

@@ -1,10 +1,10 @@
-// Screens for the people who run a session: the list of sessions to finish, and check-in with
-// finishing. The database decides who may use them; these screens only ask and show the answer.
+// Screens for the people who run a session: the list of sessions to finish, and a session's roster
+// with finishing. Nobody is ticked off: the list is the attendance, and it is locked at kick-off. The database decides who may use them; these screens only ask and show the answer.
 // All wording here is new copy.
 import { html, mount, raw } from "../js/dom.js";
 import { createNotice } from "../js/notice.js";
 import { sessionId, sessionAttendanceLabel, sessionClockText, sessionCountsText, sessionDayText, sessionFeeText,
-  sessionGuestName, sessionMarkText, sessionNotPlayedText, sessionPlayedText, sessionPreviewGroups, sessionProblemText,
+  sessionGuestName, sessionNotPlayedText, sessionPlayedText, sessionPreviewGroups, sessionProblemText,
   sessionTypeLabel } from "../js/sessions.js";
 
 const runTitle = (session) => session.title.trim() || "Untitled session";
@@ -29,8 +29,8 @@ export function sessionsRunView(mainEl, { service, context = {} } = {}) {
     <section class="app-sessions" aria-labelledby="run-title">
       <header class="app-state">
         <p class="app-eyebrow">Run a session</p><h1 id="run-title">Sessions to finish</h1>
-        <p>Sessions appear here after kick-off, for admins and for a session's captains. Everyone on a session's
-          list counts as having played, unless marked absent or excused. Finishing a session makes that final.</p>
+        <p>Sessions appear here after kick-off, for admins and for a session's captains. A session's list is
+          locked at kick-off, and everyone on it counts as having played. Finishing a session makes that final.</p>
       </header>
       <div class="app-sessions-actions">
         <button type="button" class="app-button" data-sessions-action="reload">Reload</button>
@@ -65,7 +65,7 @@ export function sessionsRunView(mainEl, { service, context = {} } = {}) {
           <h2>${runTitle(session)}</h2>
           <p>${sessionDayText(session)}, kick-off ${sessionClockText(session.start_time, session.timezone, true)}</p>
           <p>${sessionCountsText(session.counts, true)}</p>
-          <p><a href="#/sessions/${session.id}/check-in">Check in and finish</a></p>
+          <p><a href="#/sessions/${session.id}/check-in">Open the roster</a></p>
         </li>`)}</ul>` : html`<p>Nothing to finish.</p>`);
       view.say("");
     } catch (error) {
@@ -83,13 +83,13 @@ export function sessionsRunView(mainEl, { service, context = {} } = {}) {
   return () => { view.dispose(); generation += 1; controller?.abort(); };
 }
 
-/** Check-in for one session, then finishing it. */
+/** One session's roster for the people who run it, then finishing it. */
 export function sessionCheckInView(mainEl, { service, people = null, context = {}, session: requested } = {}) {
   const key = sessionId(requested);
   mount(mainEl, html`
     <section class="app-sessions app-sessions-checkin" aria-labelledby="checkin-title">
       <p><a href="#/sessions/run">Sessions to finish</a>${key ? html` · <a href="#/sessions/${key}">Session page</a>` : null}</p>
-      <div data-checkin-body aria-busy="true"><h1 id="checkin-title">Check-in</h1></div>
+      <div data-checkin-body aria-busy="true"><h1 id="checkin-title">Roster</h1></div>
       <p data-sessions-status role="status" aria-live="polite" tabindex="-1"></p>
       <div data-sessions-error class="app-error" role="alert" tabindex="-1" hidden></div>
     </section>
@@ -97,7 +97,7 @@ export function sessionCheckInView(mainEl, { service, people = null, context = {
   const section = mainEl.querySelector(".app-sessions");
   const body = section.querySelector("[data-checkin-body]");
   const view = runScreen(mainEl, section, context);
-  const available = ["detail", "mark", "addPlayer", "preview", "finish"].every((name) => typeof service?.[name] === "function");
+  const available = ["detail", "addPlayer", "preview", "finish"].every((name) => typeof service?.[name] === "function");
   const canFind = typeof people?.find === "function" && typeof people?.addGuest === "function";
   const canMove = typeof service?.move === "function";
   const canRemove = typeof service?.cancel === "function";
@@ -137,22 +137,20 @@ export function sessionCheckInView(mainEl, { service, people = null, context = {
     return html`
       <section class="app-state" aria-labelledby="checkin-list-title">
         <h2 id="checkin-list-title">Signed up (${rows.length})</h2>
-        ${open() ? html`<p data-checkin-rule>The list is the attendance: after kick-off everyone on it counts as having played.
-          Mark only those who did not come.</p>` : null}
+        ${data.session.status === "cancelled" ? null : html`<p data-checkin-rule>${counted()
+          ? "The list was locked at kick-off: nobody can be taken off it now, and everyone on it counts as having played."
+          : "The list is the attendance. It is locked at kick-off: after that nobody can be taken off, and everyone on it counts as having played."}</p>`}
         <div class="app-sessions-actions">
           <button type="button" class="app-button" data-checkin-action="reload">Reload</button>
         </div>
         ${rows.length ? html`<ul class="app-sessions-rows">${rows.map((row) => html`
           <li class="app-sessions-row" data-checkin-row="${row.player_id}">
             <p>${row.jersey_number === null ? null : html`<span class="app-sessions-number">#${row.jersey_number}</span> `}${runName(row)}${
-              row.positions.length ? html` <span class="app-muted">${row.positions.join(", ")}</span>` : null}:
-              <strong data-checkin-mark>${sessionMarkText(row.attendance, counted())}</strong>${
+              row.positions.length ? html` <span class="app-muted">${row.positions.join(", ")}</span>` : null}${
+              // No screen marks anyone; a mark made in the database is still shown.
+              ["absent", "excused"].includes(row.attendance)
+                ? html`: <strong data-checkin-mark>${sessionAttendanceLabel(row.attendance)}</strong>` : null}${
               row.billable ? null : html` <span class="app-muted">no account</span>`}</p>
-            ${open() ? html`<div class="app-sessions-actions" role="group" aria-label="Attendance for ${runName(row)}">
-              ${["present", "absent", "excused"].map((attendance) => html`<button type="button" class="app-button"
-                data-checkin-mark-as="${attendance}" data-player-id="${row.player_id}"
-                aria-pressed="${row.attendance === attendance ? "true" : "false"}">${sessionAttendanceLabel(attendance)}</button>`)}
-            </div>` : null}
             ${teams().length ? (open() && canMove ? html`<p><label>Team
               <select data-checkin-team="${row.player_id}">${teamOptions(row.team_id, row.team_id ? null : "No team yet")}</select></label></p>`
               : html`<p class="app-muted" data-checkin-team-name>Team: ${teamName(row.team_id) || "none"}</p>`) : null}
@@ -174,8 +172,8 @@ export function sessionCheckInView(mainEl, { service, people = null, context = {
     return html`
       <section class="app-state" aria-labelledby="walkin-title">
         <h2 id="walkin-title">Add someone to the list</h2>
-        <p>They get a place. If the session is full, its limit goes up by one, so nobody loses a place.</p>
-        <p><label><input type="checkbox" id="walkin-present"${data.session.started ? raw(" checked") : null}> They are here now: mark them present</label></p>
+        <p>They get a place. If the session is full, its limit goes up by one, so nobody loses a place.${
+          data.session.started ? " Someone added after kick-off counts as having played." : ""}</p>
         ${teams().length ? html`<p><label>Team <select id="walkin-team">${teamOptions(null, "The team with the most room")}</select></label></p>` : null}
         <form data-walkin-search class="app-sessions-fields">
           <div class="app-sessions-field"><label for="walkin-q">Find a player by name</label>
@@ -219,7 +217,7 @@ export function sessionCheckInView(mainEl, { service, people = null, context = {
     }
     return html`<section class="app-state" aria-labelledby="finish-title">
       <h2 id="finish-title">Finish session</h2>
-      ${open() ? null : html`<p data-checkin-played>This session is marked as played, so attendance can no longer be changed here. It still has to be finished.</p>`}
+      ${open() ? null : html`<p data-checkin-played>This session is marked as played. It still has to be finished.</p>`}
       ${!session.started ? html`<p data-finish-early>A session can be finished after kick-off.</p>`
         : !preview ? html`<p data-finish-intro>${session.fee > 0
             ? "Finishing makes the attendance final and writes the fee for each player who played. You see the list first."
@@ -231,18 +229,18 @@ export function sessionCheckInView(mainEl, { service, people = null, context = {
           <div class="app-sessions-actions">
             <button type="button" class="app-button" data-checkin-action="finish">${
               preview.players ? "Finalise and write charges" : "Finalise attendance"}</button>
-            <button type="button" class="app-button" data-checkin-action="back">Back to check-in</button>
+            <button type="button" class="app-button" data-checkin-action="back">Back to the roster</button>
           </div>`}
     </section>`;
   }
 
   function render() {
-    if (!data) { mount(body, html`<h1 id="checkin-title">Check-in</h1>`); return; }
+    if (!data) { mount(body, html`<h1 id="checkin-title">Roster</h1>`); return; }
     const { session } = data;
     mount(body, html`
       <header class="app-state">
         <p class="app-sessions-type">${sessionTypeLabel(session.game_type)}</p>
-        <h1 id="checkin-title">Check-in: ${runTitle(session)}</h1>
+        <h1 id="checkin-title">Roster: ${runTitle(session)}</h1>
         <p>${sessionDayText(session)}, kick-off ${sessionClockText(session.start_time, session.timezone, true)}</p>
         <p data-checkin-counts>${sessionCountsText(counts(), counted())}</p>
       </header>
@@ -255,13 +253,13 @@ export function sessionCheckInView(mainEl, { service, people = null, context = {
     if (!view.current() || !available || !key) return;
     const ticket = ++generation;
     busy = true; controls();
-    if (!message) view.say("Loading check-in…");
+    if (!message) view.say("Loading the roster…");
     try {
       const loaded = await service.detail(key, { signal: signal() });
       if (ticket !== generation || !view.current()) return;
       if (!loaded.viewer.canCheckIn) {
         data = null; preview = null; render();
-        view.say("Only admins and this session's captains can check in.", true);
+        view.say("Only admins and this session's captains can open the roster.", true);
         return;
       }
       const done = loaded.session.status === "locked";
@@ -340,18 +338,12 @@ export function sessionCheckInView(mainEl, { service, people = null, context = {
     const button = event.target.closest("button");
     if (!button || button.disabled || button.type === "submit" || !section.contains(button) || !view.current() || !data) return;
     const player = sessionId(button.dataset.playerId || button.dataset.walkinAdd);
-    if (button.dataset.checkinMarkAs && player) {
-      // Pressing the mark a player already has clears it.
-      const row = data.roster.find((candidate) => candidate.player_id === player);
-      const attendance = row?.attendance === button.dataset.checkinMarkAs ? "unknown" : button.dataset.checkinMarkAs;
-      void act(() => service.mark(key, [player], attendance, { signal: signal() }),
-        () => `${runName(row)}: ${sessionMarkText(attendance, counted()).toLowerCase()}.`);
-    } else if (button.dataset.walkinAdd && player) {
+    if (button.dataset.walkinAdd && player) {
       const person = found?.find((candidate) => candidate.id === player);
       const how = adding();
       found = null;
       void act(() => service.addPlayer(key, player, { ...how, signal: signal() }),
-        () => `${person ? runName(person) : "The player"} is added${how.present ? " and marked present" : " to the list"}.`);
+        () => `${person ? runName(person) : "The player"} is added to the list.`);
     } else if (button.dataset.checkinSeat && sessionId(button.dataset.checkinSeat)) {
       // A waiting player gets a place: in the chosen team, or simply a place when there are no teams.
       const waitingId = sessionId(button.dataset.checkinSeat);
@@ -371,9 +363,9 @@ export function sessionCheckInView(mainEl, { service, people = null, context = {
     else if (button.dataset.checkinAction === "finish") void finish();
   });
 
-  // How a person is added: marked present or not, and into which team.
+  // How a person is added: into which team. Nobody is marked present; being on the list is what counts.
   function adding() {
-    return { present: section.querySelector("#walkin-present")?.checked === true,
+    return { present: false,
       team: sessionId(section.querySelector("#walkin-team")?.value) };
   }
 
@@ -416,7 +408,7 @@ export function sessionCheckInView(mainEl, { service, people = null, context = {
           const error = new Error("guest_not_added"); error.code = "guest_not_added"; throw error;
         }
         return guest;
-      }, (guest) => `${runName(guest)} is added as a guest${how.present ? " and marked present" : ""}.`);
+      }, (guest) => `${runName(guest)} is added as a guest.`);
     }
   });
 

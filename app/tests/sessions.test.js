@@ -362,7 +362,7 @@ testAsync("[session page] the session's details, times, map link and fee are sho
     t.assert(text.includes("Kit: White and dark") && text.includes("Bring both shirts"), text);
     t.assert(text.includes("Fee: $5.00, charged after the session to those who played."), text);
     t.equal(view.main.querySelector("[data-session-rule]").textContent,
-      "Everyone on the list counts as taking part. If you cannot come, take your name off before kick-off.");
+      "The list is locked at kick-off: after that nobody can be taken off, and everyone on it counts as having played.");
     t.equal(view.main.querySelector("[data-session-places]").textContent, "12 of 16 places taken");
     const map = [...view.main.querySelectorAll("a")].find((anchor) => anchor.textContent === "map");
     t.equal(map.getAttribute("href"), "https://maps.example.invalid/park");

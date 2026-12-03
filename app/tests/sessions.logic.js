@@ -259,14 +259,12 @@ export function sessionLogicTests(sessions, t) {
     t.equal(sessions.sessionAttendanceLabel("present"), "Present");
     t.equal(sessions.sessionAttendanceLabel("unknown"), "Not marked");
     t.equal(sessions.sessionAttendanceLabel("other"), "Not marked");
-    // The list is the attendance: once a session has started, someone nobody marked played.
-    t.equal(sessions.sessionMarkText("unknown", false), "Not marked");
-    t.equal(sessions.sessionMarkText("unknown", true), "Counts as played");
-    t.equal(sessions.sessionMarkText("other", true), "Counts as played");
-    t.equal(sessions.sessionMarkText("absent", true), "Absent");
-    t.equal(sessions.sessionMarkText("present", false), "Present");
-    t.equal(sessions.sessionCountsText(counts(), false), "Signed up 3 · Present 1 · Absent 0 · Excused 0 · Not marked 2");
-    t.equal(sessions.sessionCountsText(counts({ absent: 1, unmarked: 1 }), true), "Signed up 3 · Played 2 · Absent 1 · Excused 0");
+    // The club does not take roll: once a session has started, everyone on its list played.
+    t.equal(sessions.sessionCountsText(counts(), false), "Signed up 3");
+    t.equal(sessions.sessionCountsText(counts(), true), "On the list 3 · Played 3");
+    // An absence or an excuse recorded in the database is still counted.
+    t.equal(sessions.sessionCountsText(counts({ absent: 1, unmarked: 1 }), true), "On the list 3 · Played 2 · Absent 1");
+    t.equal(sessions.sessionCountsText(counts({ present: 0, excused: 1, unmarked: 2 }), true), "On the list 3 · Played 2 · Excused 1");
     t.equal(sessions.sessionChargeText(charge()), "$5.00");
     t.equal(sessions.sessionChargeText(charge({ via_guardian: true, payer_name: "Pat Example" })), "$5.00, billed to Pat Example (parent)");
     t.equal(sessions.sessionChargeText(charge({ via_guardian: true })), "$5.00, billed to the parent's account (parent)");
@@ -307,7 +305,7 @@ export function sessionLogicTests(sessions, t) {
     t.equal(groups.played.map((line) => line.display_name).join("|"), "Sam Example|Zed Example");
     t.equal(groups.notPlayed.map((line) => line.display_name).join("|"), "Abe Example|Lee Example");
     t.equal(sessions.sessionPlayedText(groups.played[0]), "$5.00");
-    t.equal(sessions.sessionPlayedText(groups.played[1]), "$5.00, not marked: on the list, so counted");
+    t.equal(sessions.sessionPlayedText(groups.played[1]), "$5.00");
     t.equal(sessions.sessionNotPlayedText(groups.notPlayed[0]), "absent, $3.00 no-show fee");
     t.equal(sessions.sessionNotPlayedText(groups.notPlayed[1]), "excused");
     // With no fee set nobody is charged, and everyone on the list still played.
@@ -315,7 +313,7 @@ export function sessionLogicTests(sessions, t) {
       not_charged: [spared({ reason: "no_fee", unmarked: true }), spared({ player_id: me.id, display_name: "Sam Example", reason: "no_fee" }),
         spared({ player_id: one, display_name: "Abe Example", reason: "absent" })] })));
     t.equal(free.played.map((line) => `${line.display_name}:${sessions.sessionPlayedText(line)}`).join("|"),
-      "Lee Example:not marked: on the list, so counted|Sam Example:");
+      "Lee Example:|Sam Example:");
     t.equal(free.notPlayed.map((line) => `${line.display_name}:${sessions.sessionNotPlayedText(line)}`).join("|"), "Abe Example:absent");
   });
 
@@ -421,6 +419,11 @@ export function sessionLogicTests(sessions, t) {
     t.equal(state({ state: "in" }), "You're in.");
     t.equal(state({ state: "in" }, child), "Lee Example is in.");
     t.equal(state({ state: "waiting", position: 2 }), "You're number 2 on the waitlist. If a place opens you move in automatically.");
+    // The list is locked at kick-off: whoever is on it stays, and whoever was waiting is not on it.
+    t.equal(state({ state: "in" }, me, { started: true }), "You're in. The list is locked.");
+    t.equal(state({ state: "in" }, child, { started: true }), "Lee Example is in. The list is locked.");
+    t.equal(state({ state: "waiting", position: 2 }, me, { started: true }), "You were on the waitlist at kick-off, so you are not on the list.");
+    t.equal(state({ state: "waiting", position: 2 }, child, { started: true }), "Lee Example was on the waitlist at kick-off, so is not on the list.");
     t.equal(state({ state: "none", reason: "closed" }), "Sign-up is closed.");
     t.equal(state({ state: "none", reason: "full" }), "This session is full.");
     t.equal(state({ state: "none", reason: "not_open_yet" }, me, { registration_opens_at: "2026-12-01T17:00:00+00:00" }),
