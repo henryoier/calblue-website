@@ -485,6 +485,8 @@ body {
 .app-presets-list [data-presets-ask] { flex-basis: 100%; }
 .app-presets [data-presets-save] { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid #cbd5e1; }
 .app-presets [data-presets-save] h3, .app-presets [data-presets-save] p { margin: 0; flex-basis: 100%; }
+/* The name's field takes the row, so a long name is read whole on a phone. */
+.app-presets [data-presets-save] .app-sessions-field { flex: 1 1 100%; }
 .app-presets [data-presets-save] input { font: inherit; padding: 0.5rem 0.65rem; border: 1px solid #94a3b8; border-radius: 0.4rem;
   min-width: 0; width: min(22rem, 100%); }
 .app-league-links li > span:not(.app-avatar) { flex: 1 1 10rem; min-width: 0; }
