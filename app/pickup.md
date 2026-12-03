@@ -1,8 +1,8 @@
 # Manage pickup games
 
 `/app/#/manage/pickup` is where an admin, or a team's organiser, creates a pickup game and takes it
-from draft to published, closes its registration, or cancels it. It is the first step of issue #33;
-members cannot see or join games in the app yet, and the public site's schedule is unchanged.
+from draft to published, closes its registration, or cancels it (issue #33). Members cannot see or
+join games in the app yet: that is the work that follows. The public site's schedule is unchanged.
 
 The code is in three files:
 
