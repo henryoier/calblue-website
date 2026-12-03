@@ -7,8 +7,8 @@ that holds the presets, and three functions an admin calls.
 
 It creates no role, no account and no data. Migrations 0001–0007 stay byte-for-byte unchanged.
 Source: section 15 of `docs/design/schema.sql`; generated output:
-[0008_session_presets.sql](migrations/0008_session_presets.sql). The screens that
-use it come in a later pull request.
+[0008_session_presets.sql](migrations/0008_session_presets.sql). The app's side is in
+[app/sessions.md](../app/sessions.md), "Presets".
 
 **Order:** 0008 needs 0007. Apply 0007 first (its own guide: [0007-league-link.md](0007-league-link.md)).
 
@@ -104,21 +104,29 @@ Never run it on the production project: it inserts and rolls back synthetic acco
 
 ## 4. After production
 
-Nothing in the app calls these functions yet. The screens that do (the presets on Manage
-sessions) come in a later pull request, behind their own switch.
+The presets stay hidden until `SESSION_PRESETS_ENABLED` in `app/config.js` is `true`. A browser
+with the sessions preview on (`?preview=sessions`) shows them to an admin before that.
 
-Applying 0008 before then changes nothing the app can see: it adds one table and four functions
-and touches nothing that was released.
+1. One pass by hand as an admin, with the preview on. On Manage sessions, press "Save as a
+   preset" on a session with teams and give it a name: it appears under "Presets" with its type,
+   weekday, time and teams. Press "New draft from this preset": the form is filled in and the
+   kick-off is on the next such weekday. Save the draft, then delete the preset: the draft stays.
+2. Set `SESSION_PRESETS_ENABLED` to `true` in `app/config.js` (a one-line pull request).
+
+The switch and the preview only show or hide the block. They are not access control. Once 0008
+is applied, the database answers these functions for an admin and refuses everyone else.
 
 ## Boundaries
 
-- Presets are the admins'. A team's organiser who is not an admin has none.
+- Presets are the admins'. A team's organiser who is not an admin has none; "Copy to a new date"
+  does the same job for them from last week's session.
 - A preset is a copy made when it is saved. Changing or cancelling the session afterwards does not
   change the preset; save it again under the same name to replace it.
 - A preset keeps each team's limit as it was when the preset was saved, including a place an
-  organiser added to a full team.
+  organiser added to a full team. The form shows the limits before the draft is saved.
 - A preset points at its organising team and saved venue. If one of them is deleted, the preset
-  keeps the rest.
-- A preset stores the kick-off as a weekday and a clock time in the session's time zone, and the
-  other times as minutes from the kick-off. Which date a new draft is for is the app's business,
-  not the database's.
+  keeps the rest. If the admin can no longer use the team or the venue, the app says so and
+  starts no draft; save the preset again from a current session.
+- The app sets a draft's kick-off for the first day from today with the preset's weekday whose
+  kick-off is still to come, on the clock of the preset's time zone. A week in which that clock
+  time does not exist (the night the clocks change) is skipped.
