@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<title>Fixture page</title>
+<script>
+  // ?browser=zh-CN makes this page's browser report that language first.
+  (() => {
+    const wanted = new URLSearchParams(window.location.search).get('browser');
+    if (wanted) Object.defineProperty(window.navigator, 'languages', { get: () => [wanted], configurable: true });
+  })();
+</script>
+<link rel="stylesheet" href="../lang.css">
+<script src="fixture-zh.js"></script>
+<script src="../lang.js"></script>
+</head>
+<body>
+<header><button type="button" data-menu-toggle aria-label="Open navigation">≡</button><nav class="site-nav"><a href="#news">News</a><a href="#home" id="home-link">Home</a><a class="button" href="#join">Join</a></nav></header>
+<main>
+  <p id="plain">
+    News
+  </p>
+  <p id="block">Read the <a href="#table">league table</a> today.</p>
+  <h1 id="page-heading">News</h1>
+  <h2 id="heading">First line<br>second line.</h2>
+  <h2 id="name-heading">Sam Example</h2>
+  <p id="list">News · Join · Sam Example</p>
+  <p id="list-of-names">Sam Example · Lee Example</p>
+  <p id="year-known">2026 News</p>
+  <h2 id="year-name">2026 Sam Example</h2>
+  <p class="team-role" id="role">Home</p>
+  <p id="countdown">In 5 days</p>
+  <p id="date">September 13, 2026</p>
+  <p id="album">Album: News</p>
+  <p id="entity">Tom &amp; Jerry</p>
+  <p id="unknown">No entry for this sentence.</p>
+  <p id="stray">and the</p>
+  <p class="source" id="placed">and the</p>
+  <p id="mixed">News <strong>CalBlue</strong> News</p>
+  <p id="marked" translate="no">News</p>
+  <p id="nested" translate="no"><span>News</span></p>
+  <pre id="code">News</pre>
+  <button id="menu" type="button" aria-label="Open navigation">≡</button>
+  <img id="crest" alt="A crest" src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==">
+  <input id="search" placeholder="Search players" title="Hover text">
+  <div id="later"></div>
+</main>
+</body>
+</html>
