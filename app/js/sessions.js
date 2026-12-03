@@ -594,6 +594,33 @@ export function sessionProblemText(code, reading = false) {
   }
 }
 
+// How many colours an avatar can have. The stylesheet has one rule for each: app-avatar-0 to app-avatar-7.
+const SESSION_AVATAR_TONES = 8;
+
+/**
+ * What stands in a player's round avatar where there is no photo: two characters from the name,
+ * and which of the eight colours it has. The same name always gets the same characters and colour.
+ *   "Sam Example" -> "SE"    the first letters of the first and the last word
+ *   "Robin"       -> "Ro"    one word: its first two letters
+ *   a name in Chinese characters -> its last two characters
+ */
+export function sessionAvatar(name) {
+  const text = typeof name === "string" ? name.replace(/\s+/g, " ").trim() : "";
+  const han = text.match(/[\u3400-\u9fff\uf900-\ufaff]/g);
+  let shown = "?";
+  if (han) shown = han.slice(-2).join("");
+  else {
+    const words = text.split(/[\s\-_.]+/)
+      .map((word) => [...word].filter((character) => /[\p{L}\p{N}]/u.test(character)))
+      .filter((letters) => letters.length > 0);
+    if (words.length >= 2) shown = (words[0][0] + words[words.length - 1][0]).toUpperCase();
+    else if (words.length === 1) shown = words[0][0].toUpperCase() + (words[0][1] || "").toLowerCase();
+  }
+  let sum = 0;
+  for (const character of text.toLowerCase()) sum = (sum * 31 + character.codePointAt(0)) % 1000003;
+  return { text: shown, tone: sum % SESSION_AVATAR_TONES };
+}
+
 /** A name as it will be stored: one line, 1 to 40 characters. null when it cannot be used. */
 export function sessionListName(text) {
   if (typeof text !== "string") return null;

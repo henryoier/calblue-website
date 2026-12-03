@@ -435,6 +435,20 @@ body {
 .app-sessions-player p { margin: 0; font-weight: 700; }
 .app-sessions-people { margin: 0; padding-left: 1.4rem; line-height: 1.7; }
 .app-sessions-number { font-weight: 700; }
+/* Who is coming: a round avatar over each name, in sign-up order, as many to a row as fit. */
+.app-sessions-faces { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(4.75rem, 1fr));
+  gap: 0.9rem 0.5rem; counter-reset: face; line-height: 1.3; }
+.app-sessions-faces li { counter-increment: face; display: grid; justify-items: center; align-content: start; gap: 0.3rem;
+  min-width: 0; text-align: center; font-size: 0.85rem; }
+.app-sessions-face-name::before { content: counter(face) ". "; color: var(--app-muted); }
+/* An avatar is a photo, or two characters of the name (data-initials) on one of eight colours. */
+.app-avatar { display: grid; place-items: center; width: 3rem; height: 3rem; border-radius: 50%; overflow: hidden;
+  background: var(--navy, #071b3f); color: #fff; font-size: 1rem; font-weight: 700; line-height: 1; }
+.app-avatar::before { content: attr(data-initials); }
+.app-avatar img { width: 100%; height: 100%; object-fit: cover; }
+.app-avatar-0 { background: #071b3f; } .app-avatar-1 { background: #1d4ed8; } .app-avatar-2 { background: #0f766e; }
+.app-avatar-3 { background: #7c2d12; } .app-avatar-4 { background: #6d28d9; } .app-avatar-5 { background: #b45309; }
+.app-avatar-6 { background: #be123c; } .app-avatar-7 { background: #15803d; }
 .app-sessions-notes { white-space: pre-wrap; }
 .app-sessions [data-sessions-status] { margin: 0; }
 /* A result or a problem is a bar at the bottom edge of the screen: it is seen wherever the page is

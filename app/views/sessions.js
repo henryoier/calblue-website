@@ -4,7 +4,7 @@
 // All wording here is new copy.
 import { html, mount } from "../js/dom.js";
 import { createNotice } from "../js/notice.js";
-import { SESSION_LIMITS, sessionId, sessionActionLabel, sessionChoice, sessionClockText, sessionDayText,
+import { SESSION_LIMITS, sessionId, sessionActionLabel, sessionAvatar, sessionChoice, sessionClockText, sessionDayText,
   sessionFeeText, sessionListName, sessionPlacesText, sessionProblemText, sessionResultText, sessionStateText,
   sessionTypeLabel } from "../js/sessions.js";
 
@@ -288,13 +288,20 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
     ].filter(Boolean).join(", ");
   }
 
-  // The list is numbered in sign-up order, as the club's group-chat lists are.
+  // The list is in sign-up order and numbered, as the club's group-chat lists are. Each name has a
+  // round avatar over it: two characters of the name on a colour. The characters are drawn by the
+  // stylesheet from data-initials, so they are not part of the page's text.
   function people() {
     const { session, attendees, waitlist } = data;
-    const person = (entry) => html`<li>${entry.jersey_number === null ? null
-      : html`<span class="app-sessions-number">#${entry.jersey_number}</span> `}${
-      entry.display_name.trim() || "Unnamed player"}${entry.participation === "keeper" ? " (keeper)" : ""}</li>`;
-    const numbered = (entries) => html`<ol class="app-sessions-people">${entries.map(person)}</ol>`;
+    const person = (entry) => {
+      const avatar = sessionAvatar(entry.display_name);
+      // No white space between the two: an item's text is the name and nothing else.
+      return html`<li><span class="app-avatar app-avatar-${avatar.tone}" aria-hidden="true" data-initials="${avatar.text}"></span><span
+        class="app-sessions-face-name">${entry.jersey_number == null ? null
+          : html`<span class="app-sessions-number">#${entry.jersey_number}</span> `}${
+          entry.display_name.trim() || "Unnamed player"}${entry.participation === "keeper" ? " (keeper)" : ""}</span></li>`;
+    };
+    const numbered = (entries) => html`<ol class="app-sessions-people app-sessions-faces">${entries.map(person)}</ol>`;
     const teams = teamsOf(session);
     const loose = attendees.filter((entry) => !teamOf(session, entry.team_id));
     return html`
@@ -306,7 +313,7 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
         })}
       ${teams.length && loose.length ? html`<h3 data-session-team="">No team yet (${loose.length})</h3>${numbered(loose)}` : null}
       ${waitlist.length ? html`<h3>Waiting (${waitlist.length})</h3>
-        <ol class="app-sessions-people" data-session-waiting>${waitlist.map((entry) => html`<li>${entry.display_name.trim() || "Unnamed player"}</li>`)}</ol>` : null}`;
+        <ol class="app-sessions-people app-sessions-faces" data-session-waiting>${waitlist.map(person)}</ol>` : null}`;
   }
 
   // A signed-in member whose account has no player profile yet. Their first sign-up asks for a name
