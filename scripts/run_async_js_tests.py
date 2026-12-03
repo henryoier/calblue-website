@@ -32,9 +32,15 @@ SOURCES = [
     "app/js/pickup.js",
     "app/tests/pickup.logic.js",
     "app/tests/pickup.data.test.js",
+    "app/tests/pickup.sessions.data.test.js",
     "app/js/sessions.js",
     "app/tests/sessions.logic.js",
     "app/tests/sessions.data.test.js",
+    "app/js/admins.js",
+    "app/tests/admins.data.test.js",
+    "app/js/fees.js",
+    "app/tests/fees.logic.js",
+    "app/tests/fees.data.test.js",
 ]
 
 HARNESS = """
@@ -55,9 +61,11 @@ identityDataTests(identity, { testAsync });
 const verification = { createVerificationService, validateVerificationSearch, validateVerificationDecision, VERIFICATION_LIMITS };
 verificationLogicTests(verification, { test, assert, equal });
 verificationDataTests(verification, { testAsync });
-const pickup = { createPickupService, validatePickupDetails, pickupLocalInput, pickupLocalToInstant, PICKUP_LIMITS };
+const pickup = { createPickupService, validatePickupDetails, pickupLocalInput, pickupLocalToInstant, PICKUP_LIMITS,
+  PICKUP_SESSION_TYPES, PICKUP_TEAM_LIMITS, pickupShiftLocal, pickupTeams };
 pickupLogicTests(pickup, { test, assert, equal });
 pickupDataTests(pickup, { testAsync });
+pickupSessionDataTests(pickup, { testAsync });
 const sessions = { SESSION_LIMITS, createSessionPeopleService, createSessionService, sessionActionLabel,
   sessionAttendanceLabel, sessionChargeText, sessionChoice, sessionCleanDetail, sessionCleanList,
   sessionCleanPreview, sessionCleanReport, sessionCleanToFinish, sessionClockText, sessionClubToday,
@@ -66,6 +74,10 @@ const sessions = { SESSION_LIMITS, createSessionPeopleService, createSessionServ
   sessionResultText, sessionSafeUrl, sessionStateText, sessionTypeLabel };
 sessionLogicTests(sessions, { test, assert, equal });
 sessionDataTests(sessions, { testAsync });
+const fees = { FEE_LIMITS, FEE_TYPES, createFeeService, feeAmount, feeDate, feeDateText, feeInForce, feeText, feeUpcoming };
+feeLogicTests(fees, { test, assert, equal });
+feeDataTests(fees, { testAsync });
+adminDataTests({ adminSearchPattern, createAdminService }, { testAsync });
 (async () => {
   const records = [];
   for (const item of tests) {

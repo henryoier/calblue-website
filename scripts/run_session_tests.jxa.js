@@ -80,10 +80,13 @@ function run(argv) {
   evaluate(source("app/js/pickup.js"));
   evaluate(source("app/tests/pickup.logic.js"));
   evaluate(source("app/tests/pickup.data.test.js"));
+  evaluate(source("app/tests/pickup.sessions.data.test.js"));
   evaluate(`
-    var pickup = { createPickupService, validatePickupDetails, pickupLocalInput, pickupLocalToInstant, PICKUP_LIMITS };
+    var pickup = { createPickupService, validatePickupDetails, pickupLocalInput, pickupLocalToInstant, PICKUP_LIMITS,
+      PICKUP_SESSION_TYPES, PICKUP_TEAM_LIMITS, pickupShiftLocal, pickupTeams };
     pickupLogicTests(pickup, { test, assert, equal });
     pickupDataTests(pickup, { testAsync });
+    pickupSessionDataTests(pickup, { testAsync });
   `);
   evaluate(source("app/js/sessions.js"));
   evaluate(source("app/tests/sessions.logic.js"));
@@ -97,6 +100,17 @@ function run(argv) {
       sessionResultText, sessionSafeUrl, sessionStateText, sessionTypeLabel };
     sessionLogicTests(sessions, { test, assert, equal });
     sessionDataTests(sessions, { testAsync });
+  `);
+  evaluate(source("app/js/admins.js"));
+  evaluate(source("app/tests/admins.data.test.js"));
+  evaluate(`adminDataTests({ adminSearchPattern, createAdminService }, { testAsync });`);
+  evaluate(source("app/js/fees.js"));
+  evaluate(source("app/tests/fees.logic.js"));
+  evaluate(source("app/tests/fees.data.test.js"));
+  evaluate(`
+    var fees = { FEE_LIMITS, FEE_TYPES, createFeeService, feeAmount, feeDate, feeDateText, feeInForce, feeText, feeUpcoming };
+    feeLogicTests(fees, { test, assert, equal });
+    feeDataTests(fees, { testAsync });
   `);
 
   evaluate(`
