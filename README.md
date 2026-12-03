@@ -27,6 +27,23 @@ Validate the site before publishing:
 python3 scripts/check_site.py
 ```
 
+## Chinese version
+
+Every page can be read in Chinese. `i18n/lang.js` decides the language when a page loads: `?lang=zh` or `?lang=en` in the address (remembered for later visits), otherwise the remembered choice, otherwise Chinese when the browser's first language is Chinese. The menu carries a link to the same page in the other language; on a narrow screen it stands beside the menu button.
+
+The pages stay written in English, once. For a reader of Chinese the script swaps each piece of text, and each `aria-label`, `alt`, `title` and `placeholder`, for its entry in `i18n/zh.js`, also in what the page's scripts render later. Text with no entry stays in English. Anything inside `translate="no"` is left alone.
+
+After changing text on a page:
+
+```bash
+python3 scripts/check_i18n.py          # lists English text with no Chinese
+python3 scripts/check_i18n.py --list   # the same, as lines to paste into i18n/zh.js
+```
+
+Add each line to `"text"` in `i18n/zh.js` with its Chinese, or to `"keep"` when it is a name that stays in English. A sentence with a link in it, or a heading with a line break, goes into `"blocks"`; text with a date or a number in it goes into `"patterns"`. A list such as `Win · Home · Abronzino Cup` needs no entry: it is translated item by item, and a name in it stays. A name on a page (a player, a club, a match's title in a heading) is marked `translate="no"` in the HTML, as the player cards and the album headings are; a name with a fixed shape, such as `CalBlue vs Hunters`, is covered by `"names"`. The file's header explains each. What the site's scripts draw (fixtures, dates, news cards) is held to `i18n/tests/samples.json`: a string a script can produce, and the Chinese it must become. `tests/test_check_i18n.py` fails while a page has English text that is neither translated nor kept, and the "Check app foundation" workflow runs the script in a real browser (`i18n/tests/`, also at `http://localhost:8080/i18n/tests/`).
+
+Two limits: link previews in chat apps read a page's title and description from the HTML itself, so they stay in English; and hand-written news posts are shown as written.
+
 ## Supabase daily activity
 
 The separate **Supabase daily activity** workflow makes a small anonymous,
@@ -148,6 +165,10 @@ designs/registry.js                Shared design registry
 designs/switcher.js                Persistent multi-design loader and picker
 designs/switcher.css               Theme-neutral picker styling
 design-preview.html                Multi-page desktop/mobile review tool
+i18n/lang.js             Language switch: the pages as written, or in Chinese
+i18n/zh.js               The Chinese text, keyed by the English text
+i18n/lang.css            Language switch styling and adjustments for Chinese type
+i18n/tests/              Browser tests for the language switch
 script.js                Navigation and small UI behavior
 swpl-schedule.js         Safe merged rendering for official SWPL and NCCSF fixtures
 competition-schedule.js  Shared renderer for competition schedule pages
@@ -160,6 +181,7 @@ assets/favicon.svg       Browser icon
 404.html                 Branded error page
 netlify.toml             Optional Netlify config
 scripts/check_site.py    Dependency-free pre-deployment checks
+scripts/check_i18n.py    Checks that the Chinese version covers every page's text
 scripts/sync_swpl.py     Dependency-free official SWPL schedule importer
 scripts/sync_nccsf.py    Dependency-free official NCCSF schedule importer
 data/swpl.json           Build-time SWPL snapshot and local fallback
