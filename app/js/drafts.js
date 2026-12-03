@@ -143,13 +143,14 @@ function draftGames(rows, fixtures, options, now) {
     const venue = fixture.venue
       ? options.venues.find((item) => item.name.trim().toLowerCase() === fixture.venue.toLowerCase()) || null : null;
     const title = [...`${fixture.home} vs ${fixture.away}`].slice(0, 200).join("");
-    // A venue the club has not saved is written into the notes, for the organiser to check before publishing.
+    // A venue the club has not saved becomes the field label, so that the sign-up list says where
+    // the game is; its map link goes into the notes. The organiser checks both before publishing.
     const notes = [[fixture.competition, fixture.round].filter(Boolean).join(", "),
-      venue || !fixture.venue ? "" : `Venue: ${fixture.venue}`, venue || !fixture.mapUrl ? "" : `Map: ${fixture.mapUrl}`]
+      venue || !fixture.mapUrl ? "" : `Map: ${fixture.mapUrl}`]
       .filter(Boolean).join("\n") || null;
     suggestions.push({ key: `fixture:${fixture.id}`, kind: "fixture", type: "friendly", title, at: fixture.starts, teams: [],
       from: { source: fixture.source, competition: fixture.competition, venue: fixture.venue },
-      details: { team_id: team, venue_id: venue ? venue.id : null, title, field_label: null,
+      details: { team_id: team, venue_id: venue ? venue.id : null, title, field_label: venue ? null : fixture.venue || null,
         timezone: venue ? venue.timezone : DRAFT_CLUB_ZONE,
         gather_time: draftInstant(fixture.starts - DRAFT_LIMITS.gatherMinutes * 60000), start_time: draftInstant(fixture.starts),
         end_time: null, capacity: null, registration_opens_at: null, registration_closes_at: null, kit_color: null, notes } });

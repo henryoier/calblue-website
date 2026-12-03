@@ -380,6 +380,12 @@ export function sessionLogicTests(sessions, t) {
     t.equal(state({ state: "none", reason: "not_open_yet" }, me, { registration_opens_at: "2026-12-01T17:00:00+00:00" }),
       "Sign-up opens Tue, Dec 1 at 9:00 AM.");
     t.equal(state({ state: "none", reason: null }), "");
+    // A cancelled session keeps its sign-ups, but nobody is told they are in.
+    t.equal(state({ state: "in" }, me, { status: "cancelled" }), "You had a place. This session is cancelled.");
+    t.equal(state({ state: "in" }, child, { status: "cancelled" }), "Lee Example had a place. This session is cancelled.");
+    t.equal(state({ state: "waiting", position: 2 }, me, { status: "cancelled" }), "You were on the waitlist. This session is cancelled.");
+    t.equal(state({ state: "waiting", position: 2 }, child, { status: "cancelled" }), "Lee Example was on the waitlist. This session is cancelled.");
+    t.equal(state({ state: "none", reason: "cancelled" }, me, { status: "cancelled" }), "This session is cancelled.");
   });
 
   t.test("session results and problems are worded from the database's answer", () => {

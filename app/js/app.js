@@ -94,7 +94,7 @@ export function createApp({ root = document, session = defaultSession, loadClien
       isCurrent: () => context.isCurrent() && client === identityClient
         && session.isAuthenticated() && session.getSession()?.user?.id === accountId,
     });
-    return identityView(mainEl, { service, context });
+    return identityView(mainEl, { service, context, sessions: sessionsEnabled === true });
   }
 
   function verificationIsCurrent() {
@@ -193,7 +193,7 @@ export function createApp({ root = document, session = defaultSession, loadClien
   const routes = [
     { pattern: "/", title: "Home", view: () => homeView(mainEl, {
       profile: session.getProfile(), roles: session.getRoles(),
-      authenticated: session.isAuthenticated(), session: session.getSession(),
+      authenticated: session.isAuthenticated(), session: session.getSession(), sessionsEnabled,
     }) },
     { pattern: "/sign-in", title: "Sign in", view: (_params, query, context) => signInView(mainEl, {
       authenticated: session.isAuthenticated(), signedOut: didSignOut && query.signedOut === "1",

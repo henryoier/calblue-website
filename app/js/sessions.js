@@ -480,6 +480,11 @@ export function sessionActionLabel(action, player) {
 /** Where a player stands in a session, in one sentence. `choice` comes from sessionChoice. */
 export function sessionStateText(choice, player, session, now = Date.now()) {
   const name = player.display_name.trim() || "This player";
+  // A cancelled session keeps its sign-ups for the record, but nobody is "in" any more.
+  if (session.status === "cancelled" && choice.state !== "none") {
+    const before = choice.state === "in" ? "had a place" : (player.is_self ? "were on the waitlist" : "was on the waitlist");
+    return `${player.is_self ? "You" : name} ${before}. This session is cancelled.`;
+  }
   if (choice.state === "in") return player.is_self ? "You're in." : `${name} is in.`;
   if (choice.state === "waiting") {
     return player.is_self

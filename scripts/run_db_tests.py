@@ -182,10 +182,10 @@ def contract_draft(today):
     fixture = {"id": "3455", "startsAt": f"{day}T01:00:00Z", "status": "scheduled", "competition": "Invented League",
                "round": "Sun-10", "home": {"name": "Invented Rovers"}, "away": {"name": "CalBlue"},
                "venue": {"name": "Invented Park", "mapUrl": "https://maps.example.invalid/park"}}
-    details = {"team_id": race_id(3201), "venue_id": None, "title": "Invented Rovers vs CalBlue", "field_label": None,
+    details = {"team_id": race_id(3201), "venue_id": None, "title": "Invented Rovers vs CalBlue", "field_label": "Invented Park",
                "timezone": "America/Los_Angeles", "gather_time": f"{day}T00:30:00Z", "start_time": f"{day}T01:00:00Z",
                "end_time": None, "capacity": None, "registration_opens_at": None, "registration_closes_at": None,
-               "kit_color": None, "notes": "Invented League, Sun-10\nVenue: Invented Park\nMap: https://maps.example.invalid/park",
+               "kit_color": None, "notes": "Invented League, Sun-10\nMap: https://maps.example.invalid/park",
                "game_type": "friendly", "teams": []}
     return fixture, details
 

@@ -43,7 +43,7 @@ function sessionAppFactory() {
 }
 function sessionAppFixture({ hash = "#/sessions", session = sessionAppSession(), factory = sessionAppFactory(),
   client = {}, enabled = true, peopleFactory = null, feeFactory = null, pickupFactory = null, preview = null,
-  adminFactory = null, loadFixtures = null } = {}) {
+  adminFactory = null, loadFixtures = null, identityFactory = null } = {}) {
   const originalUrl = location.href; const originalTitle = document.title; const previousFocus = document.activeElement;
   history.replaceState(null, "", hash);
   const root = document.createElement("div");
@@ -63,6 +63,7 @@ function sessionAppFixture({ hash = "#/sessions", session = sessionAppSession(),
   if (pickupFactory) options.createPickup = pickupFactory;
   if (preview) options.preview = preview;
   if (adminFactory) options.createAdmins = adminFactory;
+  if (identityFactory) options.createIdentity = identityFactory;
   // The tests never fetch the public site's schedule files.
   options.loadFixtures = loadFixtures || (async () => ({ fixtures: [], failed: [] }));
   // The tests never touch this browser's real storage for names added without an account.
@@ -391,4 +392,42 @@ testAsync("[sessions app] drafts from the schedule need a sign-in, exist only wh
     await sessionTestSettle();
     t.equal(scopes[0].isCurrent(), false, "another account never receives this account's answers");
   } finally { view.dispose(); }
+});
+
+testAsync("[sessions app] the home page sends people to the sessions when they are on, and is the old page when they are off", async (t) => {
+  const on = sessionAppFixture({ hash: "#/" });
+  try {
+    await on.app.start(); await sessionTestSettle();
+    t.equal(on.main.querySelector("h1").textContent, "Members home");
+    t.equal(on.main.querySelector("[data-home-sessions]").getAttribute("href"), "#/sessions");
+    t.assert(!on.main.textContent.includes("placeholder"), "nothing is called a placeholder");
+    t.equal(on.factory.instances.length, 0, "the home page reads no sessions");
+  } finally { on.dispose(); }
+  const preview = sessionAppFixture({ hash: "#/", enabled: false, preview: { on: true, end() {} } });
+  try {
+    await preview.app.start(); await sessionTestSettle();
+    t.assert(Boolean(preview.main.querySelector("[data-home-sessions]")), "the preview shows the same home page");
+  } finally { preview.dispose(); }
+  for (const enabled of ["shipped", false]) {
+    const off = sessionAppFixture({ hash: "#/", enabled });
+    try {
+      await off.app.start(); await sessionTestSettle();
+      t.equal(off.main.querySelector("[data-home-sessions]"), null);
+      t.assert(off.main.textContent.includes("placeholder for issue #34"), "as shipped the page is unchanged");
+    } finally { off.dispose(); }
+  }
+});
+
+testAsync("[sessions app] My identity points to the Sessions page when they are on, and calls sign-up a future feature only when they are off", async (t) => {
+  for (const [enabled, on] of [[true, true], ["shipped", false], [false, false]]) {
+    const identityFactory = () => ({ list: async () => ({ own: null, children: [] }) });
+    const view = sessionAppFixture({ hash: "#/identity", enabled, identityFactory, session: sessionAppSession({ authenticated: true }) });
+    try {
+      await view.app.start(); await sessionTestSettle();
+      t.equal(view.main.querySelector("h1").textContent, "My identity");
+      const link = view.main.querySelector("[data-identity-sessions] a");
+      t.equal(link ? link.getAttribute("href") : null, on ? "#/sessions" : null, String(enabled));
+      t.equal(view.main.textContent.includes("separate, upcoming features"), !on, String(enabled));
+    } finally { view.dispose(); }
+  }
 });

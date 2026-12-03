@@ -103,6 +103,7 @@ testAsync("[manage sessions] Copy to a new date starts a new draft one week late
     view.button("copy", source.id).click();
     t.equal(view.main.querySelector("[data-pickup-editor] h2").textContent, "Copy to a new date");
     t.assert(view.main.querySelector("[data-pickup-copy-note]").textContent.includes('copied from "Invented weekly training"'));
+    t.assert(view.main.querySelector("[data-pickup-copy-note]").textContent.endsWith("Check the dates before saving."), "no word about teams when there are none");
     t.equal(view.field("game_type").value, "training");
     t.equal(view.field("title").value, "Invented weekly training");
     t.equal(view.field("capacity").value, "18");
@@ -200,6 +201,8 @@ testAsync("[manage sessions] a copy takes the teams' names and limits as new tea
     view.button("copy", source.id).click();
     t.equal(view.field("game_type").value, "friendly");
     t.equal(teamRows(view).join("|"), "/Black/11|/White/11", "the copies are new teams with no players");
+    t.assert(view.main.querySelector("[data-pickup-copy-note]").textContent.endsWith(
+      "Each team keeps the limit it has now, including any place an organiser added: check the limits too."), "the organiser is told to check the limits");
     pickupTestSubmit(view.form());
     await pickupTestSettle();
     t.equal(saves[0].request.type, "friendly");

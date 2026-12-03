@@ -10,8 +10,9 @@ import { SESSION_LIMITS, sessionId, sessionActionLabel, sessionChoice, sessionCl
 
 const sessionTitle = (session) => session.title.trim() || "Untitled session";
 const sessionHref = (session) => `#/sessions/${session.id}`;
-const sessionPlace = (session) => [session.venue?.name.trim() || "Place to be confirmed", session.field_label]
-  .filter(Boolean).join(", ");
+// The saved venue and the field. A field label alone is a place too: the club has few saved venues.
+const sessionPlace = (session) => [session.venue?.name.trim(), session.field_label?.trim()]
+  .filter(Boolean).join(", ") || "Place to be confirmed";
 
 const teamsOf = (session) => session.teams || [];
 const teamOf = (session, id) => teamsOf(session).find((team) => team.id === id) || null;
@@ -26,7 +27,7 @@ function playerLines(session, players, signUps, { buttons, teams = false }) {
     const mine = signUps.find((signUp) => signUp.player_id === player.id) || null;
     const team = mine ? teamOf(session, mine.team_id) : null;
     const name = player.display_name.trim() || "This player";
-    const text = choice.state === "in" && team
+    const text = choice.state === "in" && team && session.status !== "cancelled"
       ? (player.is_self ? `You're in: ${team.name}.` : `${name} is in: ${team.name}.`)
       : sessionStateText(choice, player, session);
     if (!text && !choice.action) return null;

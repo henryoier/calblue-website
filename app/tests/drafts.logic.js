@@ -98,7 +98,7 @@ export function draftLogicTests(drafts, t) {
       "Friday training 2026-12-05T02:00:00Z|Tuesday training 2026-12-09T03:30:00Z");
   });
 
-  t.test("a coming league game is suggested as a game, with the place in the notes", () => {
+  t.test("a coming league game is suggested as a game, with the place as its field label and the map in the notes", () => {
     const { fixtures } = drafts.draftCleanFixtures({ fixtures: [fixture("3455", "2026-12-13T17:00:00-08:00")] }, "NCCSF");
     const found = suggest([], { fixtures });
     t.equal(found.length, 1);
@@ -106,9 +106,9 @@ export function draftLogicTests(drafts, t) {
     t.equal(found[0].type, "friendly");
     t.equal(found[0].key, "fixture:NCCSF:3455");
     t.equal(JSON.stringify(found[0].details), JSON.stringify({ team_id: team, venue_id: null, title: "Invented Rovers vs CalBlue",
-      field_label: null, timezone: zone, gather_time: "2026-12-14T00:30:00Z", start_time: "2026-12-14T01:00:00Z", end_time: null,
+      field_label: "Invented Park", timezone: zone, gather_time: "2026-12-14T00:30:00Z", start_time: "2026-12-14T01:00:00Z", end_time: null,
       capacity: null, registration_opens_at: null, registration_closes_at: null, kit_color: null,
-      notes: "Invented League, Sun-10\nVenue: Invented Park\nMap: https://maps.example.invalid/park" }));
+      notes: "Invented League, Sun-10\nMap: https://maps.example.invalid/park" }));
     t.equal(found[0].from.source, "NCCSF");
     t.equal(found[0].teams.length, 0);
   });
