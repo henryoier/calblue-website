@@ -27,6 +27,10 @@ export const LEAGUE_LINK_ENABLED = false;
 // The league's player lists the public site publishes (scripts/sync_league.py writes them).
 // The address is relative to the app's page.
 export const LEAGUE_SOURCE = "../data/nccsf-league.json";
+// Sign-in with a password, and creating an account with one. Keep this false until the owner has
+// decided how new addresses are confirmed on the production project: app/sign-in.md, "Sign-in with
+// a password".
+export const PASSWORD_SIGN_IN_ENABLED = false;
 // The league schedules the public site publishes (its sync jobs write them). The drafts screen
 // reads them to suggest the coming games. The addresses are relative to the app's page.
 export const FIXTURE_SOURCES = Object.freeze([
