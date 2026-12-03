@@ -21,6 +21,7 @@ ALBUMS = {
     "swpl-albion-sc-silicon-valley": 301,
     "swpl-south-san-francisco-ac": 301,
     "swpl-legends-sc": 159,
+    "abronzino-south-san-francisco-ac": 126,
     "nccsf-hunters": 69,
     "tiger": 135,
     "nbh": 58,

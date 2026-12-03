@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-24T17:39:21-08:00",
-  "today": "2026-11-24",
-  "asOf": "2026-11-24T17:39:20-08:00",
+  "generatedAt": "2026-12-02T15:08:50-08:00",
+  "today": "2026-12-02",
+  "asOf": "2026-12-02T15:08:50-08:00",
   "items": [
     {
       "id": "matchday-2026-12-06-afghan-premier-fc",
@@ -41,8 +41,20 @@
           "away": 2
         }
       },
-      "href": "competition-swpl.html",
-      "cta": "Full results and table"
+      "href": "gallery-abronzino-south-san-francisco-ac.html",
+      "cta": "See the photos"
+    },
+    {
+      "id": "gallery-2026-11-22-south-san-francisco-ac",
+      "slug": "gallery-2026-11-22-south-san-francisco-ac",
+      "category": "Gallery",
+      "date": "2026-11-22",
+      "title": "Photos: CalBlue vs South San Francisco AC",
+      "summary": "126 photos · 2026 SWPL Pacific Premier League · Abronzino Cup group stage",
+      "image": "https://pub-b8191960f89b4ae5905ae36de27a508e.r2.dev/gallery/abronzino-south-san-francisco-ac/thumb/126.jpg",
+      "imageAlt": "CalBlue squad together after the Abronzino Cup home win over South San Francisco AC",
+      "href": "gallery-abronzino-south-san-francisco-ac.html",
+      "cta": "Open the album"
     },
     {
       "id": "gallery-2026-11-14-legends-sc",

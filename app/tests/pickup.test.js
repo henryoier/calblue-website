@@ -544,3 +544,30 @@ testAsync("[pickup view] fields remain labelled and focusable with a 360px layou
     t.assert(parseFloat(getComputedStyle(form.querySelector('[type="submit"]')).minHeight) >= 44);
   });
 });
+
+testAsync("[pickup view] no id is used twice, so the title's label reaches the title field", async (t) => {
+  await withPickup({}, async (view) => {
+    view.button("new").click(); const form = view.form();
+    const ids = [...view.main.querySelectorAll("[id]")].map((element) => element.id);
+    const twice = [...new Set(ids.filter((id, at) => ids.indexOf(id) !== at))];
+    t.assert(twice.length === 0, `used twice: ${twice.join(", ")}`);
+    t.equal(form.querySelector('label[for="pickup-title"]').control, form.elements.namedItem("title"));
+    t.equal(view.main.querySelector(".app-pickup").getAttribute("aria-labelledby"), view.main.querySelector("h1").id);
+  });
+});
+
+testAsync("[pickup view] a draft whose kick-off has passed is not offered for publication, and says why", async (t) => {
+  const past = pickupTestRow(1, { gather_time: "2020-06-15T19:30:00Z", start_time: "2020-06-15T20:00:00.123456Z",
+    end_time: "2020-06-15T22:00:00Z", game_date: "2020-06-15" });
+  await withPickup({ service: pickupTestService([past, pickupTestRow(2)]) }, async (view) => {
+    view.button("publish", past.id).click();
+    t.equal(view.form(), null);
+    t.assert(view.error().textContent.includes("kick-off time has passed"), view.error().textContent);
+    t.equal(document.activeElement, view.error());
+    t.equal(view.service.calls.transition.length, 0);
+    t.equal(view.button("new").disabled, false);
+    // A draft that is still to be played goes to the confirmation step as before.
+    view.button("publish", pickupTestRow(2).id).click();
+    t.assert(view.form().matches("[data-pickup-transition]"));
+  });
+});
