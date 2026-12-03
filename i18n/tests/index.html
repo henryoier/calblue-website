@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>CalBlue language switch tests</title>
+<style>
+  body { font: 15px/1.5 -apple-system, "Helvetica Neue", Arial, sans-serif; margin: 2rem auto; max-width: 52rem; color: #0b1730; }
+  h1 { font-size: 1.3rem; }
+  .summary { font-weight: 700; padding: .6rem .9rem; border-radius: .4rem; }
+  .summary.ok { background: #e6f6ec; color: #0e7a3c; }
+  .summary.bad { background: #fdecec; color: #b91c1c; }
+  #out ul { list-style: none; padding: 0; }
+  #out li { padding: .3rem .6rem; border-left: 3px solid transparent; }
+  #out li.ok { border-color: #0e9384; color: #29405e; }
+  #out li.bad { border-color: #b91c1c; color: #b91c1c; font-weight: 600; }
+  #out pre { margin: 0; font: 12px/1.4 Menlo, monospace; white-space: pre-wrap; }
+  p.hint { color: #5b6b83; }
+</style>
+</head>
+<body>
+  <h1>CalBlue language switch tests</h1>
+  <p class="hint">These checks run i18n/lang.js in this browser: on small invented pages, and on the site's own pages with the real dictionary. They request nothing but this repository's files. The page title reports PASS or FAIL for headless drivers.</p>
+  <div id="out">running…</div>
+  <script type="module">
+    try {
+      const { report } = await import("../../app/tests/runner.js");
+      await import("./lang.test.js");
+      await report(document.getElementById("out"));
+    } catch (error) {
+      document.title = "FAIL — test modules could not load";
+      document.getElementById("out").textContent = "FAIL: " + error.message;
+      window.__testResults = { total: 0, failed: 1, moduleLoadFailed: true };
+    }
+  </script>
+</body>
+</html>
