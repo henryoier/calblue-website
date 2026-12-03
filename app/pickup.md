@@ -1,112 +1,88 @@
-# Pickup game management — issue #33
+# Manage pickup games
 
-`#/manage/pickup` lets an administrator or explicitly authorized team organizer create and manage
-pickup games. The public site's schedule is unchanged. Member game browsing/detail, registration,
-waitlist interaction, check-in, attendance finalization and payments belong to later issues.
+`/app/#/manage/pickup` is where an admin, or a team's organiser, creates a pickup game and takes it
+from draft to published, closes its registration, or cancels it (issue #33). Members cannot see or
+join games in the app yet: that is the work that follows. The public site's schedule is unchanged.
 
-## What works
+The code is in three files:
 
-- Create a **draft**, edit its title/location, venue-local times, capacity, registration window,
-  kit color and operational notes. A saved draft is not automatically published.
-- Separately review and confirm **publication**, **registration closure**, or **cancellation**.
-  Cancellation requires a reason, retains registrations and cannot generate attendance charges.
-- List the caller's manageable pickups, newest-created first, twenty per page. Completed, locked
-  and cancelled games are read-only here. This screen does not reopen games or delete them.
-- Administrators can set a fee override, including zero; a blank override inherits the fee schedule.
-  Organizers cannot submit a fee override, and editing another field preserves an existing one.
-- Missing teams/venues do not require a seed: an admin can create a teamless pickup without a saved
-  venue, using a location label and IANA timezone. Creating reusable teams/venues remains issue #52.
+- `app/views/pickup.js`: the screen.
+- `app/js/pickup.js`: the checks, the conversion of times, and the four calls to the database.
+- Migration `0005_pickup_games.sql`: the database functions that decide who may do what and make each
+  change. The [0005 guide](../supabase/0005-pickup-games.md) says how to install and check it.
 
-## Authorization decision
+## Who can use it
 
-The existing schema required pickups to have no competition but only authorized organizers through
-a competition. Migration **0005** fixes this narrow mismatch with the existing `role_grants` model:
+- **An admin** manages every pickup game, including games with no team, and may set a game's fee.
+- **A team's organiser** manages the games of that team and no others. The grant is a row in
+  `role_grants` with the role `organiser` and one of CalBlue's own teams. An organiser cannot set a
+  fee; when an organiser edits a game, the fee an admin set stays as it is.
+- **Everyone else** who is signed in sees the menu entry, opens the screen, and is told that access
+  could not be confirmed. The menu entry gives no access: the database functions refuse the calls.
+  The entry shows for every signed-in account because a team grant lives in the database, not in
+  the sign-in token the menu can read.
 
-- A grant with `role = 'organiser'` and a `team_id` belonging to an `is_us` club permits pickup
-  management for **that team only**. No new role values or scope columns are added.
-- Admins can manage pickups across the club, including teamless ones. Organizers must choose a
-  team they are explicitly authorized to manage. A competition/game grant alone is insufficient.
-- This does not expand `manages_game()`, reveal emergency contacts, authorize attendance/billing,
-  or permit management of another team's games or competitions.
-- The signed-in navigation entry is not an authorization grant. Database RPCs refuse non-admins
-  without the required scope. Unauthorized accounts see a refusal, not an empty staff dataset.
-- Pickup writes must use the checked RPCs, including for signed-in admins. A direct client update
-  cannot bypass status transitions, scope checks or optimistic concurrency. Actual database-owner
-  maintenance and existing trusted billing functions retain their privileged boundary.
+No screen creates teams, venues or grants yet (issue #52). Until then an admin can create a game
+with no team and no saved venue, with a location typed by hand.
 
-The migration creates no grants or accounts. Role provisioning remains an explicit owner/admin
-operation, outside this editor. A developer/coach/treasurer role alone is not sufficient.
+## What a game goes through
 
-## Time and data handling
+| State | How it gets there | What can still be done |
+|---|---|---|
+| Draft | "Create pickup", then "Save draft" | Edit, publish, cancel |
+| Published | "Review publication", then confirm | Edit, close registration, cancel |
+| Registration closed | "Close registration", then confirm | Edit, cancel |
+| Cancelled | "Cancel game", with a reason, then confirm | Nothing: it is read only |
 
-Every datetime-local field uses the displayed IANA timezone. A saved venue supplies its authoritative
-zone; without a saved venue the organizer chooses the zone. Times are sent as timezone-qualified
-instants, and the existing database trigger derives `game_date`. The browser's timezone is not used
-to guess an instant. Nonexistent or ambiguous daylight-saving times are rejected with guidance.
-An unchanged existing time preserves its original instant and fractional precision.
-Native date controls display millisecond precision; unedited values retain their original database
-microseconds. If a saved venue's timezone changed, the editor shows the same instants in its current
-zone and asks for review before saving. No venue/time change is saved automatically.
-Closing/cancelling also runs the existing database date trigger: a known venue timezone update
-may change the displayed zone/date without moving any stored instant. The confirmation explains
-that change; an unexpected zone or changed instant is treated as an unconfirmed response.
+Saving details never changes the state, and nothing is published without its own confirmation
+step. Cancelling keeps the registrations a game has, for the record; a cancelled game cannot be
+finished and produces no charge. This screen does not reopen or delete a game.
 
-Validation requires gather time at/before kick-off, end time after kick-off, and an ordered
-registration window ending no later than kick-off. Capacity is a positive integer or unlimited;
-it cannot be reduced below the occupied player/keeper count. Publishing requires a future start
-and a valid, canonical saved form; legacy drafts needing normalization must be edited/saved first.
+Publishing needs a kick-off time in the future. A limit on players cannot be set below the number
+already registered. A game whose attendance is locked, or that has a charge, cannot be changed.
 
-Operational notes on published games are already visible to authenticated members under the
-existing policy. Cancellation reasons are game-visible. Neither is a confidential medical/contact
-field; do not put personal secrets there. Text is rendered through the escaping helper, never HTML.
+## Times
 
-## Conflicts, recovery and lifecycle
+Every time on the screen is a time on the clock at the game's place, in the time zone the form
+shows, never in the time zone of the browser. A saved venue brings its time zone; without one the
+organiser types it (for example `America/Los_Angeles`).
 
-Updates carry the exact reviewed `updated_at`, including microseconds. Database writes take the
-existing billing lock before row locks and reject stale versions, illegal transitions, attendance
-locks and games already linked to charges. Released migrations 0001–0004 are unchanged.
+- A time that does not exist there (the hour skipped when clocks go forward) or exists twice (the
+  hour repeated when they go back) is refused, with a request to choose another.
+- A time that is left as it was keeps its stored value exactly, down to the microsecond.
+- If a saved venue's time zone was changed after a game was saved, the form shows the same moments
+  in the new zone and asks for a review before saving.
 
-The editor blocks duplicate submissions. A lost/aborted/malformed write response is **unconfirmed**,
-not reported as a failed or rolled-back save. Use **Reload games to check**, inspect the current
-record, then decide whether another attempt is appropriate. Recovery starts on the newest page.
-For new drafts, check the list before
-creating another one. No write retries automatically. A confirmed save remains visibly confirmed
-even if the following list reload fails.
+The order is checked before anything is sent: gather at or before kick-off, the end after kick-off,
+registration opening before it closes, and closing at or before kick-off.
 
-Navigation, account change, role change and sign-out dispose old private UI and fence late results.
-Unchanged same-account refreshes preserve the form. **Refresh my access** rechecks the database
-options: changed access or venue settings clear the editor. Drafts are not persisted in browser
-storage or URLs. Server checks remain authoritative; refreshing cannot revoke an operation the
-database already accepted.
+## When two people change the same game
 
-## Review and testing
+Every change says which version of the game it was made on. If someone else changed the game in
+the meantime, the database refuses, and the screen asks to reload and look again. Nothing is
+overwritten silently.
 
-Run the normal Python, pure-JavaScript and asynchronous-double suites. `/app/tests/` additionally
-contains native-browser DOM and app lifecycle tests using injected services only—no real accounts,
-emails or database writes. Offline tests are not proof of live SQL, browser layout or concurrency.
+## When an answer is lost
 
-Use the [0005 guide](../supabase/0005-pickup-games.md) for the separate owner-run migration and SQL
-smokes. Do not rerun older migrations/smokes or seed a project containing real member data. An
-already configured project remains unchanged until its owner explicitly applies this migration.
-The new smoke permits either empty scratch or a narrowly checked single-admin bootstrap-only
-scratch state, preserving that existing login/profile/audit history. Other nonempty states are
-refused; do not reset a project to force eligibility.
+If the connection drops after a change was sent, the change may or may not have been made. The
+screen does not guess and does not send it again. It locks the editor and offers one way on,
+"Reload games to check", which reads the list from its first page (a new draft would be at the
+top). Leaving the screen clears what was typed; nothing is kept in the browser or in the address.
 
-Focused browser checks after an authorized 0005 installation:
+## What is public
 
-1. In an approved scratch environment, create one clearly labeled draft; confirm it stays draft
-   and its venue-local gather/kick-off times survive reopening. No repeat of identity/account setup
-   is required. Try gather after kick-off: the form must block it without a write.
-2. Review publication, go back once, then confirm. Close registration separately. Check each saved
-   status after reload. Member/public list UI is not claimed in this PR; SQL tests check visibility.
-3. Cancel with a nonblank reason, first cancelling the confirmation once. Confirm the saved reason
-   renders as text and the game becomes read-only. Existing registrations must remain unchanged.
-4. With an already approved team-organizer fixture, check own-team access and fee restrictions;
-   another team/member/competition-only organizer must be refused. Do not create accounts or grant
-   roles solely for this test without explicit approval. Record skipped cases as not tested.
-5. Optional deeper manual checks: stale versions in two tabs, unknown-response recovery, access
-   changes and same-account draft refresh, keyboard focus/labels and 360px layout. Actual overlapping
-   database sessions are a separate concurrency test; two sequential tabs do not establish it.
+The notes of a published game can be read by signed-in members, and a cancellation's reason shows
+on the game. Neither is a place for medical or contact details. Whatever is typed is put on the
+page as text, never as markup.
 
-Record the tested commit and distinguish automated doubles, owner-run SQL, real browser passes,
-skips and unconfirmed coverage. Do not include account IDs, credentials or private notes in PR logs.
+## How it is checked
+
+- `app/tests/pickup.logic.js` and `app/tests/pickup.data.test.js`: the checks, the times and the
+  service against doubles of the database calls. They run on the command line
+  (`python3 scripts/run_js_tests.py`, `python3 scripts/run_async_js_tests.py`) and in the browser.
+- `app/tests/pickup.test.js` and `app/tests/pickup.app.test.js`: the screen and its place in the app,
+  in a real browser (`python3 scripts/run_browser_tests.py`; CI runs it on every pull request).
+- `supabase/tests/0005_*.sql`: the database functions on a real Postgres (CI, "Check database
+  migrations").
+
+None of these uses a real account, sends an email or touches a hosted project.
