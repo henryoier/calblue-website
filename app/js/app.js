@@ -10,7 +10,7 @@ import { createFeeService } from "./fees.js";
 import { sessionDeviceFromPage } from "./device.js";
 import { createAdminService } from "./admins.js";
 import { draftLoadFixtures } from "./drafts.js";
-import { FIXTURE_SOURCES, SESSIONS_ENABLED } from "../config.js";
+import { FIXTURE_SOURCES, SESSIONS_ENABLED, SIGN_IN_CODE_ENABLED } from "../config.js";
 import * as defaultSession from "./session.js";
 import { createRouter, navigate, buildHash } from "./router.js";
 import { renderLayout, renderLoading, renderError, renderAccessDenied, renderConnectionStatus } from "./layout.js";
@@ -33,7 +33,8 @@ export function createApp({ root = document, session = defaultSession, loadClien
   createSessions = createSessionService, createSessionPeople = createSessionPeopleService,
   createFees = createFeeService, sessionsEnabled: sessionsForEveryone = SESSIONS_ENABLED, preview = null,
   sessionDevice = sessionDeviceFromPage(), createAdmins = createAdminService,
-  loadFixtures = ({ signal } = {}) => draftLoadFixtures((url, init) => fetch(url, init), FIXTURE_SOURCES, { signal }) } = {}) {
+  loadFixtures = ({ signal } = {}) => draftLoadFixtures((url, init) => fetch(url, init), FIXTURE_SOURCES, { signal }),
+  signInCode = SIGN_IN_CODE_ENABLED } = {}) {
   // The session screens are shown when they are switched on for everyone, or when this browser
   // asked to preview them (js/preview.js). Either way the database decides what an account may do.
   const previewing = sessionsForEveryone !== true && preview?.on === true;
@@ -203,6 +204,13 @@ export function createApp({ root = document, session = defaultSession, loadClien
         callbackError = "";
         return result;
       },
+      // The code from the same email signs in on this page; then the person goes where they were going.
+      verifyCode: signInCode === true && typeof authFlow.verifyCode === "function" ? async (email, code) => {
+        const result = await authFlow.verifyCode(client, email, code, safeReturnTo(query.returnTo));
+        callbackError = "";
+        if (!destroyed && result?.signedIn) window.location.hash = safeReturnTo(result.returnTo);
+        return result;
+      } : null,
     }) },
     { pattern: "/sign-out", title: "Sign out", auth: true, view: async (_params, _query, context) => {
       signingOut = true;

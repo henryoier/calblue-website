@@ -31,6 +31,21 @@ function requestErrorMessage(error) {
   }
 }
 
+function codeErrorMessage(error) {
+  switch (error?.code) {
+    case "invalid_email":
+      return "Enter the email address the code was sent to.";
+    case "invalid_code":
+      return "Enter the code from the email. It has digits only.";
+    case "rate_limited":
+      return "Too many attempts. Wait at least one minute, then request a new email and use its code.";
+    case "auth_busy":
+      return "Another sign-in request is still finishing. Wait a moment, then try again.";
+    default:
+      return "That code did not work. Check it against the newest email for this address. A code works once, and opening the link in the same email uses it up: if you opened the link, request a new email and type its code without opening the link.";
+  }
+}
+
 function callbackErrorMessage(error, authenticated) {
   if (error?.code === "storage_unavailable" || error?.code === "unsupported_origin") {
     return requestErrorMessage(error) + (authenticated ? " Your existing account is still signed in." : "");
@@ -47,6 +62,7 @@ export function signInView(mainEl, {
   callbackError = "",
   available = true,
   requestLink,
+  verifyCode = null,
   context = {},
 } = {}) {
   let disposed = false;
@@ -55,6 +71,8 @@ export function signInView(mainEl, {
   if (!routeIsCurrent()) return () => {};
 
   const canRequest = available === true && typeof requestLink === "function";
+  // Offered only when the app is told the emails carry a code (SIGN_IN_CODE_ENABLED).
+  const canVerify = available === true && typeof verifyCode === "function";
   mount(mainEl, html`
     <section class="app-state app-sign-in" aria-labelledby="app-sign-in-title">
       <p class="app-eyebrow">Account access</p>
@@ -90,6 +108,23 @@ export function signInView(mainEl, {
             <p>Use only the latest link. Each link can be used once and expires. If it no longer works, wait at least one minute and request a new one.</p>
             <p>On a shared device, sign out when you are finished.</p>
           </div>
+          ${canVerify ? html`
+            <form class="app-sign-in-form app-sign-in-code" aria-labelledby="app-sign-in-code-title" aria-busy="false" novalidate>
+              <h2 id="app-sign-in-code-title">Or type the code from the email</h2>
+              <p>The email also carries a code. Type it here instead of opening the link, and you are signed in on this page. Use one or the other: opening the link uses the code up.</p>
+              <label for="app-sign-in-code-email">Email address</label>
+              <input id="app-sign-in-code-email" name="email" type="email" autocomplete="email"
+                inputmode="email" autocapitalize="none" spellcheck="false" maxlength="254">
+              <label for="app-sign-in-code">Code from the email</label>
+              <input id="app-sign-in-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code"
+                maxlength="12" spellcheck="false">
+              <div class="app-sign-in-actions">
+                <button class="app-button app-sign-in-code-submit" type="submit">Sign in with the code</button>
+              </div>
+              <p class="app-sign-in-code-status" role="status" aria-live="polite" aria-atomic="true" tabindex="-1"></p>
+              <p class="app-error app-sign-in-code-error" role="alert" tabindex="-1" hidden></p>
+            </form>
+          ` : null}
         `}
     </section>
   `);
@@ -133,6 +168,8 @@ export function signInView(mainEl, {
       if (!isCurrent()) return;
       if (result?.error) throw result.error;
       sent = true;
+      // The code form is for the same address.
+      if (codeEmail && !codeEmail.value) codeEmail.value = emailInput.value;
       status.textContent = LINK_REQUESTED;
       status.classList.add("app-success");
       retryButton.hidden = false;
@@ -158,9 +195,50 @@ export function signInView(mainEl, {
     emailInput.focus();
   }
 
+  const codeForm = section.querySelector(".app-sign-in-code");
+  const codeEmail = codeForm?.querySelector('input[name="email"]') || null;
+  const codeInput = codeForm?.querySelector('input[name="code"]') || null;
+  const codeButton = codeForm?.querySelector(".app-sign-in-code-submit") || null;
+  const codeStatus = codeForm?.querySelector(".app-sign-in-code-status") || null;
+  const codeError = codeForm?.querySelector(".app-sign-in-code-error") || null;
+  let verifying = false;
+
+  async function submitCode(event) {
+    event.preventDefault();
+    if (!isCurrent() || !canVerify || verifying) return;
+    codeEmail.value = codeEmail.value.trim();
+    codeError.hidden = true;
+    codeError.textContent = "";
+    codeStatus.textContent = "Checking the code...";
+    verifying = true;
+    codeForm.setAttribute("aria-busy", "true");
+    codeButton.disabled = true;
+    try {
+      const result = await verifyCode(codeEmail.value, codeInput.value);
+      if (!isCurrent()) return;
+      if (result?.error) throw result.error;
+      // The app shows the signed-in page next; this line is for the moment in between.
+      codeStatus.textContent = "Signed in.";
+      codeInput.value = "";
+    } catch (error) {
+      if (!isCurrent()) return;
+      codeStatus.textContent = "";
+      codeError.textContent = codeErrorMessage(error);
+      codeError.hidden = false;
+      codeError.focus();
+    } finally {
+      verifying = false;
+      if (isCurrent()) { codeForm.setAttribute("aria-busy", "false"); codeButton.disabled = false; }
+    }
+  }
+
   function cleanup() {
     if (disposed) return;
     disposed = true;
+    if (codeForm) {
+      codeForm.removeEventListener("submit", submitCode);
+      codeEmail.disabled = true; codeInput.disabled = true; codeButton.disabled = true;
+    }
     form.removeEventListener("submit", submit);
     retryButton.removeEventListener("click", retry);
     context?.signal?.removeEventListener("abort", cleanup);
@@ -172,6 +250,7 @@ export function signInView(mainEl, {
   }
 
   form.addEventListener("submit", submit);
+  if (codeForm) codeForm.addEventListener("submit", submitCode);
   retryButton.addEventListener("click", retry);
   context?.signal?.addEventListener("abort", cleanup, { once: true });
   return cleanup;

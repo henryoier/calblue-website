@@ -43,6 +43,58 @@ access-token/refresh-token fragments. Provider error descriptions are not render
 `no-referrer` policy avoids forwarding callback URLs through app resource/navigation referrers.
 The initial callback request still reaches the static host; host logging policies are separate.
 
+
+## Sign-in with a code
+
+The email link only works in the browser that asked for it. A link tapped inside a chat app or a
+mail app often opens somewhere else, and that browser cannot finish the sign-in. The same email
+can carry a code instead: typing it on the sign-in page signs in whichever browser it is typed
+into.
+
+**The link and the code are one key.** Supabase issues one one-time token per email and shows it
+twice: inside the link, and as the code. Opening the link uses the token up, in any browser, also
+in one that cannot finish the sign-in. The code from that email is then refused. So a person
+uses one or the other, and after a link that went wrong they need a new email. The page says so.
+A mail service that opens links to scan them uses the token up the same way.
+
+**Switched off.** `SIGN_IN_CODE_ENABLED` in `config.js` is `false`, and the sign-in page is then
+exactly as before. The emails the project sends today carry no code, so offering the form first
+would only confuse.
+
+To switch it on, the project's owner does two things, in this order:
+
+1. In the Supabase dashboard, under Authentication → Emails, open the **Magic Link** template and
+   the **Confirm signup** template (a first-time address gets the second one). Add this line to
+   each and save. Leave the rest of each template as it is.
+
+   ```html
+   <p>Or type this code on the sign-in page instead of opening the link: <strong>{{ .Token }}</strong></p>
+   ```
+
+2. Set `SIGN_IN_CODE_ENABLED` to `true` in `config.js` (a one-line pull request).
+
+How it works:
+
+- The sign-in page gets a second form: the email address and the code. It is filled with the
+  address a link was just requested for.
+- The code is checked by Supabase (`verifyOtp`, type `email`). Supabase limits the attempts, lets
+  a code work once and expires it with the link. The app stores neither the address nor the code.
+- A code needs no stored request and no redirect address, so it also works in a browser that
+  never asked for the email.
+- After a correct code the person goes to the page they were heading for, as with the link.
+- The page names no code length. The project sets it (Authentication → Emails, "Email OTP
+  length"): 6 is Supabase's default, and the club's test project sends 8. The app accepts 6 to 10
+  digits.
+
+Tried in a real browser against a local Supabase (its Auth service, its mail catcher, both
+templates with the line above): a first-time address and a returning one sign in with the code;
+a link opened in another browser is refused there, and it uses up that email's code; the code of
+the next email signs in; a wrong code is refused.
+
+Not tested: an email delivered to a real inbox, and the browser inside a chat app. After
+switching it on, try it once: request an email, type its code without opening the link, and
+check that you are signed in.
+
 ## Before testing real email
 
 Use your own dedicated test account and an owner-approved project with the existing schema/RLS.
