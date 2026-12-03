@@ -650,3 +650,218 @@ testAsync("[sessions list] a session with a field but no saved venue shows the f
     t.assert(view.text().includes("Fair Oaks Park Field 2") && !view.text().includes("to be confirmed"), "the session's page says the same");
   });
 });
+
+// ---- A member's first sign-up: the name they type becomes their player profile ----------------
+
+// A double of the app's way to save a member's player profile. Like the database, it leaves the
+// account with a player of its own, which the next read of the session returns.
+function sessionTestProfiles(service, id = sessionTestId(977)) {
+  const create = async (name, options) => {
+    create.calls.push([name, options]);
+    service.players.push({ id, display_name: name, is_self: true, can_sign_up: true, by_name: false });
+    return id;
+  };
+  create.calls = [];
+  return create;
+}
+const sessionNameForm = (view) => view.main.querySelector("[data-session-name-form]");
+const sessionSubmitName = (view, name) => {
+  sessionNameForm(view).elements.namedItem("name").value = name;
+  sessionNameForm(view).dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  return sessionTestSettle();
+};
+
+testAsync("[session page] a member with no player profile is asked for a name once, and is signed up with it", async (t) => {
+  const service = sessionTestService({ players: [] });
+  const createProfile = sessionTestProfiles(service);
+  await withDetail({ service, createProfile }, async (view) => {
+    t.equal(sessionNameForm(view).dataset.sessionNameForm, "member");
+    t.equal(sessionNameForm(view).querySelector("label").textContent, "Your name on the list");
+    t.equal(sessionNameForm(view).querySelector('button[type="submit"]').textContent, "Sign up");
+    t.assert(view.text().includes("You are asked this once. The name is saved with your account, and from then on one tap signs you up. You can change it in My identity."), view.text());
+    t.equal(view.main.querySelector("[data-session-first-time] a").getAttribute("href"), "#/identity");
+    t.assert(!view.text().includes("No account needed."), "a member is not offered a name without an account");
+    t.assert(!view.text().includes("first add your player profile"), "a member is not sent to My identity first");
+    await sessionSubmitName(view, "  Robin   Example ");
+    t.equal(createProfile.calls.length, 1);
+    t.equal(createProfile.calls[0][0], "Robin Example", "the name is saved as it will be shown");
+    t.equal(service.calls.signUp.length, 1);
+    t.equal(service.calls.signUp[0][0], sessionTestId(1));
+    t.equal(service.calls.signUp[0][1], sessionTestId(977), "signed up as the profile that was just saved");
+    t.equal(service.calls.signUpByName.length, 0, "not as a name without an account");
+    t.equal(view.status().textContent, "You're in.");
+    // From here on the account has its player: one tap, and the form is for other names.
+    t.equal(sessionLine(view, sessionTestId(977)), "You're in. Cancel my place");
+    t.equal(sessionNameForm(view).dataset.sessionNameForm, "name");
+    t.equal(sessionNameForm(view).querySelector("label").textContent, "Add another name");
+    t.equal(view.main.querySelector("[data-session-first-time]"), null);
+  });
+});
+
+testAsync("[session page] a first-time member picks the team with the same tap", async (t) => {
+  const service = sessionTestService({ sessions: [withTeams(9, 10)], players: [] });
+  const createProfile = sessionTestProfiles(service);
+  await withDetail({ service, createProfile }, async (view) => {
+    const teams = [...view.main.querySelectorAll("[data-name-team]")];
+    t.equal(teams.map((button) => button.textContent).join("|"), "Join Black|Join White");
+    view.main.querySelector("#session-name").value = "Robin Example";
+    teams[1].click(); await sessionTestSettle();
+    t.equal(createProfile.calls[0][0], "Robin Example");
+    t.equal(service.calls.signUp[0][1], sessionTestId(977));
+    t.equal(service.calls.signUp[0][2].team, TEAM_WHITE);
+    t.assert(sessionLine(view, sessionTestId(977)).startsWith("You're in: White."), sessionLine(view, sessionTestId(977)));
+  });
+});
+
+testAsync("[session page] a first-time member's name is checked before anything is saved", async (t) => {
+  const service = sessionTestService({ players: [] });
+  const createProfile = sessionTestProfiles(service);
+  await withDetail({ service, createProfile }, async (view) => {
+    for (const name of ["", "   ", "x".repeat(41)]) {
+      await sessionSubmitName(view, name);
+      t.equal(view.error().textContent, "Type a name of 1 to 40 characters.");
+    }
+    t.equal(createProfile.calls.length, 0);
+    t.equal(service.calls.signUp.length, 0);
+  });
+});
+
+testAsync("[session page] when a first-time member's name cannot be saved, nobody is signed up", async (t) => {
+  const said = { load_failed: "Your name could not be saved. Check your connection and try again.",
+    identity_unavailable: "Your name could not be saved. Reload and try again.",
+    save_unconfirmed: "We could not confirm that your name was saved. Reload and check before trying again.",
+    identity_exists: "Your account already has a player profile. Use the button above." };
+  for (const [code, message] of Object.entries(said)) {
+    const service = sessionTestService({ players: [] });
+    await withDetail({ service, createProfile: async () => { throw sessionTestError(code); } }, async (view) => {
+      await sessionSubmitName(view, "Robin Example");
+      t.equal(view.error().textContent, message, code);
+      t.equal(view.error().hidden, false);
+      t.equal(service.calls.signUp.length, 0, code);
+      t.equal(service.calls.signUpByName.length, 0, code);
+      t.equal(sessionNameForm(view).dataset.sessionNameForm, "member", "the form is still there to try again");
+    });
+  }
+});
+
+testAsync("[session page] a name that was saved stays when the sign-up is refused, and one tap is offered next", async (t) => {
+  const service = sessionTestService({ players: [] }, { signUp: async () => { throw sessionTestError("closed"); } });
+  const createProfile = sessionTestProfiles(service);
+  await withDetail({ service, createProfile }, async (view) => {
+    await sessionSubmitName(view, "Robin Example");
+    t.equal(createProfile.calls.length, 1);
+    t.equal(view.error().textContent, "Sign-up for this session is closed.");
+    const again = view.action("sign_up", sessionTestId(977));
+    t.equal(again.textContent, "Sign up", "the profile exists now: its own button");
+    t.equal(sessionNameForm(view).dataset.sessionNameForm, "name");
+    again.click(); await sessionTestSettle();
+    t.equal(createProfile.calls.length, 1, "the name is not asked for or saved a second time");
+  });
+});
+
+testAsync("[session page] a first-time member is offered the one name this phone already uses, unless it is on the list", async (t) => {
+  const guest = { id: sessionTestId(951), display_name: "Guest One", is_self: false, can_sign_up: true, by_name: true };
+  const fresh = sessionTestService({ players: [guest] });
+  await withDetail({ service: fresh, createProfile: sessionTestProfiles(fresh) }, async (view) => {
+    t.equal(sessionNameForm(view).dataset.sessionNameForm, "member");
+    t.equal(sessionNameForm(view).elements.namedItem("name").value, "Guest One");
+  });
+  const listed = sessionTestService({ players: [guest] });
+  await listed.signUpByName(sessionTestId(1), { player: guest.id });
+  await withDetail({ service: listed, createProfile: sessionTestProfiles(listed) }, async (view) => {
+    t.equal(sessionNameForm(view).elements.namedItem("name").value, "", "that name is on this list already");
+  });
+  const two = sessionTestService({ players: [guest, { ...guest, id: sessionTestId(952), display_name: "Guest Two" }] });
+  await withDetail({ service: two, createProfile: sessionTestProfiles(two) }, async (view) => {
+    t.equal(sessionNameForm(view).elements.namedItem("name").value, "", "with two names the phone cannot tell whose it is");
+  });
+});
+
+testAsync("[session page] an account that has its player, a visitor, and an app without profiles see what they saw before", async (t) => {
+  // An account with its player profile: the button, and the form for other names.
+  const member = sessionTestService();
+  await withDetail({ service: member, createProfile: sessionTestProfiles(member) }, async (view) => {
+    t.equal(view.action("sign_up", SESSION_TEST_ME.id).textContent, "Sign up");
+    t.equal(sessionNameForm(view).dataset.sessionNameForm, "name");
+    t.equal(sessionNameForm(view).querySelector("label").textContent, "Add another name");
+  });
+  // A visitor: a name without an account, and the sign-in link.
+  const visitor = sessionTestService({ players: [], signedIn: false });
+  await withDetail({ service: visitor, createProfile: sessionTestProfiles(visitor) }, async (view) => {
+    t.equal(sessionNameForm(view).dataset.sessionNameForm, "name");
+    t.equal(sessionNameForm(view).querySelector("label").textContent, "Your name");
+    t.assert(view.text().includes("No account needed."), view.text());
+    t.assert(view.main.querySelector("[data-session-sign-in]"), "the sign-in link");
+  });
+  // Signed in, no player, and no way to save one here: My identity, as before.
+  await withDetail({ service: sessionTestService({ players: [] }) }, async (view) => {
+    t.assert(view.text().includes("To sign up with your account, first add your player profile in My identity."), view.text());
+    t.equal(sessionNameForm(view).dataset.sessionNameForm, "name");
+  });
+});
+
+testAsync("[sessions list] a member with no player profile is told that the first sign-up asks for a name", async (t) => {
+  await withList({ service: sessionTestService({ players: [] }), createProfile: async () => sessionTestId(977) }, async (view) => {
+    t.equal(view.main.querySelector("[data-sessions-first-time]").textContent,
+      "Open a session to sign up. The first time, you are asked once for the name to show on the list.");
+    t.equal(view.main.querySelector("[data-sessions-hint] a"), null, "no detour through My identity");
+    const add = [...view.rows()[0].querySelectorAll("a")].find((anchor) => anchor.textContent === "Add your name");
+    t.equal(add.getAttribute("href"), `#/sessions/${sessionTestId(1)}`);
+  });
+});
+
+// ---- Avatars on the list of who is coming -------------------------------------------------------
+
+testAsync("[session page] each name on the list has a round avatar with two characters of the name", async (t) => {
+  const service = sessionTestService({ players: [], signedIn: false, sessions: [withTeams(2, 1)],
+    attendees: [{ display_name: "Sam Example", jersey_number: 7, participation: "player", team_id: TEAM_BLACK },
+      { display_name: "Kim Example", jersey_number: null, participation: "keeper", team_id: TEAM_WHITE },
+      { display_name: "Lee Example", jersey_number: null, participation: "player", team_id: TEAM_BLACK }],
+    waitlist: [{ display_name: "Pat Example" }] });
+  await withDetail({ service }, async (view) => {
+    const faces = [...view.main.querySelectorAll(".app-sessions-faces li")];
+    t.equal(faces.length, 4, "three on the list and one waiting");
+    const avatars = faces.map((face) => face.querySelector(".app-avatar"));
+    t.equal(avatars.map((avatar) => avatar.dataset.initials).join("|"), "SE|LE|KE|PE", "by team: Black, then White, then the waitlist");
+    for (const avatar of avatars) {
+      t.equal(avatar.getAttribute("aria-hidden"), "true", "the avatar repeats the name, so a screen reader skips it");
+      t.equal(avatar.textContent, "", "the characters are drawn by the stylesheet, not written into the page");
+      t.assert(/^app-avatar app-avatar-[0-7]$/.test(avatar.className), avatar.className);
+      const style = getComputedStyle(avatar);
+      t.equal(style.borderRadius, "50%");
+      t.equal(style.width, style.height);
+      t.equal(getComputedStyle(avatar, "::before").content, `"${avatar.dataset.initials}"`);
+    }
+    // What the list says is what it said before the avatars.
+    const text = faces.map((face) => face.textContent.replace(/\s+/g, " ").trim());
+    t.equal(text.join("|"), "#7 Sam Example|Lee Example|Kim Example (keeper)|Pat Example");
+  });
+});
+
+testAsync("[session page] the same name has the same avatar wherever it stands, and a typed name stays text", async (t) => {
+  const odd = "<img src=x onerror=alert(1)>";
+  const service = sessionTestService({ players: [], signedIn: false,
+    attendees: [{ display_name: "Sam Example", jersey_number: null, participation: "player", team_id: null },
+      { display_name: odd, jersey_number: null, participation: "player", team_id: null }],
+    waitlist: [{ display_name: "Sam Example" }] });
+  await withDetail({ service }, async (view) => {
+    const avatars = [...view.main.querySelectorAll(".app-sessions-faces .app-avatar")];
+    t.equal(avatars[0].className, avatars[2].className);
+    t.equal(avatars[0].dataset.initials, avatars[2].dataset.initials);
+    t.equal(view.main.querySelectorAll(".app-sessions-faces img").length, 0, "nothing typed into a name becomes an element");
+    t.assert(view.text().includes(odd), "the typed name is shown as it was typed");
+  });
+});
+
+testAsync("[session page] a long list of avatars fits a phone's width", async (t) => {
+  const attendees = Array.from({ length: 22 }, (_, index) => ({ display_name: `Invented Player ${index + 1}`,
+    jersey_number: null, participation: "player", team_id: null }));
+  await withDetail({ service: sessionTestService({ players: [], signedIn: false, attendees }) }, async (view) => {
+    view.main.style.width = "360px";
+    t.assert(view.main.scrollWidth <= 360, `the list is ${view.main.scrollWidth}px wide`);
+    const faces = [...view.main.querySelectorAll(".app-sessions-faces li")];
+    t.equal(faces.length, 22);
+    const firstRow = faces.filter((face) => face.getBoundingClientRect().top === faces[0].getBoundingClientRect().top).length;
+    t.assert(firstRow >= 3, `only ${firstRow} avatars to a row at 360px`);
+  });
+});

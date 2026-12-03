@@ -149,6 +149,26 @@ export function sessionLogicTests(sessions, t) {
     for (const [label, value] of Object.entries(bad)) t.equal(sessions.sessionCleanDetail(value), null, label);
   });
 
+
+  t.test("an avatar shows two characters of the name, and the same name always has the same colour", () => {
+    const shown = (name) => sessions.sessionAvatar(name).text;
+    t.equal(shown("Sam Example"), "SE");
+    t.equal(shown("  sam   van der example "), "SE");
+    t.equal(shown("Robin"), "Ro");
+    t.equal(shown("R O B I N"), "RN");
+    t.equal(shown("Guest 1"), "G1");
+    t.equal(shown("Jean-Luc Example"), "JE");
+    t.equal(shown("x"), "X");
+    t.equal(shown("\u738b\u5c0f\u660e"), "\u5c0f\u660e", "a name in Chinese characters: its last two");
+    t.equal(shown("\u5f20\u4e09"), "\u5f20\u4e09");
+    t.equal(shown("Sam\u738b\u5c0f\u660e"), "\u5c0f\u660e");
+    t.equal(shown("\ud83d\ude00 Sam \ud83d\ude00"), "Sa", "an emoji is not a letter");
+    for (const nothing of ["", "   ", "\ud83d\ude00", null, undefined, 7]) t.equal(shown(nothing), "?");
+    const tones = ["Sam Example", "Kim Example", "Pat Example", "Lee Example", "Guest One"].map((name) => sessions.sessionAvatar(name).tone);
+    for (const tone of tones) t.assert(Number.isInteger(tone) && tone >= 0 && tone <= 7, String(tone));
+    t.equal(sessions.sessionAvatar("Sam Example").tone, sessions.sessionAvatar("  sam   EXAMPLE ").tone, "spaces and capitals do not change the colour");
+    t.assert(new Set(tones).size >= 3, "different names spread over the colours: " + tones.join(","));
+  });
   t.test("a session's teams, the team of a sign-up and names added without an account are read strictly", () => {
     const clean = sessions.sessionCleanDetail(detail({ session: summary({ teams }),
       my_sign_ups: [signUp(me, { team_id: black })],

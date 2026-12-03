@@ -4,7 +4,7 @@
 // All wording here is new copy.
 import { html, mount } from "../js/dom.js";
 import { createNotice } from "../js/notice.js";
-import { SESSION_LIMITS, sessionId, sessionActionLabel, sessionChoice, sessionClockText, sessionDayText,
+import { SESSION_LIMITS, sessionId, sessionActionLabel, sessionAvatar, sessionChoice, sessionClockText, sessionDayText,
   sessionFeeText, sessionListName, sessionPlacesText, sessionProblemText, sessionResultText, sessionStateText,
   sessionTypeLabel } from "../js/sessions.js";
 
@@ -96,7 +96,9 @@ async function change(service, button, players, reload, view, controllers) {
   return true;
 }
 
-export function sessionsView(mainEl, { service, context = {}, signInHref = "#/sign-in" } = {}) {
+// `createProfile` is given when a signed-in member's first sign-up can make their player profile
+// (see sessionDetailView). The list then says so, where it used to send them to My identity first.
+export function sessionsView(mainEl, { service, context = {}, signInHref = "#/sign-in", createProfile = null } = {}) {
   mount(mainEl, html`
     <section class="app-sessions" aria-labelledby="sessions-title">
       <header class="app-state">
@@ -142,7 +144,9 @@ export function sessionsView(mainEl, { service, context = {}, signInHref = "#/si
     mount(hint, !data ? null
       : data.players.length > 0 ? null
       : !data.signedIn ? html`<p>Open a session to add your name. <a href="${signInHref}">Sign in</a> to sign up with your account.</p>`
-      : html`<p>To sign up with your account, first add your player profile in <a href="#/identity">My identity</a>. Or open a session and add your name.</p>`);
+      : typeof createProfile === "function"
+        ? html`<p data-sessions-first-time>Open a session to sign up. The first time, you are asked once for the name to show on the list.</p>`
+        : html`<p>To sign up with your account, first add your player profile in <a href="#/identity">My identity</a>. Or open a session and add your name.</p>`);
     if (!data) { mount(list, null); return; }
     if (data.sessions.length === 0) {
       mount(list, html`<p>${offset === 0 ? "No sessions are open for sign-up right now." : "No more sessions."}</p>`);
@@ -236,7 +240,19 @@ export function sessionsView(mainEl, { service, context = {}, signInHref = "#/si
   };
 }
 
-export function sessionDetailView(mainEl, { service, context = {}, session: requested, signInHref = "#/sign-in" } = {}) {
+// What to say when a member's first sign-up stopped at saving their name (the identity service's failures).
+const PROFILE_PROBLEMS = {
+  invalid_identity: "Type a name of 1 to 40 characters.",
+  identity_exists: "Your account already has a player profile. Use the button above.",
+  identity_unavailable: "Your name could not be saved. Reload and try again.",
+  load_failed: "Your name could not be saved. Check your connection and try again.",
+  save_unconfirmed: "We could not confirm that your name was saved. Reload and check before trying again.",
+};
+
+// `createProfile(name, { signal })` saves the signed-in member's player profile and resolves to its
+// id. With it, a member who has no profile yet is asked for a name once, here, and signed up with it.
+export function sessionDetailView(mainEl, { service, context = {}, session: requested, signInHref = "#/sign-in",
+  createProfile = null } = {}) {
   mount(mainEl, html`
     <section class="app-sessions app-sessions-detail" aria-labelledby="session-title">
       <p><a href="#/sessions">All sessions</a></p>
@@ -272,13 +288,20 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
     ].filter(Boolean).join(", ");
   }
 
-  // The list is numbered in sign-up order, as the club's group-chat lists are.
+  // The list is in sign-up order and numbered, as the club's group-chat lists are. Each name has a
+  // round avatar over it: two characters of the name on a colour. The characters are drawn by the
+  // stylesheet from data-initials, so they are not part of the page's text.
   function people() {
     const { session, attendees, waitlist } = data;
-    const person = (entry) => html`<li>${entry.jersey_number === null ? null
-      : html`<span class="app-sessions-number">#${entry.jersey_number}</span> `}${
-      entry.display_name.trim() || "Unnamed player"}${entry.participation === "keeper" ? " (keeper)" : ""}</li>`;
-    const numbered = (entries) => html`<ol class="app-sessions-people">${entries.map(person)}</ol>`;
+    const person = (entry) => {
+      const avatar = sessionAvatar(entry.display_name);
+      // No white space between the two: an item's text is the name and nothing else.
+      return html`<li><span class="app-avatar app-avatar-${avatar.tone}" aria-hidden="true" data-initials="${avatar.text}"></span><span
+        class="app-sessions-face-name">${entry.jersey_number == null ? null
+          : html`<span class="app-sessions-number">#${entry.jersey_number}</span> `}${
+          entry.display_name.trim() || "Unnamed player"}${entry.participation === "keeper" ? " (keeper)" : ""}</span></li>`;
+    };
+    const numbered = (entries) => html`<ol class="app-sessions-people app-sessions-faces">${entries.map(person)}</ol>`;
     const teams = teamsOf(session);
     const loose = attendees.filter((entry) => !teamOf(session, entry.team_id));
     return html`
@@ -290,25 +313,37 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
         })}
       ${teams.length && loose.length ? html`<h3 data-session-team="">No team yet (${loose.length})</h3>${numbered(loose)}` : null}
       ${waitlist.length ? html`<h3>Waiting (${waitlist.length})</h3>
-        <ol class="app-sessions-people" data-session-waiting>${waitlist.map((entry) => html`<li>${entry.display_name.trim() || "Unnamed player"}</li>`)}</ol>` : null}`;
+        <ol class="app-sessions-people app-sessions-faces" data-session-waiting>${waitlist.map(person)}</ol>` : null}`;
   }
 
-  // Adding a name without an account: the first name on a phone is the person's own.
+  // A signed-in member whose account has no player profile yet. Their first sign-up asks for a name
+  // and saves it as the profile; from then on they sign up with one tap.
+  const firstTime = () => Boolean(data) && data.viewer.signedIn && typeof createProfile === "function"
+    && !data.players.some((player) => player.is_self);
+
+  // One form, two uses. For a first-time member it makes their profile and signs them up. For
+  // everyone else it adds a name without an account: the first name on a phone is the person's own.
   function nameForm() {
-    const { session, players } = data;
-    if (typeof service.signUpByName !== "function" || !session.sign_up_open) return null;
+    const { session, players, signUps } = data;
+    const member = firstTime();
+    if ((!member && typeof service.signUpByName !== "function") || !session.sign_up_open) return null;
     const full = session.capacity !== null && session.places_taken >= session.capacity;
     if (full && !session.waitlist_enabled) return null;
     const open = full ? [] : teamsOf(session).filter(roomIn);
     const first = players.length === 0;
-    return html`<form data-session-name-form class="app-sessions-fields" autocomplete="off" novalidate>
-      <div class="app-sessions-field"><label for="session-name">${first ? "Your name" : "Add another name"}</label>
-        <input id="session-name" name="name" type="text" maxlength="40"></div>
+    // The one name this phone already uses is offered, unless that name is on this list already.
+    const known = member && players.length === 1 && !signUps.some((signUp) => signUp.player_id === players[0].id)
+      ? players[0].display_name.trim() : "";
+    return html`<form data-session-name-form="${member ? "member" : "name"}" class="app-sessions-fields" autocomplete="off" novalidate>
+      <div class="app-sessions-field"><label for="session-name">${member ? "Your name on the list" : first ? "Your name" : "Add another name"}</label>
+        <input id="session-name" name="name" type="text" maxlength="40" value="${known}"></div>
       ${full ? html`<button type="submit" class="app-button">Join the waitlist</button>`
         : open.length ? open.map((team) => html`<button type="button" class="app-button"
           data-name-team="${team.id}">Join ${team.name}</button>`)
-        : html`<button type="submit" class="app-button">${first ? "Add my name" : "Add this name"}</button>`}
-      <p class="app-muted">No account needed. This phone remembers the name, so only this phone and the organisers can take it off the list.</p>
+        : html`<button type="submit" class="app-button">${member ? "Sign up" : first ? "Add my name" : "Add this name"}</button>`}
+      ${member
+        ? html`<p class="app-muted" data-session-first-time>You are asked this once. The name is saved with your account, and from then on one tap signs you up. You can change it in <a href="#/identity">My identity</a>.</p>`
+        : html`<p class="app-muted">No account needed. This phone remembers the name, so only this phone and the organisers can take it off the list.</p>`}
     </form>`;
   }
 
@@ -316,18 +351,26 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
     if (busy || !data) return;
     const shown = sessionListName(name);
     if (!shown) { view.say(sessionProblemText("invalid_name"), true, true); return; }
+    const member = firstTime();
     busy = true; controls();
     const controller = new AbortController();
     controllers.write = controller;
-    view.say("Adding the name…");
+    view.say(member ? "Signing up…" : "Adding the name…");
     let message = "";
     let failed = false;
     try {
-      const result = await service.signUpByName(key, { name, team, signal: controller.signal });
-      message = result.status === "registered" ? `${shown} is in.`
-        : `The session is full. ${shown} is number ${result.waitlistPosition} on the waitlist, and moves in automatically if a place opens.`;
+      if (member) {
+        // Two steps. If the second fails the profile stays, and the page then offers the one-tap button.
+        const player = await createProfile(shown, { signal: controller.signal });
+        const result = await service.signUp(key, player, { team, signal: controller.signal });
+        message = sessionResultText(result, { display_name: shown, is_self: true });
+      } else {
+        const result = await service.signUpByName(key, { name, team, signal: controller.signal });
+        message = result.status === "registered" ? `${shown} is in.`
+          : `The session is full. ${shown} is number ${result.waitlistPosition} on the waitlist, and moves in automatically if a place opens.`;
+      }
     } catch (error) {
-      message = sessionProblemText(error?.code);
+      message = (member && PROFILE_PROBLEMS[error?.code]) || sessionProblemText(error?.code);
       failed = true;
     }
     if (controllers.write === controller) controllers.write = null;
@@ -361,7 +404,7 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
         ${["published", "reg_closed"].includes(session.status) && !session.started
           ? html`<p class="app-muted" data-session-rule>The list is locked at kick-off: after that nobody can be taken off, and everyone on it counts as having played.</p>` : null}
         ${playerLines(session, players, signUps, { buttons: true, teams: true })}
-        ${viewer.signedIn && !players.some((player) => !player.by_name)
+        ${viewer.signedIn && !firstTime() && !players.some((player) => !player.by_name)
           ? html`<p>To sign up with your account, first add your player profile in <a href="#/identity">My identity</a>.</p>` : null}
         ${nameForm()}
         ${!viewer.signedIn ? html`<p data-session-sign-in>Have an account? <a href="${signInHref}">Sign in</a> to sign up with it.</p>` : null}

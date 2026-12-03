@@ -36,10 +36,20 @@ reviewed.
 Each module checks every field of every answer and refuses an answer that is not exactly as
 expected, so a screen never shows half-understood data.
 
+## The list of who is coming
+
+The names are in sign-up order and numbered, grouped by team in a session with teams. Each name
+has a round avatar over it: two characters of the name on one of eight colours (`sessionAvatar` in
+`js/sessions.js`), so the same name looks the same everywhere. The stylesheet draws the characters
+from `data-initials`; they are not part of the page's text, are skipped by screen readers, and need
+no translation.
+
 ## Signing up, two ways
 
 - **With an account.** The person signs in once and stays signed in. One tap signs them up as
-  themselves; the button names the team in a session with teams.
+  themselves; the button names the team in a session with teams. The first time, the session page
+  asks once for the name to show on the list, saves it as their player profile, and signs them up;
+  the rest of the profile (My identity) can wait.
 - **By name, without an account.** The session page has a name field. The first time, the browser
   makes a random secret and keeps it (`calblue.sessions.device` in its storage). The database
   stores only a hash of it. From then on that browser gets its names back, signs them up with one
