@@ -122,30 +122,35 @@ const { open, played, cancelled, sam, pat, lee, guest, from, to, teams, black, w
       && due.sessions[0].counts.present === 3,
   });
   await accepted("preview", (data) => sessions("preview_session_charges", data).preview(played), {
-    "three charges of the session's own fee": (preview) => preview.players === 3 && preview.total === 10.5 && preview.fee === 3.5,
+    "four charges of the session's own fee": (preview) => preview.players === 4 && preview.total === 14 && preview.fee === 3.5,
     "can be finished": (preview) => preview.canFinish === true && preview.finished === false,
-    "the unmarked player is not charged": (preview) => preview.notCharged.length === 1 && preview.notCharged[0].reason === "unmarked",
+    // The list is the attendance: nobody marked Kim, so Kim played.
+    "the unmarked player played and is charged": (preview) => preview.notCharged.length === 0
+      && preview.charged.filter((line) => line.unmarked).length === 1 && preview.charged.find((line) => line.unmarked).player_id === kim,
     "the child is billed to the parent": (preview) => preview.charged.some((line) => line.player_id === lee
       && line.via_guardian === true && line.payer_name === "Pat Example" && line.billable === true),
     "the guest is billed to nobody": (preview) => preview.charged.some((line) => line.player_id === guest && line.billable === false),
   });
-  await accepted("finish", (data) => sessions("finalise_session", data).finish(played, 3, 10.5), {
-    "written once": (done) => done.alreadyFinished === false && done.players === 3 && done.total === 10.5,
+  await accepted("finish", (data) => sessions("finalise_session", data).finish(played, 4, 14), {
+    "written once": (done) => done.alreadyFinished === false && done.players === 4 && done.total === 14,
   });
-  await accepted("finish.again", (data) => sessions("finalise_session", data).finish(played, 3, 10.5), {
-    "nothing written twice": (done) => done.alreadyFinished === true && done.players === 3 && done.total === 10.5,
+  await accepted("finish.again", (data) => sessions("finalise_session", data).finish(played, 4, 14), {
+    "nothing written twice": (done) => done.alreadyFinished === true && done.players === 4 && done.total === 14,
   });
   await accepted("preview.finished", (data) => sessions("preview_session_charges", data).preview(played), {
-    "what was charged": (preview) => preview.finished === true && preview.players === 3 && preview.total === 10.5,
-    "the unmarked player was recorded as absent": (preview) => preview.notCharged.length === 1 && preview.notCharged[0].reason === "absent",
+    "what was charged": (preview) => preview.finished === true && preview.players === 4 && preview.total === 14,
+    "nobody is unmarked once finished": (preview) => preview.notCharged.length === 0
+      && preview.charged.every((line) => line.unmarked === false),
   });
   await accepted("detail.finished", (data) => sessions("session_detail", data).detail(played), {
     "a finished session": (detail) => detail.session.status === "locked" && detail.roster.length === 4,
-    "the unmarked player is recorded as absent": (detail) => detail.roster.filter((row) => row.attendance === "absent").length === 1,
+    "the unmarked player is recorded as present": (detail) => detail.roster.filter((row) => row.attendance === "present").length === 4,
   });
   await accepted("report", (data) => sessions("attendance_report", data).report(from, to), {
     "the open, the finished and the game session, not the cancelled one": (report) => report.sessions.length === 3,
-    "training attendance per player": (report) => report.players.filter((player) => player.training === 1).length === 3,
+    "training attendance per player": (report) => report.players.filter((player) => player.training === 1).length === 4,
+    "who played, by the rule": (report) => report.sessions.find((session) => session.id === played).played === 4
+      && report.sessions.filter((session) => !session.started).every((session) => session.played === 0),
     "who has no account": (report) => report.players.filter((player) => !player.has_account).length === 1,
   });
   await accepted("managed", async (data) => {

@@ -408,10 +408,15 @@ class SessionArtifactTest(unittest.TestCase):
                       "raising the limit promotes in order", "removing the limit seats everyone waiting",
                       "late cancellation", "a captain marks two players present",
                       "a guest is added to a full session and the limit rises by one",
-                      "finishing twice changes nothing", "a free session charges nobody",
+                      "finishing twice changes nothing", "a session with no fee charges nobody, and its unmarked player played",
+                      "finishing a session with no fee records the attendance: the unmarked player is present",
+                      "once a session has started an unmarked player counts as having played; before kick-off nobody has",
+                      "an unmarked player is previewed as having played",
+                      "a cancelled session people had signed up for stays on the list, so that they see it is off",
                       "a cancelled session keeps its sign-ups", "a newcomer waits behind the queue",
                       "a no-show fee is written", "the fee list changed and the written charges did not",
-                      "one charge per present player, on the right account, and the session is locked"):
+                      "one charge per player who played, on the right account; the unmarked player is recorded as present "
+                      "with no organiser''s stamp; the session is locked"):
             self.assertIn(label, sql)
 
     def test_isolation_script_tries_every_writer(self):

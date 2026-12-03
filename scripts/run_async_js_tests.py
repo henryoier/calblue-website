@@ -72,8 +72,9 @@ draftLogicTests({ DRAFT_LIMITS, DRAFT_CLUB_ZONE, draftCleanFixtures, draftLoadFi
 const sessions = { SESSION_LIMITS, createSessionPeopleService, createSessionService, sessionActionLabel,
   sessionAttendanceLabel, sessionChargeText, sessionChoice, sessionCleanDetail, sessionCleanList,
   sessionCleanPreview, sessionCleanReport, sessionCleanToFinish, sessionClockText, sessionClubToday,
-  sessionDate, sessionDayText, sessionFeeText, sessionGuestName, sessionId, sessionListName, sessionNamePattern,
-  sessionNotChargedText, sessionPlacesText, sessionProblemText, sessionQuarter, sessionReportCsv,
+  sessionCountsText, sessionDate, sessionDayText, sessionFeeText, sessionGuestName, sessionId, sessionListName,
+  sessionMarkText, sessionNamePattern, sessionNotPlayedText, sessionPlacesText, sessionPlayedText,
+  sessionPlayedTotal, sessionPreviewGroups, sessionProblemText, sessionQuarter, sessionReportCsv, sessionReportState,
   sessionResultText, sessionSafeUrl, sessionStateText, sessionTypeLabel };
 sessionLogicTests(sessions, { test, assert, equal });
 sessionDataTests(sessions, { testAsync });
