@@ -435,6 +435,20 @@ body {
 .app-sessions-number { font-weight: 700; }
 .app-sessions-notes { white-space: pre-wrap; }
 .app-sessions [data-sessions-status] { margin: 0; }
+/* A result or a problem is a bar at the bottom edge of the screen: it is seen wherever the page is
+   scrolled to, and showing it never moves the page. A tap dismisses it. The two elements are never
+   part of the page's flow, so the page has the same height with and without a message. The room at
+   the end of the page lets the last line scroll clear of the bar. */
+.app-sessions { padding-bottom: 5rem; }
+.app-sessions [data-sessions-status], .app-sessions [data-sessions-error]:not([hidden]) {
+  position: fixed; z-index: 30; left: 50%; transform: translateX(-50%);
+  bottom: calc(0.75rem + env(safe-area-inset-bottom, 0px));
+  width: min(40rem, calc(100vw - 1.5rem)); box-sizing: border-box; margin: 0; padding: 0.8rem 1rem;
+  border-radius: 0.6rem; box-shadow: 0 0.4rem 1.2rem rgba(7, 27, 63, 0.35); cursor: pointer; font-weight: 700;
+}
+.app-sessions [data-sessions-status] { background: var(--navy, #071b3f); color: #fff; }
+/* With nothing to say the bar has no size. It stays in the page so that a screen reader hears the next message. */
+.app-sessions [data-sessions-status]:empty { padding: 0; box-shadow: none; pointer-events: none; }
 .app-sessions button:disabled { cursor: not-allowed; background: #e2e8f0; color: #475569; border-color: #94a3b8; }
 .app-sessions-checkin button[aria-pressed="true"] { background: var(--navy, #071b3f); color: #fff; border-color: var(--navy, #071b3f); }
 .app-sessions-checkin form { margin-block: 0.75rem; }
@@ -443,7 +457,7 @@ body {
   font: inherit; padding: 0.5rem 0.65rem; border: 1px solid #94a3b8; border-radius: 0.4rem; min-width: 0; max-width: 100%; background: #fff; }
 .app-sessions-checkin input[type="checkbox"] { width: 1.15rem; height: 1.15rem; vertical-align: -0.15rem; margin-right: 0.35rem; }
 .app-sessions-detail label { font-weight: 700; }
-.app-sessions [data-sessions-status]:focus { outline: 2px solid var(--blue, #1268e8); outline-offset: 0.3rem; border-radius: 0.2rem; }
+.app-sessions [data-sessions-status]:focus, .app-sessions [data-sessions-error]:focus { outline: 2px solid var(--blue, #1268e8); outline-offset: 0.2rem; }
 .app-sessions-checkin label { font-weight: 700; }
 .app-sessions-admin form { margin-block: 0.75rem; }
 .app-sessions-admin input { font: inherit; padding: 0.5rem 0.65rem; border: 1px solid #94a3b8; border-radius: 0.4rem; min-width: 0; max-width: 100%; }
