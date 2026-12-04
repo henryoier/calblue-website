@@ -51,6 +51,21 @@ def main():
             results.append(("the 0008 check after applying", code, after8, errors, after8.split("|") == ["t"] * 7))
             code, again8, errors = psql("-c", blocks8[0])
             results.append(("0008 preflight again says it is installed", code, again8, errors, again8.split("|") == ["t", "t", "t", "f"]))
+    # The 0009 guide, where the tree has it: its preflight with 0001-0008 installed, 0009, its check, its preflight again.
+    guide9 = ROOT / "supabase" / "0009-date-of-birth.md"
+    if guide9.is_file() and len(migrations) >= 9:
+        blocks9 = re.findall(r"```sql\n(.*?)```", guide9.read_text(encoding="utf-8"), re.S)
+        if len(blocks9) != 2:
+            results.append((f"the 0009 guide has {len(blocks9)} SQL blocks, expected two", 1, "", "", False))
+        else:
+            code, before9, errors = psql("-c", blocks9[0])
+            results.append(("0009 preflight with 0001-0008 installed", code, before9, errors, before9.split("|") == ["t"] * 3))
+            code, _, errors = psql("-f", str(migrations[8]))
+            results.append(("0009 applied", code, "", errors, code == 0))
+            code, after9, errors = psql("-c", blocks9[1])
+            results.append(("the 0009 check after applying", code, after9, errors, after9.split("|") == ["t"] * 4))
+            code, again9, errors = psql("-c", blocks9[0])
+            results.append(("0009 preflight again says it is installed", code, again9, errors, again9.split("|") == ["t", "t", "f"]))
     for label, code, output, errors, fine in results:
         print(f"GUIDE {label}: {'ok' if fine else 'NOT AS THE GUIDE SAYS'} | psql exit {code} | {output or errors}")
     print("VERDICT db-guide " + (f"PASS the guides' queries answer as the guides say ({len(results)} checks)" if all(item[4] for item in results) else "FAIL"))
