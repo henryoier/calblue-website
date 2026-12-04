@@ -2074,7 +2074,7 @@ def newcomer(c):
         r.step("Another adult's date is saved", b, correct, full=True)
 
         def chinese():
-            b.get(APP + "?lang=zh#/identity")
+            b.get(APP_ON + "?lang=zh#/identity")
             b.wait("return Boolean(document.querySelector('[data-identity-action=\"open\"]'))", 30, "My identity in Chinese")
             held = open_editor()
             form = re.sub(r"\s+", " ", b.text(".app-identity-fields") or "")
@@ -2086,7 +2086,7 @@ def newcomer(c):
 
         def leave_chinese():
             b.click('[data-identity-action="cancel"]')
-            b.get(APP + "?lang=en#/identity")
+            b.get(APP_ON + "?lang=en#/identity")
             b.wait("return Boolean(document.querySelector('[data-identity-action=\"open\"]'))", 30, "My identity in English again")
         r.step("Back to English", b, leave_chinese)
 
