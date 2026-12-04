@@ -1653,10 +1653,13 @@ def run_session(c):
             r.note("found: " + found)
             r.check("Mason Member" in found and "already signed up" in found, "typing did not find Mason, who is on the list")
             typed_field(r, b, "#walkin-q", "mas")
+        r.step("The roster: type part of a name, press nothing: the players appear", b, typed_walk_in, full=True)
+
+        def one_letter():
             b.type("#walkin-q", "m")
             b.wait("return document.querySelector('[data-walkin-found]').children.length === 0 ? 'yes' : ''", 10, "the results to go when one letter is left")
             typed_field(r, b, "#walkin-q", "m")
-        r.step("The roster: type part of a name, press nothing: the players appear; one letter left, and they go", b, typed_walk_in, full=True)
+        r.step("The roster: with one letter left the results go, and nothing is complained about", b, one_letter, full=True)
 
     def walk_in():
         b.select("#walkin-team", b.js("return [...document.querySelector('#walkin-team').options].find((o) => o.textContent.trim().startsWith('Black'))?.value"))
