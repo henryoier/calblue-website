@@ -88,6 +88,7 @@ FEATURES = {
     "birth_editable": _has("supabase/migrations/0009_date_of_birth.sql"),                      # whoever manages an identity may correct its date of birth
     "manage_menu": _has("app/views/manage.js"),                                                # the menu has four entries, and Manage is one page
     "share": _has("app/views/session-share.js"),                                               # a session's page has Share: the text for a chat
+    "share_picture": _has("app/views/session-poster.js"),                                      # Share makes a picture with a code to scan
     "presets": _has("app/views/presets.js"),                                     # presets on Manage sessions
 }
 # Sign-in with a password: three invented addresses and invented passwords, on this machine's throwaway stack.
@@ -1361,6 +1362,63 @@ def member(c):
             b.js("document.querySelector('[data-session-share]').scrollIntoView({ block: 'center' })")
         r.step("Share the pickup: the text for a chat, and Copy", b, share, full=True)
 
+        if FEATURES["share_picture"]:
+            def card_of_session():
+                tags = b.js("return Object.fromEntries(['og:title', 'og:description'].map((name) => "
+                            "[name, document.querySelector(`meta[property=\"${name}\"]`)?.getAttribute('content') || '']))")
+                r.note("the open page's card now says: " + json.dumps(tags, ensure_ascii=False))
+                r.check(tags.get("og:title") == "Thursday pickup", "the open page's card title is not the session's title")
+                r.check(re.fullmatch(r"(Mon|Tue|Wed|Thu|Fri|Sat|Sun), [A-Z][a-z]{2} \d{1,2}(, \d{4})?, \d{1,2}:\d{2} (AM|PM) P[SD]T · Fair Oaks Park Field 2",
+                                     tags.get("og:description", "")), "the card's line is not when and where: " + tags.get("og:description", ""))
+            r.step("The open page's card says which session it is, for a phone's share menu", b, card_of_session)
+
+            def picture():
+                address = b.js(SHARED_JS).split("\n")[2][len("Sign up: "):]
+                r.check(b.exists('[data-share-action="picture"]'), "Share has no Make a picture button")
+                b.click('[data-share-action="picture"]')
+                src = b.wait("return document.querySelector('[data-share-picture]')?.getAttribute('src') || ''", 30, "the picture")
+                r.check(src.startswith("data:image/png;base64,"), "the picture is not a PNG made on the page")
+                png = base64.b64decode(src.split(",", 1)[1])
+                (r.out / "session-picture.png").write_bytes(png)
+                shown = b.js("const i = document.querySelector('[data-share-picture]'); const b2 = i.getBoundingClientRect();"
+                             " return { natural: [i.naturalWidth, i.naturalHeight], shown: [Math.round(b2.width), Math.round(b2.height)],"
+                             " hint: document.querySelector('[data-share-picture-hint]').textContent.trim(),"
+                             " save: document.querySelector('[data-share-download]')?.getAttribute('download') || null }")
+                r.note(f"the picture: {len(png)} bytes, {shown['natural'][0]}x{shown['natural'][1]} pixels, shown at {shown['shown'][0]}x{shown['shown'][1]}; "
+                       f"under it: “{shown['hint']}”; the save link's file name: {shown['save']}")
+                r.check(shown["natural"][0] == 1500 and shown["natural"][1] > 1500, "the picture is not 1500 pixels wide and taller than wide")
+                r.check(shown["shown"][0] <= 330, "the picture is wider than a phone's panel")
+                read = None
+                try:
+                    import zxingcpp
+                    from PIL import Image
+                    found = zxingcpp.read_barcodes(Image.open(r.out / "session-picture.png"))
+                    read = [code.text for code in found]
+                    r.note("a QR reader (zxing-cpp) reads the picture as: " + json.dumps(read))
+                    # As a chat app shows it: a third of the size, recompressed.
+                    small = Image.open(r.out / "session-picture.png").convert("RGB")
+                    small = small.resize((500, round(small.height * 500 / small.width)))
+                    small.save(r.out / "session-picture-small.jpg", "JPEG", quality=50)
+                    again = [code.text for code in zxingcpp.read_barcodes(Image.open(r.out / "session-picture-small.jpg"))]
+                    r.note("and at 500 pixels wide, as a JPEG of quality 50: " + json.dumps(again))
+                    r.check(again == [address], "the small JPEG of the picture does not read as the session's address")
+                except ImportError as error:
+                    r.note("no QR reader on this machine (" + str(error) + "); the picture is kept as session-picture.png for a reader elsewhere")
+                if read is not None:
+                    r.check(read == [address], "the picture's code does not read as the session's address: " + json.dumps(read))
+                b.js("document.querySelector('[data-share-picture]').scrollIntoView({ block: 'center' })")
+            r.step("Make a picture: the session with a code to scan, read back by a QR reader", b, picture, full=True)
+
+            def scanned():
+                # What scanning does: open the address the code holds, in a browser that is not signed in.
+                other = c.phone("friend")
+                address = b.js(SHARED_JS).split("\n")[2][len("Sign up: "):]
+                other.get("about:blank")
+                other.get(address)
+                other.wait("return (document.querySelector('#session-title')?.textContent || '').trim() === 'Thursday pickup'", 30, "the scanned session to open")
+                r.note("the address in the code opens: " + other.text("#session-title"))
+            r.step("The address in the code opens the session", b, scanned)
+
         def opens():
             # The shared address, opened by somebody who is not signed in, in a browser of their own.
             other = c.phone("friend")
@@ -1385,7 +1443,26 @@ def member(c):
             buttons = b.js("return [...document.querySelectorAll('[data-session-share] button')].map((x) => x.textContent.trim())")
             r.note("buttons: " + " · ".join(buttons) + " · title of the page: " + b.js("return document.title"))
             r.check("复制文字" in buttons and "收起" in buttons, "the Share buttons are not in Chinese")
-            b.js("document.querySelector('[data-session-share]').scrollIntoView({ block: 'center' })")
+            if FEATURES["share_picture"]:
+                b.click('[data-share-action="picture"]')
+                src = b.wait("return document.querySelector('[data-share-picture]')?.getAttribute('src') || ''", 30, "the picture in Chinese")
+                (r.out / "session-picture-zh.png").write_bytes(base64.b64decode(src.split(",", 1)[1]))
+                hint = b.js("return document.querySelector('[data-share-picture-hint]').textContent.trim()")
+                card = b.js("return document.querySelector('meta[property=\"og:description\"]').getAttribute('content')")
+                r.note("under the picture: " + hint + " · the open page's card line: " + card)
+                r.check(hint == "长按图片，可以发送给朋友或保存。", "the line under the picture is not in Chinese")
+                r.check(re.search(r"\d{1,2}月\d{1,2}日 周[一二三四五六日]", card), "the card's line is not in Chinese: " + card)
+                try:
+                    import zxingcpp
+                    from PIL import Image
+                    read = [code.text for code in zxingcpp.read_barcodes(Image.open(r.out / "session-picture-zh.png"))]
+                    r.note("a QR reader reads the Chinese picture as: " + json.dumps(read))
+                    r.check(read == [f"{APP}?lang=zh#/sessions/{pickup}"], "the Chinese picture's code does not open the Chinese page")
+                except ImportError:
+                    pass
+                b.js("document.querySelector('[data-share-picture]').scrollIntoView({ block: 'center' })")
+            else:
+                b.js("document.querySelector('[data-session-share]').scrollIntoView({ block: 'center' })")
         r.step("Share in Chinese: the date and the address are for Chinese readers", b, share_zh, full=True)
 
         def back():

@@ -149,6 +149,8 @@ jobs:
           grep -v -i -E 'publishable|secret|key|jwt|password|postgresql://' start.log | grep -v -E '^\s*$|Pulling|Waiting|Download|Extracting|Verifying|Pull complete|Digest|Status:' | tail -30 || true
       - name: Install a Chinese font (the runner has none, so Chinese text would be drawn as empty boxes)
         run: sudo apt-get update -qq > /dev/null 2>&1; sudo apt-get install -y -qq fonts-noto-cjk > /dev/null 2>&1 && fc-list :lang=zh | head -3 || echo "VERDICT fonts FAIL"
+      - name: Install a QR reader, to read the session picture's code back
+        run: python3 -m pip install --quiet --disable-pip-version-check zxing-cpp pillow > /dev/null 2>&1 && python3 -c "import zxingcpp, PIL; print('zxing-cpp', zxingcpp.__version__)" || echo "no QR reader could be installed; the picture is kept for a reader elsewhere"
       - name: Use the app the way people will, in a real browser
         run: |
           python3 scripts/dev_e2e.py run --stack "$RUNNER_TEMP/stack" --out "$RUNNER_TEMP/e2e" || echo "VERDICT e2e-run FAIL"
