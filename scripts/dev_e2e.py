@@ -2535,6 +2535,8 @@ def header(c, b, page, wait=None, link=None):
     r.check(seen["rightmost"] <= seen["innerRight"] + 1, f"at {width} px the menu runs {seen['rightmost'] - seen['innerRight']} px past the page's edge")
     r.check(seen["brandRight"] + 8 <= seen["navLeft"], f"at {width} px the menu runs into the crest ({seen['brandRight']} and {seen['navLeft']})")
     r.check(seen["sideways"] <= 0, f"at {width} px the page slides sideways by {seen['sideways']} px")
+    if link is not None:
+        r.check(("Sign in" in seen["labels"]) == link, f"at {width} px Sign in is {'in' if 'Sign in' in seen['labels'] else 'not in'} the menu")
     return seen
 
 
@@ -2569,8 +2571,6 @@ def phone_header(c, b, address, pill, ready=None):
     r.check(seen["toggle"][1] <= seen["inner"][1] + 1, f"at {width} px the menu button runs past the bar's edge")
     r.check(not seen["brandWraps"], f"at {width} px the club's name breaks onto two lines")
     r.check(seen["sideways"] <= 0, f"at {width} px the page slides sideways by {seen['sideways']} px")
-    if link is not None:
-        r.check(("Sign in" in seen["labels"]) == link, f"at {width} px Sign in is {'in' if 'Sign in' in seen['labels'] else 'not in'} the menu")
     return seen
 
 
