@@ -379,3 +379,17 @@ footer { padding: 56px 0 20px; color: #fff; background: #04091a; border-top: 3px
   .hero-slide { opacity: 0; transform: none; }
   .hero-slide:first-child { opacity: 1; }
 }
+
+/* Sign in, the way into the members app. Each page writes it twice in its top bar: in the menu
+   (class nav-signin) and before the menu button (class signin-bar); i18n/lang.css shows one of
+   the two. This design's menu has room for one more link only on a wide screen, so from where the
+   menu unfolds up to 1279px the link is left out of it: there Sign in is in the footer. On a phone
+   this design's crest leaves no room for it beside the menu button: up to 600px it is in the
+   folded menu. */
+@media (min-width: 901px) and (max-width: 1279px) {
+  .site-nav .nav-signin { display: none; }
+}
+@media (max-width: 600px) {
+  .site-header .signin-bar { display: none; }
+  .site-header .signin-bar + .lang-switch-bar { margin-left: auto; }
+}

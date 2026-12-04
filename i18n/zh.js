@@ -47,6 +47,7 @@ window.CALBLUE_ZH = {
     "Competitions": "赛事",
     "Contact": "联系我们",
     "Join CalBlue": "加入 CalBlue",
+    "Sign in": "登录",
     "Schedules": "赛程",
     "NCCSF Fall": "NCCSF 秋季联赛",
     "Navigate": "导航",

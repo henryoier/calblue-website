@@ -6,11 +6,16 @@ html.lang-pending body { visibility: hidden; }
 .lang-switch { white-space: nowrap; }
 
 /* A wide screen shows the switch in the menu; a narrow one, where the menu is folded away, shows it
-   beside the menu button. 900px is where the site's menu folds (script.js, styles.css). */
-.lang-switch-bar { display: none; }
+   beside the menu button. 900px is where the site's menu folds (script.js, styles.css).
+
+   "Sign in", the way into the members app, has the same two places: each page writes it once in
+   the menu and once before the menu button (class signin-bar). Its rules are here, with the
+   switch's, because this file is loaded in every design of the site; a design's own stylesheet is
+   not. */
+.lang-switch-bar, .signin-bar { display: none; }
 @media (max-width: 900px) {
   .lang-switch-menu { display: none; }
-  .lang-switch-bar {
+  .lang-switch-bar, .signin-bar {
     display: inline-flex;
     align-items: center;
     min-height: 34px;
@@ -22,7 +27,19 @@ html.lang-pending body { visibility: hidden; }
     color: #fff;
     font: 600 13px/1 system-ui, -apple-system, 'Segoe UI', sans-serif;
     text-decoration: none;
+    white-space: nowrap;
   }
+  /* The switch pushes itself to the right when it stands alone; after Sign in it follows it. */
+  .signin-bar + .lang-switch-bar { margin-left: 0; }
+}
+/* On a phone the two stand closer together, to clear the club's name. */
+@media (max-width: 400px) {
+  .signin-bar { margin-right: 6px; padding: 0 9px; }
+}
+/* The narrowest phones have no room for Sign in beside the crest: there it is in the menu only. */
+@media (max-width: 359px) {
+  .signin-bar { display: none; }
+  .signin-bar + .lang-switch-bar { margin-left: auto; }
 }
 
 /* Headings in Chinese (lang.js marks a heading it translated with data-zh). The display font has
