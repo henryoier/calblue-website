@@ -40,15 +40,66 @@ export function shareText({ title, when, place, address } = {}, translate = (tex
   return [shareLine(title), where, link ? `${say("Sign up:")} ${link}` : ""].filter(Boolean).join("\n");
 }
 
+// The tags a phone's share menu reads for a link's card, and which part of a session each carries.
+const SHARE_CARD_TAGS = [['meta[property="og:title"]', "title"], ['meta[property="og:description"]', "description"],
+  ['meta[name="description"]', "description"]];
+const shareServed = new WeakMap();   // a document -> what its tags said when the page was served
+
+/**
+ * Puts a session's { title, description } into the card tags of the page that is open; with no
+ * card, puts back what the page was served with. A phone's share menu reads these tags from the
+ * open page, so a link shared from a session's page can carry that session's name. A reader that
+ * fetches the address itself still sees the page as it is served.
+ */
+export function shareSetCard(doc, card) {
+  if (!doc || typeof doc.querySelector !== "function") return;
+  let served = shareServed.get(doc);
+  if (!served) { served = new Map(); shareServed.set(doc, served); }
+  for (const [selector, part] of SHARE_CARD_TAGS) {
+    let tag = null;
+    try { tag = doc.querySelector(selector); } catch { tag = null; }
+    if (!tag) continue;
+    if (!served.has(selector)) served.set(selector, tag.getAttribute("content") || "");
+    tag.setAttribute("content", (card && shareLine(card[part])) || served.get(selector));
+  }
+}
+
+/** "calbluefc.com": the site an address belongs to, for a line on the picture. "" when it is not a web address. */
+export function shareHost(address) {
+  const found = /^https?:\/\/([^/?#\s]+)/i.exec(typeof address === "string" ? address : "");
+  return found ? found[1].toLowerCase() : "";
+}
+
+// A PNG's data address as a file, for a phone's share menu.
+function sharePictureFile(page, dataUrl, name) {
+  const binary = page.atob(dataUrl.slice(dataUrl.indexOf(",") + 1));
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  return new page.File([bytes], name, { type: "image/png" });
+}
+
 /**
  * What the Share button needs from the browser, read from the page that is open. Each part may be
  * missing: a browser with no clipboard for scripts, no share menu of its own, or a page where the
- * language script did not load. `page` is the window.
+ * language script did not load. `page` is the window. `poster(document, details)` makes the
+ * session's picture (views/session-poster.js); without it there is no picture.
  */
-export function shareToolsFromPage(page = globalThis) {
+export function shareToolsFromPage(page = globalThis, { poster = null } = {}) {
   const lang = page?.CalBlueLang;   // i18n/lang.js
   const browser = page?.navigator;
+  // Whether the phone's share menu takes a picture is asked with a small file of the same kind.
+  let takesPictures = false;
+  try {
+    takesPictures = typeof browser?.share === "function" && typeof browser.canShare === "function"
+      && typeof page.File === "function" && typeof page.atob === "function"
+      && browser.canShare({ files: [new page.File([new Uint8Array(1)], "calblue-session.png", { type: "image/png" })] }) === true;
+  } catch { takesPictures = false; }
   return {
+    picture: typeof poster === "function" && page?.document ? (details) => poster(page.document, details) : null,
+    sendPicture: takesPictures
+      ? (dataUrl) => browser.share({ files: [sharePictureFile(page, dataUrl, "calblue-session.png")] }) : null,
+    // The browser inside WeChat saves no file from a link; there the picture is pressed and held.
+    download: !/MicroMessenger/i.test(typeof browser?.userAgent === "string" ? browser.userAgent : ""),
     address: (hash) => shareAddress(page?.location?.href, hash, typeof lang?.current === "function" ? lang.current() : "en"),
     translate: (text) => (typeof lang?.t === "function" ? lang.t(text) : text),
     clipboard: browser?.clipboard && typeof browser.clipboard.writeText === "function" ? browser.clipboard : null,
@@ -56,6 +107,7 @@ export function shareToolsFromPage(page = globalThis) {
       try { return page.document.execCommand("copy") === true; } catch { return false; }
     },
     send: typeof browser?.share === "function" ? (data) => browser.share(data) : null,
+    setCard: (card) => shareSetCard(page?.document, card),
     // The same form as every page's title (js/router.js), so that the language script reads it the same way.
     setTitle: (text) => { if (page?.document && text) page.document.title = `${text} — CalBlue members`; },
   };

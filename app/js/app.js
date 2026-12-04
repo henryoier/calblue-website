@@ -26,6 +26,7 @@ import { identityView } from "../views/identity.js";
 import { verificationView } from "../views/verification.js";
 import { pickupView } from "../views/pickup.js";
 import { sessionsView, sessionDetailView } from "../views/sessions.js";
+import { sessionPoster } from "../views/session-poster.js";
 import { sessionsRunView, sessionCheckInView } from "../views/session-run.js";
 import { feesView, attendanceView } from "../views/session-admin.js";
 import { adminsView } from "../views/admins.js";
@@ -42,7 +43,7 @@ export function createApp({ root = document, session = defaultSession, loadClien
   signInCode = SIGN_IN_CODE_ENABLED, passwordSignIn = PASSWORD_SIGN_IN_ENABLED, leagueLink = LEAGUE_LINK_ENABLED,
   createLeague = (options) => createLeagueService({ fetcher: (url, init) => fetch(url, init), url: LEAGUE_SOURCE, ...options }),
   sessionPresets = SESSION_PRESETS_ENABLED, createPresets = createPresetService,
-  shareTools = shareToolsFromPage } = {}) {
+  shareTools = () => shareToolsFromPage(globalThis, { poster: sessionPoster }) } = {}) {
   // The session screens are shown when they are switched on for everyone, or when this browser
   // asked to preview them (js/preview.js). Either way the database decides what an account may do.
   const previewing = sessionsForEveryone !== true && preview?.on === true;

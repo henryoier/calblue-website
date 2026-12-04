@@ -441,6 +441,18 @@ testAsync("[sessions app] a session's page gets its Share from the app: the page
     t.equal(shipped.main.querySelector("[data-share-text]").value, "Invented pickup 1\nSat, Jun 15, 2030, 7:00 PM PDT · Invented Park, Field 2\n"
       + `Sign up: ${location.origin}${location.pathname}?lang=en#/sessions/${sessionTestId(1)}`);
     t.equal(document.title, "Invented pickup 1 · Sat, Jun 15, 2030, 7:00 PM PDT — CalBlue members");
+    // And the app as it ships makes the picture, here in this browser.
+    const make = shipped.main.querySelector('[data-share-action="picture"]');
+    t.equal(make.textContent, "Make a picture");
+    make.click();
+    const picture = () => shipped.main.querySelector("[data-share-picture]");
+    for (const end = Date.now() + 12000; !picture() && Date.now() < end;) await new Promise((resolve) => { setTimeout(resolve, 25); });
+    t.assert(picture(), "the picture is shown");
+    if (picture()) {
+      t.assert(picture().getAttribute("src").startsWith("data:image/png;base64,"), "a PNG made on this page");
+      t.equal(picture().getAttribute("width"), "1500");
+      t.equal(shipped.main.querySelector("[data-share-download]").getAttribute("href"), picture().getAttribute("src"));
+    }
   } finally { shipped.dispose(); }
   // With tools of its own, the app hands the page exactly those.
   const asked = [];

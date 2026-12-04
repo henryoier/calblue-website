@@ -107,17 +107,34 @@ inside chat apps) has the text selected and is told to press and hold it. **Shar
 there where the browser has a share menu of its own (`navigator.share`), and hands it the title
 and the address. On Manage sessions, a session that members can see links to its page.
 
-**The card a chat app draws for the link.** `index.html` carries `og:title`, `og:description` and
-`og:image` (the crest), and the app sets the page's title to the session's title and time once
-the session is loaded. Whether a chat app uses any of it is the chat app's decision:
+**Make a picture** draws the session on a canvas in the person's own browser: the crest, the kind
+of session, its title, when and where, and a QR code of the same address the text carries
+(`js/poster.js`, `views/session-poster.js`). The picture is shown as an image, so that pressing
+and holding it sends or saves it; that is how a picture leaves the browser inside WeChat, where
+scanning it there (识别图中二维码) opens the session. **Save the picture** is a download link (not
+shown inside WeChat, which saves no file from a link), and **Share the picture…** is there where
+the phone's share menu takes files. Nothing is uploaded: the picture exists only on that phone.
 
-- The site is static files, so every address of the app is served the same `index.html`. A reader
-  that runs no script sees the same name and picture for every session. Only a page rendered by a
-  server for each session could say more.
-- WeChat lets a page choose its own card only through its JS-SDK, which needs a verified Official
-  Account and a domain with an ICP filing in mainland China. calbluefc.com has neither. Without
-  it, WeChat decides by itself what the card shows, and versions differ. This was not tested on a
-  phone when it was written.
+The QR code is made by `js/qr.js`, written for this app because the app has no build step and one
+pinned dependency (ADR 0001): byte mode, error-correction level M, versions 1 to 10 (213 bytes; a
+session's address is about 80). Its tests hold known answers that were compared module by module
+with an independent encoder and read back by a phone's reader, and a reader of their own that
+checks every block's error correction (`tests/qr.logic.js`).
+
+**The card a chat app draws for the link.** `index.html` carries `og:title`, `og:description` and
+`og:image` (the crest). Once a session is loaded the app puts the session's own title, time and
+place into the page's title and into those tags, and puts the served words back when the page is
+left (`shareSetCard`). What a chat app does with them is the chat app's decision:
+
+- Shared from a phone's browser through its share menu, the link arrived in WeChat as a card with
+  the title, the line and the crest (the owner's phone, December 4, 2026). That menu reads the
+  open page, which is why the app rewrites the tags for a session.
+- A reader that fetches the address itself and runs no script sees the page as it is served: the
+  same name and picture for every session, because the site is static files and every address of
+  the app is one `index.html`. Only a page rendered by a server for each session could say more.
+- Inside WeChat's own browser a page chooses its card only through WeChat's JS-SDK, which needs a
+  verified Official Account, and for accounts of mainland entities a domain with an ICP filing.
+  The club has no such account.
 
 ## The switch and the preview link
 

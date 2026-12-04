@@ -40,6 +40,8 @@ SUITES = [
     (APP / "js" / "preview.js", APP / "tests" / "preview.logic.js", "previewLogicTests"),
     (APP / "js" / "device.js", APP / "tests" / "device.logic.js", "deviceLogicTests"),
     (APP / "js" / "share.js", APP / "tests" / "share.logic.js", "shareLogicTests"),
+    (APP / "js" / "qr.js", APP / "tests" / "qr.logic.js", "qrLogicTests"),
+    (APP / "js" / "poster.js", APP / "tests" / "poster.logic.js", "posterLogicTests"),
 ]
 
 HARNESS = """
