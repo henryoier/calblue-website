@@ -91,7 +91,28 @@ FEATURES = {
     "share_picture": _has("app/views/session-poster.js"),                                      # Share makes a picture with a code to scan
     "identity_details": _has("supabase/migrations/0010_player_details.sql"),                   # an identity has its own picture, a Chinese name and contact
     "presets": _has("app/views/presets.js"),                                     # presets on Manage sessions
+    "link_button": _has("app/js/auth.js", "token_hash"),                         # the email's link opens a page with one button, in any browser
 }
+if FEATURES["link_button"]:
+    # The two templates as the club's project has them from December 2026 (app/sign-in.md, "The email's link"):
+    # the code first, then a link that comes straight to the app with the hash of the email's key, once for each language.
+    _CODE = '<p style="font-size:34px;line-height:1.3;font-weight:700;letter-spacing:5px;margin:16px 0">{{ .Token }}</p>'
+    _LINK = '{{ .SiteURL }}?token_hash={{ .TokenHash }}&amp;type=email&amp;lang='
+    _LINKS = ("<hr>\n"
+              f'<p>也可以用链接：<a href="{_LINK}zh">打开登录页面</a>，再点页面上的“在这里登录”。链接登录的是打开它的那个浏览器；'
+              "想在微信里登录，请回到微信填上面的验证码。验证码和链接只能用其中一个。</p>\n"
+              f'<p>Or use the link: <a href="{_LINK}en">open the sign-in page</a> and press “Sign in here”. The link signs in the browser it opens in; '
+              "to be signed in inside WeChat, go back there and type the code above. Use the code or the link, not both.</p>\n"
+              '<p style="color:#667085;font-size:13px">不是你本人操作的话，忽略这封邮件即可。 If you did not ask for this email, you can ignore it.</p>\n')
+    TEMPLATES = {
+        "magic_link": ("CalBlue 登录验证码 · Your sign-in code", "<h2>CalBlue 登录验证码 · Your sign-in code</h2>\n" + _CODE + "\n"
+                       "<p>回到刚才的登录页面，在“邮件验证码”一栏填上这串数字。它只能用一次，一小时内有效。</p>\n"
+                       "<p>Go back to the sign-in page and type this code on the “Email code” tab. It works once, for one hour.</p>\n" + _LINKS),
+        "confirmation": ("CalBlue 邮箱验证码 · Confirm your email address", "<h2>CalBlue 邮箱验证码 · Confirm your email address</h2>\n" + _CODE + "\n"
+                         "<p>回到刚才的页面，在“邮件验证码”一栏填邮箱和这串数字，就完成验证并登录了。它只能用一次，一小时内有效。</p>\n"
+                         "<p>Go back to the page you came from, open the “Email code” tab, and type your email address and this code. "
+                         "That confirms the address and signs you in. It works once, for one hour.</p>\n" + _LINKS),
+    }
 # Sign-in with a password: three invented addresses and invented passwords, on this machine's throwaway stack.
 PAT, QUINN, LINA = "pat@example.com", "quinn@example.com", "lina@example.com"
 PASSWORD_ONE, PASSWORD_TWO, PASSWORD_THREE = "blue-field-2026", "second-half-90", "corner-flag-11"
@@ -414,14 +435,32 @@ class Mail:
             time.sleep(0.5)
 
 
-def mail_link(message):
+def mail_link(message, lang="en"):
+    """The email's link: the one that comes straight to the app (in `lang` where the email has one for each language), else the older one."""
+    direct = [html.unescape(link) for link in re.findall(r'href="([^"]*[?&]token_hash=[^"]*)"', message["html"])]
+    if direct:
+        return next((link for link in direct if f"lang={lang}" in link), direct[0])
     found = re.search(r'href="([^"]*/auth/v1/verify[^"]*)"', message["html"])
     return html.unescape(found.group(1)) if found else None
 
 
 def mail_code(message):
-    found = re.search(r"opening the link:\s*<strong>\s*(\d{6,10})\s*</strong>", message["html"])
+    found = (re.search(r"opening the link:\s*<strong>\s*(\d{6,10})\s*</strong>", message["html"])
+             or re.search(r"<p[^>]*>\s*(\d{6,10})\s*</p>", message["html"]))
     return found.group(1) if found else None
+
+
+def masked(link):
+    return re.sub(r"token(_hash)?=[^&]+", r"token\1=<token>", link) if link else "NONE"
+
+
+def open_link(b, link, press=True):
+    """Open an email's link. The newer link shows one button and uses nothing until it is pressed."""
+    b.get(link)
+    if FEATURES["link_button"]:
+        b.find(".app-sign-in-confirm-submit")
+        if press:
+            b.click(".app-sign-in-confirm-submit")
 
 
 PROXY_JS = r"""
@@ -1025,8 +1064,7 @@ def request_email(c, b, email):
         raise AssertionError("the sign-in page refuses: " + answer[2:])
     message = c.mail.newest(email)
     link = mail_link(message)
-    c.report.note(f"email “{message['subject']}” arrived; code: {'yes' if mail_code(message) else 'NO'}; link: "
-                  + (re.sub(r"token=[^&]+", "token=<token>", link) if link else "NONE"))
+    c.report.note(f"email “{message['subject']}” arrived; code: {'yes' if mail_code(message) else 'NO'}; link: " + masked(link))
     return message
 
 
@@ -1191,13 +1229,16 @@ def organiser(c):
         if not link:
             raise AssertionError("the email has no sign-in link")
         r.check(mail_code(holder["mail"]), "the email has no code although its template carries the code line")
-        b.get(link)
+        open_link(b, link)
         r.note("signed in as: " + signed_in(b))
+        if FEATURES["link_button"]:
+            r.note("address after the button: " + b.js("return location.pathname + location.search + location.hash"))
+            r.check("token_hash" not in b.js("return location.href"), "the key stayed in the address")
         if shipped_on:
             r.check(b.exists('#app-nav a[href="#/sessions"]') and not b.exists("[data-preview-banner]"), "the session screens are not there after signing in")
         else:
             r.check(b.exists("[data-preview-banner]"), "the preview was forgotten after signing in")
-    r.step("Tap the link in the email, in the same browser", b, follow)
+    r.step("Tap the link in the email, in the same browser" + (", and press the button on the page it opens" if FEATURES["link_button"] else ""), b, follow)
 
     def admin():
         c.sql(f"update public.profiles set roles = array_append(roles, 'admin') where email = '{ORGANISER}' and not ('admin' = any(roles))")
@@ -1901,6 +1942,86 @@ def weekly(c):
     r.step("The member sees the training is cancelled, with the reason, and nothing to press", m, sees_cancelled, full=True)
 
 
+CONFIRM_JS = ("const s = document.querySelector('[data-sign-in-confirm]'); if (!s) return null;"
+              " return { heading: s.querySelector('#app-sign-in-confirm-title')?.textContent.trim(),"
+              " buttons: [...s.querySelectorAll('button')].map((b) => b.textContent.trim() + (b.disabled ? ' (off)' : '')),"
+              " forms: document.querySelectorAll('#app form').length, text: s.textContent.replace(/\\s+/g, ' ').trim(),"
+              " address: location.pathname + location.search + location.hash };")
+
+
+def link_anywhere(c, x, y, holder):
+    """The email's link in a browser that did not ask for it: one button, and nothing is used until it is pressed."""
+    r = c.report
+
+    def opens():
+        link = mail_link(holder["mail"])
+        r.check(bool(link) and "token_hash=" in link, "the email's link does not carry the key's hash: " + masked(link))
+        open_link(y, link, press=False)
+        page = y.js(CONFIRM_JS)
+        r.note(f"the other browser shows “{page['heading']}” · buttons: {' / '.join(page['buttons'])} · forms on the page: {page['forms']}")
+        r.note("its address is now: " + page["address"])
+        r.check(page["heading"] == "Finish signing in" and page["buttons"] == ["Sign in here", "Sign in another way"] and page["forms"] == 0,
+                "the page the link opens is not the one button")
+        r.check("token_hash" not in page["address"] and page["address"].endswith("#/sign-in"), "the key stayed in the address")
+        r.check("go back to it and type the code from the same email on the Email code tab" in page["text"], "the page does not say where the code goes")
+        r.check(not y.exists(".app-session .app-user"), "the other browser is signed in before the button was pressed")
+    r.step("The mail app opens the link in another browser: one button, and nothing is used yet", y, opens, full=True)
+
+    def chinese():
+        open_link(y, mail_link(holder["mail"], "zh"), press=False)
+        page = y.js(CONFIRM_JS)
+        r.note(f"the email's Chinese link shows “{page['heading']}” · buttons: {' / '.join(page['buttons'])}")
+        r.check(page["heading"] == "完成登录" and page["buttons"] == ["在这里登录", "换一种方式登录"], "the page is not in Chinese after the email's Chinese link")
+        r.check(not re.search(r"[A-Za-z]{4,}", page["text"].replace("CalBlue", "")), "English words are left on the Chinese page: " + page["text"][:200])
+    r.step("The same email's Chinese link: the same page in Chinese (opening the link again is fine: nothing was used)", y, chinese, full=True)
+
+    def code_still_works():
+        answer = type_code(c, x, WENDY, mail_code(holder["mail"]) or "")
+        r.note("typing the code from that same email, after its link was opened elsewhere twice and never pressed: "
+               + ("signed in as " + answer[3:] if answer.startswith("IN:") else "refused: " + answer[2:]))
+        r.check(answer.startswith("IN:"), "the code was refused although the link's button was never pressed")
+    r.step("Back in the chat app's browser: the code from that same email still signs in", x, code_still_works, full=True)
+
+    def spent():
+        open_link(y, mail_link(holder["mail"]))   # the English link again, and this time the button
+        said = y.wait("if (document.querySelector('[data-sign-in-confirm]')) return '';"
+                      " const u = document.querySelector('.app-session .app-user'); if (u) return 'IN:' + u.textContent.trim();"
+                      " const e = document.querySelector('.app-sign-in [role=\"alert\"]:not([hidden])');"
+                      " return e && e.textContent.trim() ? 'E:' + e.textContent.replace(/\\s+/g, ' ').trim() : '';", 30, "the button to be answered")
+        r.note("the other browser, pressing the button after the code was used: " + (said[2:] if said.startswith("E:") else "SIGNED IN as " + said[3:]))
+        r.check(said.startswith("E:That sign-in link has been used already or has expired."), "a link whose code was used was expected to be refused, with the reason")
+        r.check(y.exists('[data-sign-in-tab="code"]'), "after a refused link the ordinary sign-in page was expected")
+        r.check(not y.exists(".app-session .app-user"), "the other browser is signed in by a link whose code was used")
+    r.step("In the other browser, the button of that email now: its key was used by the code, and the ordinary page says so", y, spent, full=True)
+
+    def other_signs_in():
+        sign_out(c, x)
+        x.get(APP + "?preview=sessions#/sign-in")
+        x.find("#app-sign-in-email")
+        holder["second"] = request_email(c, x, WENDY)
+        r.check(holder["second"]["subject"] == TEMPLATES["magic_link"][0], f"a returning address was expected to get “{TEMPLATES['magic_link'][0]}”, got “{holder['second']['subject']}”")
+        open_link(y, mail_link(holder["second"]))
+        r.note("the other browser, after the button: signed in as " + signed_in(y))
+        r.note("it lands on: " + y.js("return location.pathname + location.search + location.hash"))
+        r.check(y.js("return location.hash") in ("#/", ""), "a browser that did not ask was expected to land on the home page")
+    r.step("A new email for the same address; its button is pressed in the browser that never asked: that browser is signed in", y, other_signs_in, full=True)
+
+    def code_refused():
+        answer = type_code(c, x, WENDY, mail_code(holder["second"]) or "")
+        r.note("typing that email's code after its link signed in elsewhere: " + ("SIGNED IN as " + answer[3:] if answer.startswith("IN:") else "refused: " + answer[2:]))
+        r.check(answer.startswith("E:That code did not work."), "the code of an email whose link signed in was expected to be refused")
+    r.step("Back in the chat app's browser: that email's code is used up, and the page says why", x, code_refused, full=True)
+
+    def already():
+        # The browser that is signed in opens a link: its account stays, and the page says the link was not used.
+        y.get(mail_link(holder["second"]))
+        note = y.wait("return document.querySelector('[data-sign-in-link-unused]')?.textContent.trim() || ''", 30, "the signed-in page to answer")
+        r.note("a signed-in browser that opens a link is told: " + note)
+        r.check(not y.exists(".app-sign-in-confirm-submit"), "a signed-in browser was offered the button")
+        r.check(bool(signed_in(y)), "the account was signed out by opening a link")
+    r.step("A browser that is signed in opens a link: nothing changes, and the page says the link was not used", y, already, full=True)
+
+
 def wrong_browser(c):
     r, x, y, z = c.report, c.phone("chat app browser"), c.phone("other browser"), c.phone("second phone")
     holder = {}
@@ -1911,20 +2032,25 @@ def wrong_browser(c):
         holder["mail"] = request_email(c, x, WENDY)
     r.step("Inside the chat app's browser: ask for a sign-in email", x, ask, full=True)
 
+    if FEATURES["link_button"]:
+        link_anywhere(c, x, y, holder)
+
     def other():
         y.get(mail_link(holder["mail"]))
         said = y.wait("const e = document.querySelector('.app-sign-in .app-error'); const u = document.querySelector('.app-session .app-user');"
                       " return u ? 'IN:' + u.textContent.trim() : e && e.textContent.trim() ? 'E:' + e.textContent.trim() : '';", 30, "the other browser to answer")
         r.note("the other browser says: " + said[2:] if said.startswith("E:") else "the other browser signed in: " + said)
         r.check(said.startswith("E:"), "a link opened in another browser was expected to be refused")
-    r.step("The mail app opens the link in another browser: it cannot finish the sign-in", y, other, full=True)
+    if not FEATURES["link_button"]:
+        r.step("The mail app opens the link in another browser: it cannot finish the sign-in", y, other, full=True)
 
     def same_code():
         answer = type_code(c, x, WENDY, mail_code(holder["mail"]) or "")
         holder["first"] = answer
         r.note("typing the code from that same email, after its link was opened elsewhere: "
                + ("signed in as " + answer[3:] if answer.startswith("IN:") else "refused: " + answer[2:]))
-    r.step("Back in the chat app's browser: type the code from that same email", x, same_code, full=True)
+    if not FEATURES["link_button"]:
+        r.step("Back in the chat app's browser: type the code from that same email", x, same_code, full=True)
 
     def new_code():
         if holder["first"].startswith("IN:"):
@@ -1939,7 +2065,8 @@ def wrong_browser(c):
         if not answer.startswith("IN:"):
             raise AssertionError("the code of the new email was refused: " + answer[2:])
         r.note("signed in as: " + answer[3:])
-    r.step("If that code was used up by the link: ask again after a minute and type the new code", x, new_code, full=True)
+    if not FEATURES["link_button"]:
+        r.step("If that code was used up by the link: ask again after a minute and type the new code", x, new_code, full=True)
 
     def returning():
         z.get(APP + "?preview=sessions#/sign-in")
@@ -2948,8 +3075,7 @@ def password(c):
         r.check(answer.startswith("S:Almost done."), "a new account was not told to confirm its address")
         holder["pat"] = c.mail.newest(PAT)
         link = mail_link(holder["pat"])
-        r.note(f"email “{holder['pat']['subject']}” arrived; code: {'yes' if mail_code(holder['pat']) else 'NO'}; link: "
-               + (re.sub(r"token=[^&]+", "token=<token>", link) if link else "NONE"))
+        r.note(f"email “{holder['pat']['subject']}” arrived; code: {'yes' if mail_code(holder['pat']) else 'NO'}; link: " + masked(link))
         r.check(holder["pat"]["subject"] == TEMPLATES["confirmation"][0], "a new account should get the confirmation email")
     r.step("Create an account with an email address and a password", a, create, full=True)
 
@@ -2960,8 +3086,8 @@ def password(c):
     r.step("Before the address is confirmed the password does not sign in, and the page says why", a, unconfirmed, full=True)
 
     def link():
-        a.get(mail_link(holder["pat"]))
-        r.note("after opening the confirmation link in this browser, signed in as: " + signed_in(a))
+        open_link(a, mail_link(holder["pat"]))
+        r.note("after opening the confirmation link in this browser" + (" and pressing its button" if FEATURES["link_button"] else "") + ", signed in as: " + signed_in(a))
         r.note("address: " + a.js("return location.pathname + location.hash"))
     r.step("Open the confirmation link in the same browser: signed in", a, link, full=True)
 
