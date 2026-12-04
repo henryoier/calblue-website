@@ -56,16 +56,17 @@ test("[home] with the session screens on, a member sees their name and their pag
     profile: { displayName: "Invented Member" } });
   equal(main.querySelector("[data-home-account]").textContent, "Signed in as Invented Member.");
   assert(!text.includes("none assigned") && !text.includes("Roles:"), text);
-  equal(JSON.stringify(links), JSON.stringify(["#/sessions", "#/sessions", "#/identity", "#/manage/pickup"]));
-  assert(text.includes("Manage sessions: create and publish sessions"), "the manage link is named for sessions");
+  equal(JSON.stringify(links), JSON.stringify(["#/sessions", "#/sessions", "#/identity", "#/manage"]));
+  assert(text.includes("Manage: create and run sessions, for administrators and team organisers"), text);
   equal(main.querySelector("[data-home-sign-in]"), null);
 });
 
-test("[home] with the session screens on, an admin also gets the pages for running a session", () => {
-  const { main, links } = home({ sessionsEnabled: true, authenticated: true, roles: ["admin"],
+test("[home] with the session screens on, an admin has the same three pages, and Manage says what is behind it", () => {
+  const { main, text, links } = home({ sessionsEnabled: true, authenticated: true, roles: ["admin"],
     profile: { displayName: "Invented Admin" } });
   equal(main.querySelector("[data-home-account]").textContent, "Signed in as Invented Admin. Roles: admin.");
-  equal(JSON.stringify(links), JSON.stringify(["#/sessions", "#/sessions", "#/identity", "#/manage/pickup", "#/sessions/run", "#/admin/verify"]));
+  equal(JSON.stringify(links), JSON.stringify(["#/sessions", "#/sessions", "#/identity", "#/manage"]));
+  assert(text.includes("Manage: sessions, attendance, fees, admins and player verification"), text);
 });
 
 test("[home] a name is text, never markup, and an account without a name is told what the page shows instead", () => {

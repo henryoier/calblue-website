@@ -18,6 +18,7 @@ import * as defaultSession from "./session.js";
 import { createRouter, navigate, buildHash } from "./router.js";
 import { renderLayout, renderLoading, renderError, renderAccessDenied, renderConnectionStatus } from "./layout.js";
 import { homeView } from "../views/home.js";
+import { manageView } from "../views/manage.js";
 import { notFoundView } from "../views/not-found.js";
 import { signInView } from "../views/sign-in.js";
 import { identityView } from "../views/identity.js";
@@ -282,6 +283,8 @@ export function createApp({ root = document, session = defaultSession, loadClien
       { pattern: "/admin/fees", title: "Fees", auth: true, roles: ["admin"], view: renderFees },
       { pattern: "/admin/admins", title: "Admins", auth: true, roles: ["admin"], view: renderAdmins },
       { pattern: "/manage/drafts", title: "Drafts from the schedule", auth: true, view: renderDrafts },
+      // The menu's fourth entry: one page with everything an admin or a team's organiser opens.
+      { pattern: "/manage", title: "Manage", auth: true, view: () => manageView(mainEl, { roles: session.getRoles() }) },
       { pattern: "/games", title: "Sessions", view: renderSessions },
     ] : [
       // Anyone can reach this page from the menu: it says what is happening, in the home page's words.

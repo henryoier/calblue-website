@@ -83,6 +83,8 @@ function sessionAppFixture({ hash = "#/sessions", session = sessionAppSession(),
   const main = root.querySelector("#app");
   return { app, root, main, session, factory,
     nav: () => [...root.querySelectorAll("#app-nav a")].map((anchor) => anchor.textContent.trim()),
+    // The menu's own entries, in order, without the links of the note under it.
+    menu: () => [...root.querySelectorAll("#app-nav .app-nav-list a")].map((anchor) => anchor.textContent.trim()).join("|"),
     dispose() {
       app.destroy(); root.remove(); history.replaceState(null, "", originalUrl); document.title = originalTitle;
       if (previousFocus?.isConnected && typeof previousFocus.focus === "function") previousFocus.focus();
@@ -255,14 +257,14 @@ testAsync("[sessions app] running sessions needs a sign-in, and only admins get 
   const member = sessionAppFixture({ session: sessionAppSession({ authenticated: true }) });
   try {
     await member.app.start(); await sessionTestSettle();
-    t.assert(!member.nav().includes("Run sessions"), member.nav().join(","));
+    t.equal(member.menu(), "Home|Sessions|My identity", "Manage is the admins' entry");
   } finally { member.dispose(); }
   const factory = () => sessionRunTestService();
   const admin = sessionAppFixture({ hash: "#/sessions/run", factory, session: sessionAppSession({ authenticated: true, roles: ["admin"] }) });
   try {
     await admin.app.start(); await sessionTestSettle();
-    t.assert(admin.nav().includes("Run sessions"), admin.nav().join(","));
-    t.equal(admin.root.querySelector('#app-nav a[href="#/sessions/run"]').getAttribute("aria-current"), "page");
+    t.equal(admin.menu(), "Home|Sessions|My identity|Manage", "the page is reached from Manage, not from the menu");
+    t.equal(admin.root.querySelector('#app-nav a[href="#/manage"]').getAttribute("aria-current"), "true", "and belongs to Manage");
     t.equal(admin.main.querySelector("h1").textContent, "Sessions to finish");
     t.equal(admin.main.querySelectorAll("[data-run-row]").length, 1);
   } finally { admin.dispose(); }
@@ -300,7 +302,7 @@ testAsync("[sessions app] check-in still works when the walk-in helper cannot be
 });
 
 testAsync("[sessions app] the management screen handles training only when sessions are switched on", async (t) => {
-  for (const [enabled, label, title, sessions] of [[true, "Manage sessions", "Manage sessions", true],
+  for (const [enabled, label, title, sessions] of [[true, "Manage", "Manage sessions", true],
     [false, "Manage pickup", "Manage pickup games", false]]) {
     const scopes = [];
     const view = sessionAppFixture({ hash: "#/manage/pickup", enabled, session: sessionAppSession({ authenticated: true }),
@@ -309,7 +311,9 @@ testAsync("[sessions app] the management screen handles training only when sessi
       await view.app.start(); await sessionTestSettle();
       t.equal(scopes.length, 1, label);
       t.equal(scopes[0].sessions, sessions, label);
-      t.assert(view.nav().includes(label), view.nav().join(","));
+      // The signed-in account here is not an admin: with the session screens on, its menu has no entry
+      // for this screen, which it reached from the Manage page.
+      t.equal(view.nav().includes(label), !sessions, view.nav().join(","));
       t.equal(view.main.querySelector("h1").textContent, title);
       t.equal(Boolean(view.main.querySelector('[data-pickup-action="copy"]')), sessions, label);
       t.equal(document.title.startsWith(title), true, document.title);
@@ -317,7 +321,7 @@ testAsync("[sessions app] the management screen handles training only when sessi
   }
 });
 
-testAsync("[sessions app] Fees and Attendance are admin screens, in the navigation for admins only", async (t) => {
+testAsync("[sessions app] Fees and Attendance are admin screens, reached from Manage, for admins only", async (t) => {
   for (const hash of ["#/admin/fees", "#/admin/attendance"]) {
     const signedOut = sessionAppFixture({ hash });
     try {
@@ -329,7 +333,7 @@ testAsync("[sessions app] Fees and Attendance are admin screens, in the navigati
       await member.app.start(); await sessionTestSettle();
       t.equal(member.main.querySelector("h1").textContent, "You do not have access", hash);
       t.equal(member.factory.instances.length, 0, hash);
-      t.assert(!member.nav().includes("Fees") && !member.nav().includes("Attendance"), member.nav().join(","));
+      t.equal(member.menu(), "Home|Sessions|My identity", hash);
     } finally { member.dispose(); }
     const off = sessionAppFixture({ hash, enabled: false, session: sessionAppSession({ authenticated: true, roles: ["admin"] }) });
     try {
@@ -347,7 +351,8 @@ testAsync("[sessions app] Fees and Attendance are admin screens, in the navigati
     t.equal(feeScreen.main.querySelector("h1").textContent, "Fees");
     t.equal(fees.length, 1);
     t.equal(fees[0].scope.isCurrent(), true);
-    t.assert(["Run sessions", "Attendance", "Fees"].every((label) => feeScreen.nav().includes(label)), feeScreen.nav().join(","));
+    t.equal(feeScreen.menu(), "Home|Sessions|My identity|Manage");
+    t.equal(feeScreen.root.querySelector('#app-nav a[href="#/manage"]').getAttribute("aria-current"), "true");
     feeScreen.session.set({ roles: [] });
     await sessionTestSettle();
     t.equal(fees[0].scope.isCurrent(), false, "the screen stops being current when the admin role goes");
@@ -360,8 +365,65 @@ testAsync("[sessions app] Fees and Attendance are admin screens, in the navigati
     await reportScreen.app.start(); await sessionTestSettle();
     t.equal(reportScreen.main.querySelector("h1").textContent, "Attendance");
     t.equal(reports[0].service.calls.report.length, 1);
-    t.equal(reportScreen.root.querySelector('#app-nav a[href="#/admin/attendance"]').getAttribute("aria-current"), "page");
+    t.equal(reportScreen.root.querySelector('#app-nav a[href="#/admin/attendance"]'), null, "the page is reached from Manage, not from the menu");
+    t.equal(reportScreen.root.querySelector('#app-nav a[href="#/manage"]').getAttribute("aria-current"), "true");
   } finally { reportScreen.dispose(); }
+});
+
+testAsync("[sessions app] Manage is one page: an admin has six places on it and the menu's entry; anyone else signed in has two places and no entry", async (t) => {
+  const places = (view) => [...view.main.querySelectorAll("[data-manage] .app-manage-list a")].map((link) =>
+    `${link.textContent.trim()} ${link.getAttribute("href")}`).join("|");
+  const admin = sessionAppFixture({ hash: "#/manage", session: sessionAppSession({ authenticated: true, roles: ["admin"] }) });
+  try {
+    await admin.app.start(); await sessionTestSettle();
+    t.equal(admin.main.querySelector("h1").textContent, "Manage");
+    t.equal(document.title.startsWith("Manage"), true, document.title);
+    t.equal(places(admin), "Manage sessions #/manage/pickup|Run sessions #/sessions/run|Attendance #/admin/attendance|"
+      + "Fees #/admin/fees|Admins #/admin/admins|Verify players #/admin/verify");
+    t.equal(admin.main.querySelector("[data-manage-note]"), null);
+    t.equal(admin.root.querySelector('#app-nav a[href="#/manage"]').getAttribute("aria-current"), "page");
+    t.equal(admin.factory.instances.length, 0, "the page asks the database nothing");
+  } finally { admin.dispose(); }
+  for (const roles of [[], ["player"], ["treasurer"]]) {
+    const member = sessionAppFixture({ hash: "#/manage", session: sessionAppSession({ authenticated: true, roles }) });
+    try {
+      await member.app.start(); await sessionTestSettle();
+      t.equal(member.main.querySelector("h1").textContent, "Manage", JSON.stringify(roles));
+      t.equal(places(member), "Manage sessions #/manage/pickup|Run sessions #/sessions/run", JSON.stringify(roles));
+      t.assert(member.main.querySelector("[data-manage-note]").textContent.includes("for admins and team organisers"));
+      t.equal(member.menu(), "Home|Sessions|My identity", "the entry is the admins'; a team's organiser comes from the home page");
+    } finally { member.dispose(); }
+  }
+  const visitor = sessionAppFixture({ hash: "#/manage" });
+  try {
+    await visitor.app.start(); await sessionTestSettle();
+    t.equal(visitor.main.querySelector("h1").textContent, "Sign in required");
+    t.equal(visitor.menu(), "Home|Sessions");
+  } finally { visitor.dispose(); }
+  const off = sessionAppFixture({ hash: "#/manage", enabled: false, session: sessionAppSession({ authenticated: true, roles: ["admin"] }) });
+  try {
+    await off.app.start(); await sessionTestSettle();
+    t.equal(off.main.querySelector("h1").textContent, "Page not found", "the page exists with the session screens");
+    t.assert(!off.menu().split("|").includes("Manage"), off.menu());
+  } finally { off.dispose(); }
+});
+
+testAsync("[sessions app] every place on Manage opens its page, and the menu keeps Manage marked", async (t) => {
+  const session = () => sessionAppSession({ authenticated: true, roles: ["admin"] });
+  const view = sessionAppFixture({ hash: "#/manage", session: session(), factory: () => sessionRunTestService(),
+    pickupFactory: () => pickupTestService([]), adminFactory: () => adminTestService(), feeFactory: () => feeTestService() });
+  try {
+    await view.app.start(); await sessionTestSettle();
+    for (const [href, heading] of [["#/manage/pickup", "Manage sessions"], ["#/sessions/run", "Sessions to finish"],
+      ["#/admin/fees", "Fees"], ["#/admin/admins", "Admins"]]) {
+      location.hash = "#/manage"; await sessionTestSettle(); await sessionTestSettle();
+      t.equal(view.main.querySelector("h1").textContent, "Manage", href);
+      view.main.querySelector(`[data-manage] a[href="${href}"]`).click();
+      await sessionTestSettle(); await sessionTestSettle();
+      t.equal(view.main.querySelector("h1").textContent, heading, href);
+      t.equal(view.root.querySelector('#app-nav a[href="#/manage"]').getAttribute("aria-current"), "true", href);
+    }
+  } finally { view.dispose(); }
 });
 
 testAsync("[sessions app] the Admins page is for admins only and knows which account is signed in", async (t) => {
@@ -369,7 +431,7 @@ testAsync("[sessions app] the Admins page is for admins only and knows which acc
   try {
     await member.app.start(); await sessionTestSettle();
     t.equal(member.main.querySelector("h1").textContent, "You do not have access");
-    t.assert(!member.nav().includes("Admins"), member.nav().join(","));
+    t.equal(member.menu(), "Home|Sessions|My identity");
   } finally { member.dispose(); }
   const built = [];
   const admin = sessionAppFixture({ hash: "#/admin/admins", session: sessionAppSession({ authenticated: true, roles: ["admin"] }),
@@ -378,7 +440,7 @@ testAsync("[sessions app] the Admins page is for admins only and knows which acc
     await admin.app.start(); await sessionTestSettle();
     t.equal(admin.main.querySelector("h1").textContent, "Admins");
     t.equal(built.length, 1);
-    t.assert(admin.nav().includes("Admins"), admin.nav().join(","));
+    t.equal(admin.menu(), "Home|Sessions|My identity|Manage");
     // The invented admin has the id of the fixture's signed-in account: the page must know it is them.
     t.equal(admin.main.querySelector("[data-admin-self]").textContent, "you");
     t.equal(admin.main.querySelectorAll("[data-admin-remove]").length, 0, "nobody removes their own admin role");

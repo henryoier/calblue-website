@@ -39,6 +39,30 @@ test("[layout] signed-in chrome with a long email fits a 360px container", () =>
   fixture.remove();
 });
 
+test("[layout] with the session screens on, the menu marks the entry the open page belongs to", () => {
+  const draw = (currentPath, state = { authenticated: true, roles: ["admin"] }) => {
+    const headerEl = document.createElement("header");
+    const navEl = document.createElement("nav");
+    const footerEl = document.createElement("footer");
+    layout.renderLayout({ headerEl, navEl, footerEl, profile: { displayName: "Invented Admin" }, session: null, currentPath,
+      supabaseConfigured: true, sessionsEnabled: true, ...state });
+    return [...navEl.querySelectorAll(".app-nav-list a")].map((link) =>
+      `${link.textContent.trim()}${link.hasAttribute("aria-current") ? "=" + link.getAttribute("aria-current") : ""}`).join("|");
+  };
+  equal(draw("/"), "Home=page|Sessions|My identity|Manage");
+  equal(draw("/sessions"), "Home|Sessions=page|My identity|Manage");
+  equal(draw("/sessions/c0340000-0000-4000-8000-000000000001"), "Home|Sessions=true|My identity|Manage");
+  equal(draw("/identity"), "Home|Sessions|My identity=page|Manage");
+  equal(draw("/manage"), "Home|Sessions|My identity|Manage=page");
+  for (const path of ["/manage/pickup", "/sessions/run", "/admin/fees", "/admin/admins", "/admin/verify"]) {
+    equal(draw(path), "Home|Sessions|My identity|Manage=true", path);
+  }
+  equal(draw("/sign-in", { authenticated: false, roles: [] }), "Home|Sessions");
+  // A member who is not an admin has three entries; a page behind Manage marks none of them.
+  equal(draw("/identity", { authenticated: true, roles: [] }), "Home|Sessions|My identity=page");
+  equal(draw("/manage", { authenticated: true, roles: ["player"] }), "Home|Sessions|My identity");
+});
+
 testAsync("[layout] a real 360px viewport fits chrome and readable app content", async (t) => {
   const frame = document.createElement("iframe");
   frame.title = "360px layout fixture";

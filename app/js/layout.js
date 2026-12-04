@@ -15,28 +15,39 @@ export const NAV_ITEMS = [
   { href: "#/admin/clubs", path: "/admin/clubs", label: "Clubs & teams", roles: ["admin"] },
 ];
 
-// Shown in place of the "Games" placeholder once session sign-up is switched on.
+// With the session screens on, the menu is short: Home and Sessions for everyone, My identity
+// for a signed-in account, and Manage for an admin. Everything an admin does stands on one page,
+// Manage (views/manage.js). (The owner's request of 2026-12-03: an admin's menu had twelve
+// entries, one for each screen.)
 export const SESSIONS_NAV_ITEM = { href: "#/sessions", path: "/sessions", label: "Sessions" };
-// Captains hold grants in the database, not a global role, so they reach the same screen from a
-// note on the session list. Admins also get it in the navigation.
-export const SESSIONS_ADMIN_NAV_ITEMS = [
-  { href: "#/sessions/run", path: "/sessions/run", label: "Run sessions", roles: ["admin"] },
-  { href: "#/admin/attendance", path: "/admin/attendance", label: "Attendance", roles: ["admin"] },
-  { href: "#/admin/fees", path: "/admin/fees", label: "Fees", roles: ["admin"] },
-  { href: "#/admin/admins", path: "/admin/admins", label: "Admins", roles: ["admin"] },
-];
+// The entry is the admins'. A team's organisers, whose grants live in the database and not in the
+// roles array, reach the same page from the home page; the page shows an account what it may
+// open, and each screen behind it refuses whoever has no right to it.
+export const MANAGE_NAV_ITEM = { href: "#/manage", path: "/manage", label: "Manage", roles: ["admin"] };
+const SESSIONS_MENU = [NAV_ITEMS.find((item) => item.path === "/"), SESSIONS_NAV_ITEM,
+  NAV_ITEMS.find((item) => item.path === "/identity"), MANAGE_NAV_ITEM];
 
 export function visibleNavItems({ authenticated = false, roles = [], sessionsEnabled = false } = {}) {
   // Match the exact, typed JWT role array accepted by migration 0003.
   const available = new Set(Array.isArray(roles) && roles.every((role) => typeof role === "string") ? roles : []);
-  const items = sessionsEnabled === true
-    ? NAV_ITEMS.flatMap((item) => item.path === "/games" ? [SESSIONS_NAV_ITEM, ...SESSIONS_ADMIN_NAV_ITEMS]
-      : item.path === "/manage/pickup" ? [{ ...item, label: "Manage sessions" }] : [item]) : NAV_ITEMS;
-  return items.filter((item) => {
+  return (sessionsEnabled === true ? SESSIONS_MENU : NAV_ITEMS).filter((item) => {
     if (item.auth && !authenticated) return false;
     if (!item.roles || item.roles.length === 0) return true;
     return authenticated && item.roles.some((role) => available.has(role));
   });
+}
+
+/**
+ * The menu entry a page belongs to, by its path. With the four-entry menu most pages are not in
+ * the menu themselves: a session's page belongs to Sessions, and everything an organiser or an
+ * admin opens from the Manage page belongs to Manage.
+ */
+export function navSection(path, sessionsEnabled = false) {
+  if (sessionsEnabled !== true || typeof path !== "string") return path;
+  if (path === "/manage" || path.startsWith("/manage/") || path.startsWith("/admin/")
+    || path === "/sessions/run" || /^\/sessions\/[^/]+\/check-in$/.test(path)) return "/manage";
+  if (path === "/sessions" || path.startsWith("/sessions/") || path === "/games") return "/sessions";
+  return path;
 }
 
 export function renderLayout({
@@ -59,6 +70,7 @@ export function renderLayout({
   onEndPreview,
 }) {
   const items = visibleNavItems({ authenticated, roles, sessionsEnabled });
+  const section = navSection(currentPath, sessionsEnabled);
   const displayName = profile?.displayName
     || profile?.email
     || session?.user?.email
@@ -94,7 +106,8 @@ export function renderLayout({
     <ul class="app-nav-list">
       ${items.map((item) => html`
         <li>
-          <a href="${item.href}"${item.path === currentPath ? raw(' aria-current="page"') : null}>
+          <a href="${item.href}"${item.path === currentPath ? raw(' aria-current="page"')
+            : item.path === section ? raw(' aria-current="true"') : null}>
             ${item.label}
           </a>
         </li>

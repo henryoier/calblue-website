@@ -24,9 +24,9 @@ export function homeView(mainEl, { profile, roles, authenticated, session, sessi
         <ul class="app-home-links">
           <li><a href="#/sessions">Sessions</a>: training, pickup and games</li>
           ${authenticated ? html`<li><a href="#/identity">My identity</a>: your player details</li>` : null}
-          ${authenticated ? html`<li><a href="#/manage/pickup">Manage sessions</a>: create and publish sessions, for administrators and team organisers</li>` : null}
-          ${admin ? html`<li><a href="#/sessions/run">Run sessions</a>: check-in and finishing</li>` : null}
-          ${admin ? html`<li><a href="#/admin/verify">Verify players</a>: review pending identities and search decisions</li>` : null}
+          ${authenticated ? html`<li><a href="#/manage">Manage</a>: ${admin
+            ? "sessions, attendance, fees, admins and player verification"
+            : "create and run sessions, for administrators and team organisers"}</li>` : null}
         </ul>
       </section>
     `);
