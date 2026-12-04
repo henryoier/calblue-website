@@ -79,10 +79,18 @@ export function safeReturnTo(input) {
   return SAFE_ROUTES.has(path) || SAFE_SESSION_ROUTE.test(path) ? "#" + path : "#/";
 }
 
+// The addresses a sign-in email may come back to, and so the only ones a link or a new account can
+// be asked for at. The Supabase project lists the same ones (Authentication, URL Configuration,
+// Redirect URLs): an address on one list and not on the other still fails.
+// https://calbluefc.com/app/ is where the public site serves the app today.
+// https://app.calbluefc.com/ is the separate origin planned for launch (docs/design/DESIGN.md §2).
+// What sharing the public site's origin means: app/sign-in.md, "The app at calbluefc.com/app/".
+const AUTH_REDIRECT_ADDRESSES = Object.freeze(["https://calbluefc.com/app/", "https://app.calbluefc.com/",
+  "http://localhost:8080/app/", "http://localhost:8091/app/"]);
+
 export function allowedRedirectUrl(location) {
   const address = (location?.origin || "") + (location?.pathname || "");
-  return ["https://app.calbluefc.com/", "http://localhost:8080/app/", "http://localhost:8091/app/"]
-    .includes(address) ? address : null;
+  return AUTH_REDIRECT_ADDRESSES.includes(address) ? address : null;
 }
 
 export function normalizeEmail(input) {

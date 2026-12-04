@@ -182,16 +182,50 @@ python3 -m http.server 8091 --bind 127.0.0.1
 ```
 
 Use `http://localhost:8091/app/`, not `127.0.0.1`, a worktree file URL or an arbitrary port.
-The exact owner-confirmed callback allow-list is:
+The callback allow-list in `js/auth.js` is exactly:
 
+- `https://calbluefc.com/app/` (where the public site serves the app today: see "The app at
+  calbluefc.com/app/" below)
+- `https://app.calbluefc.com/` (the separate origin planned for launch, not provisioned)
 - `http://localhost:8080/app/`
 - `http://localhost:8091/app/`
-- `https://app.calbluefc.com/` (planned hosting, not provisioned by this PR)
 
 The request uses the exact root callback URL, without return-route query/hash parameters. The
 intended route stays in browser storage. If another preview already occupies the chosen port,
 do not terminate an unrelated process: stop the known preview or coordinate switching it first.
-The public site's `/app/` URL is not automatically an approved email callback origin.
+The app accepts a callback only at one of these, and the Supabase project must list the same
+address under Authentication, URL Configuration, Redirect URLs: an address on one list and not on
+the other still fails. `http://calbluefc.com/app/` (plain http), `https://www.calbluefc.com/app/`
+and `https://calbluefc.com/app/index.html` are not on the list.
+
+## The app at calbluefc.com/app/
+
+`docs/design/DESIGN.md` §2 puts the app on its own origin, `app.calbluefc.com`, so that nothing
+private shares an origin with the public pages. That origin is not provisioned: GitHub Pages
+serves one custom domain for this repository, so it needs a route of its own in front. For the
+try-out with a small group in December 2026 the app is used where the site already serves it,
+`https://calbluefc.com/app/`. The separate origin stays the plan for launch.
+
+What sharing the origin means:
+
+- A signed-in browser keeps its session in the origin's storage. Any script a public page runs
+  could read it. On 2026-12-03 the public pages ran the site's own scripts only; YouTube,
+  Instagram and Google Drive appear as links and frames, which cannot read another origin's
+  storage. `tests/test_public_page_scripts.py` holds that: it fails when a public page, a script
+  written into one, the designs registry or one of the site's script files names a script on
+  another site. **Before any such script is added (analytics, an embed, a widget), move the app
+  to its own origin.**
+- The app itself loads one script from elsewhere, as it always has: the pinned Supabase client
+  from jsDelivr (`js/supabase.js`, `SUPABASE_CLIENT_VERSION` in `config.js`).
+- Moving to `app.calbluefc.com` later costs every member one sign-in: storage does not follow to
+  another origin.
+
+What the owner sets in the Supabase project for this address: Site URL
+`https://calbluefc.com/app/`, and the same address among the Redirect URLs. In Cloudflare,
+"Always Use HTTPS" must stay on. It was off until 2026-12-03, so the site also answered over
+plain http; since that day `http://calbluefc.com/app/` answers with a redirect to https. At a
+plain-http address the app asks for no sign-in email and creates no account, but a password
+could still be typed into a page that was not sent encrypted.
 
 ## Owner acceptance tests
 

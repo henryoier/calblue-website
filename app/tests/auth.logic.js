@@ -25,16 +25,21 @@ export function authTestEnvironment(overrides = {}) {
 }
 
 export function authLogicTests(auth, t) {
-  t.test("auth redirect URLs are exactly the three configured origin/path pairs", () => {
+  t.test("auth redirect URLs are exactly the four configured origin/path pairs", () => {
     for (const [origin, pathname] of [["http://localhost:8080", "/app/"],
-      ["http://localhost:8091", "/app/"], ["https://app.calbluefc.com", "/"]]) {
+      ["http://localhost:8091", "/app/"], ["https://app.calbluefc.com", "/"], ["https://calbluefc.com", "/app/"]]) {
       t.equal(auth.allowedRedirectUrl({ origin, pathname, search: "?code=secret", hash: "#/identity" }), origin + pathname);
     }
     for (const [origin, pathname] of [["http://127.0.0.1:8080", "/app/"],
       ["http://localhost:8081", "/app/"], ["http://localhost:8080", "/app"],
       ["https://app.calbluefc.com.evil.example", "/"], ["http://app.calbluefc.com", "/"],
-      ["https://app.calbluefc.com", "/app/"], ["https://app.calbluefc.com", "/?next=evil"]]) {
-      t.equal(auth.allowedRedirectUrl({ origin, pathname }), null);
+      ["https://app.calbluefc.com", "/app/"], ["https://app.calbluefc.com", "/?next=evil"],
+      // The site's own address is the secure one, with the trailing slash, and nothing near it.
+      ["http://calbluefc.com", "/app/"], ["https://www.calbluefc.com", "/app/"], ["https://calbluefc.com", "/app"],
+      ["https://calbluefc.com", "/app/index.html"], ["https://calbluefc.com", "/"], ["https://calbluefc.com", "/app//"],
+      ["https://calbluefc.com", "/APP/"], ["https://calbluefc.com.evil.example", "/app/"],
+      ["https://evilcalbluefc.com", "/app/"], ["https://calbluefc.com:8443", "/app/"]]) {
+      t.equal(auth.allowedRedirectUrl({ origin, pathname }), null, origin + pathname);
     }
   });
 

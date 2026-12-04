@@ -300,7 +300,7 @@ testAsync("[auth] a typed code signs in with the email and the code, and leads t
 
 testAsync("[auth] a typed code needs no stored request and works at any address", async (t) => {
   // The page inside a chat app's browser: nothing was requested here, and its address is not a redirect address.
-  const environment = authTestEnvironment({ origin: "https://calbluefc.com", pathname: "/app/" });
+  const environment = authTestEnvironment({ origin: "https://elsewhere.example", pathname: "/app/" });
   const client = codeClient();
   const result = await auth.createAuthFlow(environment).verifyCode(client, "member@example.com", "654321");
   t.equal(result.signedIn, true);
@@ -389,7 +389,7 @@ testAsync("[auth password] a password signs in with the trimmed email and the pa
 
 testAsync("[auth password] a password needs no stored request and works at any address", async (t) => {
   // The page inside a chat app's browser, at an address that is not a redirect address.
-  const environment = authTestEnvironment({ origin: "https://calbluefc.com", pathname: "/app/" });
+  const environment = authTestEnvironment({ origin: "https://elsewhere.example", pathname: "/app/" });
   t.equal((await auth.createAuthFlow(environment).signInWithPassword(passwordClient(), "member@example.com", "long enough")).signedIn, true);
   const blocked = authTestEnvironment();
   blocked.storage.setItem = () => { throw new Error("blocked"); };
@@ -465,7 +465,7 @@ testAsync("[auth password] creating an account: each refusal is named, and attem
   await rejectsCode(tried(refusedWith(429, "over_email_send_rate_limit")), "rate_limited", t);
   await rejectsCode(tried(refusedWith(500, "unexpected_failure")), "create_failed", t);
   await rejectsCode(tried(() => { throw new Error("offline"); }), "create_failed", t);
-  await rejectsCode(tried(undefined, authTestEnvironment({ origin: "https://calbluefc.com", pathname: "/app/" })), "unsupported_origin", t);
+  await rejectsCode(tried(undefined, authTestEnvironment({ origin: "https://elsewhere.example", pathname: "/app/" })), "unsupported_origin", t);
   const blocked = authTestEnvironment();
   blocked.storage.setItem = () => { throw new Error("blocked"); };
   await rejectsCode(tried(undefined, blocked), "storage_unavailable", t);
@@ -482,7 +482,7 @@ testAsync("[auth password] creating an account: each refusal is named, and attem
 
 testAsync("[auth password] a signed-in account sets a password; each refusal is named", async (t) => {
   const client = passwordClient();
-  const flow = auth.createAuthFlow(authTestEnvironment({ origin: "https://calbluefc.com", pathname: "/app/" }));
+  const flow = auth.createAuthFlow(authTestEnvironment({ origin: "https://elsewhere.example", pathname: "/app/" }));
   t.equal(JSON.stringify(await flow.setPassword(client, "long enough")), JSON.stringify({ saved: true }));
   t.equal(JSON.stringify(client.calls), JSON.stringify([["update", { password: "long enough" }]]));
   const tried = (answer) => auth.createAuthFlow(authTestEnvironment()).setPassword(passwordClient({ update: answer }), "long enough");
@@ -516,4 +516,40 @@ testAsync("[auth password] one sign-in operation at a time, and a cancelled one 
   cancelled.clearPending(); // a sign-out meanwhile
   late.resolve(PASSWORD_SESSION);
   await rejectsCode(waiting, "auth_busy", t);
+});
+
+testAsync("[auth] at calbluefc.com/app/ a sign-in email, a new account and the link that comes back all use that address", async (t) => {
+  const site = (overrides = {}) => authTestEnvironment({ origin: "https://calbluefc.com", pathname: "/app/", ...overrides });
+  const client = authClient();
+  await auth.createAuthFlow(site()).requestLink(client, "member@example.com", "#/sessions");
+  t.equal(client.calls.links.length, 1);
+  t.equal(client.calls.links[0].options.emailRedirectTo, "https://calbluefc.com/app/");
+  const account = passwordClient();
+  t.equal((await auth.createAuthFlow(site()).createAccount(account, "new@example.com", "long enough")).confirm, true);
+  t.equal(account.calls[0][0], "signUp");
+  t.equal(account.calls[0][1].options.emailRedirectTo, "https://calbluefc.com/app/");
+  // The link in the email comes back to the same address: its code is exchanged and the address is cleaned.
+  const back = site({ search: "?code=synthetic-code_123" });
+  pending(back, "#/sessions");
+  const returning = authClient();
+  const result = await auth.createAuthFlow(back).completeCallback(returning);
+  t.equal(result.handled, true);
+  t.equal(result.error, undefined);
+  t.equal(result.returnTo, "#/sessions");
+  t.equal(returning.calls.exchanges.join(), "synthetic-code_123");
+  t.equal(back.replacements[0], "https://calbluefc.com/app/#/sign-in");
+});
+
+testAsync("[auth] plain http, the www host and the page's file name are not the site's address: no email is asked for", async (t) => {
+  for (const [origin, pathname] of [["http://calbluefc.com", "/app/"], ["https://www.calbluefc.com", "/app/"],
+    ["https://calbluefc.com", "/app/index.html"], ["https://calbluefc.com", "/app"]]) {
+    const client = authClient();
+    await rejectsCode(auth.createAuthFlow(authTestEnvironment({ origin, pathname })).requestLink(client, "member@example.com"),
+      "unsupported_origin", t);
+    t.equal(client.calls.links.length, 0, origin + pathname);
+    const account = passwordClient();
+    await rejectsCode(auth.createAuthFlow(authTestEnvironment({ origin, pathname })).createAccount(account, "new@example.com", "long enough"),
+      "unsupported_origin", t);
+    t.equal(account.calls.length, 0, origin + pathname);
+  }
 });

@@ -194,9 +194,11 @@ For administrator review or a future project replacement:
    contain only public browser settings; the SDK version is pinned separately in the same file.
 3. In Supabase Authentication settings, enable the Email provider and email confirmations;
    confirm email magic-link sign-in is available. Follow the issue #30 sign-in guide for end-to-end tests.
-4. Use the planned production Site URL **`https://app.calbluefc.com/`**, matching DESIGN.md §2.
-   Add exact redirect allow-list entries for `https://app.calbluefc.com/`,
-   `http://localhost:8080/app/` and `http://localhost:8091/app/` for these local previews.
+4. The planned production Site URL is **`https://app.calbluefc.com/`**, matching DESIGN.md §2.
+   Until that origin exists the app is used at **`https://calbluefc.com/app/`**, where the site
+   serves it: use that as the Site URL for the try-out (see `sign-in.md`, "The app at
+   calbluefc.com/app/"). Add exact redirect allow-list entries for `https://calbluefc.com/app/`,
+   `https://app.calbluefc.com/`, `http://localhost:8080/app/` and `http://localhost:8091/app/`.
    Avoid broad wildcard redirects. The production app origin is a plan, not a deployment made
    by this PR; do not launch private member features until it is correctly hosted and tested.
 5. On 2026-09-17 the owner applied migrations 0001–0003 to the configured project, passed the
