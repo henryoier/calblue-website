@@ -61,7 +61,7 @@ const auth = { safeReturnTo, allowedRedirectUrl, normalizeEmail, parseAuthCallba
 """
 
 RUN = """
-const identity = { createIdentityService, validateIdentity, identityToday, IDENTITY_LIMITS };
+const identity = { createIdentityService, validateIdentity, identityToday, identityPicture, IDENTITY_LIMITS };
 identityLogicTests(identity, { test, assert, equal });
 identityDataTests(identity, { testAsync });
 const verification = { createVerificationService, validateVerificationSearch, validateVerificationDecision, VERIFICATION_LIMITS };
@@ -74,7 +74,7 @@ pickupDataTests(pickup, { testAsync });
 pickupSessionDataTests(pickup, { testAsync });
 draftLogicTests({ DRAFT_LIMITS, DRAFT_CLUB_ZONE, draftCleanFixtures, draftLoadFixtures, draftSuggestions }, { test, assert, equal, testAsync });
 const sessions = { SESSION_LIMITS, createSessionPeopleService, createSessionService, sessionActionLabel,
-  sessionAttendanceLabel, sessionAvatar, sessionChargeText, sessionChoice, sessionCleanDetail, sessionCleanList,
+  sessionAttendanceLabel, sessionAvatar, sessionChargeText, sessionChoice, sessionChineseName, sessionCleanDetail, sessionCleanList,
   sessionCleanPreview, sessionCleanReport, sessionCleanToFinish, sessionClockText, sessionClubToday,
   sessionCountsText, sessionDate, sessionDayText, sessionFeeText, sessionGuestName, sessionId, sessionListName,
   sessionNamePattern, sessionNotPlayedText, sessionPhoto, sessionPlacesText, sessionPlayedText,

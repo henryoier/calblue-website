@@ -1,10 +1,11 @@
-// A round avatar: the league's small photo of a player when there is one, over two characters of
-// the name on a colour (sessionAvatar). The characters are drawn by the stylesheet from
-// data-initials and stay under the photo, so they show while it loads and when it cannot be loaded.
+// A round avatar: a picture of the player when there is one (their own, or the league's small
+// photo of them), over two characters of the name on a colour (sessionAvatar). The characters are
+// drawn by the stylesheet from data-initials and stay under the picture, so they show while it
+// loads and when it cannot be loaded.
 import { html } from "../js/dom.js";
 import { sessionAvatar, sessionPhoto } from "../js/sessions.js";
 
-/** `photo` is shown only when it is one of the league's small photos (sessionPhoto). */
+/** `photo` is shown only when it is a picture a list may show (sessionPhoto). */
 export function avatarTemplate(name, photo = null) {
   const avatar = sessionAvatar(name);
   const address = sessionPhoto(photo);

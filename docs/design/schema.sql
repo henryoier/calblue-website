@@ -4929,3 +4929,101 @@ begin
   end if;
   return new;
 end $$;
+
+-- =====================================================================
+-- 17. A PLAYER'S OWN PICTURE, CHINESE NAME AND CONTACT  (owner request of 2026-12-04 — additive after 0009)
+-- =====================================================================
+
+-- An identity can carry a picture of its own, a Chinese name, and how to
+-- reach the person: a WeChat ID and a phone number. All four are optional.
+-- Whoever manages the identity writes them through the table, as they write
+-- its name: row-level security already limits a write to the account itself,
+-- the guardian of a child's identity, and the admins.
+--
+-- avatar is a small JPEG as a data address, at most 12000 characters (about
+-- 9 KB): the app scales a chosen photo down to 128 by 128 before it is sent.
+-- It is kept in the row, so that a list is one answer from the database and
+-- needs no file storage.
+--
+-- Who sees what:
+--   - the picture and the Chinese name show beside the name on a session's
+--     list and its waitlist, which anyone can read. The picture shows in
+--     place of the league's photo of a linked player;
+--   - the WeChat ID and the phone number are read through the table only:
+--     by the account itself, a child's guardian and the admins, as row-level
+--     security has it. No list and no function returns them.
+alter table public.players
+  add column avatar text,
+  add column chinese_name text,
+  add column wechat_id text,
+  add column phone text,
+  add constraint players_avatar_format
+    check (avatar is null or (char_length(avatar) <= 12000
+           and avatar ~ '^data:image/jpeg;base64,[A-Za-z0-9+/]+={0,2}$')),
+  add constraint players_chinese_name_format
+    check (chinese_name is null or (char_length(chinese_name) between 1 and 40
+           and chinese_name = btrim(chinese_name) and chinese_name !~ '[[:cntrl:]]')),
+  add constraint players_wechat_id_format
+    check (wechat_id is null or (char_length(wechat_id) between 1 and 40
+           and wechat_id = btrim(wechat_id) and wechat_id !~ '[[:cntrl:]]')),
+  add constraint players_phone_format
+    check (phone is null or phone ~ '^[0-9+() .-]{5,40}$');
+
+-- The picture a list may show for a player: their own, else the league's
+-- small photo of them, else nothing.
+create function public.list_player_photo(p_avatar text, p_url text) returns text
+language sql immutable security definer set search_path = '' as $$
+  select case when char_length(p_avatar) <= 12000
+                   and p_avatar ~ '^data:image/jpeg;base64,[A-Za-z0-9+/]+={0,2}$'
+    then p_avatar else public.list_photo_url(p_url) end
+$$;
+
+-- The released session_detail, replaced so that each name on the list and on
+-- the waitlist carries the picture a list may show for that player (their
+-- own before the league's) and their Chinese name. The check-in roster is as
+-- it was: it is drawn without pictures, so it does not carry them a second
+-- time. Nothing else differs, and its privileges stay as 0006 left them.
+create or replace function public.session_detail(p_session uuid, p_device text default null) returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare game public.games; staff boolean; attendees jsonb; waitlist jsonb; roster jsonb;
+  phone_hash text := public.session_device_hash(p_device);
+begin
+  if p_session is null or (p_device is not null and phone_hash is null) then
+    raise exception 'session_invalid' using errcode = '22023';
+  end if;
+  game := public.session_game(p_session);
+  staff := auth.uid() is not null and (public.is_admin() or public.manages_game(p_session));
+  select coalesce(jsonb_agg(jsonb_build_object('display_name', pl.display_name,
+      'jersey_number', r.jersey_number, 'participation', r.participation,
+      'team_id', r.session_team_id, 'photo_url', public.list_player_photo(pl.avatar, pl.photo_url),
+      'chinese_name', pl.chinese_name)
+      order by r.registered_at, r.id), '[]'::jsonb) into attendees
+    from public.game_registrations r join public.players pl on pl.id = r.player_id
+   where r.game_id = p_session and r.status = 'registered'
+     and r.participation in ('player','keeper');
+  select coalesce(jsonb_agg(jsonb_build_object('display_name', pl.display_name, 'photo_url', public.list_player_photo(pl.avatar, pl.photo_url),
+      'chinese_name', pl.chinese_name)
+      order by r.registered_at, r.id), '[]'::jsonb) into waitlist
+    from public.game_registrations r join public.players pl on pl.id = r.player_id
+   where r.game_id = p_session and r.status = 'waitlisted'
+     and r.participation in ('player','keeper');
+  if staff then
+    select coalesce(jsonb_agg(jsonb_build_object('player_id', r.player_id,
+        'display_name', pl.display_name, 'jersey_number', r.jersey_number,
+        'positions', r.positions, 'participation', r.participation, 'status', r.status,
+        'attendance', r.attendance, 'late_cancel', r.late_cancel,
+        'registered_at', r.registered_at, 'billable', pl.payer_account_id is not null,
+        'team_id', case when r.status = 'registered' then r.session_team_id end, 'photo_url', public.list_photo_url(pl.photo_url))
+        order by r.registered_at, r.id), '[]'::jsonb) into roster
+      from public.game_registrations r join public.players pl on pl.id = r.player_id
+     where r.game_id = p_session;
+  end if;
+  return jsonb_build_object('session', public.session_summary(p_session),
+    'viewer', jsonb_build_object('signed_in', auth.uid() is not null, 'can_check_in', staff,
+      'is_admin', auth.uid() is not null and public.is_admin()),
+    'my_sign_ups', public.session_my_sign_ups(p_session, phone_hash),
+    'players', public.session_my_players(phone_hash),
+    'attendees', attendees, 'waitlist', waitlist, 'roster', roster);
+end $$;
+
+revoke all on function public.list_player_photo(text, text) from public, anon, authenticated;

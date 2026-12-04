@@ -6,6 +6,7 @@ import { identityView } from "../views/identity.js";
 import { testAsync } from "./runner.js";
 import { sessionTestSettle } from "./sessions.test.js";
 import { leagueTestService, leagueTestPhoto, LEAGUE_TEST_ME } from "./league-picker.test.js";
+import { TEST_PICTURES } from "./pictures.js";
 
 async function withBlock(setup, run) {
   const previousFocus = document.activeElement;
@@ -169,6 +170,35 @@ testAsync("[identity league] not linked yet: the picker is offered, closed", asy
     t.equal(view.button("unlink"), null);
     t.equal(view.status().textContent, "");
     t.equal(view.league.calls.lists.length, 0, "the league's lists are fetched only when the picker is opened");
+  });
+});
+
+testAsync("[identity league] a member with a picture of their own keeps it: the block shows it and says so", async (t) => {
+  const picture = TEST_PICTURES.A;
+  await withBlock({}, async (view) => {
+    view.block.show("Demo Member", picture);
+    await sessionTestSettle();
+    await view.pick(701, "nccsf:12345");
+    t.equal(view.league.calls.link.length, 1);
+    t.equal(view.status().textContent, "Linked. Your own picture stays beside your name on the session lists.");
+    t.assert(view.text().includes("Linked to your record in the NCCSF league. Your own picture shows beside your name on the session lists."), view.text());
+    t.equal(view.root.querySelector(".app-avatar img").getAttribute("src"), picture, "their own picture, not the league's photo");
+    // The avatar then holds the league's photo; this page fetches nothing from another site, so
+    // the photo may already have been taken away, leaving the initials.
+    const leaguePhoto = () => {
+      const image = view.root.querySelector(".app-avatar img");
+      return !image || image.getAttribute("src") === leagueTestPhoto(12345, "jpg");
+    };
+    // Without the picture, the league's photo and its sentence again.
+    view.block.show("Demo Member", null);
+    await sessionTestSettle();
+    t.assert(view.text().includes("Your league photo shows beside your name on the session lists."), view.text());
+    t.assert(leaguePhoto(), "the league's photo, not a picture of their own");
+    // What is not a picture an identity can keep is not shown as one.
+    view.block.show("Demo Member", "https://photos.example.invalid/custom.jpg");
+    await sessionTestSettle();
+    t.assert(view.text().includes("Your league photo shows beside your name on the session lists."), view.text());
+    t.assert(leaguePhoto(), "an address that is no picture of their own is not shown");
   });
 });
 

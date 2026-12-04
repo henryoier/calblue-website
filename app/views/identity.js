@@ -1,17 +1,25 @@
 import { html, mount } from "../js/dom.js";
-import { validateIdentity, identityToday, IDENTITY_LIMITS } from "../js/identity.js";
+import { validateIdentity, identityToday, identityPicture, IDENTITY_LIMITS } from "../js/identity.js";
+import { avatarTemplate, avatarFallback } from "./avatar.js";
 import { identityLeague } from "./identity-league.js";
 import { passwordBlock } from "./password.js";
+import { pictureFromFile } from "./picture.js";
 
 const LABELS = {
-  display_name: "Display name", legal_name: "Legal name", date_of_birth: "Date of birth",
+  display_name: "Display name", chinese_name: "Chinese name", avatar: "Picture",
+  legal_name: "Legal name", date_of_birth: "Date of birth",
   default_positions: "Preferred positions", preferred_number: "Preferred shirt number",
-  jersey_size: "Jersey size", emergency_contact_name: "Emergency contact name",
+  jersey_size: "Jersey size", wechat_id: "WeChat ID", phone: "Phone number",
+  emergency_contact_name: "Emergency contact name",
   emergency_contact_phone: "Emergency contact phone", medical_notes: "Medical notes",
   is_public: "Public roster preference",
 };
-const TEXT_FIELDS = ["display_name", "legal_name", "default_positions", "preferred_number", "jersey_size",
-  "emergency_contact_name", "emergency_contact_phone", "medical_notes"];
+const TEXT_FIELDS = ["display_name", "chinese_name", "legal_name", "default_positions", "preferred_number", "jersey_size",
+  "wechat_id", "phone", "emergency_contact_name", "emergency_contact_phone", "medical_notes"];
+// Labels that keep their capitals inside a sentence.
+const PROPER_LABELS = ["chinese_name", "wechat_id"];
+// Who sees a WeChat ID and a phone number (migration 0010): no list shows them.
+const CONTACT_HINT = "Seen only by whoever manages this identity and the club's administrators.";
 const text = (value) => typeof value === "string" ? value : "";
 function statusLabel(value) {
   switch (value) {
@@ -28,6 +36,9 @@ function summary(row) {
   return {
     id: row.id, display_name: row.display_name, verification_status: row.verification_status,
     is_public: row.is_public === true,
+    // The player's own picture and Chinese name, when the row has them (migration 0010).
+    avatar: identityPicture(row.avatar),
+    chinese_name: typeof row.chinese_name === "string" && row.chinese_name.trim() ? row.chinese_name.trim() : null,
     default_positions: Array.isArray(row.default_positions) ? row.default_positions.filter((value) => typeof value === "string") : [],
     preferred_number: Number.isInteger(row.preferred_number) && row.preferred_number >= 0 && row.preferred_number <= 99 ? row.preferred_number : null,
   };
@@ -71,8 +82,9 @@ function field(name, type = "text", hint = "") {
 // inside "Your player identity".
 // `setPassword(password)` saves a password for the account that is signed in, and `email` is that
 // account's address. With it, the page has a block to set one (views/password.js).
+// `makePicture(file)` turns a chosen photo into the small picture an identity keeps (views/picture.js).
 export function identityView(mainEl, { service, context = {}, sessions = false, league = null, setPassword = null,
-  email = "" } = {}) {
+  email = "", makePicture = pictureFromFile } = {}) {
   let disposed = false;
   let listGeneration = 0;
   let detailGeneration = 0;
@@ -109,6 +121,8 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
     </section>
   `);
   const section = mainEl.querySelector(".app-identity");
+  // A picture that cannot be shown is taken away, and the characters under it show.
+  const stopFallback = avatarFallback(section);
   const list = section.querySelector("[data-identity-list]");
   const detail = section.querySelector("[data-identity-detail]");
   const notice = section.querySelector("[data-identity-status]");
@@ -160,7 +174,7 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
   function syncLeague() {
     if (!leagueBlock) return;
     if (!rows) leagueBlock.hide();
-    else if (rows.own) leagueBlock.show(rows.own.display_name);
+    else if (rows.own) leagueBlock.show(rows.own.display_name, rows.own.avatar);
     else if (editor?.creating && editor.kind === "self") leagueBlock.hide();
     else leagueBlock.offer();
   }
@@ -207,7 +221,10 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
   function card(row) {
     return html`
       <li class="app-identity-card">
-        <h3>${row.display_name}</h3>
+        <div class="app-identity-who">${avatarTemplate(row.display_name, row.avatar)}<div>
+          <h3>${row.display_name}</h3>
+          ${row.chinese_name ? html`<p class="app-identity-alias" lang="zh-Hans" translate="no" data-identity-alias>${row.chinese_name}</p>` : null}
+        </div></div>
         <p class="app-identity-badge">${statusLabel(row.verification_status)}</p>
         <p>Positions: ${row.default_positions.join(", ") || "Not set"} · Number: ${row.preferred_number ?? "Not set"}</p>
         <p class="app-muted">${rosterStatus(row)}</p>
@@ -277,8 +294,11 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
   function showEditor(kind, row = null) {
     clearValues(detail);
     // `birth` is the date of birth as it was loaded: the form sends the date only when it was changed.
+    // `avatar` is the picture as it was loaded and `picture` the one the form now shows: it is sent
+    // only when it was changed. `choosing` counts the photos chosen, so that a slow one cannot win.
     editor = { kind, id: row?.id || null, creating: !row, verification: row?.verification_status || "pending", busy: false, uncertain: false,
-      birth: text(row?.date_of_birth) };
+      birth: text(row?.date_of_birth), avatar: identityPicture(row?.avatar), picture: identityPicture(row?.avatar),
+      name: text(row?.display_name), choosing: 0 };
     failedSelection = null;
     const heading = row ? `Edit ${kind === "self" ? "your identity" : "child identity"}` : kind === "self" ? "Create my identity" : "Add child";
     mount(detail, html`
@@ -295,12 +315,29 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
           <legend>Player details</legend>
           <div class="app-identity-fields">
             ${field("display_name", "text", "The name used on schedules and, if you opt in and are verified, the public roster.")}
+            ${field("chinese_name", "text", "Shown under the name on sign-up lists.")}
+            <div class="app-identity-field app-identity-field-wide app-identity-picture" data-identity-picture>
+              <label for="identity-avatar">Picture (optional)</label>
+              <div class="app-identity-picture-row">
+                <span data-identity-picture-preview></span>
+                <div class="app-identity-actions">
+                  <button type="button" class="app-button" data-identity-action="choose-picture">Choose a picture</button>
+                  <button type="button" class="app-button" data-identity-action="remove-picture">Remove the picture</button>
+                </div>
+              </div>
+              <input id="identity-avatar" type="file" accept="image/*" hidden aria-describedby="identity-avatar-help identity-avatar-error">
+              <p id="identity-avatar-help" class="app-muted app-identity-help">Shown beside the name on sign-up lists, in place of the league's photo. It is cut to a square and made small in this browser; the photo you choose is not uploaded.</p>
+              <p data-identity-picture-status role="status" class="app-muted"></p>
+              <p id="identity-avatar-error" class="app-identity-field-error" data-field-error="avatar" hidden></p>
+            </div>
             ${field("legal_name", "text", "Kept out of the public roster.")}
             ${field("date_of_birth", "date", row ? "Correct it here if it is wrong or missing. A known minor needs a guardian-managed identity."
               : "You can correct it later. A known minor needs a guardian-managed identity.")}
             ${field("default_positions", "text", "Separate positions with commas, for example CM, CF.")}
             ${field("preferred_number", "number", "A whole number from 0 to 99.")}
             ${field("jersey_size")}
+            ${field("wechat_id", "text", CONTACT_HINT)}
+            ${field("phone", "tel", CONTACT_HINT)}
             ${field("emergency_contact_name")}
             ${field("emergency_contact_phone", "tel")}
             <div class="app-identity-field app-identity-field-wide">
@@ -342,10 +379,50 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
     birth.max = identityToday();
     birth.value = editor.birth;
     form.elements.namedItem("is_public").checked = row?.is_public === true;
+    showPicture();
     detail.setAttribute("aria-busy", "false");
     syncControls();
     if (!row && kind === "self") syncLeague();   // the offer to create it from the league steps aside
     detail.focus();
+  }
+
+  // The picture the form now holds, over the characters a list shows without one.
+  function showPicture(status = "") {
+    const block = detail.querySelector("[data-identity-picture]");
+    if (!block || !editor) return;
+    // The characters under the picture are those of the name as the form now has it.
+    const typed = detail.querySelector("#identity-display_name")?.value.trim();
+    mount(block.querySelector("[data-identity-picture-preview]"), avatarTemplate(typed || editor.name, editor.picture));
+    block.querySelector('[data-identity-action="remove-picture"]').hidden = !editor.picture;
+    block.querySelector("[data-identity-picture-status]").textContent = status;
+  }
+
+  function pictureProblem(message) {
+    const output = detail.querySelector('[data-field-error="avatar"]');
+    if (!output) return;
+    output.textContent = message;
+    output.hidden = !message;
+  }
+
+  async function choosePicture(input) {
+    const file = input.files && input.files[0];
+    if (!file || !editor || editor.busy || editor.uncertain) return;
+    const state = editor;
+    const turn = ++state.choosing;
+    pictureProblem("");
+    showPicture("Preparing the picture…");
+    let made = null;
+    try { made = identityPicture(await makePicture(file)); } catch { made = null; }
+    try { input.value = ""; } catch { /* the same photo can then be chosen again */ }
+    if (!isCurrent() || editor !== state || turn !== state.choosing) return;
+    if (!made) {
+      showPicture();
+      pictureProblem("This picture could not be used. Choose another one.");
+      detail.querySelector('[data-identity-action="choose-picture"]')?.focus();
+      return;
+    }
+    state.picture = made;
+    showPicture("The picture is ready. Save to keep it.");
   }
 
   async function openDetail(id) {
@@ -381,6 +458,8 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
     // Read from the form's own field, by id: a field added under the same name is not the form's.
     const birth = form.querySelector("#identity-date_of_birth").value;
     if (editor.creating || birth !== editor.birth) values.date_of_birth = birth;
+    // The picture is sent when it was chosen, changed or taken away; never from a field of the form.
+    if (editor.picture !== editor.avatar) values.avatar = editor.picture;
     return values;
   }
 
@@ -394,8 +473,10 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
       const invalid = Object.prototype.hasOwnProperty.call(errors || {}, name);
       input.setAttribute("aria-invalid", String(invalid));
       output.hidden = !invalid;
-      output.textContent = invalid ? (local && typeof errors[name] === "string" ? errors[name] : `Check ${LABELS[name].toLowerCase()} and try again.`) : "";
-      if (invalid && !first) first = input;
+      output.textContent = invalid ? (local && typeof errors[name] === "string" ? errors[name]
+        : `Check ${PROPER_LABELS.includes(name) ? LABELS[name] : LABELS[name].toLowerCase()} and try again.`) : "";
+      // The picture's own field is not shown: the button that opens it takes the focus.
+      if (invalid && !first) first = name === "avatar" ? form.querySelector('[data-identity-action="choose-picture"]') : input;
     }
     if (first) first.focus();
   }
@@ -463,6 +544,14 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
       detailController?.abort();
       announce("");
       showEditor(action === "create-self" ? "self" : "child");
+    } else if (action === "choose-picture" && editor && !editor.busy && !editor.uncertain) {
+      detail.querySelector("#identity-avatar")?.click();
+    } else if (action === "remove-picture" && editor && !editor.busy && !editor.uncertain) {
+      editor.choosing += 1;   // a photo still being prepared no longer counts
+      editor.picture = null;
+      pictureProblem("");
+      showPicture(editor.avatar ? "The picture will be removed when you save." : "");
+      detail.querySelector('[data-identity-action="choose-picture"]')?.focus();
     } else if (action === "cancel" && editor && !editor.busy && !editor.uncertain) {
       closeEditor();
       announce("Unsaved local changes discarded.", false, true);
@@ -473,6 +562,10 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
   }
 
   function change(event) {
+    if (isCurrent() && editor && event.target.id === "identity-avatar" && detail.contains(event.target)) {
+      void choosePicture(event.target);
+      return;
+    }
     if (!isCurrent() || !editor || editor.busy || editor.uncertain || event.target.name !== "is_public") return;
     detail.querySelector("[data-identity-public-state]").textContent = event.target.checked
       ? editor.verification === "verified"
@@ -491,6 +584,7 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
     section.removeEventListener("submit", save);
     section.removeEventListener("change", change);
     context?.signal?.removeEventListener("abort", cleanup);
+    stopFallback();
     leagueBlock?.dispose();
     passwordPart?.dispose();
     clearValues(section);

@@ -1,5 +1,6 @@
 import { sessionsView, sessionDetailView } from "../views/sessions.js";
 import { testAsync } from "./runner.js";
+import { TEST_PICTURES } from "./pictures.js";
 
 // Native DOM tests with an invented in-memory service. No Auth, RPC, database or network call.
 const sessionTestTick = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -835,6 +836,38 @@ testAsync("[session page] each name on the list has a round avatar with two char
     // What the list says is what it said before the avatars.
     const text = faces.map((face) => face.textContent.replace(/\s+/g, " ").trim());
     t.equal(text.join("|"), "#7 Sam Example|Lee Example|Kim Example (keeper)|Pat Example");
+  });
+});
+
+testAsync("[session page] a player's own picture is their avatar, and their Chinese name stands under the name", async (t) => {
+  const picture = TEST_PICTURES.A;
+  const service = sessionTestService({ players: [], signedIn: false,
+    attendees: [{ display_name: "Sam Example", jersey_number: 7, participation: "player", team_id: null, photo_url: picture, chinese_name: "山姆" },
+      { display_name: "Kim Example", jersey_number: null, participation: "keeper", team_id: null, chinese_name: '<b>金</b>' },
+      { display_name: "Lee Example", jersey_number: null, participation: "player", team_id: null }],
+    waitlist: [{ display_name: "Pat Example", photo_url: picture, chinese_name: "小明" }] });
+  await withDetail({ service }, async (view) => {
+    const faces = [...view.main.querySelectorAll(".app-sessions-faces li")];
+    t.equal(faces.length, 4);
+    // The picture is the avatar's image, over the characters.
+    t.equal(faces[0].querySelector(".app-avatar img").getAttribute("src"), picture);
+    t.equal(faces[0].querySelector(".app-avatar").dataset.initials, "SE", "the characters stay under the picture");
+    t.equal(faces[1].querySelector(".app-avatar img"), null);
+    t.equal(faces[3].querySelector(".app-avatar img").getAttribute("src"), picture, "on the waitlist too");
+    // The Chinese name is its own piece under the name, marked as Chinese, and left alone by the language switch.
+    const aliases = faces.map((face) => face.querySelector("[data-session-alias]"));
+    t.equal(aliases.map((alias) => (alias ? alias.textContent : null)).join("|"), "山姆|<b>金</b>||小明");
+    t.equal(faces[1].querySelector("b"), null, "what a player typed stays text");
+    for (const alias of aliases.filter(Boolean)) {
+      t.equal(alias.getAttribute("lang"), "zh-Hans");
+      t.equal(alias.getAttribute("translate"), "no");
+      t.equal(alias.previousElementSibling.className, "app-sessions-face-name", "after the name");
+    }
+    // An item's text begins with what it said before, and a name with no Chinese name is as it was.
+    const text = faces.map((face) => face.textContent.replace(/\s+/g, " ").trim());
+    t.equal(text.join("|"), "#7 Sam Example 山姆|Kim Example (keeper) <b>金</b>|Lee Example|Pat Example 小明");
+    t.equal(faces.map((face) => face.querySelector(".app-sessions-face-name").textContent.replace(/\s+/g, " ").trim()).join("|"),
+      "#7 Sam Example|Kim Example (keeper)|Lee Example|Pat Example");
   });
 });
 

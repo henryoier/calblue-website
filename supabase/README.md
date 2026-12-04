@@ -33,6 +33,12 @@ Apply migrations in order, once each:
    the [date of birth migration and test guide](0009-date-of-birth.md). Whoever manages an identity may
    correct its date of birth; an identity an account holds for itself stays an adult's. It replaces the
    body of the released row guard on `players` and nothing else: no table, function, privilege or data.
+10. [0010_player_details.sql](migrations/0010_player_details.sql): the owner's request of 2026-12-04. Read
+    the [player details migration and test guide](0010-player-details.md). An identity can carry a picture
+    of its own, a Chinese name, a WeChat ID and a phone number; a session's list shows the picture and the
+    Chinese name, and no list shows the contact. It adds four columns to `players` with their rules and
+    one helper no client can call, and replaces the body of the released `session_detail`. Apply it to
+    production **before** the app that reads the columns.
 
 Migrations 0001–0004 have owner-reported scratch verification; PR #107 recorded the results and
 remaining manual coverage. Migration 0005 still needs its own owner-run execution checks. On a
@@ -92,8 +98,8 @@ python3 scripts/check_sql.py
 python3 -m unittest discover -s tests -v
 ```
 
-Default generation/checking now requires **0001 through 0009**. Sections 11 to 16 append
-forward-only verification, pickup, session, league-link, preset and date-of-birth changes without rewriting released sections. Future files require explicit repeatable
+Default generation/checking now requires **0001 through 0010**. Sections 11 to 17 append
+forward-only verification, pickup, session, league-link, preset, date-of-birth and player-details changes without rewriting released sections. Future files require explicit repeatable
 `--target` selections; they are not silently created as part of this issue. `--check` never writes
 files or creates directories and fails if a required file is missing or different.
 

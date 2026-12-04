@@ -366,16 +366,19 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
   }
 
   // The list is in sign-up order and numbered, as the club's group-chat lists are. Each name has a
-  // round avatar over it: the league's photo of the player when they linked one, else two characters
-  // of the name on a colour. The characters are drawn by the stylesheet, so they are not page text.
+  // round avatar over it: the player's own picture, else the league's photo of them when they linked
+  // one, else two characters of the name on a colour. The characters are drawn by the stylesheet, so
+  // they are not page text. A player's Chinese name stands under the name.
   function people() {
     const { session, attendees, waitlist } = data;
     const person = (entry) => {
-      // No white space between the two: an item's text is the name and nothing else.
+      // No white space between the avatar and the name: an item's text begins with the name. A
+      // Chinese name follows it after one space, so that the item reads as two words when copied.
       return html`<li>${avatarTemplate(entry.display_name, entry.photo_url)}<span
         class="app-sessions-face-name">${entry.jersey_number == null ? null
           : html`<span class="app-sessions-number">#${entry.jersey_number}</span> `}${
-          entry.display_name.trim() || "Unnamed player"}${entry.participation === "keeper" ? " (keeper)" : ""}</span></li>`;
+          entry.display_name.trim() || "Unnamed player"}${entry.participation === "keeper" ? " (keeper)" : ""}</span>${
+        entry.chinese_name ? html` <span class="app-sessions-face-alias" lang="zh-Hans" translate="no" data-session-alias>${entry.chinese_name}</span>` : null}</li>`;
     };
     const numbered = (entries) => html`<ol class="app-sessions-people app-sessions-faces">${entries.map(person)}</ol>`;
     const teams = teamsOf(session);

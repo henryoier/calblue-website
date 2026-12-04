@@ -3,9 +3,10 @@
 //   - An account with no identity finds itself in the league's lists, and the identity is created
 //     from the league's record: its name, and its photo through the link.
 //   - An account with an identity links it to the league's record, or removes the link. Linked,
-//     the league's small photo shows beside their name on the session lists; the name they chose
-//     stays as it is.
+//     the league's small photo shows beside their name on the session lists, unless they chose a
+//     picture of their own (migration 0010), which comes first; the name they chose stays as it is.
 import { html, mount } from "../js/dom.js";
+import { identityPicture } from "../js/identity.js";
 import { avatarTemplate, avatarFallback } from "./avatar.js";
 import { leaguePicker } from "./league-picker.js";
 
@@ -24,8 +25,9 @@ export function identityLeagueProblem(code) {
 
 /**
  * Draws into `root`. `league` is the league service (js/league.js).
- * Returns { show(name), offer(), hide(), dispose() }:
- *   show(name)  the member's own identity is known, with its display name;
+ * Returns { show(name, picture), offer(), hide(), dispose() }:
+ *   show(name, picture)  the member's own identity is known, with its display name and, when
+ *               they chose one, their own picture: the lists show it before the league's photo;
  *   offer()     the account has no identity yet: it can be created from the league's record;
  *   hide()      nothing is known, or a form is open.
  * `createIdentity(name, { signal })` creates the account's own identity with that display name and
@@ -40,6 +42,7 @@ export function identityLeague(root, { league, isCurrent = () => true, createIde
   const available = ["lists", "links", "link", "unlink"].every((name) => typeof league?.[name] === "function");
   const canCreate = available && typeof createIdentity === "function";
   let name = "";
+  let own = null;         // the member's own picture, when they chose one
   let state = "hidden";   // hidden | loading | failed | unlinked | linked | create
   let mine = null;
   let picker = null;
@@ -58,7 +61,9 @@ export function identityLeague(root, { league, isCurrent = () => true, createIde
       ${state === "loading" ? html`<p role="status">Loading your league link…</p>`
         : state === "failed" ? html`<p>Your league link could not be loaded.</p>
           <button type="button" class="app-button" data-identity-league="reload">Try again</button>`
-        : state === "linked" ? html`<p class="app-league-picked">${avatarTemplate(name, mine.photo)}<span>Linked to your record in the NCCSF league. Your league photo shows beside your name on the session lists.</span></p>
+        : state === "linked" ? html`<p class="app-league-picked">${avatarTemplate(name, own || mine.photo)}<span>${own
+            ? "Linked to your record in the NCCSF league. Your own picture shows beside your name on the session lists."
+            : "Linked to your record in the NCCSF league. Your league photo shows beside your name on the session lists."}</span></p>
           <button type="button" class="app-button" data-identity-league="unlink">Remove the link</button>`
         : html`<div data-identity-league-picker></div>`}
       <p data-identity-league-status role="${problem ? "alert" : "status"}" class="${problem ? "app-error" : ""}" tabindex="-1">${message}</p>
@@ -112,7 +117,8 @@ export function identityLeague(root, { league, isCurrent = () => true, createIde
   }
 
   const link = (player) => change((signal) => league.link(player.ref, player.extension, { signal }),
-    "Linked. Your league photo now shows beside your name on the session lists.");
+    own ? "Linked. Your own picture stays beside your name on the session lists."
+      : "Linked. Your league photo now shows beside your name on the session lists.");
 
   // An account with no identity: the identity is created with the league's name, then linked to
   // the league's record. The page is told the outcome and draws what the account has now.
@@ -147,6 +153,7 @@ export function identityLeague(root, { league, isCurrent = () => true, createIde
     if (identity) {
       // The account has an identity now: this block shows its link, or offers to link it.
       name = player.name;
+      own = null;   // a new identity has no picture of its own yet
       mine = linked ? { playerId: linked.playerId, ref: linked.ref, photo: linked.photo } : { playerId: null, ref: null, photo: null };
       state = mine.ref ? "linked" : "unlinked";
     }
@@ -166,12 +173,16 @@ export function identityLeague(root, { league, isCurrent = () => true, createIde
 
   root.addEventListener("click", click);
   return {
-    show(displayName) { name = typeof displayName === "string" ? displayName : ""; void load(); },
+    show(displayName, picture = null) {
+      name = typeof displayName === "string" ? displayName : "";
+      own = identityPicture(picture);
+      void load();
+    },
     offer() {
       if (!canCreate) { generation += 1; controller?.abort(); state = "hidden"; draw(); return; }
       if (state === "create") return;    // already offered: an open picker stays as it is
       generation += 1; controller?.abort();
-      name = ""; mine = null; message = ""; problem = false; busy = false; state = "create"; draw();
+      name = ""; own = null; mine = null; message = ""; problem = false; busy = false; state = "create"; draw();
     },
     hide() { generation += 1; controller?.abort(); state = "hidden"; draw(); },
     dispose() {

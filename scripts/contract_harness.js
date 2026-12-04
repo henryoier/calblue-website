@@ -96,6 +96,11 @@ const { open, played, cancelled, sam, pat, lee, guest, from, to, teams, black, w
   await accepted("detail.names", (data) => sessions("session_detail", data).detail(open), {
     "the names for a member": (detail) => detail.attendees.length === 2 && detail.waitlist.length === 1,
     "no check-in roster for a member": (detail) => detail.roster === null && detail.viewer.canCheckIn === false,
+    // Migration 0010: a member's own picture and Chinese name are on the list; the others have neither.
+    "a member's own picture and Chinese name on the list": (detail) => detail.attendees.filter((entry) => entry.display_name === "Pat Example"
+      && entry.photo_url === FACTS.picture && entry.chinese_name === "帕特").length === 1
+      && detail.attendees.filter((entry) => "photo_url" in entry || "chinese_name" in entry).length === 1
+      && detail.waitlist.every((entry) => !("photo_url" in entry) && !("chinese_name" in entry)),
   });
   await accepted("detail.no_names", (data) => sessions("session_detail", data).detail(open), {
     "the names for a member who is not verified": (detail) => detail.attendees.length === 2 && detail.roster === null,

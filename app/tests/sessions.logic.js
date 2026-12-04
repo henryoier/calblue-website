@@ -29,7 +29,46 @@ export function sessionLogicTests(sessions, t) {
     t.equal(sessions.SESSION_LIMITS.page, 20);
   });
 
-  t.test("a list shows a photo only when it is the league's small photo of a player", () => {
+  t.test("a list shows a player's own picture: a small JPEG as a data address, and no other data address", () => {
+    const picture = (length = 400) => "data:image/jpeg;base64," + "A".repeat(length - 23);
+    for (const shown of [picture(), picture(12000), "data:image/jpeg;base64,/9j/4AAQSkZJRg=="]) t.equal(sessions.sessionPhoto(shown), shown);
+    for (const other of [picture(12001), "data:image/jpeg;base64,", "data:image/jpeg;base64,AA AA", "data:image/jpeg;base64,AA\nAA",
+      "data:image/jpeg;base64,AA===", "data:image/jpeg,AAAA", "DATA:image/jpeg;base64,AAAA", " " + picture(), picture() + "\n",
+      "data:image/svg+xml;base64,AAAA", "data:image/gif;base64,AAAA", "data:text/html;base64,AAAA", { toString: () => picture() }]) {
+      t.equal(sessions.sessionPhoto(other), null, String(other).slice(0, 40));
+    }
+  });
+
+  t.test("a player's Chinese name on a list: one line of 1 to 40 characters, trimmed", () => {
+    t.equal(sessions.sessionChineseName("示例"), "示例");
+    t.equal(sessions.sessionChineseName("  示例 "), "示例");
+    t.equal(sessions.sessionChineseName("名".repeat(40)), "名".repeat(40));
+    t.equal(sessions.sessionChineseName("𠮷".repeat(40)), "𠮷".repeat(40), "counted in characters");
+    t.equal(sessions.sessionChineseName("Sam 山姆"), "Sam 山姆", "whatever the player wrote there");
+    for (const other of ["", "   ", "名".repeat(41), "two\nlines", "tab\tbed", "next\u0085line", null, undefined, 7, {}, ["示例"]]) {
+      t.equal(sessions.sessionChineseName(other), null, String(other).slice(0, 12));
+    }
+  });
+
+  t.test("a name on a list carries the player's own picture and Chinese name; what is neither is left out without refusing the list", () => {
+    const picture = "data:image/jpeg;base64," + "B".repeat(377);
+    const league = "https://nccsf.org/en/img/player/photo/11/thumb-1122.jpg";
+    const named = (values) => ({ display_name: "Sam Example", jersey_number: 7, participation: "player", team_id: null, ...values });
+    const clean = sessions.sessionCleanDetail(detail({
+      attendees: [named({ photo_url: picture, chinese_name: "山姆" }), named({ display_name: "Kim Example", photo_url: league, chinese_name: null }),
+        named({ display_name: "Pat Example", photo_url: "data:image/png;base64,AAAA", chinese_name: "two\nlines" }),
+        named({ display_name: "Lee Example", photo_url: null, chinese_name: 7 }), named({ display_name: "Guest One" })],
+      waitlist: [{ display_name: "Lee Example", photo_url: picture, chinese_name: "小明" }, { display_name: "Guest One", chinese_name: "" }] }));
+    t.assert(clean !== null, "the list is accepted");
+    t.equal(JSON.stringify(clean.attendees.map((entry) => [entry.photo_url || null, entry.chinese_name || null])),
+      JSON.stringify([[picture, "山姆"], [league, null], [null, null], [null, null], [null, null]]));
+    t.equal(JSON.stringify(clean.attendees.map((entry) => Object.keys(entry).includes("chinese_name"))),
+      JSON.stringify([true, false, false, false, false]), "a name without a Chinese name has no chinese_name at all");
+    t.equal(JSON.stringify(clean.waitlist), JSON.stringify([{ display_name: "Lee Example", photo_url: picture, chinese_name: "小明" },
+      { display_name: "Guest One" }]));
+  });
+
+  t.test("a list shows a photo only when it is the league's small photo of a player, or the player's own picture", () => {
     const photo = "https://nccsf.org/en/img/player/photo/11/thumb-1122.jpg";
     for (const shown of [photo, "https://nccsf.org/en/img/player/photo/0/thumb-7.png",
       "https://nccsf.org/en/img/player/photo/123/thumb-12345.jpeg"]) t.equal(sessions.sessionPhoto(shown), shown);
