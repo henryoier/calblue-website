@@ -1979,14 +1979,19 @@ def newcomer(c):
                           " return s && s.textContent.trim() && s.textContent.trim() !== 'Saving your identity...' ? 'S:' + s.textContent.trim()"
                           " : e && !e.hidden && e.textContent.trim() ? 'E:' + e.textContent.trim() : ''", 30, "the form to be answered")
 
-        def fill_in():
+        def the_field():
             held = open_editor()
             r.note("the date of birth field holds: " + (held or "(nothing)") + " · it is a field, not read-only text: "
                    + str(b.js(f"const f = document.querySelector('{birth_field}'); return f.type === 'date' && !f.readOnly && !f.disabled")))
             r.check(held == "", "a member who never gave a date of birth has one in the form")
             r.check(not re.search(r"read-only|only an administrator can correct", b.text("[data-identity-form]") or "", re.I),
                     "the form still says the date of birth cannot be corrected")
+            r.note("under the field: " + (b.text("#identity-date_of_birth-help") or ""))
             set_birth("1994-05-06")
+            b.js(f"document.querySelector('{birth_field}').scrollIntoView({{ block: 'center' }})")
+        r.step("Open the identity: the date of birth is a field, and a date is typed in", b, the_field, full=True)
+
+        def fill_in():
             b.click('[data-identity-action="save"]')
             said = answered()
             r.note("the page says: " + said[2:])
@@ -1994,9 +1999,9 @@ def newcomer(c):
             stored = c.sql(saved_birth)
             r.note("in the database: " + stored)
             r.check(stored == "1994-05-06", "the database does not hold the date of birth that was filled in")
-        r.step("Open the identity: the date of birth can be filled in after the identity was created", b, fill_in, full=True)
+        r.step("Save: the date of birth is filled in after the identity was created", b, fill_in, full=True)
 
-        def correct():
+        def under_age():
             held = open_editor()
             r.note("opened again, the field holds: " + held)
             r.check(held == "1994-05-06", "the saved date of birth is not in the form when it is opened again")
@@ -2008,6 +2013,10 @@ def newcomer(c):
             r.note(f"a date under 18 ({today}) is refused on the field: " + refused)
             r.check(refused.startswith("A guardian must manage a minor's identity."), "a date under 18 was not refused with the guardian sentence")
             r.check(c.sql(saved_birth) == "1994-05-06", "a refused date of birth changed what the database holds")
+            b.js(f"document.querySelector('{birth_field}').scrollIntoView({{ block: 'center' }})")
+        r.step("Open it again: the saved date is there; a date under 18 is refused on the field", b, under_age, full=True)
+
+        def correct():
             set_birth("1993-04-05")
             b.click('[data-identity-action="save"]')
             b.wait("return !document.querySelector('[data-identity-form]')", 30, "the form to close after saving")
@@ -2016,7 +2025,24 @@ def newcomer(c):
             stored = c.sql(saved_birth)
             r.note("in the database: " + stored)
             r.check(said == "S:Your changes were saved." and stored == "1993-04-05", "correcting the date of birth was not saved")
-        r.step("Open it again: a date under 18 is refused, another adult's date is saved", b, correct, full=True)
+        r.step("Another adult's date is saved", b, correct, full=True)
+
+        def chinese():
+            b.get(APP + "?lang=zh#/identity")
+            b.wait("return Boolean(document.querySelector('[data-identity-action=\"open\"]'))", 30, "My identity in Chinese")
+            held = open_editor()
+            form = re.sub(r"\s+", " ", b.text(".app-identity-fields") or "")
+            r.note("the form in Chinese, its first fields: " + form[:260])
+            r.check(held == "1993-04-05", "the corrected date is not in the form")
+            r.check(not re.search(r"Correct it here|You can correct it later|read-only", form), "the date of birth's hint is not in Chinese")
+            b.js(f"document.querySelector('{birth_field}').scrollIntoView({{ block: 'center' }})")
+        r.step("The form in Chinese, with the corrected date", b, chinese, full=True)
+
+        def leave_chinese():
+            b.click('[data-identity-action="cancel"]')
+            b.get(APP + "?lang=en#/identity")
+            b.wait("return Boolean(document.querySelector('[data-identity-action=\"open\"]'))", 30, "My identity in English again")
+        r.step("Back to English", b, leave_chinese)
 
 
 def league(c):
