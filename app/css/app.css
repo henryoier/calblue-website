@@ -177,7 +177,6 @@ body {
   text-underline-offset: 0.16em;
 }
 .app-main :focus-visible,
-.app-main:focus-visible,
 .app-status :focus-visible,
 .app-nav :focus-visible,
 .app-footer :focus-visible {
@@ -185,6 +184,11 @@ body {
   outline-offset: 3px;
 }
 .app-header :focus-visible { outline: 3px solid var(--cyan, #ffc51b); outline-offset: 3px; }
+/* The content region takes the keyboard's place when a page opens or changes, and when "Skip to
+   content" is used, so that reading and the next Tab start there. It is not a control, so it gets
+   no ring of its own: a browser draws one for a place that scripts move to before anything was
+   clicked, which put a frame around the whole page as it opened. Controls inside keep theirs. */
+.app-main:focus { outline: none; }
 
 .app-loading, .app-error, .app-state {
   padding: 1.5rem;

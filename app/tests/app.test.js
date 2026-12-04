@@ -393,6 +393,9 @@ testAsync("[app] skip link focuses content without changing the route", async (t
     view.root.querySelector("#app-skip").click();
     t.equal(location.hash, previous);
     t.equal(document.activeElement, view.main);
+    // The content region is where reading starts, not a control: it has no ring of its own. A
+    // browser would draw one around the whole page for a place a script moved to (css/app.css).
+    t.equal(getComputedStyle(view.main).outlineStyle, "none", "no frame around the content");
   } finally { view.dispose(); }
 });
 

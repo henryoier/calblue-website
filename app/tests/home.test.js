@@ -1,5 +1,5 @@
-// The members home page. With the session screens off it is the page it always was; with them
-// on it sends people to the sessions instead of describing features as unfinished.
+// The members home page. With the session screens off it says what is here and that sign-up is
+// being tried out; with them on it sends people to the sessions. Neither calls anything unfinished.
 import { homeView } from "../views/home.js";
 import { test, assert, equal } from "./runner.js";
 
@@ -10,16 +10,34 @@ function home(state) {
     links: [...main.querySelectorAll("a")].map((anchor) => anchor.getAttribute("href")) };
 }
 
-test("[home] with the session screens off, the page is the one it always was", () => {
+test("[home] with the session screens off, a visitor reads what is here and that sign-up is being tried out", () => {
   for (const state of [{}, { sessionsEnabled: false }, { sessionsEnabled: "true" }]) {
-    const { text, links } = home(state);
-    assert(text.includes("Registration, check-in, and billing are still being built."), "the old status sentence");
-    assert(text.includes("Games — placeholder for issue #34"), "the old Games line");
-    equal(JSON.stringify(links), JSON.stringify(["#/sign-in", "#/games"]));
+    const { main, text, links } = home(state);
+    equal(main.querySelector("h1").textContent, "Members home");
+    assert(text.includes("Your CalBlue account and your player details are kept here."), text);
+    equal(main.querySelector("[data-home-trial]").textContent,
+      "Signing up for training, pickup and games here is being tried out with a small group first. It is not open to everyone yet.");
+    assert(!/placeholder|still being built|issue #|foundation|none assigned/i.test(text), text);
+    equal(main.querySelector("[data-home-sign-in]").textContent.trim(), "Sign in or create an account");
+    equal(JSON.stringify(links), JSON.stringify(["#/sign-in"]));
+    equal(main.querySelector("ul"), null, "a visitor gets no empty list");
+    equal(main.querySelector("[data-home-sessions]"), null, "and no way into screens that are off");
   }
-  const signedIn = home({ authenticated: true, roles: [], profile: { displayName: "Invented Member" } });
-  assert(signedIn.text.includes("Signed in as Invented Member. Roles: none assigned."));
-  equal(JSON.stringify(signedIn.links), JSON.stringify(["#/games", "#/identity", "#/manage/pickup"]));
+});
+
+test("[home] with the session screens off, a member sees their name and their pages, and no empty role line", () => {
+  const member = home({ authenticated: true, roles: [], profile: { displayName: "Invented Member" } });
+  equal(member.main.querySelector("[data-home-account]").textContent, "Signed in as Invented Member.");
+  assert(!member.text.includes("none assigned") && !member.text.includes("Roles:"), member.text);
+  equal(JSON.stringify(member.links), JSON.stringify(["#/identity", "#/manage/pickup"]));
+  equal(member.main.querySelector("[data-home-sign-in]"), null);
+  assert(Boolean(member.main.querySelector("[data-home-trial]")), "a member reads the same sentence about sign-up");
+  const admin = home({ authenticated: true, roles: ["admin"], profile: { displayName: "Invented Admin" } });
+  equal(admin.main.querySelector("[data-home-account]").textContent, "Signed in as Invented Admin. Roles: admin.");
+  equal(JSON.stringify(admin.links), JSON.stringify(["#/identity", "#/manage/pickup", "#/admin/verify"]));
+  const unnamed = home({ authenticated: true, roles: [], profile: { email: "member@example.invalid", isEmpty: true } });
+  equal(unnamed.main.querySelector("[data-home-account] strong").textContent, "member@example.invalid");
+  assert(unnamed.text.includes("It does not have a display name yet"));
 });
 
 test("[home] with the session screens on, a visitor is sent to the sessions and nothing is called unfinished", () => {

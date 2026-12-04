@@ -284,8 +284,10 @@ export function createApp({ root = document, session = defaultSession, loadClien
       { pattern: "/manage/drafts", title: "Drafts from the schedule", auth: true, view: renderDrafts },
       { pattern: "/games", title: "Sessions", view: renderSessions },
     ] : [
+      // Anyone can reach this page from the menu: it says what is happening, in the home page's words.
       { pattern: "/games", title: "Games", view: placeholder({
-        eyebrow: "Schedule", title: "Games", description: "Published fixtures and pickup sessions will live here.", issue: 34,
+        eyebrow: "Schedule", title: "Games",
+        description: "Signing up for training, pickup and games here is being tried out with a small group first. It is not open to everyone yet.",
       }) },
     ]),
     { pattern: "/identity", title: "My identity", auth: true, view: renderIdentity },
