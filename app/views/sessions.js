@@ -7,7 +7,7 @@ import { createNotice } from "../js/notice.js";
 import { avatarTemplate, avatarFallback } from "./avatar.js";
 import { leaguePicker } from "./league-picker.js";
 import { sessionShare } from "./session-share.js";
-import { shareText, shareTitle } from "../js/share.js";
+import { shareHost, shareText, shareTitle } from "../js/share.js";
 import { SESSION_LIMITS, sessionId, sessionActionLabel, sessionChoice, sessionClockText, sessionDayText,
   sessionFeeText, sessionListName, sessionPlacesText, sessionProblemText, sessionResultText, sessionStateText,
   sessionTypeLabel } from "../js/sessions.js";
@@ -264,8 +264,9 @@ const PROFILE_PROBLEMS = {
 // `league` is the league service (js/league.js). With it, that member can pick themselves from the
 // NCCSF league's players instead of typing, and their league photo is linked to the new profile.
 // `share` is what the Share button needs from the browser (js/app.js, shareTools): address(hash),
-// translate(text), clipboard, legacyCopy(), send(data) and setTitle(text). Without it the page has
-// no Share button and leaves the page's title alone.
+// translate(text), clipboard, legacyCopy(), send(data), setTitle(text), setCard(card), and for the
+// picture picture(details), sendPicture(dataUrl) and download. Without it the page has no Share
+// button and leaves the page's title and card alone.
 export function sessionDetailView(mainEl, { service, context = {}, session: requested, signInHref = "#/sign-in",
   createProfile = null, league = null, share = null } = {}) {
   mount(mainEl, html`
@@ -309,12 +310,24 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
       typeof share.translate === "function" ? share.translate : undefined);
   };
 
+  // What the picture says. Canvas text is not page text, so the app's own words are put into the
+  // page's language here; what an organiser typed stays as written.
+  const pictureDetails = () => {
+    const { session } = data;
+    const say = typeof share.translate === "function" ? share.translate : (words) => words;
+    const address = share.address(sessionHref(session));
+    return { kind: say(sessionTypeLabel(session.game_type)), title: sessionTitle(session), when: say(whenText(session)),
+      place: say(sessionPlace(session)), address, caption: say("Scan the code to sign up"), site: shareHost(address) };
+  };
+
   function placeShare() {
     const slot = body.querySelector("[data-session-share]");
     if (!slot) return;
     if (!sharePart) {
       shareRoot = mainEl.ownerDocument.createElement("div");
       sharePart = sessionShare(shareRoot, { text: shareWords, isCurrent: view.current,
+        picture: typeof share.picture === "function" ? () => (data ? share.picture(pictureDetails()) : null) : null,
+        sendPicture: share.sendPicture || null, download: share.download !== false,
         link: () => (data ? { title: shareTitle({ title: sessionTitle(data.session), when: whenText(data.session) }),
           url: share.address(sessionHref(data.session)) } : null),
         clipboard: share.clipboard || null, legacyCopy: share.legacyCopy || null, send: share.send || null });
@@ -507,14 +520,21 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
       if (ticket !== generation || !view.current()) return;
       data = loaded;
       render();
-      // The page's title says which session this is: a chat app that makes a card of a shared page reads it.
+      // The page's title and its card say which session this is: a phone's share menu reads them
+      // from the open page. The card is not page text, so its wording is put into the page's language here.
       if (typeof share?.setTitle === "function") {
         share.setTitle(shareTitle({ title: sessionTitle(loaded.session), when: whenText(loaded.session) }));
+      }
+      if (typeof share?.setCard === "function") {
+        const say = typeof share.translate === "function" ? share.translate : (words) => words;
+        share.setCard({ title: sessionTitle(loaded.session),
+          description: [say(whenText(loaded.session)), say(sessionPlace(loaded.session))].join(" · ") });
       }
       view.say("");
     } catch (error) {
       if (ticket !== generation || !view.current()) return;
       data = null; render();
+      if (typeof share?.setCard === "function") share.setCard(null);
       view.say(sessionProblemText(error?.code, true), true);
     } finally {
       if (ticket === generation) { busy = false; if (view.current()) controls(); }
@@ -551,5 +571,7 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
     stopPhotos();
     picker?.dispose();
     sharePart?.dispose();
+    // The page that follows is not this session: the card says again what the app says about itself.
+    if (typeof share?.setCard === "function") share.setCard(null);
   };
 }

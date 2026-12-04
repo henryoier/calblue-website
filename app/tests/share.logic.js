@@ -123,4 +123,101 @@ export function shareLogicTests(share, t) {
     t.equal(odd.address(hash), "https://calbluefc.com/app/?lang=en" + hash);
     t.equal(odd.translate("Sign up:"), "Sign up:");
   });
+
+  t.test("the site an address belongs to", () => {
+    t.equal(share.shareHost("https://calbluefc.com/app/?lang=zh" + hash), "calbluefc.com");
+    t.equal(share.shareHost("http://LOCALHOST:8080/app/"), "localhost:8080");
+    for (const none of ["", "calbluefc.com", "//calbluefc.com/app/", "file:///Users/someone/app/", "javascript:alert(1)", null, undefined, 7, {}]) {
+      t.equal(share.shareHost(none), "", String(none));
+    }
+  });
+
+  t.test("the picture is made by the maker the app gives, with the page's own document", () => {
+    const made = [];
+    const page = { location: { href: "https://calbluefc.com/app/" }, navigator: {}, document: { title: "" } };
+    const poster = (document, details) => { made.push([document === page.document, details]); return "the picture"; };
+    const tools = share.shareToolsFromPage(page, { poster });
+    t.equal(tools.picture({ title: "Thursday pickup" }), "the picture");
+    t.equal(JSON.stringify(made), JSON.stringify([[true, { title: "Thursday pickup" }]]));
+    // Without a maker, or without a document, there is no picture.
+    t.equal(share.shareToolsFromPage(page).picture, null);
+    t.equal(share.shareToolsFromPage(page, { poster: "not a function" }).picture, null);
+    t.equal(share.shareToolsFromPage({ navigator: {} }, { poster }).picture, null);
+    t.equal(tools.sendPicture, null, "a browser with no share menu sends no picture");
+    t.equal(tools.download, true);
+  });
+
+  t.test("the picture goes to the phone's share menu only where that menu takes pictures, as a PNG file", () => {
+    const asked = [];
+    const sent = [];
+    function File(parts, name, options) { this.parts = parts; this.name = name; this.type = options.type; }
+    const menu = (answer) => ({ location: { href: "https://calbluefc.com/app/" }, document: {}, File, atob: (text) => (text === "QUJD" ? "ABC" : ""),
+      navigator: { share(data) { sent.push(data); return "handed over"; },
+        canShare(data) { asked.push(data.files.map((file) => `${file.name} ${file.type}`).join()); if (answer === "throws") throw new Error("refused"); return answer; } } });
+    const tools = share.shareToolsFromPage(menu(true));
+    t.equal(asked.join(), "calblue-session.png image/png", "asked once, with a file of the same kind");
+    t.equal(tools.sendPicture("data:image/png;base64,QUJD"), "handed over");
+    t.equal(sent.length, 1);
+    const [file] = sent[0].files;
+    t.equal(`${file.name} ${file.type}`, "calblue-session.png image/png");
+    t.equal(Array.from(file.parts[0]).join(), "65,66,67", "the bytes of the picture");
+    t.equal(Object.keys(sent[0]).join(), "files", "the picture alone: no text for a chat app to put in its place");
+    for (const answer of [false, "throws", "yes", undefined]) t.equal(share.shareToolsFromPage(menu(answer)).sendPicture, null, String(answer));
+    // A menu that cannot be asked, or a browser with no files.
+    const noAsk = menu(true); delete noAsk.navigator.canShare;
+    t.equal(share.shareToolsFromPage(noAsk).sendPicture, null);
+    const noFile = menu(true); delete noFile.File;
+    t.equal(share.shareToolsFromPage(noFile).sendPicture, null);
+    const noDecoder = menu(true); delete noDecoder.atob;
+    t.equal(share.shareToolsFromPage(noDecoder).sendPicture, null);
+  });
+
+  t.test("inside WeChat the picture has no save link: that browser saves no file from a link", () => {
+    const inside = { navigator: { userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 MicroMessenger/8.0.50 NetType/WIFI Language/zh_CN" } };
+    t.equal(share.shareToolsFromPage(inside).download, false);
+    t.equal(share.shareToolsFromPage({ navigator: { userAgent: "Mozilla/5.0 (iPhone) Version/18.0 Mobile Safari/604.1" } }).download, true);
+    t.equal(share.shareToolsFromPage({ navigator: { userAgent: 7 } }).download, true);
+    t.equal(share.shareToolsFromPage({}).download, true);
+  });
+
+  t.test("a session's name and time are put into the open page's card tags, and what the page was served with is put back", () => {
+    const tag = (content) => ({ content, getAttribute(name) { return name === "content" ? this.content : null; },
+      setAttribute(name, value) { if (name === "content") this.content = value; } });
+    const tags = { 'meta[property="og:title"]': tag("CalBlue sessions"), 'meta[property="og:description"]': tag("Sign up for training"),
+      'meta[name="description"]': tag("Sign up for training") };
+    const asked = [];
+    const doc = { title: "", querySelector(selector) { asked.push(selector); return tags[selector] || null; } };
+    const said = () => Object.keys(tags).map((key) => tags[key].content).join(" | ");
+    share.shareSetCard(doc, { title: "Thursday pickup", description: "Thu, Dec 10, 7:00 PM PST · Invented Park" });
+    t.equal(said(), "Thursday pickup | Thu, Dec 10, 7:00 PM PST · Invented Park | Thu, Dec 10, 7:00 PM PST · Invented Park");
+    t.equal(asked.join(), Object.keys(tags).join(), "these three tags, and no other");
+    // Another session, then none: the served words come back, not the first session's.
+    share.shareSetCard(doc, { title: "  Tuesday\n training ", description: "" });
+    t.equal(said(), "Tuesday training | Sign up for training | Sign up for training", "a part with nothing to say keeps the served words");
+    share.shareSetCard(doc, null);
+    t.equal(said(), "CalBlue sessions | Sign up for training | Sign up for training");
+    share.shareSetCard(doc, { title: 7, description: {} });
+    t.equal(said(), "CalBlue sessions | Sign up for training | Sign up for training", "what is not text changes nothing");
+    // Through the tools of the page.
+    const tools = share.shareToolsFromPage({ document: doc, navigator: {} });
+    tools.setCard({ title: "Thursday pickup", description: "Thu, Dec 10" });
+    t.equal(tags['meta[property="og:title"]'].content, "Thursday pickup");
+    tools.setCard(null);
+    t.equal(said(), "CalBlue sessions | Sign up for training | Sign up for training");
+  });
+
+  t.test("a page with no card tags, no document, or a document that refuses is left alone", () => {
+    share.shareSetCard(null, { title: "T" });
+    share.shareSetCard({}, { title: "T" });
+    share.shareSetCard({ querySelector: () => null }, { title: "T" });
+    share.shareSetCard({ querySelector() { throw new Error("refused"); } }, { title: "T" });
+    share.shareToolsFromPage({}).setCard({ title: "T" });
+    // One tag of the three is enough.
+    const only = { content: "served", getAttribute() { return this.content; }, setAttribute(_name, value) { this.content = value; } };
+    const doc = { querySelector: (selector) => (selector === 'meta[property="og:title"]' ? only : null) };
+    share.shareSetCard(doc, { title: "Thursday pickup", description: "ignored" });
+    t.equal(only.content, "Thursday pickup");
+    share.shareSetCard(doc, null);
+    t.equal(only.content, "served");
+  });
 }

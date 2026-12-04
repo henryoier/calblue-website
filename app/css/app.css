@@ -164,6 +164,12 @@ body {
   background: #fff; resize: none; overflow-wrap: anywhere; line-height: 1.45; }
 .app-share-panel p { margin: 0; }
 .app-share-primary { background: var(--navy, #071b3f); color: #fff; border-color: var(--navy, #071b3f); }
+/* The picture, small enough to see whole on a phone; pressing and holding it sends or saves it. */
+.app-share-picture { display: grid; gap: 0.5rem; justify-items: start; min-width: 0; }
+.app-share-picture img { display: block; width: 100%; max-width: 20rem; height: auto; border: 1px solid #cbd5e1; border-radius: 0.5rem;
+  -webkit-touch-callout: default; -webkit-user-select: auto; user-select: auto; }
+/* The save link looks like the buttons beside it. */
+.app-main .app-share-picture a.app-button { display: inline-flex; align-items: center; box-sizing: border-box; text-decoration: none; }
 /* Manage: one row for each place, its name and what is done there. */
 .app-manage-list { list-style: none; margin: 1rem 0 0; padding: 0; display: grid; gap: 0.5rem; }
 .app-manage-list li { display: grid; gap: 0.15rem; padding: 0.75rem 0; border-top: 1px solid #e2e8f0; }

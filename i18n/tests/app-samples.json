@@ -259,7 +259,14 @@
     ["Open its page: who is coming, and Share", "打开活动页面：看谁报名了，分享到群里"],
     ["Sat, Jun 15, 2030, 7:00 PM PDT", "2030年6月15日 周六 下午 7:00 PDT"],
     ["Thu, Dec 10, 7:00 PM PST", "12月10日 周四 下午 7:00 PST"],
-    ["Invented pickup 1 · Sat, Jun 15, 2030, 7:00 PM PDT — CalBlue members", "Invented pickup 1 · 2030年6月15日 周六 下午 7:00 PDT — CalBlue 成员"]
+    ["Invented pickup 1 · Sat, Jun 15, 2030, 7:00 PM PDT — CalBlue members", "Invented pickup 1 · 2030年6月15日 周六 下午 7:00 PDT — CalBlue 成员"],
+    ["Make a picture", "生成图片"],
+    ["Making the picture…", "正在生成图片…"],
+    ["Press and hold the picture to send it or save it.", "长按图片，可以发送给朋友或保存。"],
+    ["Save the picture", "保存图片"],
+    ["Share the picture…", "用手机的分享菜单发图片…"],
+    ["Scan the code to sign up", "长按识别二维码报名"],
+    ["This browser could not make the picture. Copy the text instead.", "这个浏览器没能生成图片。请改用“复制文字”。"]
   ],
   "unchanged": [
     "Sam Example",
