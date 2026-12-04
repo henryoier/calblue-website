@@ -2007,6 +2007,18 @@ def newcomer(c):
             r.check(not there, "the league block shows although finding yourself in the league is switched off")
     r.step("My identity has the name that was typed", b, identity, full=True)
 
+    if not FEATURES["birth_editable"]:
+        # Before migration 0009: the form shows the date of birth as text. Kept for the "before" picture.
+        def read_only():
+            b.click('[data-identity-action="open"]')
+            b.find("[data-identity-form]")
+            part = b.js("const d = document.querySelector('[data-identity-dob]');"
+                        " return d ? d.closest('.app-identity-field').innerText.replace(/\\s+/g, ' ').trim() : ''")
+            r.note("the date of birth in the form: " + (part or "(no read-only text)"))
+            r.check(not b.exists("#identity-date_of_birth"), "the form has a date of birth field although this tree has no migration 0009")
+        r.step("Open the identity: the date of birth is text that cannot be changed", b, read_only, full=True)
+        r.step("Close the form", b, lambda: b.click('[data-identity-action="cancel"]'))
+
     if FEATURES["birth_editable"]:
         birth_field = "#identity-date_of_birth"
         saved_birth = "select coalesce(date_of_birth::text, '(none)') from public.players where display_name = 'Robin Newcomer'"
