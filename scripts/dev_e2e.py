@@ -76,6 +76,7 @@ FEATURES = {
     "tabs": _has("app/views/sign-in.js", "data-sign-in-tab"),                    # the sign-in page shows one way at a time
     "code_send": _has("app/views/sign-in.js", "app-sign-in-code-send"),         # the Email code tab sends the email itself
     "site_sign_in": _has("index.html", 'href="app/#/sign-in"'),                 # the public pages link to the app's sign-in page
+    "site_pill": _has("styles.css", ".signin-bar"),                             # ... and show that link beside the menu button on a phone
     "presets": _has("app/views/presets.js"),                                     # presets on Manage sessions
 }
 # Sign-in with a password: three invented addresses and invented passwords, on this machine's throwaway stack.
@@ -2525,6 +2526,39 @@ def header(c, b, page, wait=None):
     return seen
 
 
+PHONE_HEADER_JS = r"""
+const q = (s) => document.querySelector(s);
+const shown = (e) => e && getComputedStyle(e).display !== 'none' ? e.getBoundingClientRect() : null;
+const edges = (b) => b ? [Math.round(b.left), Math.round(b.right)] : null;
+const brand = q('.site-header .brand'), pill = q('.signin-bar');
+return { width: window.innerWidth, brand: edges(brand.getBoundingClientRect()), pill: edges(shown(pill)), pillText: shown(pill) ? pill.textContent.trim() : '',
+  lang: edges(shown(q('.lang-switch-bar'))), toggle: edges(q('[data-menu-toggle]').getBoundingClientRect()),
+  inner: edges(q('.header-inner').getBoundingClientRect()),
+  brandWraps: brand.getClientRects().length > 1 || brand.getBoundingClientRect().height > 60,
+  sideways: document.documentElement.scrollWidth - window.innerWidth };
+"""
+
+
+def phone_header(c, b, address, pill, ready=None):
+    """Open a public page at a phone's width and measure its top bar: the crest, Sign in, the language, the menu button."""
+    b.get(SITE + address)
+    b.wait(ready or "return Boolean(document.querySelector('.lang-switch-bar'))", 30, "the page's top bar")
+    seen, r = b.js(PHONE_HEADER_JS), c.report
+    width = seen["width"]
+    r.note(f"{address} at {width} px: the crest {seen['brand']}, Sign in {seen['pill']} “{seen['pillText']}”, the language {seen['lang']},"
+           f" the menu button {seen['toggle']}, the bar {seen['inner']}")
+    r.check((seen["pill"] is not None) == pill, f"at {width} px Sign in is {'shown' if seen['pill'] else 'not shown'} beside the menu button")
+    parts = [(name, seen[name]) for name in ("brand", "pill", "lang", "toggle") if seen[name]]
+    for (left_name, left), (right_name, right) in zip(parts, parts[1:]):
+        gap = right[0] - left[1]
+        r.check(gap >= (6 if left_name == "brand" else 2), f"at {width} px {right_name} is {gap} px from {left_name}: they touch or overlap")
+    r.check(seen["lang"] is not None and seen["toggle"][0] - seen["lang"][1] <= 16, f"at {width} px the language switch is not beside the menu button")
+    r.check(seen["toggle"][1] <= seen["inner"][1] + 1, f"at {width} px the menu button runs past the bar's edge")
+    r.check(not seen["brandWraps"], f"at {width} px the club's name breaks onto two lines")
+    r.check(seen["sideways"] <= 0, f"at {width} px the page slides sideways by {seen['sideways']} px")
+    return seen
+
+
 def site(c):
     r = c.report
     wide, tablet, narrow, p = c.screen("wide screen", 1280), c.screen("tablet", 1024, 768), c.screen("narrow screen", 920, 700), c.phone("site phone")
@@ -2542,6 +2576,13 @@ def site(c):
     r.step("The homepage just above the width where the menu folds (920 px)", narrow, lambda: header(c, narrow, "index.html"))
     r.step("Another page on the tablet: the gallery", tablet, lambda: header(c, tablet, "gallery.html"))
 
+    pill = FEATURES["site_pill"]
+    r.step("On a phone (390 px): the top bar", p, lambda: phone_header(c, p, "index.html", pill))
+    small, tiny = c.screen("small phone", 360, 740), c.screen("narrowest phone", 320, 640)
+    r.step("On a smaller phone (360 px): the top bar", small, lambda: phone_header(c, small, "index.html", pill))
+    r.step("On the narrowest phones (320 px): the top bar", tiny, lambda: phone_header(c, tiny, "index.html", False))
+    r.step("Another page on the phone: a gallery album", p, lambda: phone_header(c, p, "gallery-btg.html", pill))
+
     def folded():
         p.get(SITE + "index.html")
         p.wait("return Boolean(document.querySelector('[data-menu-toggle]'))", 30, "the page")
@@ -2556,7 +2597,12 @@ def site(c):
 
     if linked:
         def into_the_app():
-            p.click('.site-nav a[href="app/#/sign-in"]')
+            if pill:
+                p.get(SITE + "index.html")
+                p.wait("return Boolean(document.querySelector('.lang-switch-bar'))", 30, "the page's top bar")
+                p.click(".signin-bar")
+            else:
+                p.click('.site-nav a[href="app/#/sign-in"]')
             p.wait("return Boolean(document.querySelector('.app-sign-in h1'))", 30, "the app's sign-in page")
             r.note("arrived at " + p.url().replace(SITE, "/") + ": “" + (p.text(".app-sign-in h1") or "") + "”")
             r.check(p.url() == APP + "#/sign-in", "the link did not lead to the app's sign-in page: " + p.url())
@@ -2570,6 +2616,14 @@ def site(c):
         if linked:
             r.check(seen["labels"][-3:] == ["登录", "English", "加入 CalBlue"], "the menu in Chinese is not as expected: " + " · ".join(seen["labels"]))
     r.step("The menu in Chinese (1280 px)", wide, chinese)
+
+    if pill:
+        z = c.phone("site phone zh")
+        def phone_chinese():
+            seen = phone_header(c, z, "index.html?lang=zh", True, ready="return document.querySelector('.signin-bar')?.textContent.trim() === '登录'"
+                                " && Boolean(document.querySelector('.lang-switch-bar'))")
+            r.check(seen["pillText"] == "登录", "Sign in beside the menu button is not in Chinese")
+        r.step("The phone's top bar in Chinese", z, phone_chinese)
 
 
 JOURNEYS = [("Organiser", "An organiser signs in with the email link and sets the club up", organiser, (), "sessions"),
