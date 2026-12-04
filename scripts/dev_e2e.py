@@ -2644,6 +2644,20 @@ def site(c):
             r.check("Sign in" in labels and labels[-1] == "Join CalBlue", "the folded menu has no Sign in above its button")
     r.step("On a phone: the folded menu, opened", p, folded)
 
+    def folded_end():
+        # The menu is longer than the screen: scroll it to its end, where its last link and its button are.
+        p.js("const nav = document.querySelector('.site-nav'); nav.scrollTop = nav.scrollHeight;")
+        time.sleep(0.4)
+        seen = p.js("const nav = document.querySelector('.site-nav'), box = (e) => e.getBoundingClientRect();"
+                    " const last = [...nav.querySelectorAll(':scope > a')].filter((a) => getComputedStyle(a).display !== 'none').slice(-2);"
+                    " return { scrolled: Math.round(nav.scrollTop), labels: last.map((a) => a.textContent.trim()),"
+                    " onScreen: last.every((a) => box(a).top >= 0 && box(a).bottom <= window.innerHeight),"
+                    " button: last[1].classList.contains('button'), buttonHeight: Math.round(box(last[1]).height) }")
+        r.note(f"the menu's end, after scrolling {seen['scrolled']} px: " + " · ".join(seen["labels"]) + f"; the last is the button: {seen['button']}, {seen['buttonHeight']} px high")
+        r.check(seen["onScreen"], "the menu's last link and its button are not both on the screen at the menu's end")
+        r.check(seen["button"], "the menu does not end with a button")
+    r.step("The folded menu's end: its last link and its button", p, folded_end)
+
     if linked:
         def into_the_app():
             if pill:
