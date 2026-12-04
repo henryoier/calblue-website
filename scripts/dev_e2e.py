@@ -76,7 +76,8 @@ FEATURES = {
     "tabs": _has("app/views/sign-in.js", "data-sign-in-tab"),                    # the sign-in page shows one way at a time
     "code_send": _has("app/views/sign-in.js", "app-sign-in-code-send"),         # the Email code tab sends the email itself
     "site_sign_in": _has("index.html", 'href="app/#/sign-in"'),                 # the public pages link to the app's sign-in page
-    "site_pill": _has("styles.css", ".signin-bar"),                             # ... and show that link beside the menu button on a phone
+    "site_pill": _has("i18n/lang.css", ".signin-bar") or _has("styles.css", ".signin-bar"),   # ... and show that link beside the menu button on a phone
+    "admin_by_player": _has("app/js/admins.js", "ADMIN_PLAYER_COLUMNS"),        # the Admins page finds an account by its player's name
     "presets": _has("app/views/presets.js"),                                     # presets on Manage sessions
 }
 # Sign-in with a password: three invented addresses and invented passwords, on this machine's throwaway stack.
@@ -1524,11 +1525,20 @@ def admins(c):
         b.wait("return Boolean(document.querySelector('[data-admins-list] li, [data-admins-list] p'))", 20, "the list of admins")
         r.note("current admins: " + " / ".join(b.js("return [...document.querySelectorAll('[data-admins-list] li')].map((li) => li.innerText.replace(/\\s+/g, ' ').trim())")))
         r.check(b.exists("[data-admin-self]") and not b.exists("[data-admin-remove]"), "the only admin should be marked “you”, with no Remove button")
-        b.type("#admins-q", "member")
+        by_player = FEATURES["admin_by_player"]
+        if by_player:
+            r.check("Olive Organiser" in (b.text("[data-admins-list]") or ""), "the admin is not listed by the name on the sign-up lists")
+        # Where the tree finds accounts that way: by the name on the sign-up lists. The member's email does not hold it.
+        b.type("#admins-q", "mason" if by_player else "member")
         b.click('[data-admins-search] button[type="submit"]')
         holder["id"] = b.wait("return document.querySelector('[data-admin-add]')?.dataset.adminAdd", 20, "the account in the search results")
         r.note("search result: " + b.text("[data-admins-results]").replace("\n", " "))
-        act(c, b, lambda: b.click(f'[data-admin-add="{holder["id"]}"]'))
+        if by_player:
+            r.check(b.js("return document.querySelectorAll('[data-admins-results] [data-admin-account]').length") == 1, "the name did not find exactly one account")
+            r.check(b.text(f'[data-admin-add="{holder["id"]}"]') == "Make Mason Member an admin", "the account is not offered by its player's name")
+        said = act(c, b, lambda: b.click(f'[data-admin-add="{holder["id"]}"]'))
+        if by_player:
+            r.check("Mason Member is now an admin." in (said or ""), "the page did not name the new admin by the player's name: " + str(said))
         b.wait("return document.querySelectorAll('[data-admins-list] li').length === 2", 20, "two admins on the list")
     r.step("Admins: find the member's account and make it an admin", b, make, full=True)
 
@@ -2618,12 +2628,23 @@ def site(c):
     r.step("The menu in Chinese (1280 px)", wide, chinese)
 
     if pill:
+        zh_ready = "return document.querySelector('.signin-bar')?.textContent.trim() === '登录' && Boolean(document.querySelector('.lang-switch-bar'))"
         z = c.phone("site phone zh")
         def phone_chinese():
-            seen = phone_header(c, z, "index.html?lang=zh", True, ready="return document.querySelector('.signin-bar')?.textContent.trim() === '登录'"
-                                " && Boolean(document.querySelector('.lang-switch-bar'))")
+            seen = phone_header(c, z, "index.html?lang=zh", True, ready=zh_ready)
             r.check(seen["pillText"] == "登录", "Sign in beside the menu button is not in Chinese")
         r.step("The phone's top bar in Chinese", z, phone_chinese)
+        r.step("The smaller phone's top bar in Chinese (360 px)", small, lambda: phone_header(c, small, "index.html?lang=zh", True, ready=zh_ready))
+        r.step("Back to English on the smaller phone", small, lambda: phone_header(c, small, "index.html?lang=en", True))
+
+    # The site's other three designs (the "Design" button). "switcher=off" shows a design without remembering it.
+    for design in ("codex-pro", "musecode-pro", "floodlight"):
+        address = f"index.html?design={design}&switcher=off"
+        for browser, label in ((wide, "1280 px"), (tablet, "1024 px"), (narrow, "920 px")):
+            r.step(f"The {design} design at {label}: the menu", browser, lambda browser=browser, address=address: header(c, browser, address))
+        for browser, label in ((p, "390 px"), (small, "360 px")):
+            r.step(f"The {design} design on a phone ({label}): the top bar", browser,
+                   lambda browser=browser, address=address: phone_header(c, browser, address, pill))
 
 
 JOURNEYS = [("Organiser", "An organiser signs in with the email link and sets the club up", organiser, (), "sessions"),
