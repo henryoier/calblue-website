@@ -23,6 +23,25 @@ the try-out.
 | `#/admin/fees` | Admins | `views/session-admin.js` |
 | `#/admin/attendance` | Admins | `views/session-admin.js` |
 | `#/admin/admins` | Admins | `views/admins.js` |
+| `#/manage` | Every signed-in account | `views/manage.js`: the one page that links to the six above it and to Verify players |
+
+## The menu
+
+With the session screens on, the menu is short: **Home** and **Sessions** for everyone,
+**My identity** for a signed-in account, and **Manage** for an admin. The owner asked for this on
+2026-12-03: an admin's menu had twelve entries, one for each screen.
+
+Manage is one page. It shows an admin six places: Manage sessions, Run sessions, Attendance, Fees,
+Admins and Verify players. Anyone else who is signed in reaches the page from the home page and is
+shown the first two, which a team's organisers also use; their grants live in the database, so
+the page cannot know who they are and says so in one line. Each screen still refuses whoever has
+no right to it. The Payments, Audit log and Clubs & teams pages, which hold no screen yet, are no
+longer linked from anywhere; their addresses still answer.
+
+The menu marks the entry the open page belongs to (`navSection` in `js/layout.js`): a session's
+page belongs to Sessions, and everything opened from Manage belongs to Manage.
+
+With the session screens off, the menu is as it was before them: one entry for each screen.
 
 | Module | What it talks to |
 |---|---|

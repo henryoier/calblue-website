@@ -148,12 +148,18 @@ body {
   display: inline-flex;
   align-items: center;
 }
-.app-nav-list a[aria-current="page"] {
+/* "page": the page that is open. "true": the entry the open page belongs to (js/layout.js, navSection). */
+.app-nav-list a[aria-current="page"], .app-nav-list a[aria-current="true"] {
   color: var(--navy, #071b3f);
   text-decoration: underline;
   text-decoration-thickness: 0.16em;
   text-underline-offset: 0.25em;
 }
+/* Manage: one row for each place, its name and what is done there. */
+.app-manage-list { list-style: none; margin: 1rem 0 0; padding: 0; display: grid; gap: 0.5rem; }
+.app-manage-list li { display: grid; gap: 0.15rem; padding: 0.75rem 0; border-top: 1px solid #e2e8f0; }
+.app-manage-list a { font-weight: 700; font-size: 1.05rem; min-height: 44px; display: inline-flex; align-items: center; justify-self: start; }
+.app-manage-list span { color: #475569; }
 .app-nav-hint {
   max-width: var(--app-max);
   margin: 0.25rem auto 0;
