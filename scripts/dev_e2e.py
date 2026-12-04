@@ -89,6 +89,7 @@ FEATURES = {
     "manage_menu": _has("app/views/manage.js"),                                                # the menu has four entries, and Manage is one page
     "share": _has("app/views/session-share.js"),                                               # a session's page has Share: the text for a chat
     "share_picture": _has("app/views/session-poster.js"),                                      # Share makes a picture with a code to scan
+    "identity_details": _has("supabase/migrations/0010_player_details.sql"),                   # an identity has its own picture, a Chinese name and contact
     "presets": _has("app/views/presets.js"),                                     # presets on Manage sessions
 }
 # Sign-in with a password: three invented addresses and invented passwords, on this machine's throwaway stack.
@@ -677,6 +678,23 @@ class Browser:
                        " return e.value === arguments[1] ? 'ok' : 'refused: ' + e.value;", target, value)
         if done != "ok":
             raise DriverError(f"could not set {target if isinstance(target, str) else 'the field'} to {value}: {done}")
+
+    def choose_file(self, css, path):
+        """Give a file field the file a person would pick in the browser's own chooser. The field need
+        not be on show: a page keeps it hidden behind a button of its own."""
+        element = self.find(css)
+        try:
+            self._call("POST", f"/element/{element[self.ELEMENT]}/value", {"text": str(path)})
+        except DriverError as error:
+            if "not interactable" not in str(error):
+                raise
+            # A driver that insists the field is on show: show it for the moment the file is given.
+            self.js("arguments[0].hidden = false", element)
+            try:
+                self._call("POST", f"/element/{element[self.ELEMENT]}/value", {"text": str(path)})
+            finally:
+                self.js("arguments[0].hidden = true", element)
+            self.events.append(f"{css}: the file field had to be shown for the driver to take the file")
 
     def select(self, target, wanted):
         done = self.js("const s = typeof arguments[0] === 'string' ? document.querySelector(arguments[0]) : arguments[0];"
@@ -2111,6 +2129,81 @@ def name_form(b):
                 " note: (f.querySelector('[data-session-first-time]')?.textContent || '').replace(/\\s+/g, ' ').trim(),"
                 " buttons: [...f.querySelectorAll('button')].map((x) => x.textContent.trim()) } : null")
 
+# ---- An identity's own picture, Chinese name and contact (migration 0010) -------------------------
+
+def chosen_photo(r):
+    """A photo to choose, made here so that it shows nobody: 600 by 400, a red, a green and a blue third."""
+    path = r.out / "chosen-photo.png"
+    if not path.exists():
+        from PIL import Image
+        image = Image.new("RGB", (600, 400))
+        for index, colour in enumerate([(220, 40, 40), (40, 170, 70), (40, 80, 220)]):
+            image.paste(colour, (index * 200, 0, (index + 1) * 200, 400))
+        image.save(path)
+    return path
+
+
+def choose_picture(c, b):
+    """In the open identity form: choose the photo and wait until the page has made its small picture. Returns it."""
+    r = c.report
+    b.choose_file("#identity-avatar", chosen_photo(r))
+    said = b.wait("const s = document.querySelector('[data-identity-picture-status]'), e = document.querySelector('[data-field-error=\"avatar\"]');"
+                  " const t = s ? s.textContent.trim() : '';"
+                  " return e && !e.hidden && e.textContent.trim() ? 'E:' + e.textContent.trim() : t && !t.endsWith('…') ? 'S:' + t : ''",
+                  30, "the picture to be made")
+    made = b.js("return document.querySelector('[data-identity-picture-preview] .app-avatar img')?.getAttribute('src') || ''")
+    r.note(f"the page says: {said[2:]} · the picture it made: {len(made)} characters, beginning {made[:23]}")
+    r.check(said == "S:The picture is ready. Save to keep it.", "choosing a photo did not make a picture: " + said[2:])
+    r.check(made.startswith("data:image/jpeg;base64,") and len(made) <= 12000, "the picture is not a small JPEG as a data address")
+    return made
+
+
+def picture_facts(r, picture, name):
+    """What the picture holds, read with an image library: its kind, its size, and the colours across its middle."""
+    data = base64.b64decode(picture.split(",", 1)[1])
+    (r.out / name).write_bytes(data)
+    try:
+        import io
+        from PIL import Image
+        image = Image.open(io.BytesIO(data))
+        kind, (width, height) = image.format, image.size
+        pixels = image.convert("RGB")
+        left, middle, right = (pixels.getpixel((round(width * at), height // 2)) for at in (0.06, 0.5, 0.94))
+        r.note(f"the picture, read with an image library: {kind}, {width} by {height} pixels, {len(data)} bytes; "
+               f"across its middle: {left} · {middle} · {right}")
+        r.check(kind == "JPEG" and (width, height) == (128, 128), "the picture is not a JPEG of 128 by 128 pixels")
+        red = left[0] > 150 and left[1] < 110 and left[2] < 110
+        green = middle[1] > 120 and middle[0] < 110 and middle[2] < 130
+        blue = right[2] > 150 and right[0] < 110 and right[1] < 140
+        r.check(red and green and blue, "the picture is not the middle square of the photo: red at its left, green in its middle, blue at its right")
+    except ImportError as error:
+        r.note("no image library on this machine (" + str(error) + "); the picture is kept as " + name)
+
+
+# Each name on a session's list, with its Chinese name apart from it.
+FACES_ALIAS_JS = r"""
+return [...document.querySelectorAll('[aria-labelledby="session-people-title"] .app-sessions-faces li')].map((li) => {
+  const avatar = li.querySelector('.app-avatar'); const image = avatar ? avatar.querySelector('img') : null;
+  return { name: (li.querySelector('.app-sessions-face-name')?.textContent || '').replace(/\s+/g, ' ').trim(),
+    alias: (li.querySelector('[data-session-alias]')?.textContent || '').trim(), initials: avatar ? avatar.dataset.initials : null,
+    photo: image ? image.getAttribute('src') : null, loaded: image ? image.complete && image.naturalWidth > 0 : false };
+});
+"""
+
+
+def brief_faces(listed):
+    """The list for the report: a picture of one's own is named, not printed."""
+    return json.dumps([{**face, "photo": f"own picture, {len(face['photo'])} characters" if (face["photo"] or "").startswith("data:") else face["photo"]}
+                       for face in listed], ensure_ascii=False)
+
+
+IDENTITY_CARD_JS = ("const c = document.querySelector('[data-identity-own] .app-identity-card'); const i = c?.querySelector('.app-avatar img');"
+                    " return c ? { picture: i ? i.getAttribute('src') : '', loaded: Boolean(i && i.complete && i.naturalWidth > 0), width: i ? i.naturalWidth : 0,"
+                    " initials: c.querySelector('.app-avatar')?.dataset.initials || '',"
+                    " alias: (c.querySelector('[data-identity-alias]')?.textContent || '').trim() } : null")
+NEW_FIELD_LABELS_JS = ("return ['chinese_name', 'avatar', 'wechat_id', 'phone'].map((name) =>"
+                       " (document.querySelector('label[for=\"identity-' + name + '\"]')?.textContent || '(none)').trim())")
+
 
 def newcomer(c):
     """On the copy of the site that is switched on for everyone, where finding yourself in the league is off, as shipped."""
@@ -2284,6 +2377,138 @@ def newcomer(c):
             b.wait("return Boolean(document.querySelector('[data-identity-action=\"open\"]'))", 30, "My identity in English again")
         r.step("Back to English", b, leave_chinese)
 
+    if FEATURES["identity_details"]:
+        # The Chinese name is compared inside the database, so that what psql prints is plain ASCII.
+        details_sql = ("select coalesce((chinese_name = U&'\\7F57\\5BBE')::text, 'no Chinese name') || ' | ' || coalesce(wechat_id, '-') || ' | ' "
+                       "|| coalesce(phone, '-') || ' | ' || coalesce(length(avatar)::text, 'no picture') "
+                       "from public.players where display_name = 'Robin Newcomer'")
+        kept = {}
+
+        def fill():
+            b.get(APP_ON + "?lang=en#/identity")
+            b.wait("return Boolean(document.querySelector('[data-identity-action=\"open\"]')) && document.documentElement.lang === 'en'", 30, "My identity")
+            before = b.js(IDENTITY_CARD_JS)
+            r.note("the card before: " + json.dumps(before, ensure_ascii=False))
+            r.check(before and not before["picture"] and not before["alias"] and before["initials"] == "RN", "before anything is chosen the card should show RN and no Chinese name")
+            b.click('[data-identity-action="open"]')
+            b.find("#identity-avatar")
+            labels = b.js(NEW_FIELD_LABELS_JS)
+            r.note("the new fields: " + " · ".join(labels))
+            r.check(labels == ["Chinese name (optional)", "Picture (optional)", "WeChat ID (optional)", "Phone number (optional)"],
+                    "the form does not have the four new fields")
+            r.note("under the picture: " + (b.text("#identity-avatar-help") or "") + " · under the WeChat ID: " + (b.text("#identity-wechat_id-help") or ""))
+            r.check(not b.exists("[data-identity-picture-preview] .app-avatar img"), "a member who never chose a picture has one in the form")
+            kept["picture"] = choose_picture(c, b)
+            b.type("#identity-chinese_name", "罗宾")
+            b.type("#identity-wechat_id", "robin_newcomer")
+            b.type("#identity-phone", "+1 (650) 555-0142")
+            b.js("document.querySelector('[data-identity-picture]').scrollIntoView({ block: 'center' })")
+        r.step("Open the identity: choose a picture, type a Chinese name, a WeChat ID and a phone number", b, fill, full=True)
+
+        def save_details():
+            b.click('[data-identity-action="save"]')
+            b.wait("return !document.querySelector('[data-identity-form]')", 30, "the form to close after saving")
+            said = b.text("[data-identity-status]") or ""
+            photos_settled(b, "[data-identity-own]")
+            card = b.js(IDENTITY_CARD_JS)
+            r.note(f"the page says: {said} · the card: " + ("the picture that was made" if card and card["picture"] == kept["picture"] else "another picture or none")
+                   + (f", {card['width']} pixels wide, Chinese name {card['alias']}" if card else ""))
+            r.check(said == "Your changes were saved.", "saving the new fields was not confirmed")
+            r.check(card and card["picture"] == kept["picture"] and card["loaded"] and card["width"] == 128, "the card does not show the saved picture")
+            r.check(card and card["alias"] == "罗宾", "the card does not show the Chinese name")
+            stored = c.sql(details_sql)
+            r.note("in the database (the Chinese name is the one typed | WeChat ID | phone | characters of the picture): " + stored)
+            r.check(stored == f"true | robin_newcomer | +1 (650) 555-0142 | {len(kept['picture'])}", "the database does not hold what was saved")
+            picture_facts(r, kept["picture"], "identity-picture.jpg")
+        r.step("Save: the card shows the picture and the Chinese name, and the database holds all four", b, save_details, full=True)
+
+        def on_the_list():
+            nav(c, b, "#/sessions")
+            open_session(c, b, NEXT_PICKUP)
+            photos_settled(b, people)
+            listed = b.js(FACES_ALIAS_JS)
+            r.note("the list: " + brief_faces(listed))
+            mine = next((face for face in listed if face["name"] == "Robin Newcomer"), None)
+            r.check(mine and mine["photo"] == kept["picture"] and mine["loaded"], "Robin Newcomer is not on the list with the picture that was saved")
+            r.check(mine and mine["alias"] == "罗宾", "the Chinese name does not stand under the name on the list")
+            r.check(mine and mine["initials"] == "RN", "the characters should stay under the picture")
+            others = [face for face in listed if face["name"] != "Robin Newcomer"]
+            r.check(all(not face["alias"] and not (face["photo"] or "").startswith("data:") for face in others), "somebody else on the list has a picture or a Chinese name they did not choose")
+            b.js("document.querySelector(arguments[0]).scrollIntoView({ block: 'center' })", people)
+        r.step("The pickup's list: the picture is the avatar, and the Chinese name stands under the name", b, on_the_list, full=True)
+
+        def visitor_sees():
+            other = c.phone("friend")
+            other.get(APP_ON + f"?lang=en#/sessions/{c.ids[NEXT_PICKUP]}")
+            other.wait("return (document.querySelector('#session-title')?.textContent || '').trim() === arguments[0]"
+                       " && document.querySelector('[data-session-body]')?.getAttribute('aria-busy') !== 'true'", 30, "the session for a visitor", args=(NEXT_PICKUP,))
+            photos_settled(other, people)
+            listed = other.js(FACES_ALIAS_JS)
+            r.note("a visitor who is not signed in sees: " + brief_faces(listed))
+            mine = next((face for face in listed if face["name"] == "Robin Newcomer"), None)
+            r.check(mine and mine["photo"] == kept["picture"] and mine["loaded"] and mine["alias"] == "罗宾",
+                    "a visitor does not see the picture and the Chinese name on the list")
+            # What the database hands a visitor for this session, asked as the app asks it.
+            key = c.facts["key"]
+            headers = {"apikey": key, "Authorization": "Bearer " + key}
+            status, answer = fetch(c.facts["api"] + "/rest/v1/rpc/session_detail", "POST", {"p_session": c.ids[NEXT_PICKUP], "p_device": None}, headers)
+            try:
+                answer = json.dumps(json.loads(answer), ensure_ascii=False)
+            except ValueError:
+                pass
+            r.note(f"the database's answer to a visitor for this session: HTTP {status}, {len(answer)} characters; it holds the Chinese name: {'罗宾' in answer};"
+                   f" the WeChat ID: {'robin_newcomer' in answer}; the phone number: {'555-0142' in answer}")
+            r.check(status == 200 and "罗宾" in answer, "the visitor's answer does not carry the Chinese name")
+            r.check("robin_newcomer" not in answer and "555-0142" not in answer and "wechat" not in answer, "the visitor's answer carries contact details")
+            status, table = fetch(c.facts["api"] + "/rest/v1/players?select=display_name,wechat_id,phone", "GET", None, headers)
+            r.note(f"the players table, asked for contact details by a visitor: HTTP {status}, {table[:160]}")
+            r.check(status in (401, 403) or table.strip() == "[]", "a visitor can read the players table")
+            r.check("robin_newcomer" not in table and "555-0142" not in table, "a visitor can read contact details from the table")
+            other.js("document.querySelector(arguments[0]).scrollIntoView({ block: 'center' })", people)
+        r.step("A visitor who is not signed in sees the picture and the Chinese name, and nothing of the contact", c.phone("friend"), visitor_sees, full=True)
+
+        def chinese_form():
+            b.get(APP_ON + "?lang=zh#/identity")
+            b.wait("return Boolean(document.querySelector('[data-identity-action=\"open\"]')) && document.documentElement.lang !== 'en'", 30, "My identity in Chinese")
+            b.click('[data-identity-action="open"]')
+            b.find("#identity-avatar")
+            b.wait("return /[\\u3400-\\u9fff]/.test(document.querySelector('label[for=\"identity-avatar\"]')?.textContent || '')", 15, "the form in Chinese")
+            labels = b.js(NEW_FIELD_LABELS_JS)
+            buttons = b.js("return [...document.querySelectorAll('[data-identity-picture] button')].filter((x) => !x.hidden).map((x) => x.textContent.trim())")
+            r.note("the new fields in Chinese: " + " · ".join(labels) + " · the picture's buttons: " + " / ".join(buttons)
+                   + " · under the WeChat ID: " + (b.text("#identity-wechat_id-help") or ""))
+            r.check(labels == ["中文名（可选）", "头像（可选）", "微信号（可选）", "手机号（可选）"], "the four new fields are not in Chinese")
+            r.check(buttons == ["选择图片", "去掉头像"], "the picture's buttons are not in Chinese")
+            held = b.js("return ['chinese_name', 'wechat_id', 'phone'].map((name) => document.querySelector('#identity-' + name).value)")
+            r.note("opened again, the fields hold: " + json.dumps(held, ensure_ascii=False))
+            r.check(held == ["罗宾", "robin_newcomer", "+1 (650) 555-0142"], "the saved values are not in the form when it is opened again")
+            shown = b.js("return document.querySelector('[data-identity-picture-preview] .app-avatar img')?.getAttribute('src') || ''")
+            r.check(shown == kept["picture"], "the saved picture is not in the form when it is opened again")
+            b.js("document.querySelector('[data-identity-picture]').scrollIntoView({ block: 'center' })")
+        r.step("The form in Chinese, opened again: the saved picture, Chinese name and contact", b, chinese_form, full=True)
+
+        def take_away():
+            b.click('[data-identity-action="remove-picture"]')
+            said = b.wait("const t = (document.querySelector('[data-identity-picture-status]')?.textContent || '').trim();"
+                          " return /[\\u3400-\\u9fff]/.test(t) ? t : ''", 15, "the form to say that the picture will be removed")
+            r.note("after 去掉头像 the form says: " + said)
+            r.check(said == "保存后头像会被去掉。", "removing the picture is not announced")
+            b.set_value("#identity-chinese_name", "")
+            b.click('[data-identity-action="save"]')
+            b.wait("return !document.querySelector('[data-identity-form]')", 30, "the form to close after saving")
+            card = b.js(IDENTITY_CARD_JS)
+            r.note("the card now: " + json.dumps(card, ensure_ascii=False))
+            r.check(card and not card["picture"] and not card["alias"] and card["initials"] == "RN", "the card still shows the picture or the Chinese name")
+            stored = c.sql(details_sql)
+            r.note("in the database: " + stored)
+            r.check(stored == "no Chinese name | robin_newcomer | +1 (650) 555-0142 | no picture", "the database still holds the picture or the Chinese name, or lost the contact")
+        r.step("Remove the picture and the Chinese name: the characters are back, the contact stays", b, take_away, full=True)
+
+        def details_english():
+            b.get(APP_ON + "?lang=en#/identity")
+            b.wait("return Boolean(document.querySelector('[data-identity-action=\"open\"]')) && document.documentElement.lang === 'en'", 30, "My identity in English again")
+        r.step("Back to English", b, details_english)
+
 
 def league(c):
     r, one, two = c.report, c.phone("league 1"), c.phone("league 2")
@@ -2407,6 +2632,69 @@ def league(c):
         r.note(f"the stand-in for the league's photo server answered {len(PHOTO_HITS)} requests, all for players' small photos: {not outside}")
         r.check(PHOTO_HITS and not outside, "the browsers asked the league's server for something other than a player's small photo: " + ", ".join(outside[:4]))
     r.step("The second account reads its link in Chinese", two, zh, full=True)
+
+    if FEATURES["identity_details"]:
+        own = {}
+
+        def own_picture():
+            two.get(APP + "?preview=sessions&lang=en#/identity")
+            two.wait("return Boolean(document.querySelector('[data-identity-league=\"unlink\"]')) && document.documentElement.lang === 'en'", 30, "My identity in English")
+            two.click('[data-identity-action="open"]')
+            two.find("#identity-avatar")
+            own["picture"] = choose_picture(c, two)
+            two.click('[data-identity-action="save"]')
+            two.wait("return !document.querySelector('[data-identity-form]')", 30, "the form to close after saving")
+            two.wait("return Boolean(document.querySelector('[data-identity-league=\"unlink\"]'))", 25, "the league block again")
+            photos_settled(two, "[data-identity-own]")
+            block = re.sub(r"\s+", " ", two.text("[data-identity-league]") or "")
+            shown = two.js("return [...document.querySelectorAll('[data-identity-own] .app-avatar img')].map((i) => i.getAttribute('src'))")
+            r.note("My identity now says: " + block + f" · pictures in this part of the page: {len(shown)}, all the member's own: {all(src == own['picture'] for src in shown)}")
+            r.check("Your own picture shows beside your name on the session lists." in block, "the league block does not say that the member's own picture shows")
+            r.check(len(shown) == 2 and all(src == own["picture"] for src in shown), "the card and the league block should both show the member's own picture")
+            linked = c.sql("select league_ref || ' | league photo kept: ' || (photo_url is not null) || ' | own picture: ' || (avatar is not null) "
+                           "from public.players where display_name = 'Devon Example'")
+            r.note("in the database: " + linked)
+            r.check(linked == "nccsf:90102 | league photo kept: true | own picture: true", "the link to the league should stay beside the member's own picture")
+        r.step("A linked member chooses a picture of their own: My identity shows it and says so", two, own_picture, full=True)
+
+        def own_on_list():
+            nav(c, two, "#/sessions")
+            open_session(c, two, NEXT_PICKUP)
+            photos_settled(two, people)
+            listed = two.js(FACES_ALIAS_JS)
+            r.note("the list: " + brief_faces(listed))
+            mine = next((face for face in listed if face["name"] == "Devon Example"), None)
+            r.check(mine and mine["photo"] == own["picture"] and mine["loaded"], "the list should show Devon Example's own picture, not the league photo")
+            two.js("document.querySelector(arguments[0]).scrollIntoView({ block: 'center' })", people)
+        r.step("On the list the member's own picture stands in place of the league photo", two, own_on_list, full=True)
+
+        def league_again():
+            nav(c, two, "#/identity")
+            two.wait("return Boolean(document.querySelector('[data-identity-league=\"unlink\"]'))", 25, "My identity")
+            two.click('[data-identity-action="open"]')
+            two.find("#identity-avatar")
+            two.click('[data-identity-action="remove-picture"]')
+            two.click('[data-identity-action="save"]')
+            two.wait("return !document.querySelector('[data-identity-form]')", 30, "the form to close after saving")
+            two.wait("return Boolean(document.querySelector('[data-identity-league=\"unlink\"]'))", 25, "the league block again")
+            photos_settled(two, "[data-identity-own]")
+            block = re.sub(r"\s+", " ", two.text("[data-identity-league]") or "")
+            shown = two.js("return [...document.querySelectorAll('[data-identity-own] .app-avatar img')].map((i) => ({ src: i.getAttribute('src'), loaded: i.complete && i.naturalWidth > 0 }))")
+            r.note("with the picture removed, My identity says: " + block + " · pictures in this part of the page: " + json.dumps(shown))
+            r.check("Your league photo shows beside your name on the session lists." in block, "without a picture of their own the league block should speak of the league photo again")
+            r.check(len(shown) == 1 and shown[0]["src"] == devon and shown[0]["loaded"], "the league photo should show again in the league block, and the card its characters")
+            nav(c, two, "#/sessions")
+            open_session(c, two, NEXT_PICKUP)
+            photos_settled(two, people)
+            listed = two.js(FACES_ALIAS_JS)
+            r.note("the list: " + brief_faces(listed))
+            r.check(any(face["name"] == "Devon Example" and face["photo"] == devon and face["loaded"] for face in listed),
+                    "with the picture removed the list should show the league photo again")
+            stored = c.sql("select league_ref || ' | league photo kept: ' || (photo_url is not null) || ' | own picture: ' || (avatar is not null) "
+                           "from public.players where display_name = 'Devon Example'")
+            r.note("in the database: " + stored)
+            r.check(stored == "nccsf:90102 | league photo kept: true | own picture: false", "removing the picture should leave the league link as it was")
+        r.step("Remove the picture: the league photo is back, on My identity and on the list", two, league_again, full=True)
 
     if FEATURES["league_admin"]:
         boss = c.phone("organiser")
