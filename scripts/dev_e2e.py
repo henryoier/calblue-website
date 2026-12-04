@@ -81,6 +81,7 @@ FEATURES = {
     "design_rules": _has("designs/codex-pro.css", "nav-signin"),                # the other designs leave Sign in out where it has no room
     "designs": _has("designs/registry.js"),                                     # the site still has its three other designs and their picker
     "nav_button": _has("index.html", 'class="button button-small" href="app/#/sign-in"'),   # Sign in is the button that ends the public menu
+    "shipped_on": _has("app/config.js", "export const SESSIONS_ENABLED = true;"),             # the session screens ship switched on for everyone
     "presets": _has("app/views/presets.js"),                                     # presets on Manage sessions
 }
 # Sign-in with a password: three invented addresses and invented passwords, on this machine's throwaway stack.
@@ -1104,13 +1105,20 @@ def add_name(c, b, name, team=None, expect=None):
 def organiser(c):
     r, b = c.report, c.phone("organiser")
 
+    shipped_on = FEATURES["shipped_on"]
+
     def first_look():
+        # Where the screens ship switched on, the old preview address opens the app as any other: no banner.
         b.get(APP + "?preview=sessions")
         b.wait("return document.querySelector('#app h1')?.textContent.trim()", 30, "the app to open")
-        r.check(b.exists("[data-preview-banner]"), "no preview banner although the address asked for the preview")
-        r.check(b.exists('#app-nav a[href="#/sessions"]'), "the menu has no Sessions link in the preview")
+        if shipped_on:
+            r.check(not b.exists("[data-preview-banner]"), "a preview banner shows although the screens are on for everyone")
+        else:
+            r.check(b.exists("[data-preview-banner]"), "no preview banner although the address asked for the preview")
+        r.check(b.exists('#app-nav a[href="#/sessions"]'), "the menu has no Sessions link")
         r.note("home page heading: " + b.text("#app h1"))
-    r.step("Open the app with the preview address", b, first_look, full=True)
+        r.note("menu: " + " · ".join(b.js("return [...document.querySelectorAll('#app-nav .app-nav-list a')].map((a) => a.textContent.trim())")))
+    r.step("Open the app" + (" (the screens are on for everyone; the old preview address is used)" if shipped_on else " with the preview address"), b, first_look, full=True)
 
     holder = {}
 
@@ -1126,7 +1134,10 @@ def organiser(c):
         r.check(mail_code(holder["mail"]), "the email has no code although its template carries the code line")
         b.get(link)
         r.note("signed in as: " + signed_in(b))
-        r.check(b.exists("[data-preview-banner]"), "the preview was forgotten after signing in")
+        if shipped_on:
+            r.check(b.exists('#app-nav a[href="#/sessions"]') and not b.exists("[data-preview-banner]"), "the session screens are not there after signing in")
+        else:
+            r.check(b.exists("[data-preview-banner]"), "the preview was forgotten after signing in")
     r.step("Tap the link in the email, in the same browser", b, follow)
 
     def admin():
@@ -2596,6 +2607,10 @@ def phone_header(c, b, address, pill, ready=None):
     return seen
 
 
+def b_has(browser, css):
+    return bool(browser.exists(css))
+
+
 def menu_end(chinese=False):
     """The last three things in the public menu, as a visitor reads them."""
     if FEATURES["nav_button"]:   # the pages, Join CalBlue, the language, and Sign in as the button
@@ -2758,7 +2773,23 @@ def site(c):
         page = re.sub(r"\s+", " ", p.text("#app") or "").strip()
         r.note("the Games page: " + page)
         r.check(not re.search(UNFINISHED, page), "the Games page calls itself a placeholder")
-    r.step("The Games page, from the menu", p, visitor_games, full=True)
+
+    def visitor_sessions():
+        # As shipped: a visitor who never had an invite link gets the Sessions page from the menu.
+        r.check(b_has(p, '#app-nav a[href="#/sessions"]') and not b_has(p, '#app-nav a[href="#/games"]'), "the visitor's menu has no Sessions link")
+        r.check(b_has(p, "[data-home-sessions]"), "the home page does not send the visitor to the sessions")
+        p.click('#app-nav a[href="#/sessions"]')
+        p.wait("return document.querySelector('[data-sessions-list]')?.getAttribute('aria-busy') === 'false'"
+               " && document.querySelector('[data-sessions-list]').textContent.trim().length > 0", 30, "the list of sessions")
+        rows = p.js("return [...document.querySelectorAll('[data-session-row]')].map((x) => x.innerText.replace(/\\s+/g, ' ').trim())")
+        r.note(f"the visitor sees {len(rows)} session(s): " + (" / ".join(rows)[:500] or p.text("[data-sessions-list]")))
+        r.check(not p.exists("[data-preview-banner]"), "a preview banner shows for a plain visitor")
+        if "sessions" in c.done:
+            r.check(len(rows) >= 1, "sessions are published but a visitor without the preview sees none")
+    if FEATURES["shipped_on"]:
+        r.step("The Sessions page, from the menu, for a visitor who never had an invite link", p, visitor_sessions, full=True)
+    else:
+        r.step("The Games page, from the menu", p, visitor_games, full=True)
 
     def visitor_home_chinese():
         z = c.phone("site phone zh")
