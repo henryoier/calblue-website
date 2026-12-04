@@ -10,8 +10,9 @@ public-site change, profile backfill or production-hosting change is part of thi
 - Create your own identity only when your account has none. The database's unique account index
   remains authoritative if two tabs attempt creation concurrently. There is no second-self button,
   upsert or automatic replacement of an existing identity.
-- Open and edit one person's display/legal name, positions, preferred number, jersey size,
-  emergency contact, medical notes and public-roster preference.
+- Open and edit one person's display/legal name, Chinese name, picture, positions, preferred
+  number, jersey size, WeChat ID, phone number, emergency contact, medical notes and
+  public-roster preference.
 - Add a child identity without a login: `account_id` is null and `guardian_account_id` is your
   signed-in account. Existing guardian-linked identities remain manageable even if an authorized
   later workflow has linked them to their own login.
@@ -42,6 +43,34 @@ on the field. Until 0009 is applied to a project, that project refuses a changed
 answers as it does for an identity the account cannot reach; every other field saves as before. A
 verified identity stays verified, and nothing records what the date was before.
 
+## Picture, Chinese name and contact
+
+An identity can carry four more things, all optional (the owner's request of 2026-12-04,
+migration 0010; the database's side is in [supabase/0010-player-details.md](../supabase/0010-player-details.md)).
+
+| On the form | What it is | Who sees it |
+|---|---|---|
+| **Chinese name** | The name teammates know the person by, up to 40 characters | Everyone: it stands under the name on a session's list, and on the identity's card |
+| **Picture** | The person's own picture | Everyone: it is the avatar beside the name on a session's list, in place of the league's photo |
+| **WeChat ID** | Up to 40 characters | Whoever manages the identity, and the admins |
+| **Phone number** | 5 to 40 digits, spaces and `+ ( ) . -` | Whoever manages the identity, and the admins |
+
+**Choose a picture** opens the browser's own chooser (on a phone: the photo library or the
+camera). The page cuts the chosen photo to its middle square, scales it to 128 by 128 and keeps it
+as a JPEG of at most about 9 KB (`views/picture.js`); a picture still too long is made again at
+lower quality, then smaller. All of this happens in the browser: the photo that was chosen is not
+uploaded, only the small picture is saved, with the form. **Remove the picture** takes it away
+when the form is saved. A picture is sent only when it was chosen, changed or removed.
+
+The order in which a list shows an avatar: the person's own picture, else the league's photo of a
+linked player, else two characters of the name.
+
+No screen shows an admin a player's WeChat ID or phone number yet; the database lets an admin
+read them. No list and no database function returns them.
+
+The page reads the four columns. A project without migration 0010 cannot load an identity on this
+page, so 0010 is applied to a project before this version of the app is deployed for it.
+
 Preferred number accepts a whole number from **0 to 99**, or blank. Positions are comma-separated
 (for example `CM, CF`). Required fields and field errors are checked before saving, and the data
 service independently validates the submitted fields. Ownership, verification, claims and generated
@@ -55,8 +84,8 @@ An opt-in on a pending/rejected identity saves a preference but does not publish
 public fields on a verified, opted-in identity changes the projection immediately. This PR does not
 connect the existing public website's static Players directory to this projection.
 
-Legal name, DOB, emergency contacts and medical notes are not in the public projection or identity
-summary list. The selected detail is available to the person, their guardian and authorized admins;
+Legal name, DOB, WeChat ID, phone number, emergency contacts and medical notes are not in the
+public projection or identity summary list. The selected detail is available to the person, their guardian and authorized admins;
 relevant authorized match staff can access emergency/medical information through the existing
 checked match-contact function. Do not describe medical data as visible only to the person.
 

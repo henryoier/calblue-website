@@ -28,7 +28,8 @@ SESSIONS = "0006_sessions.sql"
 LEAGUE = "0007_league_link.sql"
 PRESETS = "0008_session_presets.sql"
 BIRTH = "0009_date_of_birth.sql"
-LANDED_TARGETS = (CORE, MONEY, POLICIES, VERIFICATION, PICKUP, SESSIONS, LEAGUE, PRESETS, BIRTH)
+DETAILS = "0010_player_details.sql"
+LANDED_TARGETS = (CORE, MONEY, POLICIES, VERIFICATION, PICKUP, SESSIONS, LEAGUE, PRESETS, BIRTH, DETAILS)
 CORE_TABLES = {
     "profiles", "players", "venues", "clubs", "teams", "competitions",
     "games", "role_grants", "competition_registrations", "game_registrations",
@@ -1086,6 +1087,76 @@ def birth_checks(scan, problems):
         problems.append(f"{BIRTH}: guard_verification() still treats the date of birth as the admins' alone")
 
 
+# 0010: four columns on players and their rules, one helper nobody may call, and the released
+# session_detail with the picture a list may show and the Chinese name on its list and waitlist. No call for a client and
+# no privilege: the columns are written through the table, as a player's name is.
+DETAILS_CONTRACT = {
+    "helpers": {"list_player_photo(text,text)"},
+    "invoker": set(),
+    "calls": set(),
+    "replaced": {"session_detail(uuid,text)": "definer"},
+    "ddl": (
+        r"alter table public\.players add column avatar text, add column chinese_name text, "
+        r"add column wechat_id text, add column phone text, "
+        r"add constraint players_avatar_format check \(.*\), "
+        r"add constraint players_chinese_name_format check \(.*\), "
+        r"add constraint players_wechat_id_format check \(.*\), "
+        r"add constraint players_phone_format check \(.*\)",
+    ),
+}
+# The one form a picture is kept in, and how long it may be. Keep in step with app/js/identity.js.
+DETAILS_PICTURE = "'^data:image/jpeg;base64,[A-Za-z0-9+/]+={0,2}$'"
+DETAILS_PICTURE_LIMIT = "12000"
+
+
+def details_checks(scan, problems):
+    """What 0010 must hold to: the picture's one form, and contact details that no function returns."""
+    spoken = re.sub(r"\s+", " ", scan.comments_removed)
+    rules = (
+        ("a picture is a small JPEG as a data address",
+         f"check (avatar is null or (char_length(avatar) <= {DETAILS_PICTURE_LIMIT} and avatar ~ {DETAILS_PICTURE}))"),
+        ("a Chinese name is 1 to 40 characters, trimmed, on one line",
+         "check (chinese_name is null or (char_length(chinese_name) between 1 and 40 "
+         "and chinese_name = btrim(chinese_name) and chinese_name !~ '[[:cntrl:]]'))"),
+        ("a WeChat ID is 1 to 40 characters, trimmed, on one line",
+         "check (wechat_id is null or (char_length(wechat_id) between 1 and 40 "
+         "and wechat_id = btrim(wechat_id) and wechat_id !~ '[[:cntrl:]]'))"),
+        ("a phone number is 5 to 40 digits, spaces and + ( ) . -",
+         "check (phone is null or phone ~ '^[0-9+() .-]{5,40}$')"),
+    )
+    for label, rule in rules:
+        if spoken.count(rule) != 1:
+            problems.append(f"{DETAILS}: the players table must hold this rule, once: {label}")
+    # The same form and the same limit where a list decides what to show.
+    if spoken.count(DETAILS_PICTURE) != 2 or len(re.findall(rf"char_length\(\w+\) <= {DETAILS_PICTURE_LIMIT}(?![0-9])", spoken)) != 2 \
+            or len(re.findall(r"char_length\((?:avatar|p_avatar)\) <= ", spoken)) != 2:
+        problems.append(f"{DETAILS}: list_player_photo must test a picture exactly as the table's rule does")
+    bodies = {}
+    for start, end, statement in statements(scan):
+        function = matches(FUNCTION, statement)
+        if function:
+            bodies[function_signature(function[1], function[2], declaration=True)] = " ".join(
+                re.sub(r"\s+", " ", scan_sql(body).comments_removed) for pos, _, body in scan.bodies if start <= pos < end)
+    photo = bodies.get("list_player_photo(text,text)", "")
+    if "then p_avatar else public.list_photo_url(p_url) end" not in photo:
+        problems.append(f"{DETAILS}: list_player_photo must fall back to the league's photo through list_photo_url")
+    detail = bodies.get("session_detail(uuid,text)", "")
+    if detail.count("'photo_url', public.list_player_photo(pl.avatar, pl.photo_url), 'chinese_name', pl.chinese_name)") != 2 \
+            or detail.count("pl.chinese_name") != 2:
+        problems.append(f"{DETAILS}: session_detail must give the list and the waitlist, and nothing else, the picture and the Chinese name")
+    if re.search(r"\bpl\.avatar\b(?!, pl\.photo_url\))", detail):
+        problems.append(f"{DETAILS}: session_detail must take a picture only through list_player_photo")
+    # The check-in roster is as 0007 left it: the league's photo, and no picture a second time.
+    if detail.count("'team_id', case when r.status = 'registered' then r.session_team_id end, "
+                    "'photo_url', public.list_photo_url(pl.photo_url))") != 1 or detail.count("list_photo_url") != 1:
+        problems.append(f"{DETAILS}: session_detail must leave the check-in roster as it was")
+    # Contact details are read through the table, under row-level security: no function returns them.
+    for body in bodies.values():
+        if re.search(r"\b(wechat_id|phone)\b", body):
+            problems.append(f"{DETAILS}: no function may read a WeChat ID or a phone number")
+            break
+
+
 def session_checks(scan, problems):
     """Bounded 0006 DDL/ACL checks. Behaviour is proved by the scratch-database scripts."""
     parts = list(statements(scan))
@@ -1211,7 +1282,8 @@ def check_migrations(migrations, required_targets=LANDED_TARGETS):
                      else "RLS" if target == POLICIES else "pickup" if target == PICKUP
                      else "sessions" if target == SESSIONS else "league link" if target == LEAGUE
                      else "session presets" if target == PRESETS
-                     else "date of birth" if target == BIRTH else target)
+                     else "date of birth" if target == BIRTH
+                     else "player details" if target == DETAILS else target)
             problems.append(f"{target}: required {stage} migration is missing")
     seen, all_rls = set(), set()
     for name, sql in sorted(migrations.items()):
@@ -1263,6 +1335,9 @@ def check_migrations(migrations, required_targets=LANDED_TARGETS):
         if name == BIRTH:
             additive_checks(name, scan, problems, BIRTH_CONTRACT)
             birth_checks(scan, problems)
+        if name == DETAILS:
+            additive_checks(name, scan, problems, DETAILS_CONTRACT)
+            details_checks(scan, problems)
     if POLICIES in migrations:
         for table in sorted(seen - all_rls):
             problems.append(f"{POLICIES}: public.{table} never has row-level security enabled")

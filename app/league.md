@@ -15,7 +15,7 @@ try-out.
 |---|---|---|
 | A session's page, in the name form | A signed-in member with no identity yet, signing up for the first time | `views/sessions.js`, `views/league-picker.js` |
 | My identity, inside "Your player identity" | A member with no identity yet: picking themselves creates the identity from the league's record, with its name and photo. A member with an identity: links it, or removes the link | `views/identity-league.js`, `views/league-picker.js` |
-| Every session's list of names | Everyone: a linked player's avatar is their league photo | `views/avatar.js` |
+| Every session's list of names | Everyone: a linked player's avatar is their league photo, unless they have a picture of their own (My identity) | `views/avatar.js` |
 | The Admins page, the "League links" block | Admins: who is linked to which league player, and "Remove the link" | `views/league-admin.js` |
 
 | Module | What it talks to |

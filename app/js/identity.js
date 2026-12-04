@@ -2,8 +2,12 @@
 // Optional edit fields are patches: omission preserves a value; blank clears it.
 export const IDENTITY_LIMITS = Object.freeze({
   display_name: 100,
+  chinese_name: 40,
   legal_name: 200,
   jersey_size: 40,
+  wechat_id: 40,
+  phone: 40,
+  avatar: 12000,   // a picture as it is kept: the characters of its data address (migration 0010)
   emergency_contact_name: 200,
   emergency_contact_phone: 80,
   medical_notes: 4000,
@@ -11,18 +15,29 @@ export const IDENTITY_LIMITS = Object.freeze({
   positions: 12,
 });
 
+// The picture and the Chinese name show beside the name on session lists; the WeChat ID and the
+// phone number are for the person, a child's guardian and the admins (migration 0010).
 const IDENTITY_SUMMARY_FIELDS = [
   "id", "account_id", "guardian_account_id", "display_name", "verification_status",
-  "is_public", "default_positions", "preferred_number",
+  "is_public", "default_positions", "preferred_number", "avatar", "chinese_name",
 ];
 const IDENTITY_PRIVATE_FIELDS = [
   "legal_name", "date_of_birth", "jersey_size", "emergency_contact_name",
-  "emergency_contact_phone", "medical_notes", "verification_note",
+  "emergency_contact_phone", "medical_notes", "verification_note", "wechat_id", "phone",
 ];
 const IDENTITY_DETAIL_FIELDS = [...IDENTITY_SUMMARY_FIELDS, ...IDENTITY_PRIVATE_FIELDS];
 const IDENTITY_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const identityOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 const identityInput = (object, key) => identityOwn(object, key) ? object[key] : undefined;
+
+// Keep in step with the table's rule (players_avatar_format) and with sessionPhoto in js/sessions.js.
+const IDENTITY_PICTURE = /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/;
+const IDENTITY_PHONE = /^[0-9+() .-]{5,40}$/;
+
+/** A player's own picture as it is kept: a small JPEG as a data address. Null for anything else. */
+export function identityPicture(value) {
+  return typeof value === "string" && value.length <= IDENTITY_LIMITS.avatar && IDENTITY_PICTURE.test(value) ? value : null;
+}
 
 export function identityToday() {
   // DOB is a calendar date. Do not round-trip it through a local-time Date.
@@ -54,8 +69,8 @@ export function validateIdentity(values, { creating = false, kind = "self", toda
     errors._form = "Enter the player details and choose who this identity is for.";
   }
 
-  for (const field of ["display_name", "legal_name", "jersey_size", "emergency_contact_name",
-    "emergency_contact_phone", "medical_notes"]) {
+  for (const field of ["display_name", "chinese_name", "legal_name", "jersey_size", "wechat_id", "phone",
+    "emergency_contact_name", "emergency_contact_phone", "medical_notes"]) {
     if (field !== "display_name" && !creating && !identityOwn(source, field)) continue;
     const value = identityInput(source, field);
     if (value != null && typeof value !== "string") {
@@ -63,11 +78,27 @@ export function validateIdentity(values, { creating = false, kind = "self", toda
       continue;
     }
     const text = typeof value === "string" ? value.trim() : "";
-    const controls = field === "medical_notes" ? /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/ : /[\u0000-\u001f\u007f]/;
+    // The three fields of migration 0010 are held to their rules by the database, which also
+    // counts the second block of control characters.
+    const strict = ["chinese_name", "wechat_id", "phone"].includes(field);
+    const controls = field === "medical_notes" ? /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/
+      : strict ? /[\u0000-\u001f\u007f-\u009f]/ : /[\u0000-\u001f\u007f]/;
+    // Counted as the database counts: characters, not the two halves some characters are stored as.
+    const length = strict ? Array.from(text).length : text.length;
     if (field === "display_name" && !text) errors[field] = "Enter a display name.";
-    else if (text.length > IDENTITY_LIMITS[field]) errors[field] = `Use ${IDENTITY_LIMITS[field]} characters or fewer.`;
+    else if (length > IDENTITY_LIMITS[field]) errors[field] = `Use ${IDENTITY_LIMITS[field]} characters or fewer.`;
     else if (controls.test(text)) errors[field] = "Remove unsupported control characters.";
-    else data[field] = text || null;
+    else if (field === "phone" && text && !IDENTITY_PHONE.test(text)) {
+      errors[field] = "Use 5 to 40 digits. Spaces and + ( ) . - are fine.";
+    } else data[field] = text || null;
+  }
+
+  // The picture is optional. What is sent is what the page made from a chosen photo: a small JPEG.
+  if (creating || identityOwn(source, "avatar")) {
+    const value = identityInput(source, "avatar");
+    if (value == null || value === "") data.avatar = null;
+    else if (identityPicture(value)) data.avatar = value;
+    else errors.avatar = "This picture could not be used. Choose another one.";
   }
 
   if (creating || identityOwn(source, "default_positions")) {
@@ -175,7 +206,9 @@ export function createIdentityService({ client, accountId, isCurrent = () => tru
       || typeof row.display_name !== "string" || typeof row.is_public !== "boolean"
       || !["pending", "verified", "rejected"].includes(row.verification_status)
       || !Array.isArray(row.default_positions) || row.default_positions.some((position) => typeof position !== "string")
-      || !(row.preferred_number === null || (Number.isInteger(row.preferred_number) && row.preferred_number >= 0 && row.preferred_number <= 99))) {
+      || !(row.preferred_number === null || (Number.isInteger(row.preferred_number) && row.preferred_number >= 0 && row.preferred_number <= 99))
+      || !(row.avatar === null || identityPicture(row.avatar))
+      || !(row.chinese_name === null || typeof row.chinese_name === "string")) {
       return null;
     }
     const result = {};
@@ -210,6 +243,11 @@ export function createIdentityService({ client, accountId, isCurrent = () => tru
         throw identityError("invalid_identity", { date_of_birth: IDENTITY_MINOR });
       }
       if (["42501", "23503", "PGRST116"].includes(code)) throw identityError("identity_unavailable");
+      // One of the table's four rules of migration 0010 refused a value this page let through.
+      // Nothing was saved, and the rule's name says which field it was.
+      const rule = code === "23514" && typeof result.error.message === "string"
+        ? /"players_(avatar|chinese_name|wechat_id|phone)_format"/.exec(result.error.message) : null;
+      if (rule) throw identityError("invalid_identity", { [rule[1]]: "The club's records did not accept this value." });
       throw identityError("save_unconfirmed");
     }
     const row = clean(result.data, true);

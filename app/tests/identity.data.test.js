@@ -14,8 +14,11 @@ export function identityDataTests(identity, t) {
       verification_status: "pending", is_public: false, default_positions: ["CM"], preferred_number: 0,
       legal_name: "PRIVATE LEGAL", date_of_birth: "1990-01-01", jersey_size: "M",
       emergency_contact_name: "PRIVATE CONTACT", emergency_contact_phone: "PRIVATE PHONE",
-      medical_notes: "PRIVATE MEDICAL", verification_note: null, ...overrides };
+      medical_notes: "PRIVATE MEDICAL", verification_note: null,
+      avatar: null, chinese_name: null, wechat_id: null, phone: null, ...overrides };
   }
+  // A picture as the page makes one: a JPEG as a data address. The letters stand for its bytes.
+  const picture = (letter = "A") => "data:image/jpeg;base64," + letter.repeat(377);
 
   function deferred() {
     let resolve;
@@ -88,7 +91,8 @@ export function identityDataTests(identity, t) {
     a.equal(result.children[0].id, playerB);
     a.equal(step(client.calls[0], "or")[0], ownerFilter);
     const projection = step(client.calls[0], "select")[0];
-    for (const privateField of ["medical_notes", "emergency_contact_name", "emergency_contact_phone", "legal_name", "date_of_birth", "claim_code", "verification_note"]) {
+    for (const privateField of ["medical_notes", "emergency_contact_name", "emergency_contact_phone", "legal_name", "date_of_birth", "claim_code", "verification_note",
+      "wechat_id", "phone"]) {
       a.assert(!projection.includes(privateField));
       a.assert(!Object.prototype.hasOwnProperty.call(result.own, privateField));
       a.assert(!Object.prototype.hasOwnProperty.call(result.children[0], privateField));
@@ -280,6 +284,87 @@ export function identityDataTests(identity, t) {
     for (const message of ["player_verification_forbidden", "player_identity_immutable", "permission denied for table players", undefined]) {
       const other = database({ data: null, error: { code: "42501", message } });
       await rejectCode(service(other).update(playerA, { display_name: "Member", date_of_birth: "2000-01-01" }), "identity_unavailable", a);
+    }
+  });
+
+  t.testAsync("[identity] the picture and the Chinese name come with the list; the WeChat ID and the phone number only with the details", async (a) => {
+    const own = row({ avatar: picture(), chinese_name: "示例", wechat_id: "PRIVATE WECHAT", phone: "PRIVATE NUMBER" });
+    const listing = database({ data: [own], error: null });
+    const list = await service(listing).list();
+    a.equal(step(listing.calls[0], "select")[0],
+      "id,account_id,guardian_account_id,display_name,verification_status,is_public,default_positions,preferred_number,avatar,chinese_name");
+    a.equal(list.own.avatar, picture());
+    a.equal(list.own.chinese_name, "示例");
+    a.assert(!Object.prototype.hasOwnProperty.call(list.own, "wechat_id") && !Object.prototype.hasOwnProperty.call(list.own, "phone"));
+    const reading = database({ data: own, error: null });
+    const detail = await service(reading).load(playerA);
+    a.assert(step(reading.calls[0], "select")[0].endsWith(",verification_note,wechat_id,phone"));
+    a.equal(detail.wechat_id, "PRIVATE WECHAT");
+    a.equal(detail.phone, "PRIVATE NUMBER");
+    a.equal(detail.avatar, picture());
+    a.equal(detail.chinese_name, "示例");
+  });
+
+  t.testAsync("[identity] an identity whose picture is not a small JPEG, or whose new fields are missing, is refused", async (a) => {
+    for (const avatar of ["https://photos.example.invalid/custom.jpg", "data:image/png;base64,AAAA", "", 7, undefined]) {
+      await rejectCode(service(database({ data: [row({ avatar })], error: null })).list(), "load_failed", a);
+      await rejectCode(service(database({ data: row({ avatar }), error: null })).load(playerA), "identity_unavailable", a);
+    }
+    for (const chinese_name of [7, {}, undefined]) {
+      await rejectCode(service(database({ data: [row({ chinese_name })], error: null })).list(), "load_failed", a);
+    }
+    for (const field of ["wechat_id", "phone"]) {
+      for (const value of [7, {}, undefined]) {
+        await rejectCode(service(database({ data: row({ [field]: value }), error: null })).load(playerA), "identity_unavailable", a);
+      }
+    }
+    // A database from before migration 0010 answers without the columns: the identity cannot be read.
+    const before = row();
+    for (const field of ["avatar", "chinese_name", "wechat_id", "phone"]) delete before[field];
+    await rejectCode(service(database({ data: [before], error: null })).list(), "load_failed", a);
+    await rejectCode(service(database({ data: before, error: null })).load(playerA), "identity_unavailable", a);
+  });
+
+  t.testAsync("[identity] update sends the picture, the Chinese name and the contact only when they are given", async (a) => {
+    const saved = row({ avatar: picture("B"), chinese_name: "示例", wechat_id: "member_b", phone: "+1 (650) 555-0100" });
+    const client = database({ data: saved, error: null });
+    const result = await service(client).update(playerA, { display_name: "Member", avatar: picture("B"), chinese_name: "  示例 ",
+      wechat_id: " member_b ", phone: " +1 (650) 555-0100 " });
+    a.equal(JSON.stringify(step(client.calls[0], "update")[0]), JSON.stringify({ display_name: "Member", chinese_name: "示例",
+      wechat_id: "member_b", phone: "+1 (650) 555-0100", avatar: picture("B") }));
+    a.equal(result.avatar, picture("B"));
+    a.equal(result.phone, "+1 (650) 555-0100");
+    // Empty values take each away.
+    const clearing = database({ data: row(), error: null });
+    await service(clearing).update(playerA, { display_name: "Member", avatar: null, chinese_name: "", wechat_id: "", phone: "" });
+    a.equal(JSON.stringify(step(clearing.calls[0], "update")[0]), JSON.stringify({ display_name: "Member", chinese_name: null,
+      wechat_id: null, phone: null, avatar: null }));
+    // What is not a picture, or not a phone number, is refused before anything is sent.
+    for (const values of [{ avatar: "data:image/png;base64,AAAA" }, { phone: "call me" }, { chinese_name: "名".repeat(41) }]) {
+      const refused = database();
+      const error = await rejectCode(service(refused).update(playerA, { display_name: "Member", ...values }), "invalid_identity", a);
+      a.equal(Object.keys(error.fields).join(), Object.keys(values).join());
+      a.equal(refused.calls.length, 0);
+    }
+    // A new identity can have them from the start.
+    const creating = database({ data: null, error: null }, { data: saved, error: null });
+    await service(creating).create("self", { ...form, avatar: picture("B"), chinese_name: "示例", wechat_id: "member_b", phone: "+1 (650) 555-0100" });
+    const payload = step(creating.calls[1], "insert")[0];
+    a.equal([payload.avatar, payload.chinese_name, payload.wechat_id, payload.phone].join("|"), [picture("B"), "示例", "member_b", "+1 (650) 555-0100"].join("|"));
+  });
+
+  t.testAsync("[identity] a value one of the table's rules refuses is a problem with its field: nothing was saved", async (a) => {
+    const refusal = (rule) => ({ data: null, error: { code: "23514",
+      message: `new row for relation "players" violates check constraint "${rule}"`, details: "PROVIDER SECRET" } });
+    for (const [rule, field] of [["players_avatar_format", "avatar"], ["players_chinese_name_format", "chinese_name"],
+      ["players_wechat_id_format", "wechat_id"], ["players_phone_format", "phone"]]) {
+      const error = await rejectCode(service(database(refusal(rule))).update(playerA, { display_name: "Member", phone: "12345" }), "invalid_identity", a);
+      a.equal(Object.keys(error.fields).join(), field);
+    }
+    // Any other rule, or a refusal that names none, is not known to have saved nothing useful to say.
+    for (const result of [refusal("players_preferred_number_check"), refusal("another_table_phone_format\" on \"players_phone"),
+      { data: null, error: { code: "23514" } }, { data: null, error: { code: "23514", message: 7 } }]) {
+      await rejectCode(service(database(result)).update(playerA, { display_name: "Member" }), "save_unconfirmed", a);
     }
   });
 

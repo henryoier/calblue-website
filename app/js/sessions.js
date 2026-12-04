@@ -27,13 +27,25 @@ export function sessionId(value) {
   return typeof value === "string" && SESSION_UUID.test(value) ? value.toLowerCase() : null;
 }
 
-// The only photos a list shows: the NCCSF league's small photo of a player, at the address the
-// site's league lists publish (scripts/sync_league.py) and the database stores (migration 0007).
+// The only pictures a list shows. One is the NCCSF league's small photo of a player, at the
+// address the site's league lists publish (scripts/sync_league.py) and the database stores
+// (migration 0007). The other is a player's own picture: a small JPEG as a data address, as the
+// database keeps it (migration 0010; keep in step with identityPicture in js/identity.js).
 const SESSION_PHOTO = /^https:\/\/nccsf\.org\/en\/img\/player\/photo\/[0-9]{1,7}\/thumb-[1-9][0-9]{0,8}\.(?:jpg|jpeg|png)$/;
+const SESSION_PICTURE = /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/;
+const SESSION_PICTURE_LIMIT = 12000;
 
-/** A photo's address when a list may show it, and null for anything else. */
+/** A picture's address when a list may show it, and null for anything else. */
 export function sessionPhoto(value) {
-  return typeof value === "string" && SESSION_PHOTO.test(value) ? value : null;
+  return typeof value === "string" && (SESSION_PHOTO.test(value)
+    || (value.length <= SESSION_PICTURE_LIMIT && SESSION_PICTURE.test(value))) ? value : null;
+}
+
+/** A player's Chinese name as a list shows it: one line of 1 to 40 characters, and null for anything else. */
+export function sessionChineseName(value) {
+  if (typeof value !== "string" || /[\u0000-\u001f\u007f-\u009f]/.test(value)) return null;
+  const name = value.trim();
+  return name && Array.from(name).length <= 40 ? name : null;
 }
 
 function sessionText(value, { nullable = false, maximum = SESSION_LIMITS.text } = {}) {
@@ -217,10 +229,12 @@ function sessionCleanNames(source, withNumber) {
   for (const item of source) {
     const name = sessionObject(item) ? sessionText(item.display_name, { maximum: 400 }) : { ok: false };
     if (!name.ok) return undefined;
-    // A name has a photo_url only when there is a photo to show. A database without migration 0007
-    // sends none, and an address that is not one of the league's photos is left out, not refused.
+    // A name has a photo_url only when there is a picture to show, and a chinese_name only when the
+    // player gave one. A database without migration 0007 or 0010 sends neither; a picture that is
+    // not one a list may show, or a name that is not one line, is left out, not refused.
     const photo = sessionPhoto(item.photo_url);
-    const shown = photo ? { photo_url: photo } : {};
+    const chinese = sessionChineseName(item.chinese_name);
+    const shown = { ...(photo ? { photo_url: photo } : {}), ...(chinese ? { chinese_name: chinese } : {}) };
     if (!withNumber) { clean.push({ display_name: name.value, ...shown }); continue; }
     const number = item.jersey_number;
     const team = sessionTeamId(item.team_id);

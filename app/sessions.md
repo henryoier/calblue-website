@@ -79,6 +79,12 @@ has a round avatar over it: two characters of the name on one of eight colours (
 from `data-initials`; they are not part of the page's text, are skipped by screen readers, and need
 no translation.
 
+Over the characters lies a picture when there is one: the player's own (My identity, migration
+0010), else the league's small photo of a linked player (migration 0007). A player's Chinese
+name, when they gave one, stands under the name. Both come with the list from the database
+(`photo_url` and `chinese_name` on each name), and the app shows a picture only when it is one of
+those two kinds (`sessionPhoto`).
+
 ## Signing up, two ways
 
 - **With an account.** The person signs in once and stays signed in. One tap signs them up as

@@ -1,6 +1,7 @@
 import { identityView } from "../views/identity.js";
 import { identityToday } from "../js/identity.js";
 import { testAsync } from "./runner.js";
+import { TEST_PICTURES } from "./pictures.js";
 
 // Browser-only DOM tests. Every identity operation below is an injected local
 // double; no SDK, account, profile, or database is contacted.
@@ -280,6 +281,261 @@ testAsync("[identity view] a date of birth the database refuses is shown on its 
     t.equal(view.form().querySelector("[data-identity-recovery]").hidden, true, "nothing was saved, so nothing to check");
     t.assert(!view.error().hidden);
   });
+});
+
+// ---- The picture, the Chinese name and the contact (migration 0010) -------------------------------
+
+// A picture as the page makes one: a real, small JPEG as a data address (tests/pictures.js).
+const identityPictureOf = (letter = "A") => TEST_PICTURES[letter];
+// Chooses a photo the way a browser's file chooser does: the field holds the file, then says it changed.
+function chooseIdentityPhoto(view, file = { name: "photo.jpg", type: "image/jpeg", size: 1000 }) {
+  const input = view.main.querySelector("#identity-avatar");
+  Object.defineProperty(input, "files", { value: [file], configurable: true });
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+}
+const identityPreview = (view) => view.main.querySelector("[data-identity-picture-preview] .app-avatar");
+const identityPictureStatus = (view) => view.main.querySelector("[data-identity-picture-status]").textContent;
+
+testAsync("[identity view] the form has a Chinese name, a picture, a WeChat ID and a phone number, and says who sees each", async (t) => {
+  const row = identityRow(SELF_ID, { avatar: identityPictureOf(), chinese_name: "示例", wechat_id: "demo_member", phone: "+1 (650) 555-0100" });
+  const service = identityService({ list: async () => ({ own: row, children: [] }), load: async () => row });
+  await withIdentity({ service }, async (view) => {
+    view.button("open").click(); await settleIdentity();
+    t.equal(view.input("chinese_name").value, "示例");
+    t.equal(view.input("wechat_id").value, "demo_member");
+    t.equal(view.input("phone").value, "+1 (650) 555-0100");
+    t.equal(view.input("phone").type, "tel");
+    t.equal([view.input("chinese_name").maxLength, view.input("wechat_id").maxLength, view.input("phone").maxLength].join(), "40,40,40");
+    for (const [name, label] of [["chinese_name", "Chinese name (optional)"], ["wechat_id", "WeChat ID (optional)"], ["phone", "Phone number (optional)"]]) {
+      t.equal(view.form().querySelector(`label[for="identity-${name}"]`).textContent, label);
+    }
+    t.equal(view.form().querySelector("#identity-chinese_name-help").textContent, "Shown under the name on sign-up lists.");
+    for (const name of ["wechat_id", "phone"]) {
+      t.equal(view.form().querySelector(`#identity-${name}-help`).textContent,
+        "Seen only by whoever manages this identity and the club's administrators.");
+    }
+    // The picture: what lists will show, the two buttons, and a field for the photo that is not on show.
+    t.equal(identityPreview(view).querySelector("img").getAttribute("src"), identityPictureOf());
+    t.equal(identityPreview(view).dataset.initials, "DM");
+    t.equal(view.button("choose-picture").textContent, "Choose a picture");
+    t.equal(view.button("remove-picture").hidden, false);
+    const input = view.form().querySelector("#identity-avatar");
+    t.equal([input.type, input.getAttribute("accept"), input.hidden, input.name].join("|"), "file|image/*|true|");
+    t.equal(view.form().querySelector('label[for="identity-avatar"]').textContent, "Picture (optional)");
+    t.assert(view.form().querySelector("#identity-avatar-help").textContent.includes("the photo you choose is not uploaded"));
+    t.equal(identityPictureStatus(view), "");
+    // Chinese name stands right after the display name, contact before the emergency contact.
+    const order = [...view.form().querySelectorAll("input[name], textarea[name]")].map((control) => control.name);
+    t.equal(order.join(), "display_name,chinese_name,legal_name,date_of_birth,default_positions,preferred_number,jersey_size,"
+      + "wechat_id,phone,emergency_contact_name,emergency_contact_phone,medical_notes,is_public");
+  });
+});
+
+testAsync("[identity view] the list shows each identity's picture and Chinese name", async (t) => {
+  const own = identityRow(SELF_ID, { avatar: identityPictureOf(), chinese_name: '<i>示例</i>' });
+  const child = identityRow(CHILD_ID, { avatar: "https://photos.example.invalid/custom.jpg", chinese_name: "  " });
+  const service = identityService({ list: async () => ({ own, children: [child] }) });
+  await withIdentity({ service }, async (view) => {
+    const cards = [...view.main.querySelectorAll(".app-identity-card")];
+    t.equal(cards.length, 2);
+    t.equal(cards[0].querySelector(".app-avatar img").getAttribute("src"), identityPictureOf());
+    t.equal(cards[0].querySelector("[data-identity-alias]").textContent, "<i>示例</i>", "what was typed stays text");
+    t.equal(cards[0].querySelector("i"), null);
+    t.equal(cards[0].querySelector("[data-identity-alias]").getAttribute("translate"), "no");
+    t.equal(cards[0].querySelector("h3").textContent, "Demo Member");
+    // Without a picture of its own: the characters. What is not a small JPEG is never shown.
+    t.equal(cards[1].querySelector(".app-avatar img"), null);
+    t.equal(cards[1].querySelector(".app-avatar").dataset.initials, "DC");
+    t.equal(cards[1].querySelector("[data-identity-alias]"), null);
+  });
+});
+
+testAsync("[identity view] a picture that cannot be shown is taken away, and the characters show", async (t) => {
+  // It has the form of a picture and holds none: the letters are not a JPEG.
+  const broken = "data:image/jpeg;base64," + "A".repeat(377);
+  const service = identityService({ list: async () => ({ own: identityRow(SELF_ID, { avatar: broken }), children: [] }) });
+  await withIdentity({ service }, async (view) => {
+    const avatar = view.main.querySelector(".app-identity-card .app-avatar");
+    // A browser says so itself when it cannot decode a picture, usually before this test looks.
+    // Where pictures are not decoded at all, the same event is sent by hand.
+    for (let waited = 0; waited < 40 && avatar.querySelector("img"); waited += 1) await tickIdentity();
+    avatar.querySelector("img")?.dispatchEvent(new Event("error"));
+    t.equal(avatar.querySelector("img"), null, "the picture is gone");
+    t.equal(avatar.dataset.initials, "DM", "the characters are what is left");
+  });
+});
+
+testAsync("[identity view] Choose a picture opens the browser's own chooser; the photo is made small, shown, and saved with the form", async (t) => {
+  const asked = [];
+  const made = deferredIdentity();
+  const service = identityService({ list: async () => ({ own: identityRow(), children: [] }) });
+  await withIdentity({ service, makePicture: (file) => { asked.push(file); return made.promise; } }, async (view) => {
+    view.button("open").click(); await settleIdentity();
+    t.equal(identityPreview(view).querySelector("img"), null, "no picture yet: the characters");
+    t.equal(view.button("remove-picture").hidden, true);
+    let opened = 0;
+    view.main.querySelector("#identity-avatar").click = () => { opened += 1; };
+    view.button("choose-picture").click();
+    t.equal(opened, 1);
+    const file = { name: "photo.jpg", type: "image/jpeg", size: 1000 };
+    chooseIdentityPhoto(view, file);
+    t.equal(identityPictureStatus(view), "Preparing the picture…");
+    t.equal(asked[0], file, "the page's own maker is given the chosen file");
+    made.resolve(identityPictureOf("B")); await settleIdentity();
+    t.equal(identityPreview(view).querySelector("img").getAttribute("src"), identityPictureOf("B"));
+    t.equal(identityPictureStatus(view), "The picture is ready. Save to keep it.");
+    t.equal(view.button("remove-picture").hidden, false);
+    t.equal(service.calls.update.length, 0, "nothing is saved until the form is");
+    submitIdentity(view.form()); await settleIdentity();
+    t.equal(service.calls.update.length, 1);
+    t.equal(service.calls.update[0].values.avatar, identityPictureOf("B"));
+    t.equal(view.form(), null);
+    t.equal(view.main.querySelector(".app-identity-card .app-avatar img").getAttribute("src"), identityPictureOf("B"), "the saved picture is on the card");
+  });
+});
+
+testAsync("[identity view] the picture is sent only when it changed, and Remove takes it away", async (t) => {
+  const row = identityRow(SELF_ID, { avatar: identityPictureOf() });
+  const service = identityService({ list: async () => ({ own: row, children: [] }), load: async () => row });
+  await withIdentity({ service, makePicture: async () => identityPictureOf() }, async (view) => {
+    view.button("open").click(); await settleIdentity();
+    view.input("display_name").value = "Changed name";
+    submitIdentity(view.form()); await settleIdentity();
+    t.assert(!("avatar" in service.calls.update[0].values), "a picture that was not touched is not sent");
+    // The same picture chosen again is no change either.
+    view.button("open").click(); await settleIdentity();
+    chooseIdentityPhoto(view); await settleIdentity();
+    submitIdentity(view.form()); await settleIdentity();
+    t.assert(!("avatar" in service.calls.update[1].values));
+    // Remove: said at once, done when the form is saved.
+    view.button("open").click(); await settleIdentity();
+    view.button("remove-picture").click();
+    t.equal(identityPreview(view).querySelector("img"), null);
+    t.equal(identityPictureStatus(view), "The picture will be removed when you save.");
+    t.equal(view.button("remove-picture").hidden, true);
+    t.equal(document.activeElement, view.button("choose-picture"));
+    submitIdentity(view.form()); await settleIdentity();
+    t.equal(service.calls.update[2].values.avatar, null);
+    t.equal(Object.prototype.hasOwnProperty.call(service.calls.update[2].values, "avatar"), true);
+  });
+});
+
+testAsync("[identity view] a photo that cannot be used says so, and the form keeps the picture it had", async (t) => {
+  const row = identityRow(SELF_ID, { avatar: identityPictureOf() });
+  for (const makePicture of [async () => { throw Object.assign(new Error("unreadable"), { code: "unreadable" }); },
+    async () => "data:image/png;base64,AAAA", async () => "https://photos.example.invalid/custom.jpg", async () => null, () => 7]) {
+    const service = identityService({ list: async () => ({ own: row, children: [] }), load: async () => row });
+    await withIdentity({ service, makePicture }, async (view) => {
+      view.button("open").click(); await settleIdentity();
+      chooseIdentityPhoto(view); await settleIdentity();
+      const problem = view.form().querySelector('[data-field-error="avatar"]');
+      t.equal(problem.textContent, "This picture could not be used. Choose another one.");
+      t.equal(problem.hidden, false);
+      t.equal(identityPreview(view).querySelector("img").getAttribute("src"), identityPictureOf(), "the picture it had");
+      t.equal(identityPictureStatus(view), "");
+      t.equal(document.activeElement, view.button("choose-picture"));
+      t.equal(view.main.querySelector("#identity-avatar").value, "", "the same photo can be chosen again");
+      // The form still saves, without touching the picture.
+      submitIdentity(view.form()); await settleIdentity();
+      t.equal(service.calls.update.length, 1);
+      t.assert(!("avatar" in service.calls.update[0].values));
+    });
+  }
+});
+
+testAsync("[identity view] a slow photo cannot replace a later choice, or a picture that was removed since", async (t) => {
+  const first = deferredIdentity();
+  const second = deferredIdentity();
+  const queue = [first, second];
+  const service = identityService({ list: async () => ({ own: identityRow(), children: [] }) });
+  await withIdentity({ service, makePicture: () => queue.shift().promise }, async (view) => {
+    view.button("open").click(); await settleIdentity();
+    chooseIdentityPhoto(view);
+    chooseIdentityPhoto(view);
+    second.resolve(identityPictureOf("B")); await settleIdentity();
+    first.resolve(identityPictureOf("A")); await settleIdentity();
+    t.equal(identityPreview(view).querySelector("img").getAttribute("src"), identityPictureOf("B"), "the later choice stays");
+    // Removed while a photo is still being prepared: it stays removed.
+    const late = deferredIdentity();
+    queue.push(late);
+    chooseIdentityPhoto(view);
+    view.button("remove-picture").click();
+    late.resolve(identityPictureOf("C")); await settleIdentity();
+    t.equal(identityPreview(view).querySelector("img"), null);
+    submitIdentity(view.form()); await settleIdentity();
+    t.assert(!("avatar" in service.calls.update[0].values), "there was none and there is none: nothing to send");
+  });
+  // A photo that arrives after the form was closed changes nothing.
+  const lost = deferredIdentity();
+  await withIdentity({ service: identityService({ list: async () => ({ own: identityRow(), children: [] }) }), makePicture: () => lost.promise }, async (view) => {
+    view.button("open").click(); await settleIdentity();
+    chooseIdentityPhoto(view);
+    view.button("cancel").click();
+    lost.resolve(identityPictureOf("D")); await settleIdentity();
+    t.equal(view.form(), null);
+    t.equal(view.main.querySelector("[data-identity-picture-preview]"), null);
+  });
+});
+
+testAsync("[identity view] a new identity can have a picture, a Chinese name and contact from the start", async (t) => {
+  await withIdentity({ makePicture: async () => identityPictureOf("E") }, async (view) => {
+    view.button("create-self").click();
+    t.equal(view.button("remove-picture").hidden, true);
+    view.input("display_name").value = "Demo Identity";
+    view.input("chinese_name").value = " 示例 ";
+    view.input("wechat_id").value = " demo_member ";
+    view.input("phone").value = " 650 555 0100 ";
+    chooseIdentityPhoto(view); await settleIdentity();
+    submitIdentity(view.form()); await settleIdentity();
+    const values = view.service.calls.create[0].values;
+    t.equal([values.chinese_name, values.wechat_id, values.phone, values.avatar].join("|"), ["示例", "demo_member", "650 555 0100", identityPictureOf("E")].join("|"));
+  });
+  // Left empty, each is sent as nothing.
+  await withIdentity({}, async (view) => {
+    view.button("create-child").click();
+    view.input("display_name").value = "Demo Child";
+    submitIdentity(view.form()); await settleIdentity();
+    const values = view.service.calls.create[0].values;
+    t.equal(JSON.stringify([values.chinese_name, values.wechat_id, values.phone, values.avatar]), "[null,null,null,null]");
+  });
+});
+
+testAsync("[identity view] a phone number that is not one is refused on its field before anything is sent", async (t) => {
+  const service = identityService({ list: async () => ({ own: identityRow(), children: [] }) });
+  await withIdentity({ service }, async (view) => {
+    view.button("open").click(); await settleIdentity();
+    view.input("phone").value = "call me";
+    submitIdentity(view.form()); await settleIdentity();
+    t.equal(service.calls.update.length, 0);
+    const problem = view.form().querySelector('[data-field-error="phone"]');
+    t.equal(problem.textContent, "Use 5 to 40 digits. Spaces and + ( ) . - are fine.");
+    t.equal(view.input("phone").getAttribute("aria-invalid"), "true");
+    t.equal(document.activeElement, view.input("phone"));
+    view.input("phone").value = "650.555.0100";
+    view.input("wechat_id").value = "demo_member";
+    submitIdentity(view.form()); await settleIdentity();
+    t.equal(service.calls.update.length, 1);
+    t.equal(service.calls.update[0].values.phone, "650.555.0100");
+    t.equal(service.calls.update[0].values.wechat_id, "demo_member");
+    t.equal(service.calls.update[0].values.chinese_name, null, "an empty field is sent as nothing");
+  });
+});
+
+testAsync("[identity view] a value the club's records refuse is shown on its field, and the form can be corrected", async (t) => {
+  const refusals = [["phone", "Check phone number and try again."], ["wechat_id", "Check WeChat ID and try again."],
+    ["chinese_name", "Check Chinese name and try again."], ["avatar", "Check picture and try again."]];
+  for (const [field, sentence] of refusals) {
+    const service = identityService({ list: async () => ({ own: identityRow(), children: [] }),
+      update: async () => { throw { code: "invalid_identity", fields: { [field]: "PROVIDER SECRET" } }; } });
+    await withIdentity({ service }, async (view) => {
+      view.button("open").click(); await settleIdentity();
+      submitIdentity(view.form()); await settleIdentity();
+      t.equal(view.form().querySelector(`[data-field-error="${field}"]`).textContent, sentence);
+      t.assert(!view.main.textContent.includes("PROVIDER SECRET"));
+      t.equal(view.form().querySelector("fieldset").disabled, false, "the form can be corrected");
+      t.equal(document.activeElement, field === "avatar" ? view.button("choose-picture") : view.input(field));
+    });
+  }
 });
 
 testAsync("[identity view] update excludes an unchanged DOB and protected metadata even when fields are injected", async (t) => {

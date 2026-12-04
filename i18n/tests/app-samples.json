@@ -266,7 +266,15 @@
     ["Save the picture", "保存图片"],
     ["Share the picture…", "用手机的分享菜单发图片…"],
     ["Scan the code to sign up", "长按识别二维码报名"],
-    ["This browser could not make the picture. Copy the text instead.", "这个浏览器没能生成图片。请改用“复制文字”。"]
+    ["This browser could not make the picture. Copy the text instead.", "这个浏览器没能生成图片。请改用“复制文字”。"],
+    ["Chinese name (optional)", "中文名（可选）"],
+    ["Picture (optional)", "头像（可选）"],
+    ["Choose a picture", "选择图片"],
+    ["Remove the picture", "去掉头像"],
+    ["WeChat ID (optional)", "微信号（可选）"],
+    ["Phone number (optional)", "手机号（可选）"],
+    ["The picture is ready. Save to keep it.", "图片准备好了，保存后生效。"],
+    ["Check WeChat ID and try again.", "请检查微信号后再试。"]
   ],
   "unchanged": [
     "Sam Example",

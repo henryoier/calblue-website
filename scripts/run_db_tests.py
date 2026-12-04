@@ -109,6 +109,7 @@ FINISH_STATE = (f"select (select g.status from public.games g where g.id = '{RAC
 CONTRACT_OPEN, CONTRACT_PLAYED, CONTRACT_CANCELLED = race_id(3001), race_id(3002), race_id(3003)
 CONTRACT_TEAMS, CONTRACT_BLACK, CONTRACT_WHITE = race_id(3004), race_id(3401), race_id(3402)
 CONTRACT_PHONE = "c" * 64          # the secret of a phone that adds names without an account
+CONTRACT_PICTURE = "data:image/jpeg;base64," + "A" * 377   # a member's own picture, as the app sends one
 CONTRACT_MARK = "CONTRACT:"
 # Accounts 31-36: 31 an admin, 32 Sam (verified), 33 Pat (a parent, not verified) with the child
 # Lee (player 1034), 36 Kim (not verified). Player 1035 is a guest with no account.
@@ -135,6 +136,8 @@ insert into public.players(id,account_id,display_name,verification_status,prefer
 insert into public.players(id,guardian_account_id,display_name,date_of_birth)
   values('{race_id(1034)}','{race_id(33)}','Lee Example',current_date - 3000);
 insert into public.players(id,display_name) values('{race_id(1035)}','Guest Example');
+update public.players set avatar = '{CONTRACT_PICTURE}', chinese_name = '帕特', wechat_id = 'pat_example',
+       phone = '650 555 0133' where id = '{race_id(1033)}';
 insert into public.fee_schedules(name,game_type,amount,effective_from)
   values('Contract pickup fee','pickup',5,current_date - 30);
 insert into public.games(id,team_id,venue_id,game_type,title,field_label,timezone,gather_time,start_time,
@@ -311,7 +314,7 @@ def contract_facts(today):
     fixture, details = contract_draft(today)
     noon = datetime.datetime.combine(today, datetime.time(12), tzinfo=datetime.timezone.utc)
     return {"draft_fixture": fixture, "draft_details": details, "now_ms": int(noon.timestamp() * 1000),"teams": CONTRACT_TEAMS, "black": CONTRACT_BLACK, "white": CONTRACT_WHITE, "phone": CONTRACT_PHONE,
-            "name_1": race_id(3501), "name_2": race_id(3502), "kim": player(36),
+            "name_1": race_id(3501), "name_2": race_id(3502), "kim": player(36), "picture": CONTRACT_PICTURE,
             "admin_account": race_id(31), "sam_account": race_id(32),
             "open": CONTRACT_OPEN, "played": CONTRACT_PLAYED, "cancelled": CONTRACT_CANCELLED,
             "sam": player(32), "pat": player(33), "lee": player(34), "guest": player(35),

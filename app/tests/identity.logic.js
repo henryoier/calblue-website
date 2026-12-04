@@ -141,6 +141,69 @@ export function identityLogicTests(identity, t) {
     t.assert(Boolean(update("2016-09-17", { kind: "somebody" }).errors.date_of_birth));
   });
 
+  // A picture as the page makes one: a JPEG as a data address. The letters stand for its bytes.
+  const picture = (length = 400, letter = "A") => "data:image/jpeg;base64," + letter.repeat(length - 23);
+
+  t.test("identity picture: a small JPEG as a data address, and nothing else", () => {
+    t.equal(identity.identityPicture(picture()), picture());
+    t.equal(identity.identityPicture(picture(12000)), picture(12000), "as long as the club's records allow");
+    t.equal(identity.identityPicture("data:image/jpeg;base64,/9j/4AAQSkZJRg=="), "data:image/jpeg;base64,/9j/4AAQSkZJRg==");
+    t.equal(identity.IDENTITY_LIMITS.avatar, 12000);
+    for (const other of [picture(12001), "data:image/png;base64,AAAA", "data:image/svg+xml;base64,AAAA", "data:image/jpeg;base64,",
+      "data:image/jpeg;base64,AA AA", "data:image/jpeg;base64,AA\nAA", "data:image/jpeg;base64,AA===", "data:image/jpeg,AAAA",
+      "DATA:image/jpeg;base64,AAAA", " data:image/jpeg;base64,AAAA", "data:image/jpeg;base64,AAAA\n", "data:text/html;base64,AAAA",
+      "javascript:alert(1)", "https://photos.example.invalid/custom.jpg", "", null, undefined, 7, {}, ["data:image/jpeg;base64,AAAA"]]) {
+      t.equal(identity.identityPicture(other), null, String(other).slice(0, 40));
+    }
+  });
+
+  t.test("identity picture on a form: kept when it is one, cleared when empty, refused otherwise, left alone when not sent", () => {
+    t.equal(creation({ avatar: picture() }).data.avatar, picture());
+    t.equal(creation().data.avatar, null, "a new identity has none unless one was chosen");
+    t.equal(creation({ avatar: "" }).data.avatar, null);
+    t.equal(creation({ avatar: null }).data.avatar, null);
+    for (const other of [picture(12001), "data:image/png;base64,AAAA", "https://photos.example.invalid/custom.jpg", 7, {}]) {
+      const result = creation({ avatar: other });
+      t.assert(Boolean(result.errors.avatar), String(other).slice(0, 40));
+      t.assert(!Object.prototype.hasOwnProperty.call(result.data, "avatar"));
+    }
+    const untouched = validate({ display_name: "Member" });
+    t.assert(!Object.prototype.hasOwnProperty.call(untouched.data, "avatar"), "an update that does not send it leaves it alone");
+    t.equal(validate({ display_name: "Member", avatar: picture(500, "B") }).data.avatar, picture(500, "B"));
+    t.equal(validate({ display_name: "Member", avatar: null }).data.avatar, null, "sent as nothing, it is taken away");
+  });
+
+  t.test("identity Chinese name and WeChat ID: optional, trimmed, one line, 40 characters", () => {
+    for (const field of ["chinese_name", "wechat_id"]) {
+      t.equal(creation({ [field]: "  示例  " }).data[field], "示例");
+      t.equal(creation().data[field], null);
+      t.equal(creation({ [field]: "   " }).data[field], null, "only spaces is nothing");
+      t.equal(creation({ [field]: "名".repeat(40) }).data[field], "名".repeat(40));
+      // Counted in characters: a character stored as two halves is one.
+      t.equal(creation({ [field]: "𠮷".repeat(40) }).data[field], "𠮷".repeat(40));
+      for (const bad of ["名".repeat(41), "𠮷".repeat(41), "two\nlines", "tab\tbed", "bell\u0007", "next\u0085line", 7, {}, ["示例"]]) {
+        t.assert(Boolean(creation({ [field]: bad }).errors[field]), `${field}: ${String(bad).slice(0, 12)}`);
+      }
+      t.assert(!Object.prototype.hasOwnProperty.call(validate({ display_name: "Member" }).data, field));
+      t.equal(validate({ display_name: "Member", [field]: "" }).data[field], null, "an update clears it");
+      t.equal(identity.IDENTITY_LIMITS[field], 40);
+    }
+  });
+
+  t.test("identity phone number: optional, 5 to 40 digits with spaces and + ( ) . -", () => {
+    for (const phone of ["12345", "+1 (650) 555-0100", "650.555.0100", "650 555 0100", "1".repeat(40)]) {
+      t.equal(creation({ phone }).data.phone, phone);
+    }
+    t.equal(creation({ phone: "  650 555 0100  " }).data.phone, "650 555 0100");
+    t.equal(creation().data.phone, null);
+    t.equal(creation({ phone: "" }).data.phone, null);
+    for (const bad of ["1234", "call me", "650-555-0100 ext 2", "６５０５５５０１００", "1".repeat(41), "555\n0100", "<650>5550100", 6505550100, {}]) {
+      t.assert(Boolean(creation({ phone: bad }).errors.phone), String(bad).slice(0, 20));
+    }
+    t.assert(!Object.prototype.hasOwnProperty.call(validate({ display_name: "Member" }).data, "phone"));
+    t.equal(identity.IDENTITY_LIMITS.phone, 40);
+  });
+
   t.test("identity validation whitelists writes and ignores inherited optional input", () => {
     const result = creation({ account_id: "forged", guardian_account_id: "forged", id: "forged",
       roles: ["admin"], verification_status: "verified", verification_note: "forged", claim_code: "SECRET",
