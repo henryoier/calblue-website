@@ -73,6 +73,7 @@ FEATURES = {
     "league": _has("app/views/league-picker.js") and sync_league is not None,    # finding yourself in the league
     "league_admin": _has("app/views/league-admin.js"),                           # the admins' list of links
     "passwords": _has("app/config.js", "PASSWORD_SIGN_IN_ENABLED"),              # sign-in with a password
+    "tabs": _has("app/views/sign-in.js", "data-sign-in-tab"),                    # the sign-in page shows one way at a time
     "presets": _has("app/views/presets.js"),                                     # presets on Manage sessions
 }
 # Sign-in with a password: three invented addresses and invented passwords, on this machine's throwaway stack.
@@ -932,7 +933,15 @@ def warm_up(c):
     print("warm-up: the Auth service never sent the template with the code")
 
 
+def way(b, name):
+    """With tabs the sign-in page shows one way to sign in at a time: open the tab of the form about to be used.
+    On a tree without tabs, or on a page with one way only, there is nothing to open."""
+    b.js("const t = document.querySelector('[data-sign-in-tab=\"" + name + "\"]');"
+         " if (t && t.getAttribute('aria-selected') !== 'true') t.click(); return true;")
+
+
 def request_email(c, b, email):
+    way(b, "link")
     b.type("#app-sign-in-email", email)
     b.click(".app-sign-in-submit")
     answer = b.wait("const e = document.querySelector('.app-sign-in-error'); const s = document.querySelector('.app-sign-in-status');"
@@ -952,6 +961,7 @@ def signed_in(b, timeout=25):
 
 
 def type_code(c, b, email, code):
+    way(b, "code")
     filled = b.js("return document.querySelector('#app-sign-in-code-email')?.value")
     if filled != email:
         c.report.note(f"the code form's email field held “{filled}”; typed it")
@@ -1631,6 +1641,7 @@ def wrong_browser(c):
             return
         r.note("waiting 62 seconds: the page asks for a minute between two emails")
         time.sleep(62)
+        way(x, "link")
         x.click(".app-sign-in-retry")
         message = request_email(c, x, WENDY)
         answer = type_code(c, x, WENDY, mail_code(message) or "")
@@ -2090,6 +2101,7 @@ return said && !said.endsWith('...') ? 'S:' + said : '';
 def use_password(c, b, email, password, create=False):
     """Fill the password form and press its button. Returns what the page answers: IN:, S: or E:."""
     b.find("#app-sign-in-password")
+    way(b, "password")
     making = b.js("return document.querySelector('.app-sign-in-password-submit').textContent.trim() === 'Create account'")
     if making != create:
         b.click(".app-sign-in-password-mode")
@@ -2114,12 +2126,57 @@ def password(c):
     a, b, d, e = c.phone("password 1"), c.phone("password 2"), c.phone("password 3"), c.phone("password 4")
     holder = {}
 
+    if FEATURES["tabs"]:
+        t = c.phone("tabs")
+        tabs_js = ("return [...document.querySelectorAll('.app-sign-in [role=\"tab\"]')]"
+                   ".map((x) => x.textContent.trim() + (x.getAttribute('aria-selected') === 'true' ? '*' : ''))")
+        shown_js = ("return [...document.querySelectorAll('.app-sign-in [role=\"tabpanel\"]')]"
+                    ".filter((p) => !p.hidden && p.offsetParent !== null).map((p) => p.dataset.signInPanel).join(',')")
+        forms_js = "return [...document.querySelectorAll('.app-sign-in form')].filter((f) => f.offsetParent !== null).length"
+
+        def opens():
+            t.get(APP + "?preview=sessions#/sign-in")
+            t.find("#app-sign-in-password")
+            tabs = t.js(tabs_js)
+            r.note("the tabs: " + " / ".join(tabs))
+            r.check(tabs == ["Password*", "Email link", "Email code"], "the sign-in page does not open on the Password tab of three")
+            r.check(t.js(shown_js) == "password" and t.js(forms_js) == 1, "the password form is not the one form on the screen")
+            r.note(f"the page is {t.js('return document.documentElement.scrollHeight')} px high on a phone 844 px high")
+        r.step("The sign-in page opens on the Password tab, with one form on the screen", t, opens, full=True)
+
+        def link_tab():
+            t.click('[data-sign-in-tab="link"]')
+            r.check(t.js(shown_js) == "link" and t.js(forms_js) == 1, "pressing Email link did not show its form alone")
+            r.note(f"the page is {t.js('return document.documentElement.scrollHeight')} px high")
+        r.step("The Email link tab", t, link_tab, full=True)
+
+        def code_tab():
+            t.click('[data-sign-in-tab="code"]')
+            r.check(t.js(shown_js) == "code" and t.js(forms_js) == 1, "pressing Email code did not show its form alone")
+            r.note(f"the page is {t.js('return document.documentElement.scrollHeight')} px high")
+        r.step("The Email code tab", t, code_tab, full=True)
+
+        def zh_tabs():
+            t.get(APP + "?preview=sessions&lang=zh#/sign-in")
+            t.wait("return document.querySelector('[data-sign-in-tab=\"code\"]')?.textContent.trim() === '邮件验证码'", 30, "the tabs in Chinese")
+            names = t.js(tabs_js)
+            r.note("the tabs in Chinese: " + " / ".join(names))
+            r.check(names == ["密码*", "邮件链接", "邮件验证码"], "the tabs are not in Chinese")
+            for name in ("link", "code", "password"):
+                t.click(f'[data-sign-in-tab="{name}"]')
+                left = t.js(LEFT_ENGLISH_JS)
+                r.check(not left, f"English left on the {name} tab: " + " | ".join(left[:6]))
+        r.step("The tabs in Chinese", t, zh_tabs, full=True)
+
     def create():
         a.get(APP + "?preview=sessions#/sign-in")
         a.find("#app-sign-in-password")
         heads = a.js("return [...document.querySelectorAll('.app-sign-in h2')].map((h) => h.textContent.trim())")
         r.note("the sign-in page's parts: " + " / ".join(heads))
-        r.check(heads[:2] == ["Sign in with your password", "Or sign in with an email link"], "the password form is not first on the sign-in page")
+        if FEATURES["tabs"]:
+            r.check(heads[0] == "Sign in with your password", "the password form is not first on the sign-in page")
+        else:
+            r.check(heads[:2] == ["Sign in with your password", "Or sign in with an email link"], "the password form is not first on the sign-in page")
         answer = use_password(c, a, PAT, PASSWORD_ONE, create=True)
         r.note("the page says: " + answer[2:])
         r.check(answer.startswith("S:Almost done."), "a new account was not told to confirm its address")
@@ -2163,7 +2220,8 @@ def password(c):
     def code():
         b.get(APP + "?preview=sessions#/sign-in")
         answer = use_password(c, b, QUINN, PASSWORD_TWO, create=True)
-        r.check(answer.startswith("S:Almost done.") and "type its code below" in answer, "with the code form on the page the new account should be told about the code")
+        where = "type its code on the Email code tab" if FEATURES["tabs"] else "type its code below"
+        r.check(answer.startswith("S:Almost done.") and where in answer, "with the code form on the page the new account should be told about the code")
         message = c.mail.newest(QUINN)
         filled = b.js("return document.querySelector('#app-sign-in-code-email')?.value")
         r.check(filled == QUINN, f"the code form was not filled with the new account's address; it holds “{filled}”")
