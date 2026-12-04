@@ -1,5 +1,10 @@
-// My identity: the link between the member's own identity and the NCCSF league's record of them.
-// Linked, the league's small photo shows beside their name on the session lists.
+// My identity: the member's own identity and the NCCSF league's record of them. It stands inside
+// "Your player identity", with no heading of its own.
+//   - An account with no identity finds itself in the league's lists, and the identity is created
+//     from the league's record: its name, and its photo through the link.
+//   - An account with an identity links it to the league's record, or removes the link. Linked,
+//     the league's small photo shows beside their name on the session lists; the name they chose
+//     stays as it is.
 import { html, mount } from "../js/dom.js";
 import { avatarTemplate, avatarFallback } from "./avatar.js";
 import { leaguePicker } from "./league-picker.js";
@@ -12,15 +17,30 @@ const PROBLEMS = {
 };
 const OTHER_PROBLEM = "The link could not be saved. Check your connection and try again.";
 
+/** Why a link could not be saved, in plain words. */
+export function identityLeagueProblem(code) {
+  return PROBLEMS[code] || OTHER_PROBLEM;
+}
+
 /**
  * Draws into `root`. `league` is the league service (js/league.js).
- * Returns { show(name), hide(), dispose() }: show(name) is called once the member's own identity
- * is known, with its display name; hide() when there is none.
+ * Returns { show(name), offer(), hide(), dispose() }:
+ *   show(name)  the member's own identity is known, with its display name;
+ *   offer()     the account has no identity yet: it can be created from the league's record;
+ *   hide()      nothing is known, or a form is open.
+ * `createIdentity(name, { signal })` creates the account's own identity with that display name and
+ * resolves to it. Without it nothing is offered to an account with no identity.
+ * `onCreated({ identity, linked, problem })` is told the outcome: `identity` when it was created
+ * (else `problem` is the error that stopped it), and `linked` whether the link was saved too (else
+ * `problem` is the sentence that says why).
+ * `onBusy(busy)` is told while a creation is on its way, so the page can hold its other buttons.
  */
-export function identityLeague(root, { league, isCurrent = () => true } = {}) {
+export function identityLeague(root, { league, isCurrent = () => true, createIdentity = null, onCreated = () => {},
+  onBusy = () => {} } = {}) {
   const available = ["lists", "links", "link", "unlink"].every((name) => typeof league?.[name] === "function");
+  const canCreate = available && typeof createIdentity === "function";
   let name = "";
-  let state = "hidden";   // hidden | loading | failed | unlinked | linked
+  let state = "hidden";   // hidden | loading | failed | unlinked | linked | create
   let mine = null;
   let picker = null;
   let busy = false;
@@ -34,8 +54,7 @@ export function identityLeague(root, { league, isCurrent = () => true } = {}) {
     picker?.dispose();
     picker = null;
     if (!available || state === "hidden") { mount(root, html``); return; }
-    mount(root, html`<section class="app-state app-identity-league" aria-labelledby="identity-league-title" aria-busy="${busy ? "true" : "false"}">
-      <h2 id="identity-league-title">League photo</h2>
+    mount(root, html`<div class="app-identity-league" data-identity-league-state="${state}" aria-busy="${busy ? "true" : "false"}">
       ${state === "loading" ? html`<p role="status">Loading your league link…</p>`
         : state === "failed" ? html`<p>Your league link could not be loaded.</p>
           <button type="button" class="app-button" data-identity-league="reload">Try again</button>`
@@ -43,10 +62,12 @@ export function identityLeague(root, { league, isCurrent = () => true } = {}) {
           <button type="button" class="app-button" data-identity-league="unlink">Remove the link</button>`
         : html`<div data-identity-league-picker></div>`}
       <p data-identity-league-status role="${problem ? "alert" : "status"}" class="${problem ? "app-error" : ""}" tabindex="-1">${message}</p>
-    </section>`);
+    </div>`);
     for (const button of root.querySelectorAll("button")) button.disabled = busy;
     const slot = root.querySelector("[data-identity-league-picker]");
-    if (slot) picker = leaguePicker(slot, { league, isCurrent, onPick(player) { if (player) void link(player); } });
+    // With an identity a pick links it. With none, a pick creates the identity from the league's record.
+    if (slot) picker = leaguePicker(slot, { league, isCurrent,
+      onPick(player) { if (player) void (state === "create" ? create(player) : link(player)); } });
   }
 
   async function load() {
@@ -93,6 +114,47 @@ export function identityLeague(root, { league, isCurrent = () => true } = {}) {
   const link = (player) => change((signal) => league.link(player.ref, player.extension, { signal }),
     "Linked. Your league photo now shows beside your name on the session lists.");
 
+  // An account with no identity: the identity is created with the league's name, then linked to
+  // the league's record. The page is told the outcome and draws what the account has now.
+  async function create(player) {
+    if (busy || !canCreate) return;
+    const ticket = ++generation;
+    controller?.abort();
+    controller = new AbortController();
+    const current = () => ticket === generation && isCurrent();
+    busy = true; message = "Creating your identity from your league record…"; problem = false;
+    for (const button of root.querySelectorAll("button")) button.disabled = true;
+    const status = root.querySelector("[data-identity-league-status]");
+    if (status) { status.textContent = message; status.setAttribute("role", "status"); status.className = ""; }
+    onBusy(true);
+    let identity = null;
+    let linked = null;
+    let outcome;
+    try {
+      identity = await createIdentity(player.name, { signal: controller.signal });
+      if (!current()) { onBusy(false); return; }
+      try {
+        linked = await league.link(player.ref, player.extension, { signal: controller.signal });
+        outcome = { identity, linked: true, problem: null };
+      } catch (error) {
+        outcome = { identity, linked: false, problem: identityLeagueProblem(error?.code) };
+      }
+    } catch (error) {
+      outcome = { identity: null, linked: false, problem: error };
+    }
+    if (!current()) { onBusy(false); return; }
+    busy = false; message = "";
+    if (identity) {
+      // The account has an identity now: this block shows its link, or offers to link it.
+      name = player.name;
+      mine = linked ? { playerId: linked.playerId, ref: linked.ref, photo: linked.photo } : { playerId: null, ref: null, photo: null };
+      state = mine.ref ? "linked" : "unlinked";
+    }
+    draw();   // not created: the picker is offered again, closed
+    onBusy(false);
+    onCreated(outcome);
+  }
+
   function click(event) {
     const button = event.target.closest("button[data-identity-league]");
     if (!button || button.disabled || !root.contains(button)) return;
@@ -105,6 +167,12 @@ export function identityLeague(root, { league, isCurrent = () => true } = {}) {
   root.addEventListener("click", click);
   return {
     show(displayName) { name = typeof displayName === "string" ? displayName : ""; void load(); },
+    offer() {
+      if (!canCreate) { generation += 1; controller?.abort(); state = "hidden"; draw(); return; }
+      if (state === "create") return;    // already offered: an open picker stays as it is
+      generation += 1; controller?.abort();
+      name = ""; mine = null; message = ""; problem = false; busy = false; state = "create"; draw();
+    },
     hide() { generation += 1; controller?.abort(); state = "hidden"; draw(); },
     dispose() {
       generation += 1;

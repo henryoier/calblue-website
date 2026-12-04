@@ -504,6 +504,15 @@ body {
 .app-league-face-taken .app-avatar { opacity: 0.55; }
 .app-league-taken { font-size: 0.75rem; }
 .app-league-picked { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
+/* My identity: the league link stands inside "Your player identity", under the card or the first sentence. */
+.app-identity-league { display: grid; gap: 0.6rem; margin: 0.75rem 0; min-width: 0; }
+.app-identity-league p { margin: 0; }
+/* The link's own button is as wide as its words, and the sentence stands beside the photo. */
+.app-identity-league > .app-button { justify-self: start; }
+.app-identity-league .app-league-picked { flex-wrap: nowrap; align-items: flex-start; }
+.app-identity-league .app-league-picked > .app-avatar { flex: none; }
+.app-identity-league .app-league-picked > span:not(.app-avatar) { flex: 1 1 auto; min-width: 0; }
+.app-identity-league:empty, [data-identity-league]:empty { display: none; }
 .app-league-links .app-avatar { flex: none; }
 /* Manage sessions: the presets. A preset's name, what it holds on one wrapping line, then its buttons. */
 .app-presets-list li { justify-content: space-between; gap: 0.5rem 1rem; padding-block: 0.6rem; }

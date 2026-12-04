@@ -269,7 +269,9 @@ window.CALBLUE_ZH = {
     "Not me": "不是我",
     "That league player is already linked to another account, so your photo was not added. If that is you, tell an organiser.": "这位联赛球员已经被别的账号关联，所以没有加上头像。如果那是你本人，请告诉组织者。",
     "Your league photo could not be added. You can add it later in My identity.": "联赛头像没能加上。之后可以在“我的资料”里添加。",
-    "League photo": "联赛头像",
+    "Creating your identity from your league record…": "正在用你的联赛记录创建球员资料…",
+    "Your identity was created from your league record. Open it to change the name or add your details.": "已经用你的联赛记录创建了球员资料。打开它可以改名字或补充其他信息。",
+    "Your name as the league has it could not be used. Use Create my identity and type your name.": "联赛记录里的名字没法直接使用。请点“创建我的身份”，手动填写名字。",
     "Loading your league link…": "正在载入你的联赛关联…",
     "Your league link could not be loaded.": "你的联赛关联没能载入。",
     "Linked to your record in the NCCSF league. Your league photo shows beside your name on the session lists.": "已关联你在 NCCSF 联赛的球员记录。联赛头像会显示在活动名单上你的名字旁边。",
@@ -852,6 +854,7 @@ window.CALBLUE_ZH = {
     { "match": "^The (pickup|training|game) fee is (\\$\\d[\\d,]*(?:\\.\\d{2})?) from (.+)\\.$", "zh": "{t:$1}费用自 {t:$3} 起为 $2。" },
     { "match": "^The (pickup|training|game) fee is no fee from (.+)\\.$", "zh": "{t:$1}自 {t:$2} 起不收费。" },
     // Admins
+    { "match": "^Your identity was created, but it was not linked to your league record\\. (.+)$", "zh": "球员资料已经创建，但没有关联到你的联赛记录。{t:$1}" },
     { "match": "^Make (.+) an admin$", "zh": "任命 $1 为管理员" },
     { "match": "^(.+) is now an admin\\.$", "zh": "$1 现在是管理员了。" },
     { "match": "^(.+) is no longer an admin\\.$", "zh": "$1 不再是管理员。" },

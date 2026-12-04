@@ -554,7 +554,7 @@ testAsync("[sessions app] finding yourself in the league is on as shipped and in
   }
 });
 
-testAsync("[sessions app] My identity has the league block when finding yourself in the league is on", async (t) => {
+testAsync("[sessions app] My identity has the league link, inside Your player identity, when finding yourself in the league is on", async (t) => {
   const own = { id: sessionTestId(978), account_id: SESSION_APP_ACCOUNT_A, guardian_account_id: null, display_name: "Demo Member",
     verification_status: "pending", is_public: false, default_positions: [], preferred_number: null };
   const identityFactory = () => ({ list: async () => ({ own, children: [] }), load: async () => { throw new Error("not used"); },
@@ -566,7 +566,9 @@ testAsync("[sessions app] My identity has the league block when finding yourself
     try {
       await view.app.start(); await sessionTestSettle(); await sessionTestSettle();
       t.equal(view.main.querySelector("h1").textContent, "My identity");
-      t.equal(view.main.querySelector("[data-identity-league] h2")?.textContent || null, shown ? "League photo" : null, String(leagueLink));
+      t.equal(view.main.querySelector("[data-identity-league] [data-league]") !== null, shown, String(leagueLink));
+      t.equal(view.main.querySelector("[data-identity-league]").closest("[data-identity-own]") !== null, true, "it stands inside Your player identity");
+      t.assert(![...view.main.querySelectorAll("h2")].some((heading) => heading.textContent === "League photo"), "and has no heading of its own");
       t.equal(leagueFactory.made.length, shown ? 1 : 0);
       if (shown) t.equal(leagueFactory.made[0].league.calls.links.length, 1, "the member's own link is read");
     } finally { view.dispose(); }
