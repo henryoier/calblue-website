@@ -222,9 +222,10 @@ What sharing the origin means:
 
 What the owner sets in the Supabase project for this address: Site URL
 `https://calbluefc.com/app/`, and the same address among the Redirect URLs. In Cloudflare,
-"Always Use HTTPS" has to be on: on 2026-12-03 `http://calbluefc.com/app/` answered over plain
-http with no redirect. At that address the app asks for no sign-in email and creates no account,
-but a password would still be typed into a page that was not sent encrypted.
+"Always Use HTTPS" must stay on. It was off until 2026-12-03, so the site also answered over
+plain http; since that day `http://calbluefc.com/app/` answers with a redirect to https. At a
+plain-http address the app asks for no sign-in email and creates no account, but a password
+could still be typed into a page that was not sent encrypted.
 
 ## Owner acceptance tests
 
