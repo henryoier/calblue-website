@@ -57,6 +57,7 @@ TEMPLATES = {
 }
 ORGANISER, MEMBER, WENDY = "organiser@example.com", "member@example.com", "wendy@example.com"
 NEWCOMER, CASEY, DEVON = "newcomer@example.com", "casey@example.com", "devon@example.com"
+JORDAN = "jordan@example.com"   # an invented address: the account that creates its identity from the league on My identity
 NEXT_PICKUP = "Thursday pickup, next week"
 
 
@@ -82,6 +83,8 @@ FEATURES = {
     "designs": _has("designs/registry.js"),                                     # the site still has its three other designs and their picker
     "nav_button": _has("index.html", 'class="button button-small" href="app/#/sign-in"'),   # Sign in is the button that ends the public menu
     "shipped_on": _has("app/config.js", "export const SESSIONS_ENABLED = true;"),             # the session screens ship switched on for everyone
+    "league_shipped": _has("app/config.js", "export const LEAGUE_LINK_ENABLED = true;"),       # ... and so does finding yourself in the league
+    "identity_from_league": _has("app/views/identity-league.js", "createIdentity"),            # My identity creates an identity from the league's record
     "presets": _has("app/views/presets.js"),                                     # presets on Manage sessions
 }
 # Sign-in with a password: three invented addresses and invented passwords, on this machine's throwaway stack.
@@ -421,7 +424,7 @@ const https = require("https"), http = require("http"), fs = require("fs");
 const [, , listen, target, key, cert] = process.argv;
 https.createServer({ key: fs.readFileSync(key), cert: fs.readFileSync(cert) }, (request, response) => {
   const upstream = http.request({ host: "127.0.0.1", port: Number(target), method: request.method, path: request.url,
-    headers: request.headers }, (answer) => { response.writeHead(answer.statusCode, answer.headers); answer.pipe(response); });
+    headers: request.headers, agent: false }, (answer) => { response.writeHead(answer.statusCode, answer.headers); answer.pipe(response); });
   upstream.on("error", (error) => { response.writeHead(502); response.end(String(error)); });
   request.pipe(upstream);
 }).listen(Number(listen), "127.0.0.1");
@@ -1905,7 +1908,10 @@ def newcomer(c):
         r.check(form and "You are asked this once." in form["note"], "the page does not say that the name is asked once")
         part = re.sub(r"\s+", " ", b.text('[aria-labelledby="session-sign-up-title"]') or "")
         r.check("first add your player profile" not in part, "the page still sends the member to My identity before signing up")
-        r.check(not b.exists("[data-session-league]"), "finding yourself in the league is offered although it is switched off")
+        if FEATURES["league_shipped"]:
+            r.check(b.exists('[data-session-league] [data-league-action="open"]'), "finding yourself in the league is not offered although it ships switched on")
+        else:
+            r.check(not b.exists("[data-session-league]"), "finding yourself in the league is offered although it is switched off")
     r.step("The pickup's page asks for one thing: the name on the list", b, one_field, full=True)
 
     def join():
@@ -1946,7 +1952,12 @@ def newcomer(c):
         name = b.wait("return (document.querySelector('.app-identity-card h3')?.textContent || '').trim()", 25, "the identity that was saved")
         r.note("My identity shows: " + name)
         r.check(name == "Robin Newcomer", "the name typed at sign-up is not the member's identity")
-        r.check(not b.exists("[data-identity-league] h2"), "the league block shows although finding yourself in the league is switched off")
+        there = b.exists('[data-identity-league] [data-league], [data-identity-league="unlink"], [data-identity-league] h2')
+        if FEATURES["league_shipped"]:
+            b.wait("return Boolean(document.querySelector('[data-identity-league] [data-league]'))", 20, "the offer to link the identity to the league")
+            r.note("the league part of My identity: " + re.sub(r"\s+", " ", b.text("[data-identity-league]") or ""))
+        else:
+            r.check(not there, "the league block shows although finding yourself in the league is switched off")
     r.step("My identity has the name that was typed", b, identity, full=True)
 
 
@@ -2118,12 +2129,51 @@ def league(c):
             r.note("in the database, identities still linked: " + left)
             r.check(left == "0", "the database still holds a link")
             two.get(APP + "?preview=sessions&lang=en#/identity")
-            two.wait("return Boolean(document.querySelector('[data-identity-league] h2'))", 30, "the member's league block")
+            two.wait("return Boolean(document.querySelector('[data-identity-league] [data-league]'))", 30, "the member's league block, offering the picker again")
             r.check(not two.exists('[data-identity-league="unlink"]'), "the member whose link an admin removed still has it on My identity")
             r.note("the member's My identity now says: " + re.sub(r"\s+", " ", two.text("[data-identity-league]") or ""))
             outside = [path for path in PHOTO_HITS if not LEAGUE_PHOTO.match(path)]
             r.check(not outside, "the browsers asked the league's server for something other than a player's small photo: " + ", ".join(outside[:4]))
         r.step("The admin removes the link; the member can link again", boss, admin_removes, full=True)
+
+    if FEATURES["identity_from_league"]:
+        three = c.phone("league 3")
+
+        def from_league():
+            sign_in_with_code(c, three, JORDAN)
+            nav(c, three, "#/identity")
+            three.wait("return Boolean(document.querySelector('[data-identity-league] [data-league-action=\"open\"]'))", 25, "the offer to find yourself in the league")
+            r.note("Your player identity says: " + re.sub(r"\s+", " ", three.text("[data-identity-own]") or ""))
+            r.check(three.exists('[data-identity-action="create-self"]'), "typing the identity by hand is no longer offered")
+            r.check("League photo" not in (three.text("#app") or ""), "the page still has a League photo section")
+            _, seen = open_picker(three)
+            jordan = next((player for player in seen if player["name"] == "Jordan Example"), None)
+            r.check(jordan and jordan["canPick"], "Jordan Example cannot be picked")
+            three.click('[data-league-player="nccsf:90103"]')
+            name = three.wait("return (document.querySelector('.app-identity-card h3')?.textContent || '').trim()", 30, "the identity to be created")
+            said = three.wait("const s = document.querySelector('[data-identity-status]'); return s && s.textContent.trim() ? s.textContent.trim() : ''", 15,
+                              "the page to say what happened")
+            r.note(f"the identity now shown: {name} · the page says: {said}")
+            r.check(name == "Jordan Example", "the identity was not created with the league's name")
+            r.check(said.startswith("Your identity was created from your league record."), "the page did not say that the identity was created from the league record")
+            three.wait("return Boolean(document.querySelector('[data-identity-league=\"unlink\"]'))", 25, "the link to show under the identity")
+            photos_settled(three, "[data-identity-league]")
+            r.check(not three.exists('[data-identity-action="create-self"]'), "Create my identity is still offered although the identity exists")
+            saved = c.sql("select display_name || ' ' || coalesce(league_ref, '(no link)') || ' photo:' || (photo_url is not null) || ' account:' || (account_id is not null)"
+                          " from public.players where display_name = 'Jordan Example'")
+            r.note("in the database: " + saved)
+            r.check(saved == "Jordan Example nccsf:90103 photo:true account:true", "the database does not hold one identity with the league's name, link and photo")
+        r.step("A new account with no identity: My identity creates it from the league's record", three, from_league, full=True)
+
+        def from_league_chinese():
+            three.get(APP + "?preview=sessions&lang=zh#/identity")
+            three.wait("return Boolean(document.querySelector('[data-identity-league=\"unlink\"]'))", 30, "the link under the identity")
+            photos_settled(three, "[data-identity-league]")
+            block = re.sub(r"\s+", " ", three.text("[data-identity-own]") or "")
+            r.note("Your player identity, in Chinese: " + block)
+            r.check("Jordan Example" in block, "the league's name is not shown as written")
+            r.check(not re.search(r"Linked to|Remove the link|League photo", block), "a sentence of the league link is not in Chinese: " + block)
+        r.step("The identity created from the league, in Chinese", three, from_league_chinese, full=True)
 
 
 # ---------------------------------------------------------------------------------------------
