@@ -87,6 +87,7 @@ FEATURES = {
     "identity_from_league": _has("app/views/identity-league.js", "createIdentity"),            # My identity creates an identity from the league's record
     "birth_editable": _has("supabase/migrations/0009_date_of_birth.sql"),                      # whoever manages an identity may correct its date of birth
     "manage_menu": _has("app/views/manage.js"),                                                # the menu has four entries, and Manage is one page
+    "share": _has("app/views/session-share.js"),                                               # a session's page has Share: the text for a chat
     "presets": _has("app/views/presets.js"),                                     # presets on Manage sessions
 }
 # Sign-in with a password: three invented addresses and invented passwords, on this machine's throwaway stack.
@@ -1312,6 +1313,85 @@ def member(c):
         act(c, b, lambda: b.click(f'[data-session-action="join_team"][data-team-id="{black}"]'), "You're in")
         r.note("teams: " + json.dumps(people_on_page(b)))
     r.step("Join team Black in the pickup", b, join, full=True)
+
+    if FEATURES["share"]:
+        pickup = c.ids["Thursday pickup"]
+        SHARED_JS = "const a = document.querySelector('[data-share-text]'); return a ? a.value : ''"
+        COPY_SAID_JS = "const s = document.querySelector('[data-share-status]'); return s && s.textContent.trim() ? s.textContent.trim() : ''"
+
+        def card():
+            # What a chat app's server or a phone's share menu is given: the page as it is served, with no script run.
+            status, body = fetch(APP)
+            text = body if isinstance(body, str) else body.decode("utf-8", "replace")
+            tags = dict(re.findall(r'<meta property="(og:[a-z_:]+)" content="([^"]*)">', text))
+            r.note("the page as served says: " + json.dumps(tags, ensure_ascii=False))
+            r.check(status == 200 and tags.get("og:title") and tags.get("og:description"), "the served page has no card title or description")
+            image = tags.get("og:image", "")
+            r.check(image.startswith("https://calbluefc.com/"), "the card's picture is not a whole address of the site: " + image)
+            local = SITE + image[len("https://calbluefc.com/"):]
+            got, picture = fetch(local)
+            size = len(picture) if picture is not None else 0
+            r.note(f"the same file from this run's own server ({local}): HTTP {got}, {size} bytes")
+            r.check(got == 200 and size > 10000, "the card's picture is not served")
+            title = b.js("return document.title")
+            r.note("the page's title once the session is loaded: " + title)
+            r.check(title.startswith("Thursday pickup · ") and title.endswith(" — CalBlue members"),
+                    "the page's title does not name the session and the app")
+        r.step("What a chat app is given for a link to the app: a name, a line and the crest", b, card)
+
+        def share():
+            r.check(b.exists('[data-session-share] [data-share-action="toggle"]'), "the session's page has no Share button")
+            b.click('[data-session-share] [data-share-action="toggle"]')
+            b.find("[data-share-text]")
+            text = b.js(SHARED_JS)
+            r.note("the text for a chat: " + json.dumps(text.split("\n")))
+            lines = text.split("\n")
+            r.check(len(lines) == 3 and lines[0] == "Thursday pickup", "the text is not three lines that begin with the session's title")
+            r.check(re.fullmatch(r"(Mon|Tue|Wed|Thu|Fri|Sat|Sun), [A-Z][a-z]{2} \d{1,2}(, \d{4})?, \d{1,2}:\d{2} (AM|PM) P[SD]T · Fair Oaks Park Field 2", lines[1] if len(lines) > 1 else ""),
+                    "the second line is not when and where: " + (lines[1] if len(lines) > 1 else ""))
+            r.check(len(lines) == 3 and lines[2] == f"Sign up: {APP}?lang=en#/sessions/{pickup}", "the third line is not the address that opens this session: " + (lines[2] if len(lines) > 2 else ""))
+            r.check(not b.exists('[data-share-action="send"]') or b.js("return typeof navigator.share") == "function",
+                    "Share the link… is offered although this browser has no share menu")
+            r.note("this browser has a share menu of its own: " + str(b.js("return typeof navigator.share === 'function'")))
+            b.click('[data-share-action="copy"]')
+            said = b.wait("return (() => {" + COPY_SAID_JS + "})()", 20, "what Copy answered")
+            r.note("Copy the text answered: " + said)
+            r.check(said in ("Copied. Paste it into the chat.", "This browser did not copy it. Press and hold the text, then choose Copy."),
+                    "Copy answered neither that it copied nor how to copy by hand")
+            b.js("document.querySelector('[data-session-share]').scrollIntoView({ block: 'center' })")
+        r.step("Share the pickup: the text for a chat, and Copy", b, share, full=True)
+
+        def opens():
+            # The shared address, opened by somebody who is not signed in, in a browser of their own.
+            other = c.phone("friend")
+            other.get(b.js(SHARED_JS).split("\n")[2][len("Sign up: "):])
+            other.wait("return (document.querySelector('#session-title')?.textContent || '').trim() === 'Thursday pickup'", 30, "the shared session to open")
+            r.note("opened in another browser: " + other.text("#session-title") + " · language " + other.js("return document.documentElement.lang")
+                   + " · " + re.sub(r"\s+", " ", other.text("[data-session-places]") or ""))
+            r.check(other.exists("#session-name"), "somebody who opens the shared address cannot add their name")
+        r.step("The shared address opens the session for somebody who is not signed in", b, opens)
+
+        def share_zh():
+            b.get(APP + f"?lang=zh#/sessions/{pickup}")
+            b.wait("return Boolean(document.querySelector('[data-session-share] [data-share-action=\"toggle\"]'))", 30, "the session's page in Chinese")
+            b.click('[data-session-share] [data-share-action="toggle"]')
+            b.find("[data-share-text]")
+            text = b.js(SHARED_JS)
+            lines = text.split("\n")
+            r.note("the text for a chat, in Chinese: " + json.dumps(lines, ensure_ascii=False))
+            r.check(len(lines) == 3 and lines[0] == "Thursday pickup", "what the organiser typed did not stay as written")
+            r.check(len(lines) == 3 and re.search(r"\d{1,2}月\d{1,2}日 周[一二三四五六日] [上下]午 \d{1,2}:\d{2} P[SD]T · Fair Oaks Park Field 2", lines[1]), "the date is not in Chinese: " + (lines[1] if len(lines) > 1 else ""))
+            r.check(len(lines) == 3 and lines[2] == f"报名： {APP}?lang=zh#/sessions/{pickup}", "the address does not carry the Chinese page: " + (lines[2] if len(lines) > 2 else ""))
+            buttons = b.js("return [...document.querySelectorAll('[data-session-share] button')].map((x) => x.textContent.trim())")
+            r.note("buttons: " + " · ".join(buttons) + " · title of the page: " + b.js("return document.title"))
+            r.check("复制文字" in buttons and "收起" in buttons, "the Share buttons are not in Chinese")
+            b.js("document.querySelector('[data-session-share]').scrollIntoView({ block: 'center' })")
+        r.step("Share in Chinese: the date and the address are for Chinese readers", b, share_zh, full=True)
+
+        def back():
+            b.get(APP + f"?lang=en#/sessions/{pickup}")
+            b.wait("return (document.querySelector('#session-title')?.textContent || '').trim() === 'Thursday pickup'", 30, "the session's page in English again")
+        r.step("Back to English", b, back)
 
     def move():
         white = teams_on_page(b)["White"]
