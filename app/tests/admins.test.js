@@ -1,6 +1,6 @@
 import { adminsView } from "../views/admins.js";
 import { testAsync } from "./runner.js";
-import { sessionTestSettle, sessionTestId, sessionTestError } from "./sessions.test.js";
+import { sessionTestSettle, sessionTestId, sessionTestError, sessionTestGate } from "./sessions.test.js";
 
 // Native DOM tests for the Admins page, with an invented in-memory service.
 const ME = sessionTestId(701);
@@ -37,8 +37,18 @@ export function adminTestService(overrides = {}) {
 async function withAdmins(setup, run) {
   const main = document.createElement("main"); main.className = "app-main"; document.body.append(main);
   const service = setup.service === undefined ? adminTestService() : setup.service;
-  const cleanup = adminsView(main, { self: ME, ...setup, service });
-  const view = { main, service, status: () => main.querySelector("[data-sessions-status]"), error: () => main.querySelector("[data-sessions-error]"),
+  // The pause before a typed search is none here: the tests wait for no clock.
+  const cleanup = adminsView(main, { self: ME, searchDelay: 0, ...setup, service });
+  const view = { main, service, cleanup, status: () => main.querySelector("[data-sessions-status]"), error: () => main.querySelector("[data-sessions-error]"),
+    field: () => main.querySelector("#admins-q"),
+    // Types into the field, as a person does: the keyboard is in it, and no button is pressed.
+    type: async (text) => {
+      const field = main.querySelector("#admins-q");
+      field.focus();
+      field.value = text;
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      await sessionTestSettle();
+    },
     search: async (text) => {
       const form = main.querySelector("[data-admins-search]");
       form.elements.namedItem("q").value = text;
@@ -86,7 +96,7 @@ testAsync("[admins] an account is found and shown by the name of its player, wit
   await withAdmins({}, async (view) => {
     const field = view.main.querySelector("#admins-q");
     const help = view.main.querySelector(`#${field.getAttribute("aria-describedby")}`);
-    t.equal(help.textContent, "The name is the one the person shows on the sign-up lists.");
+    t.equal(help.textContent, "The name is the one the person shows on the sign-up lists. Results appear as you type.");
     // The account has no name of its own, and "riley" is not in its email.
     await view.search("riley");
     t.equal(view.status().textContent, "1 found.");
@@ -106,6 +116,89 @@ testAsync("[admins] an account is found and shown by the name of its player, wit
     const bare = view.main.querySelector(`[data-admins-results] [data-admin-account="${NONAME}"]`);
     t.equal(bare.querySelector("span").textContent, "noname@example.invalid");
     t.equal(bare.querySelector("span .app-muted"), null);
+  });
+});
+
+testAsync("[admins] typing finds accounts with no button pressed, and the field keeps the keyboard", async (t) => {
+  await withAdmins({}, async (view) => {
+    const field = view.field();
+    await view.type("mor");
+    t.equal(view.service.calls.find.length, 1);
+    t.equal(view.service.calls.find[0][0], "mor");
+    t.assert(view.main.querySelector(`[data-admins-results] [data-admin-account="${MORGAN}"]`), "the account is on the page");
+    t.equal(view.field(), field, "the field is the one that was typed into");
+    t.equal(document.activeElement, field, "the keyboard stays in the field");
+    t.equal(field.disabled, false);
+    t.equal(field.value, "mor");
+    t.equal(view.status().textContent, "", "no message covers the screen's bottom edge while typing");
+    t.equal(view.main.querySelector("[data-admins-found]").getAttribute("aria-live"), "polite", "a screen reader hears the results");
+    // More letters: the results follow.
+    await view.type("riley");
+    t.equal(view.main.querySelector(`[data-admins-results] [data-admin-account="${MORGAN}"]`), null);
+    t.assert(view.main.querySelector(`[data-admins-results] [data-admin-account="${RILEY}"]`));
+    await view.type("zzz");
+    t.equal(view.main.querySelector("[data-admins-none]").textContent, "No account matches. They need to sign in to the app once first.");
+    // One letter is too little to search for: nothing is asked, nothing is complained about, and the old answer goes.
+    await view.type("z");
+    t.equal(view.service.calls.find.length, 3);
+    t.equal(view.main.querySelector("[data-admins-found]").children.length, 0);
+    t.equal(view.error().hidden, true);
+    t.equal(document.activeElement, field);
+    // An account found by typing is made an admin like any other.
+    await view.type("morgan");
+    view.main.querySelector(`[data-admin-add="${MORGAN}"]`).click(); await sessionTestSettle();
+    t.equal(view.status().textContent, "Invented Morgan is now an admin.");
+    t.equal(view.main.querySelector("[data-admins-results]"), null);
+  });
+});
+
+testAsync("[admins] of two searches started by typing only the newer answer is shown, and a failure does not take the keyboard", async (t) => {
+  const first = sessionTestGate();
+  let asked = 0;
+  const slow = adminTestService({ find: async () => {
+    asked += 1;
+    return asked === 1 ? first.promise
+      : [{ id: RILEY, display_name: "", email: "r7@example.invalid", roles: [], admin: false, player: "Invented Riley" }];
+  } });
+  await withAdmins({ service: slow }, async (view) => {
+    await view.type("mor");       // its answer is still on the way
+    t.equal(view.field().disabled, false, "the field is usable while its search runs");
+    await view.type("riley");
+    t.equal(slow.calls.find.length, 2);
+    t.assert(slow.calls.find[0][1].signal.aborted, "the older request is given up");
+    t.assert(!slow.calls.find[1][1].signal.aborted);
+    first.resolve([{ id: MORGAN, display_name: "Invented Morgan", email: "morgan@example.invalid", roles: ["player"], admin: false, player: "" }]);
+    await sessionTestSettle();
+    t.equal(view.main.querySelector(`[data-admins-results] [data-admin-account="${MORGAN}"]`), null, "the late answer is not shown");
+    t.assert(view.main.querySelector(`[data-admins-results] [data-admin-account="${RILEY}"]`));
+  });
+  const failing = adminTestService({ find: async () => { throw sessionTestError("load_failed"); } });
+  await withAdmins({ service: failing }, async (view) => {
+    await view.type("mor");
+    t.equal(view.error().textContent, "Accounts could not be loaded. Check your connection and reload.");
+    t.equal(document.activeElement, view.field(), "the problem is said without taking the keyboard");
+    t.equal(view.field().disabled, false);
+  });
+});
+
+testAsync("[admins] Enter and the Search button search at once, in place of a search that typing started; leaving the page drops one", async (t) => {
+  // A pause that does not end within the test: only the form can have searched.
+  await withAdmins({ searchDelay: 60000 }, async (view) => {
+    const field = view.field();
+    field.value = "morgan";
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    await view.search("morgan");
+    t.equal(view.service.calls.find.length, 1, "one search, not two");
+    t.equal(view.status().textContent, "1 found.");
+  });
+  const service = adminTestService();
+  await withAdmins({ service }, async (view) => {
+    const field = view.field();
+    field.value = "morgan";
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    view.cleanup();
+    await sessionTestSettle();
+    t.equal(service.calls.find.length, 0, "nothing is asked for after the page was left");
   });
 });
 

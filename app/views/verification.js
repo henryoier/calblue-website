@@ -1,5 +1,6 @@
 import { html, mount } from "../js/dom.js";
 import { VERIFICATION_LIMITS, validateVerificationSearch, validateVerificationDecision } from "../js/verification.js";
+import { typedSearch } from "./typed-search.js";
 
 const text = (value) => typeof value === "string" ? value : "";
 function statusLabel(value) {
@@ -39,7 +40,8 @@ function errorMessage(error, saving = false) {
   }
 }
 
-export function verificationView(mainEl, { service, context = {} } = {}) {
+// `searchDelay` is how long after the last key a search is sent; the tests wait for none.
+export function verificationView(mainEl, { service, context = {}, searchDelay } = {}) {
   let disposed = false;
   let generation = 0;
   let listController = null;
@@ -51,6 +53,8 @@ export function verificationView(mainEl, { service, context = {} } = {}) {
   let offset = 0;
   let hasMore = false;
   let loading = false;
+  // The load that is running was started by typing in the search field: the field stays usable.
+  let typedLoad = false;
   let ready = false;
   let recoveryRequired = false;
   const routeCurrent = () => !disposed && !context?.signal?.aborted &&
@@ -68,7 +72,7 @@ export function verificationView(mainEl, { service, context = {} } = {}) {
         <fieldset><legend>Find identities</legend>
           <label for="verification-search">Search by name</label>
           <input id="verification-search" name="search" type="search" maxlength="${VERIFICATION_LIMITS.search}" aria-describedby="verification-search-help verification-search-error">
-          <p id="verification-search-help" class="app-muted">Submit a name to search all statuses. Leave it blank to return to the pending queue.</p>
+          <p id="verification-search-help" class="app-muted">Type a name to search all statuses: results appear as you type. Leave it blank to return to the pending queue.</p>
           <p id="verification-search-error" class="app-verification-field-error" hidden></p>
           <div class="app-verification-actions">
             <button type="submit" class="app-button" data-verification-action="search">Search</button>
@@ -140,7 +144,9 @@ export function verificationView(mainEl, { service, context = {} } = {}) {
   }
   function syncControls() {
     const locked = !available || loading || Boolean(editor);
-    searchForm.querySelector("fieldset").disabled = locked;
+    // A search that typing started leaves the field alone: switching it off would take the
+    // keyboard away in the middle of a name.
+    searchForm.querySelector("fieldset").disabled = !available || Boolean(editor) || (loading && !typedLoad);
     button("reload").disabled = locked;
     button("previous").disabled = locked || !ready || recoveryRequired || offset === 0;
     button("next").disabled = locked || !ready || recoveryRequired || !hasMore;
@@ -178,14 +184,15 @@ export function verificationView(mainEl, { service, context = {} } = {}) {
       </li>` )}</ul>` : html`<p>${search ? "No identities match this name on this page." : "No pending identities on this page."}</p>`);
     syncControls();
   }
-  async function loadPage(nextSearch = search, nextOffset = offset, confirmed = "") {
+  // `typed`: the search field holds what the person is typing, and is not written to.
+  async function loadPage(nextSearch = search, nextOffset = offset, confirmed = "", typed = false) {
     if (!isCurrent() || !available || editor) return;
     const ticket = ++generation;
     listController?.abort();
     const controller = new AbortController(); listController = controller;
     search = nextSearch; offset = nextOffset; rows = []; selected.clear(); hasMore = false;
-    loading = true; ready = false; recoveryRequired = false;
-    searchInput.value = search;
+    loading = true; typedLoad = typed; ready = false; recoveryRequired = false;
+    if (!typed) searchInput.value = search;
     searchInput.setAttribute("aria-invalid", "false"); searchError.hidden = true; searchError.textContent = "";
     announce(confirmed);
     mount(list, html`<p role="status">Loading player identities...</p>`);
@@ -209,8 +216,20 @@ export function verificationView(mainEl, { service, context = {} } = {}) {
       mount(list, html`<p>No verification results are available. Use <strong>Reload queue</strong> to check again.</p>`);
       announce(errorMessage(error), true, Boolean(confirmed), confirmed);
     } finally {
-      if (active()) { loading = false; list.setAttribute("aria-busy", "false"); syncControls(); }
+      if (active()) { loading = false; typedLoad = false; list.setAttribute("aria-busy", "false"); syncControls(); }
     }
+  }
+  // A search run by typing: the same list, asked for a moment after the last key. It replaces a
+  // load that is still running. A name that is on the screen already is not asked for again.
+  function searchTyped(value) {
+    if (!isCurrent() || editor || !available) return;
+    const checked = validateVerificationSearch(value);
+    searchInput.setAttribute("aria-invalid", String(Boolean(checked.errors.search)));
+    searchError.hidden = !checked.errors.search;
+    searchError.textContent = text(checked.errors.search);
+    if (checked.errors.search) return;
+    if (checked.data.search === search && (ready || loading)) return;
+    void loadPage(checked.data.search, 0, "", true);
   }
   function openReview(candidates, decision) {
     if (!isCurrent() || editor || loading || recoveryRequired || !ready || !candidates.length || candidates.length > VERIFICATION_LIMITS.page) return;
@@ -310,7 +329,9 @@ export function verificationView(mainEl, { service, context = {} } = {}) {
   function submit(event) {
     if (event.target === searchForm) {
       event.preventDefault();
-      if (!isCurrent() || editor || loading || !available) return;
+      // Enter or the button: at once, in place of a search that typing started.
+      if (!isCurrent() || editor || (loading && !typedLoad) || !available) return;
+      typing.cancel();
       const checked = validateVerificationSearch(searchInput.value);
       searchInput.setAttribute("aria-invalid", String(Boolean(checked.errors.search)));
       searchError.hidden = !checked.errors.search;
@@ -327,7 +348,9 @@ export function verificationView(mainEl, { service, context = {} } = {}) {
     if (action === "cancel" && editor && !editor.busy && !editor.uncertain) {
       closeReview(); announce("Unsaved decision note discarded.", false, true); return;
     }
-    if (editor || loading || !available) return;
+    // While a search that typing started is running, the field's own buttons still work.
+    if (editor || !available || (loading && !(typedLoad && action === "pending"))) return;
+    typing.cancel();
     if (action === "reload") void loadPage(search, offset);
     else if (action === "pending") void loadPage("", 0);
     else if (action === "previous" && offset > 0 && !recoveryRequired) void loadPage(search, Math.max(0, offset - VERIFICATION_LIMITS.page));
@@ -352,6 +375,7 @@ export function verificationView(mainEl, { service, context = {} } = {}) {
   function cleanup() {
     if (disposed) return;
     disposed = true; generation += 1;
+    typing.dispose();
     listController?.abort(); decisionController?.abort();
     section.removeEventListener("submit", submit); section.removeEventListener("click", click); section.removeEventListener("change", change);
     context?.signal?.removeEventListener("abort", cleanup);
@@ -359,6 +383,7 @@ export function verificationView(mainEl, { service, context = {} } = {}) {
     section.replaceChildren();
   }
   section.addEventListener("submit", submit); section.addEventListener("click", click); section.addEventListener("change", change);
+  const typing = typedSearch(section, "#verification-search", searchTyped, searchDelay === undefined ? {} : { delay: searchDelay });
   context?.signal?.addEventListener("abort", cleanup, { once: true });
   emptyReview();
   if (available) void loadPage();

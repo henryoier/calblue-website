@@ -98,7 +98,7 @@ testAsync("[verification view] submitted name search is literal and includes rea
   const complete = verificationRow(2, { display_name: special, verification_status: "verified", verification_note: "Approved earlier" });
   await withVerification({ service: verificationService([verificationRow(1, { display_name: special }), complete]) }, async (view) => {
     view.search().value = `  ${special}  `;
-    t.equal(view.service.calls.list.length, 1, "typing alone does not send a search");
+    t.equal(view.service.calls.list.length, 1, "a value a program wrote is not typing: nothing is searched for yet");
     t.assert(verificationSubmit(view.searchForm()).defaultPrevented); await verificationSettle();
     t.equal(view.service.calls.list[1].search, special);
     t.equal(view.service.calls.list[1].offset, 0);
@@ -128,6 +128,111 @@ testAsync("[verification view] paging is bounded to fifty and clears page-specif
     view.button("previous").click(); await verificationSettle();
     t.equal(view.service.calls.list[2].offset, 0);
     t.equal(view.main.querySelectorAll("[data-verification-select]:checked").length, 0);
+  });
+});
+
+// Types into the search field, as a person does: the keyboard is in it, and no button is pressed.
+function verificationType(input, value) {
+  input.focus();
+  input.value = value;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+async function verificationTyped() { for (let turn = 0; turn < 6; turn += 1) await verificationTick(); }
+
+testAsync("[verification view] typing a name searches with no button pressed, and the field keeps the keyboard and its text", async (t) => {
+  const rows = [verificationRow(1), verificationRow(2, { verification_status: "verified" })];
+  await withVerification({ service: verificationService(rows), searchDelay: 0 }, async (view) => {
+    t.equal(view.main.querySelector("#verification-search-help").textContent,
+      "Type a name to search all statuses: results appear as you type. Leave it blank to return to the pending queue.");
+    const field = view.search();
+    verificationType(field, "Demo 2 ");   // a space at the end: the next word is on its way
+    await verificationTyped();
+    t.equal(view.service.calls.list.length, 2);
+    t.equal(view.service.calls.list[1].search, "Demo 2");
+    t.equal(view.service.calls.list[1].offset, 0);
+    t.equal(field.value, "Demo 2 ", "what was typed is not rewritten");
+    t.equal(document.activeElement, field, "the keyboard stays in the field");
+    t.assert(!view.searchForm().querySelector("fieldset").disabled);
+    t.equal(view.main.querySelectorAll(".app-verification-row").length, 1);
+    t.equal(view.main.querySelector("#verification-results-title").textContent, "Name results for “Demo 2”");
+    // The same name again asks for nothing.
+    verificationType(field, "Demo 2  ");
+    await verificationTyped();
+    t.equal(view.service.calls.list.length, 2);
+    // Emptied: back to the pending queue.
+    verificationType(field, "");
+    await verificationTyped();
+    t.equal(view.service.calls.list.length, 3);
+    t.equal(view.service.calls.list[2].search, "");
+    t.equal(view.main.querySelector("#verification-results-title").textContent, "Pending queue — newest first");
+    t.equal(document.activeElement, field);
+  });
+});
+
+testAsync("[verification view] while a typed search runs the field stays usable, a newer one replaces it, and Enter searches at once", async (t) => {
+  const asked = [];
+  const first = verificationGate();
+  const service = verificationService([], { list: (options) => {
+    asked.push(options);
+    if (asked.length === 1) return Promise.resolve({ rows: [], hasMore: false });   // the queue the page opens with
+    if (asked.length === 2) return first.promise;                                   // "De": its answer is slow
+    return Promise.resolve({ rows: [verificationRow(3)], hasMore: false });
+  } });
+  await withVerification({ service, searchDelay: 0 }, async (view) => {
+    const field = view.search();
+    verificationType(field, "De");
+    await verificationTyped();
+    t.equal(asked.length, 2);
+    t.assert(!view.searchForm().querySelector("fieldset").disabled, "the field is usable while its search runs");
+    t.equal(document.activeElement, field);
+    t.assert(view.button("reload").disabled, "the queue's other buttons wait for the answer");
+    verificationType(field, "Demo 3");
+    await verificationTyped();
+    t.equal(asked.length, 3);
+    t.assert(asked[1].signal.aborted, "the older request is given up");
+    first.resolve({ rows: [verificationRow(9)], hasMore: false });
+    await verificationTyped();
+    t.equal(view.main.querySelectorAll(".app-verification-row").length, 1);
+    t.assert(view.main.textContent.includes("Demo 3") && !view.main.textContent.includes("Demo 9"), "the late answer is not shown");
+    t.equal(field.value, "Demo 3");
+    t.assert(!view.button("reload").disabled);
+  });
+  // Enter while a typed search is still running: the form's search takes its place.
+  const second = verificationGate();
+  const again = [];
+  const slow = verificationService([], { list: (options) => {
+    again.push(options);
+    if (again.length === 2) return second.promise;
+    return Promise.resolve({ rows: [], hasMore: false });
+  } });
+  await withVerification({ service: slow, searchDelay: 0 }, async (view) => {
+    verificationType(view.search(), "De");
+    await verificationTyped();
+    view.search().value = "Demo";
+    t.assert(verificationSubmit(view.searchForm()).defaultPrevented);
+    await verificationTyped();
+    t.equal(again.length, 3);
+    t.equal(again[2].search, "Demo");
+    t.assert(again[1].signal.aborted);
+  });
+});
+
+testAsync("[verification view] typing does nothing while a decision is reviewed, and leaving the page drops a waiting search", async (t) => {
+  await withVerification({ searchDelay: 0 }, async (view) => {
+    view.button("approve").click();
+    const field = view.search();
+    field.value = "Demo";
+    field.dispatchEvent(new Event("input", { bubbles: true }));   // the field is switched off; a program can still write to it
+    await verificationTyped();
+    t.equal(view.service.calls.list.length, 1);
+    view.button("cancel").click();
+  });
+  const service = verificationService();
+  await withVerification({ service, searchDelay: 0 }, async (view) => {
+    verificationType(view.search(), "Demo");
+    view.cleanup();
+    await verificationTyped();
+    t.equal(service.calls.list.length, 1, "nothing is asked for after the page was left");
   });
 });
 

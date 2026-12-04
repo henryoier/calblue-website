@@ -7,9 +7,11 @@ navigation is not the security boundary.
 ## What is implemented
 
 - A pending queue ordered by creation time, newest first, with 50 identities per page.
-- Submitted name search across **all statuses**, matching display or legal name as a literal
-  case-insensitive substring. Blank search returns to the pending queue. Search text stays in
-  memory, not the URL or browser storage.
+- Name search across **all statuses**, matching display or legal name as a literal
+  case-insensitive substring. It runs while the admin types, a moment after the last key; Enter
+  and the Search button run it at once (see "Searching while typing" in the
+  [session guide](sessions.md)). A blank search returns to the pending queue. Search text stays
+  in memory, not the URL or browser storage.
 - Review and confirm an individual approval or rejection. A rejection needs a reason; an
   approval can include an optional note. Notes are visible to the member and their guardian,
   so administrators must not use them for confidential internal remarks.

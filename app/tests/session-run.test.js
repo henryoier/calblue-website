@@ -1,7 +1,7 @@
 import { sessionsRunView, sessionCheckInView } from "../views/session-run.js";
 import { sessionsView, sessionDetailView } from "../views/sessions.js";
 import { testAsync } from "./runner.js";
-import { sessionTestService, sessionTestSummary, sessionTestSettle, sessionTestId, sessionTestError,
+import { sessionTestService, sessionTestSummary, sessionTestSettle, sessionTestId, sessionTestError, sessionTestGate,
   SESSION_TEST_ME } from "./sessions.test.js";
 
 // Native DOM tests for the screens that run a session, with an invented in-memory service.
@@ -251,6 +251,89 @@ testAsync("[check-in] a search needs two letters, and a search that finds nobody
     await sessionTestSettle();
     t.equal(view.status().textContent, "No player has that name.");
     t.equal(view.main.querySelector("[data-walkin-none]").textContent, "No player has that name.");
+  });
+});
+
+testAsync("[check-in] typing a name finds players with no button pressed, and the field keeps the keyboard and its text", async (t) => {
+  const both = [{ id: RUN_SAM, display_name: "Sam Example" }, { id: RUN_PAT, display_name: "Pat Example" }];
+  const people = sessionRunTestPeople({ find: async (text) => both.filter((person) => person.display_name.toLowerCase().includes(text.trim().toLowerCase())) });
+  await withCheckIn({ service: sessionRunTestService({ admin: true }), people, searchDelay: 0 }, async (view) => {
+    const field = () => view.main.querySelector("#walkin-q");
+    const type = async (text) => {
+      const input = field();
+      input.focus();
+      input.value = text;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await sessionTestSettle();
+    };
+    t.equal(view.main.querySelector(`#${field().getAttribute("aria-describedby")}`).textContent, "Results appear as you type.");
+    const typedInto = field();
+    await type("Ex");
+    t.equal(people.calls.find.length, 1);
+    t.equal(people.calls.find[0][0], "Ex");
+    t.equal(field(), typedInto, "the page was not drawn again: the field is the one that was typed into");
+    t.equal(document.activeElement, typedInto, "the keyboard stays in the field");
+    t.equal(typedInto.disabled, false);
+    t.equal(typedInto.value, "Ex");
+    const found = view.main.querySelector("[data-walkin-found]");
+    t.equal(found.getAttribute("aria-live"), "polite", "a screen reader hears the results");
+    t.equal([...found.querySelector("[data-walkin-results]").children].map((item) => item.textContent.replace(/\s+/g, " ").trim()).join("|"),
+      "Sam Example already signed up|Pat Example Add Pat Example");
+    t.equal(view.status().textContent, "", "no message covers the screen's bottom edge while typing");
+    // One letter is too little to search for: nothing is asked, nothing is complained about, and the old answer goes.
+    await type("E");
+    t.equal(people.calls.find.length, 1);
+    t.equal(found.children.length, 0);
+    t.equal(view.error().hidden, true);
+    await type("Zed");
+    t.equal(view.main.querySelector("[data-walkin-none]").textContent, "No player has that name.");
+    // A player found by typing is added like any other, and the search starts again empty.
+    await type("Pat");
+    view.main.querySelector(`[data-walkin-add="${RUN_PAT}"]`).click();
+    await sessionTestSettle();
+    t.equal(view.status().textContent, "Pat Example is added to the list.");
+    t.equal(field().value, "");
+    t.equal(view.main.querySelector("[data-walkin-results]"), null);
+  });
+});
+
+testAsync("[check-in] after Enter the field keeps the name; an answer that arrives after the page was drawn again is dropped", async (t) => {
+  const people = sessionRunTestPeople();
+  await withCheckIn({ service: sessionRunTestService({ admin: true }), people, searchDelay: 60000 }, async (view) => {
+    const search = view.main.querySelector("[data-walkin-search]");
+    const input = search.elements.namedItem("q");
+    input.value = "Example";
+    input.dispatchEvent(new Event("input", { bubbles: true }));   // typed, and Enter before the pause is over
+    submit(search);
+    await sessionTestSettle();
+    t.equal(people.calls.find.length, 1, "one search, not two");
+    t.equal(view.status().textContent, "2 found.");
+    t.equal(view.main.querySelector("#walkin-q").value, "Example", "the name the results are for stays in the field");
+  });
+  const gate = sessionTestGate();
+  const slow = sessionRunTestPeople({ find: () => gate.promise });
+  await withCheckIn({ service: sessionRunTestService({ admin: true }), people: slow, searchDelay: 0 }, async (view) => {
+    const input = view.main.querySelector("#walkin-q");
+    input.value = "Pat";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await sessionTestSettle();
+    t.equal(slow.calls.find.length, 1);
+    view.action("reload").click();   // the roster is read and drawn again while the answer is on the way
+    await sessionTestSettle();
+    gate.resolve([{ id: RUN_PAT, display_name: "Pat Example" }]);
+    await sessionTestSettle();
+    t.equal(view.main.querySelector("[data-walkin-results]"), null, "the late answer is not shown");
+    t.equal(view.main.querySelector("#walkin-q").value, "Pat", "the field keeps what was typed");
+    t.equal(view.error().hidden, true);
+  });
+  const quiet = sessionRunTestPeople();
+  await withCheckIn({ service: sessionRunTestService({ admin: true }), people: quiet, searchDelay: 0 }, async (view) => {
+    const input = view.main.querySelector("#walkin-q");
+    input.value = "Pat";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    view.cleanup();
+    await sessionTestSettle();
+    t.equal(quiet.calls.find.length, 0, "nothing is asked for after the page was left");
   });
 });
 
