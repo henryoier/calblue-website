@@ -374,6 +374,8 @@ async function withCode(options, run) {
   main.querySelector('[data-sign-in-tab="code"]')?.click();
   const elements = { main, cleanup, calls, form,
     email: form?.querySelector('input[name="email"]'), code: form?.querySelector('input[name="code"]'),
+    send: form?.querySelector(".app-sign-in-code-send"), sendStatus: form?.querySelector(".app-sign-in-code-send-status"),
+    sendError: form?.querySelector(".app-sign-in-code-send-error"),
     button: form?.querySelector(".app-sign-in-code-submit"), status: form?.querySelector(".app-sign-in-code-status"),
     error: form?.querySelector(".app-sign-in-code-error") };
   try { await run(elements); } finally { cleanup(); main.remove(); }
@@ -399,7 +401,7 @@ testAsync("[sign-in code] the form on the Email code tab sends the email and the
     t.equal(main.querySelector('[data-sign-in-panel="link"]').hidden, true);
     t.equal(main.querySelector("#app-sign-in-code-title").textContent, "Type the code from the email");
     const about = form.querySelector("p").textContent;
-    t.assert(about.startsWith("Ask for an email on the Email link tab."), about);
+    t.assert(about.startsWith("Enter your email address and press Send me the code."), about);
     t.assert(about.includes("instead of opening the link") && about.includes("opening the link uses the code up"), about);
     t.assert(!/six|\d+[- ]digit/i.test(form.textContent), "the page names no code length: the project decides it");
     t.equal(main.querySelector('label[for="app-sign-in-code"]').textContent, "Code from the email");
@@ -418,6 +420,113 @@ testAsync("[sign-in code] the form on the Email code tab sends the email and the
     t.equal(code.value, "", "the used code is not left on the page");
     t.equal(button.disabled, false);
   });
+});
+
+testAsync("[sign-in code] the Email code tab sends the email itself, then takes its code", async (t) => {
+  const asked = [];
+  await withCode({ requestLink: async (email) => { asked.push(email); return { sent: true }; } },
+    async ({ form, email, code, send, sendStatus, sendError, calls }) => {
+      t.equal(send.textContent, "Send me the code");
+      t.equal(send.type, "button", "pressing it does not check a code");
+      t.equal(send.disabled, false);
+      t.assert(send.compareDocumentPosition(code) & Node.DOCUMENT_POSITION_FOLLOWING, "the button stands between the address and the code");
+      // With no address there is nothing to send to.
+      send.click();
+      await settle();
+      t.equal(asked.length, 0);
+      t.equal(sendError.textContent, "Enter a valid email address.");
+      t.equal(sendError.hidden, false);
+      t.equal(document.activeElement, email);
+      email.value = "  member@example.com ";
+      send.click();
+      t.equal(sendStatus.textContent, "Sending the email...");
+      t.equal(send.disabled, true);
+      t.equal(sendError.hidden, true, "the earlier problem is gone");
+      await settle();
+      t.equal(JSON.stringify(asked), JSON.stringify(["member@example.com"]), "the same request as the Email link tab makes");
+      t.equal(sendStatus.textContent, "If this email address can receive a sign-in email, it will arrive shortly. Check your inbox and spam folder, then type its code here. Wait at least one minute before asking for another email.");
+      t.assert(sendStatus.classList.contains("app-success"));
+      t.equal(send.textContent, "Send the code again");
+      t.equal(send.disabled, false);
+      t.equal(document.activeElement, code, "the code is typed next");
+      code.value = "123456";
+      submit(form);
+      await settle();
+      t.equal(JSON.stringify(calls), JSON.stringify([["member@example.com", "123456"]]));
+      send.click();
+      await settle();
+      t.equal(asked.length, 2, "the email can be asked for again");
+    });
+  await withCode({ requestLink: null }, async ({ send }) => { t.equal(send.disabled, true, "with nothing to ask with, the button is off"); });
+});
+
+testAsync("[sign-in code] Enter in the email field sends the email; with a code typed it is left to sign in", async (t) => {
+  const asked = [];
+  await withCode({ requestLink: async (email) => { asked.push(email); return { sent: true }; } }, async ({ email, code, calls }) => {
+    const press = () => {
+      const event = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+      email.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    email.value = "member@example.com";
+    t.equal(press(), true, "an empty code is not sent to be checked");
+    await settle();
+    t.equal(asked.length, 1);
+    t.equal(calls.length, 0);
+    code.value = "123456";
+    t.equal(press(), false, "with a code typed, Enter signs in as in any form");
+    await settle();
+    t.equal(asked.length, 1);
+  });
+});
+
+testAsync("[sign-in code] a refused request for the email selects fixed guidance, and raw errors are never shown", async (t) => {
+  const cases = [["invalid_email", "Enter a valid email address."],
+    ["rate_limited", "Please wait at least one minute before asking for another email. If you already asked for one, check your inbox and spam folder."],
+    ["auth_busy", "Another sign-in request is still finishing. Wait at least one minute, then try again."],
+    ["unsupported_origin", "Sign-in is not available at this website address. Open the official CalBlue members app or contact a CalBlue administrator for the correct link."],
+    ["something_else", "The email could not be sent. Check your connection, wait at least one minute, and try again. If it still does not work, contact a CalBlue administrator."]];
+  for (const [code, text] of cases) {
+    const requestLink = async () => { const error = new Error("raw secret@example.com detail"); error.code = code; throw error; };
+    await withCode({ requestLink }, async ({ email, send, sendStatus, sendError }) => {
+      email.value = "member@example.com";
+      send.click();
+      await settle();
+      t.equal(sendError.textContent, text, code);
+      t.equal(sendError.hidden, false);
+      t.equal(document.activeElement, sendError, code);
+      t.equal(sendStatus.textContent, "");
+      t.equal(send.disabled, false, "another try is possible");
+      t.equal(send.textContent, "Send me the code");
+    });
+  }
+  await withCode({ requestLink: async () => ({ error: { code: "rate_limited" } }) }, async ({ email, send, sendError }) => {
+    email.value = "member@example.com";
+    send.click();
+    await settle();
+    t.assert(sendError.textContent.startsWith("Please wait at least one minute before asking for another email."), "a returned error object is a failure");
+  });
+});
+
+testAsync("[sign-in code] a second press while the email is being sent sends nothing, and leaving the page ignores the answer", async (t) => {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  let requests = 0;
+  await withCode({ requestLink: async () => { requests += 1; await gate; return { sent: true }; } },
+    async ({ email, send, sendStatus, cleanup }) => {
+      email.value = "member@example.com";
+      send.click();
+      send.click();
+      email.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      await settle();
+      t.equal(requests, 1);
+      cleanup();
+      t.equal(send.disabled, true, "the button is switched off with the page");
+      release();
+      await settle();
+      t.equal(sendStatus.textContent, "Sending the email...", "the late answer changed nothing");
+      t.equal(send.textContent, "Send me the code");
+    });
 });
 
 testAsync("[sign-in code] the address a link was requested for is filled in for the code", async (t) => {

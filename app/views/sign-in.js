@@ -49,6 +49,23 @@ function codeErrorMessage(error) {
   }
 }
 
+// Asking for the email from the Email code tab: the same request as the link's, in that tab's words.
+const CODE_REQUESTED = "If this email address can receive a sign-in email, it will arrive shortly. Check your inbox and spam folder, then type its code here. Wait at least one minute before asking for another email.";
+function codeSendErrorMessage(error) {
+  switch (error?.code) {
+    case "invalid_email":
+      return "Enter a valid email address.";
+    case "rate_limited":
+      return "Please wait at least one minute before asking for another email. If you already asked for one, check your inbox and spam folder.";
+    case "storage_unavailable":
+    case "unsupported_origin":
+    case "auth_busy":
+      return requestErrorMessage(error);
+    default:
+      return "The email could not be sent. Check your connection, wait at least one minute, and try again. If it still does not work, contact a CalBlue administrator.";
+  }
+}
+
 // `creating` is true when the form was making a new account; `withCode` when the code form is on the page.
 function passwordErrorMessage(error, creating, withCode) {
   switch (error?.code) {
@@ -168,10 +185,15 @@ export function signInView(mainEl, {
   const codePart = canVerify ? html`
     <form class="app-sign-in-form app-sign-in-code" aria-labelledby="app-sign-in-code-title" aria-busy="false" novalidate>
       <h2 id="app-sign-in-code-title">Type the code from the email</h2>
-      <p>Ask for an email on the Email link tab. It carries a code as well as the link. Type the code here instead of opening the link, and you are signed in on this page. Use one or the other: opening the link uses the code up.</p>
+      <p>Enter your email address and press Send me the code. The email that arrives carries a code as well as a link. Type the code here instead of opening the link, and you are signed in on this page. Use one or the other: opening the link uses the code up.</p>
       <label for="app-sign-in-code-email">Email address</label>
       <input id="app-sign-in-code-email" name="email" type="email" autocomplete="email"
         inputmode="email" autocapitalize="none" spellcheck="false" maxlength="254">
+      <div class="app-sign-in-actions">
+        <button class="app-button app-sign-in-code-send" type="button">Send me the code</button>
+      </div>
+      <p class="app-sign-in-code-send-status" role="status" aria-live="polite" aria-atomic="true"></p>
+      <p class="app-error app-sign-in-code-send-error" role="alert" tabindex="-1" hidden></p>
       <label for="app-sign-in-code">Code from the email</label>
       <input id="app-sign-in-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code"
         maxlength="12" spellcheck="false">
@@ -343,6 +365,58 @@ export function signInView(mainEl, {
     }
   }
 
+  const codeSend = codeForm?.querySelector(".app-sign-in-code-send") || null;
+  const codeSendStatus = codeForm?.querySelector(".app-sign-in-code-send-status") || null;
+  const codeSendError = codeForm?.querySelector(".app-sign-in-code-send-error") || null;
+  let sendingCode = false;
+  if (codeSend) codeSend.disabled = !canRequest;
+
+  // The email that carries the code is the one the Email link tab asks for: the same request, made from this tab.
+  async function sendCode() {
+    if (!isCurrent() || !canRequest || sendingCode) return;
+    codeEmail.value = codeEmail.value.trim();
+    codeSendError.hidden = true;
+    codeSendError.textContent = "";
+    codeSendStatus.classList.remove("app-success");
+    if (!codeEmail.value) {
+      codeSendStatus.textContent = "";
+      codeSendError.textContent = codeSendErrorMessage({ code: "invalid_email" });
+      codeSendError.hidden = false;
+      codeEmail.focus();
+      return;
+    }
+    codeSendStatus.textContent = "Sending the email...";
+    sendingCode = true;
+    codeSend.disabled = true;
+    try {
+      const result = await requestLink(codeEmail.value);
+      if (!isCurrent()) return;
+      if (result?.error) throw result.error;
+      codeSendStatus.textContent = CODE_REQUESTED;
+      codeSendStatus.classList.add("app-success");
+      codeSend.textContent = "Send the code again";
+      // The code is what is typed next.
+      codeInput.focus();
+    } catch (error) {
+      if (!isCurrent()) return;
+      codeSendStatus.textContent = "";
+      codeSendError.textContent = codeSendErrorMessage(error);
+      codeSendError.hidden = false;
+      codeSendError.focus();
+    } finally {
+      sendingCode = false;
+      if (isCurrent()) codeSend.disabled = !canRequest;
+    }
+  }
+
+  // Enter in the email field asks for the email. It does not check a code that is not typed yet;
+  // with a code typed, Enter is left to sign in.
+  function sendCodeOnEnter(event) {
+    if (event.key !== "Enter" || codeSend.disabled || codeInput.value.trim()) return;
+    event.preventDefault();
+    sendCode();
+  }
+
   const passwordForm = section.querySelector(".app-sign-in-password");
   const passwordParts = passwordForm ? {
     title: passwordForm.querySelector("h2"), email: passwordForm.querySelector('input[name="email"]'),
@@ -439,7 +513,9 @@ export function signInView(mainEl, {
     }
     if (codeForm) {
       codeForm.removeEventListener("submit", submitCode);
-      codeEmail.disabled = true; codeInput.disabled = true; codeButton.disabled = true;
+      codeSend.removeEventListener("click", sendCode);
+      codeEmail.removeEventListener("keydown", sendCodeOnEnter);
+      codeEmail.disabled = true; codeInput.disabled = true; codeButton.disabled = true; codeSend.disabled = true;
     }
     if (tabList) {
       tabList.removeEventListener("click", chooseTab);
@@ -461,7 +537,11 @@ export function signInView(mainEl, {
     tabList.addEventListener("keydown", moveTab);
   }
   form.addEventListener("submit", submit);
-  if (codeForm) codeForm.addEventListener("submit", submitCode);
+  if (codeForm) {
+    codeForm.addEventListener("submit", submitCode);
+    codeSend.addEventListener("click", sendCode);
+    codeEmail.addEventListener("keydown", sendCodeOnEnter);
+  }
   if (passwordForm) {
     passwordForm.addEventListener("submit", submitPassword);
     passwordParts.mode?.addEventListener("click", togglePasswordMode);
