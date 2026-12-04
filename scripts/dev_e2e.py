@@ -1521,27 +1521,34 @@ def admins(c):
     r, b, m = c.report, c.phone("organiser"), c.phone("member")
     holder = {}
 
-    def make():
+    by_player = FEATURES["admin_by_player"]
+
+    def find():
         nav(c, b, "#/admin/admins")
         b.wait("return Boolean(document.querySelector('[data-admins-list] li, [data-admins-list] p'))", 20, "the list of admins")
         r.note("current admins: " + " / ".join(b.js("return [...document.querySelectorAll('[data-admins-list] li')].map((li) => li.innerText.replace(/\\s+/g, ' ').trim())")))
         r.check(b.exists("[data-admin-self]") and not b.exists("[data-admin-remove]"), "the only admin should be marked “you”, with no Remove button")
-        by_player = FEATURES["admin_by_player"]
         if by_player:
             r.check("Olive Organiser" in (b.text("[data-admins-list]") or ""), "the admin is not listed by the name on the sign-up lists")
         # Where the tree finds accounts that way: by the name on the sign-up lists. The member's email does not hold it.
-        b.type("#admins-q", "mason" if by_player else "member")
+        typed = "mason" if by_player else "member"
+        b.type("#admins-q", typed)
         b.click('[data-admins-search] button[type="submit"]')
         holder["id"] = b.wait("return document.querySelector('[data-admin-add]')?.dataset.adminAdd", 20, "the account in the search results")
-        r.note("search result: " + b.text("[data-admins-results]").replace("\n", " "))
+        r.note(f"typed “{typed}”; search result: " + b.text("[data-admins-results]").replace("\n", " "))
         if by_player:
             r.check(b.js("return document.querySelectorAll('[data-admins-results] [data-admin-account]').length") == 1, "the name did not find exactly one account")
             r.check(b.text(f'[data-admin-add="{holder["id"]}"]') == "Make Mason Member an admin", "the account is not offered by its player's name")
-        said = act(c, b, lambda: b.click(f'[data-admin-add="{holder["id"]}"]'))
+    r.step("Admins: find the member's account" + (" by the name on the sign-up lists" if by_player else " (by email: the tree finds no account by a player's name)"),
+           b, find, full=True)
+
+    def make():
+        fine, said = act(c, b, lambda: b.click(f'[data-admin-add="{holder["id"]}"]'))
         if by_player:
-            r.check("Mason Member is now an admin." in (said or ""), "the page did not name the new admin by the player's name: " + str(said))
+            r.check(fine and said == "Mason Member is now an admin.", "the page did not name the new admin by the player's name: " + str(said))
         b.wait("return document.querySelectorAll('[data-admins-list] li').length === 2", 20, "two admins on the list")
-    r.step("Admins: find the member's account and make it an admin", b, make, full=True)
+        r.note("admins now: " + " / ".join(b.js("return [...document.querySelectorAll('[data-admins-list] li')].map((li) => li.innerText.replace(/\\s+/g, ' ').trim())")))
+    r.step("Make that account an admin", b, make, full=True)
 
     def refreshed():
         m.click("[data-refresh-access]")
