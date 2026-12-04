@@ -6,8 +6,8 @@ and an explicit **Refresh my access** action. **My identity** (issue #31) adds p
 guardian-managed identities and public-roster opt-in. **Player verification** (issue #32) adds an
 admin-only queue, name search and individual/bulk decisions. **Pickup management** (issue #33) adds
 team-scoped draft creation/editing and explicit publication, registration closure and cancellation.
-The public website stays unchanged in the
-repository root. Registration, check-in and billing still show feature placeholders.
+The public website is in the repository root, and every page of it links to this app's sign-in
+page. Payments, the audit log and club management are placeholders that only admins reach.
 All frontend files are public; Supabase Auth and row-level security protect backend data.
 
 See the [app-shell review and test guide](app-shell.md) for exactly what works, what is deferred,
@@ -24,7 +24,8 @@ and a focused test checklist.
 See the [session guide](sessions.md) for sign-up with an account or by name, teams, waitlist,
 check-in, finishing, fees, the attendance report and admins, for training, pickup and games
 (issues #34–#38, migration 0006). Those screens are switched off by `SESSIONS_ENABLED` in
-`config.js`; until it is on, the Games page stays a placeholder.
+`config.js`; until it is on, the home page and the Games page say that signing up here is being
+tried out with a small group first, and nothing a visitor reaches is called a placeholder.
 See the [league guide](league.md) for finding yourself in the NCCSF league: a member links their
 identity to the league's record of them, and the league's photo shows on the session lists
 (migration 0007). It is switched off by `LEAGUE_LINK_ENABLED` in `config.js`.

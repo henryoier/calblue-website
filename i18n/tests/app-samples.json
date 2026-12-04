@@ -1,7 +1,6 @@
 {
   "text": [
     [". Roles: admin.", "。角色：管理员。"],
-    [". Roles: none assigned.", "。角色：未分配。"],
     ["1 session is waiting to be finished", "有 1 场活动等待结束"],
     ["12 of 16 places taken", "已报 12/16 人"],
     ["12 of 16 places taken · $5.00", "已报 12/16 人 · $5.00"],
@@ -70,7 +69,6 @@
     ["You're in: Black.", "你已报名：Black。"],
     ["You're in: White.", "你已报名：White。"],
     ["You're number 2 on the waitlist. If a place opens you move in automatically.", "你在候补名单第 2 位。有空位时会自动补上。"],
-    ["— placeholder for issue #34", "：占位页面（issue #34）"],
     ["Sign in", "登录"],
     ["Sign out", "退出登录"],
     ["Sessions", "活动"],
@@ -177,7 +175,7 @@
     ["Name results for “Demo”", "“Demo”的搜索结果"],
     ["New Example is added to the list.", "New Example 已加入名单。"],
     ["No saved venue · Practice field", "没有保存的场地 · Practice field"],
-    ["Not available yet. This is a placeholder for issue #34; it does not read or change these records.", "暂未开放。这是 issue #34 的占位页面，不会读取或修改这些记录。"],
+    ["Not available yet. This is a placeholder for issue #44; it does not read or change these records.", "暂未开放。这是 issue #44 的占位页面，不会读取或修改这些记录。"],
     ["Not created: Invented Rovers vs CalBlue, Sun, Jun 16, 5:00 PM PDT. Choose an available venue.", "没有创建：Invented Rovers vs CalBlue，6月16日 周日 下午 5:00 PDT。请选择一个可用的场地。"],
     ["Not created: Thursday pickup, Thu, Jun 13, 8:00 PM PDT. We could not confirm that it was created. Check Manage sessions before trying again.", "没有创建：Thursday pickup，6月13日 周四 下午 8:00 PDT。没能确认是否创建成功。请先到“管理活动”查看，再重试。"],
     ["Not found — CalBlue members", "找不到页面 — CalBlue 成员"],

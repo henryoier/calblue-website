@@ -103,7 +103,6 @@ export function renderLayout({
     ${!authenticated
       ? html`<p class="app-nav-hint">
           You are signed out. <a href="${signInHref}">Sign in with an email link</a>.
-          ${sessionsEnabled === true ? null : "Games and registration currently have placeholder screens."}
         </p>`
       : html`<div class="app-nav-hint">
           <p>Role changes take effect when your access token refreshes. If an administrator changed your roles, refresh here.</p>

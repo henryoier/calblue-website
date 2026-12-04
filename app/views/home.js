@@ -1,7 +1,9 @@
 import { html, mount } from "../js/dom.js";
 
 // `sessionsEnabled`: the session screens are on (for everyone, or in this browser's preview).
-// Without it the page is word for word what it was before those screens existed.
+// Without it the page says what is here today (the account and the player details) and that
+// signing up for sessions is being tried out. The public site links to this app, so nothing on
+// the page is described as unfinished work.
 export function homeView(mainEl, { profile, roles, authenticated, session, sessionsEnabled = false }) {
   const displayName = profile?.displayName || profile?.email || session?.user?.email || "Member";
   if (sessionsEnabled === true) {
@@ -32,22 +34,21 @@ export function homeView(mainEl, { profile, roles, authenticated, session, sessi
   }
   mount(mainEl, html`
     <section class="app-home">
-      <p class="app-eyebrow">Team operations</p>
+      <p class="app-eyebrow">CalBlue members</p>
       <h1>Members home</h1>
-      <p>The foundation for CalBlue identities, registrations, check-in, and billing.</p>
-      <p>Email sign-in and player identities are ready. Registration, check-in, and billing are still being built.</p>
+      <p>Your CalBlue account and your player details are kept here.</p>
+      <p data-home-trial>Signing up for training, pickup and games here is being tried out with a small group first. It is not open to everyone yet.</p>
       ${authenticated
-        ? html`<p>Signed in as <strong>${displayName}</strong>. Roles: ${roles.join(", ") || "none assigned"}.</p>`
-        : html`<p><a class="app-link app-link-primary" href="#/sign-in">Sign in with an email link</a> — no password needed.</p>`}
+        ? html`<p data-home-account>Signed in as <strong>${displayName}</strong>.${roles.length ? ` Roles: ${roles.join(", ")}.` : ""}</p>`
+        : html`<p data-home-sign-in><a class="app-link app-link-primary" href="#/sign-in">Sign in or create an account</a></p>`}
       ${authenticated && profile?.isEmpty
         ? html`<p>Your account is ready. It does not have a display name yet, so we use your email for now.
             Create or edit your player details in My identity. Your player name is separate from your sign-in account name.</p>` : null}
-      <ul class="app-home-links">
-        <li><a href="#/games">Games</a> — placeholder for issue #34</li>
-        ${authenticated ? html`<li><a href="#/identity">My identity</a> — your player details and guardian-managed identities</li>` : null}
-        ${authenticated ? html`<li><a href="#/manage/pickup">Manage pickup</a> — create and manage games with administrator or team-organizer access</li>` : null}
-        ${authenticated && roles.includes("admin") ? html`<li><a href="#/admin/verify">Verify players</a> — review pending identities and search decisions</li>` : null}
-      </ul>
+      ${authenticated ? html`<ul class="app-home-links">
+        <li><a href="#/identity">My identity</a> — your player details and guardian-managed identities</li>
+        <li><a href="#/manage/pickup">Manage pickup</a> — create and manage games with administrator or team-organizer access</li>
+        ${roles.includes("admin") ? html`<li><a href="#/admin/verify">Verify players</a> — review pending identities and search decisions</li>` : null}
+      </ul>` : null}
     </section>
   `);
 }

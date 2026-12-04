@@ -104,7 +104,9 @@ testAsync("[sessions app] as shipped, the session screens are switched off", asy
   try {
     await games.app.start(); await sessionTestSettle();
     t.equal(games.main.querySelector("h1").textContent, "Games");
-    t.assert(games.main.textContent.includes("Not available yet."));
+    // Anyone can open this page from the menu: it says what is happening and names no issue.
+    t.assert(games.main.textContent.includes("Signing up for training, pickup and games here is being tried out with a small group first. It is not open to everyone yet."), games.main.textContent);
+    t.assert(!/placeholder|issue #|Not available yet/i.test(games.main.textContent), games.main.textContent);
     t.equal(games.factory.instances.length, 0);
   } finally { games.dispose(); }
 });
@@ -215,7 +217,8 @@ testAsync("[sessions app] no preview, no banner; and the banner is not shown onc
   const off = sessionAppFixture({ enabled: false });
   try {
     await off.app.start(); await sessionTestSettle();
-    t.assert(off.root.querySelector("#app-nav").textContent.includes("Games and registration currently have placeholder screens."));
+    const hint = off.root.querySelector("#app-nav .app-nav-hint").textContent.replace(/\s+/g, " ").trim();
+    t.equal(hint, "You are signed out. Sign in with an email link.", "the note under the menu calls nothing a placeholder");
   } finally { off.dispose(); }
 });
 
@@ -403,7 +406,7 @@ testAsync("[sessions app] drafts from the schedule need a sign-in, exist only wh
   } finally { view.dispose(); }
 });
 
-testAsync("[sessions app] the home page sends people to the sessions when they are on, and is the old page when they are off", async (t) => {
+testAsync("[sessions app] the home page sends people to the sessions when they are on, and says sign-up is being tried out when they are off", async (t) => {
   const on = sessionAppFixture({ hash: "#/" });
   try {
     await on.app.start(); await sessionTestSettle();
@@ -422,7 +425,8 @@ testAsync("[sessions app] the home page sends people to the sessions when they a
     try {
       await off.app.start(); await sessionTestSettle();
       t.equal(off.main.querySelector("[data-home-sessions]"), null);
-      t.assert(off.main.textContent.includes("placeholder for issue #34"), "as shipped the page is unchanged");
+      t.assert(Boolean(off.main.querySelector("[data-home-trial]")), "as shipped the page says sign-up is being tried out");
+      t.assert(!/placeholder|still being built|issue #/i.test(off.main.textContent), off.main.textContent);
     } finally { off.dispose(); }
   }
 });
