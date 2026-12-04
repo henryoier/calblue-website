@@ -2517,7 +2517,11 @@ const box = (e) => e.getBoundingClientRect();
 return { width: window.innerWidth, labels: shown.map((e) => e.textContent.trim()),
   brandRight: Math.round(box(brand).right), navLeft: Math.round(box(nav).left),
   rightmost: Math.round(Math.max(...shown.map((e) => box(e).right))), innerRight: Math.round(box(inner).right),
-  broken: shown.filter((e) => e.getClientRects().length > 1 || box(e).height > 56).map((e) => e.textContent.trim()),
+  broken: shown.map((e) => (e.tagName === 'A' ? e : e.querySelector(':scope > a'))).filter((label) => {
+    if (!label) return false;
+    const range = document.createRange(); range.selectNodeContents(label);
+    return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size > 1;   // its text stands on more than one line
+  }).map((label) => label.textContent.trim()),
   sideways: document.documentElement.scrollWidth - window.innerWidth };
 """
 
