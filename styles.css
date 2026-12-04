@@ -374,6 +374,15 @@ footer { padding: 72px 0 24px; color: white; background: #04112a; }
 .reveal:nth-child(4) { animation-delay: .3s; }
 @keyframes reveal { to { opacity: 1; transform: none; } }
 
+/* Between the folded phone menu and a wide screen the links stand closer together, so the whole
+   row fits a tablet held sideways. */
+@media (min-width: 901px) and (max-width: 1180px) {
+  .site-nav { gap: 20px; }
+}
+@media (min-width: 901px) and (max-width: 1000px) {
+  .site-nav { gap: 13px; font-size: 13px; }
+  .site-nav .button-small { padding: 0 13px; }
+}
 @media (max-width: 900px) {
   .section { padding: 85px 0; }
   .menu-toggle { display: block; cursor: pointer; }

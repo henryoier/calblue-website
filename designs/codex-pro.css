@@ -315,3 +315,16 @@ html[data-design="codex-pro"] .footer-bottom { color: rgba(255, 255, 255, .58); 
 @media (prefers-reduced-motion: reduce) {
   html[data-design="codex-pro"] * { scroll-behavior: auto; }
 }
+
+/* Sign in, the way into the members app. Each page writes it twice in its top bar: in the menu
+   (class nav-signin) and before the menu button (class signin-bar); i18n/lang.css shows one of
+   the two. This design's menu has room for one more link only on a wide screen, so from where the
+   menu unfolds up to 1279px the link is left out of it: there Sign in is in the footer. On a phone
+   narrower than 380px there is no room for it beside the crest: there it is in the folded menu. */
+@media (min-width: 901px) and (max-width: 1279px) {
+  html[data-design="codex-pro"] .site-nav .nav-signin { display: none; }
+}
+@media (max-width: 379px) {
+  html[data-design="codex-pro"] .signin-bar { display: none; }
+  html[data-design="codex-pro"] .signin-bar + .lang-switch-bar { margin-left: auto; }
+}
