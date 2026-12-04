@@ -78,6 +78,7 @@ FEATURES = {
     "site_sign_in": _has("index.html", 'href="app/#/sign-in"'),                 # the public pages link to the app's sign-in page
     "site_pill": _has("i18n/lang.css", ".signin-bar") or _has("styles.css", ".signin-bar"),   # ... and show that link beside the menu button on a phone
     "admin_by_player": _has("app/js/admins.js", "ADMIN_PLAYER_COLUMNS"),        # the Admins page finds an account by its player's name
+    "design_rules": _has("designs/codex-pro.css", "nav-signin"),                # the other designs leave Sign in out where it has no room
     "presets": _has("app/views/presets.js"),                                     # presets on Manage sessions
 }
 # Sign-in with a password: three invented addresses and invented passwords, on this machine's throwaway stack.
@@ -2521,8 +2522,9 @@ return { width: window.innerWidth, labels: shown.map((e) => e.textContent.trim()
 """
 
 
-def header(c, b, page, wait=None):
-    """Open a public page and measure its menu row: does it fit between the crest and the page's edge, each label on one line?"""
+def header(c, b, page, wait=None, link=None):
+    """Open a public page and measure its menu row: does it fit between the crest and the page's edge, each label on one line?
+    `link` says whether Sign in must be one of the menu's links (None: not checked)."""
     b.get(SITE + page)
     b.wait(wait or "return Boolean(document.querySelector('.site-nav [data-lang-switch]')) && document.fonts.status === 'loaded'", 30, "the page's menu and fonts")
     seen, r = b.js(HEADER_JS), c.report
@@ -2562,10 +2564,13 @@ def phone_header(c, b, address, pill, ready=None):
     for (left_name, left), (right_name, right) in zip(parts, parts[1:]):
         gap = right[0] - left[1]
         r.check(gap >= (6 if left_name == "brand" else 2), f"at {width} px {right_name} is {gap} px from {left_name}: they touch or overlap")
-    r.check(seen["lang"] is not None and seen["toggle"][0] - seen["lang"][1] <= 16, f"at {width} px the language switch is not beside the menu button")
+    # Beside the menu button: the classic design leaves 8 px between the two, two other designs 32 px.
+    r.check(seen["lang"] is not None and seen["toggle"][0] - seen["lang"][1] <= 40, f"at {width} px the language switch is not beside the menu button")
     r.check(seen["toggle"][1] <= seen["inner"][1] + 1, f"at {width} px the menu button runs past the bar's edge")
     r.check(not seen["brandWraps"], f"at {width} px the club's name breaks onto two lines")
     r.check(seen["sideways"] <= 0, f"at {width} px the page slides sideways by {seen['sideways']} px")
+    if link is not None:
+        r.check(("Sign in" in seen["labels"]) == link, f"at {width} px Sign in is {'in' if 'Sign in' in seen['labels'] else 'not in'} the menu")
     return seen
 
 
@@ -2582,9 +2587,9 @@ def site(c):
             r.check(foot == ["Sign in"], "the footer has no Sign in link: " + json.dumps(foot))
     r.step("The homepage on a wide screen (1280 px): the menu", wide, on_wide)
 
-    r.step("The homepage on a tablet held sideways (1024 px): the menu fits on one line", tablet, lambda: header(c, tablet, "index.html"))
-    r.step("The homepage just above the width where the menu folds (920 px)", narrow, lambda: header(c, narrow, "index.html"))
-    r.step("Another page on the tablet: the gallery", tablet, lambda: header(c, tablet, "gallery.html"))
+    r.step("The homepage on a tablet held sideways (1024 px): the menu fits on one line", tablet, lambda: header(c, tablet, "index.html", link=linked))
+    r.step("The homepage just above the width where the menu folds (920 px)", narrow, lambda: header(c, narrow, "index.html", link=linked))
+    r.step("Another page on the tablet: the gallery", tablet, lambda: header(c, tablet, "gallery.html", link=linked))
 
     pill = FEATURES["site_pill"]
     r.step("On a phone (390 px): the top bar", p, lambda: phone_header(c, p, "index.html", pill))
@@ -2637,14 +2642,23 @@ def site(c):
         r.step("The smaller phone's top bar in Chinese (360 px)", small, lambda: phone_header(c, small, "index.html?lang=zh", True, ready=zh_ready))
         r.step("Back to English on the smaller phone", small, lambda: phone_header(c, small, "index.html?lang=en", True))
 
-    # The site's other three designs (the "Design" button). "switcher=off" shows a design without remembering it.
-    for design in ("codex-pro", "musecode-pro", "floodlight"):
-        address = f"index.html?design={design}&switcher=off"
-        for browser, label in ((wide, "1280 px"), (tablet, "1024 px"), (narrow, "920 px")):
-            r.step(f"The {design} design at {label}: the menu", browser, lambda browser=browser, address=address: header(c, browser, address))
-        for browser, label in ((p, "390 px"), (small, "360 px")):
-            r.step(f"The {design} design on a phone ({label}): the top bar", browser,
-                   lambda browser=browser, address=address: phone_header(c, browser, address, pill))
+    upright = c.screen("tablet upright", 768, 1024)
+    r.step("A tablet held upright (768 px): the top bar", upright, lambda: phone_header(c, upright, "index.html", pill))
+
+    # The site's other three designs (the "Design" button). "switcher=off" shows a design without remembering it;
+    # "lang=en" because the wide screen was just read in Chinese, and Chinese labels are shorter.
+    rules = FEATURES["design_rules"]
+    for design, pill_from in (("codex-pro", 380), ("musecode-pro", 601), ("floodlight", 601)):
+        address = f"index.html?design={design}&switcher=off&lang=en"
+        for browser, width in ((wide, 1280), (tablet, 1024), (narrow, 920)):
+            # Where the tree has the designs' own rules, the menu carries the link on a wide screen only.
+            expect = (linked and (width >= 1280 or not rules)) if linked else False
+            r.step(f"The {design} design at {width} px: the menu", browser,
+                   lambda browser=browser, address=address, expect=expect: header(c, browser, address, link=expect))
+        for browser, width in ((upright, 768), (p, 390), (small, 360)):
+            expect = pill and (width >= pill_from or not rules)
+            r.step(f"The {design} design at {width} px: the top bar", browser,
+                   lambda browser=browser, address=address, expect=expect: phone_header(c, browser, address, expect))
 
 
 JOURNEYS = [("Organiser", "An organiser signs in with the email link and sets the club up", organiser, (), "sessions"),
