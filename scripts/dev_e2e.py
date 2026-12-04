@@ -75,6 +75,7 @@ FEATURES = {
     "passwords": _has("app/config.js", "PASSWORD_SIGN_IN_ENABLED"),              # sign-in with a password
     "tabs": _has("app/views/sign-in.js", "data-sign-in-tab"),                    # the sign-in page shows one way at a time
     "code_send": _has("app/views/sign-in.js", "app-sign-in-code-send"),         # the Email code tab sends the email itself
+    "site_sign_in": _has("index.html", 'href="app/#/sign-in"'),                 # the public pages link to the app's sign-in page
     "presets": _has("app/views/presets.js"),                                     # presets on Manage sessions
 }
 # Sign-in with a password: three invented addresses and invented passwords, on this machine's throwaway stack.
@@ -872,6 +873,12 @@ class Ctx:
     def phone(self, name):
         if name not in self.browsers:
             self.browsers[name] = Browser(self.driver, name, self.chrome)
+        return self.browsers[name]
+
+    def screen(self, name, width, height=800):
+        """A browser of another width, for the public pages: a wide screen, a tablet held sideways."""
+        if name not in self.browsers:
+            self.browsers[name] = Browser(self.driver, name, self.chrome, width=width, height=height)
         return self.browsers[name]
 
     def sql(self, text):
@@ -2486,6 +2493,85 @@ def presets_journey(c):
 
 
 # (code, title, what it does, what it needs from earlier journeys, what it leaves behind)
+# ---------------------------------------------------------------------------------------------
+# The public site's menu, and its way into the app.
+
+SITE = APP[:-len("app/")]   # the public pages, served by the same server as the app
+
+HEADER_JS = r"""
+const nav = document.querySelector('.site-nav'), inner = document.querySelector('.header-inner'), brand = document.querySelector('.site-header .brand');
+const shown = [...nav.children].filter((e) => getComputedStyle(e).display !== 'none');
+const box = (e) => e.getBoundingClientRect();
+return { width: window.innerWidth, labels: shown.map((e) => e.textContent.trim()),
+  brandRight: Math.round(box(brand).right), navLeft: Math.round(box(nav).left),
+  rightmost: Math.round(Math.max(...shown.map((e) => box(e).right))), innerRight: Math.round(box(inner).right),
+  broken: shown.filter((e) => e.getClientRects().length > 1 || box(e).height > 56).map((e) => e.textContent.trim()),
+  sideways: document.documentElement.scrollWidth - window.innerWidth };
+"""
+
+
+def header(c, b, page, wait=None):
+    """Open a public page and measure its menu row: does it fit between the crest and the page's edge, each label on one line?"""
+    b.get(SITE + page)
+    b.wait(wait or "return Boolean(document.querySelector('.site-nav [data-lang-switch]')) && document.fonts.status === 'loaded'", 30, "the page's menu and fonts")
+    seen, r = b.js(HEADER_JS), c.report
+    width = seen["width"]
+    r.note(f"{page} at {width} px: " + " · ".join(seen["labels"]) + f" | the row ends at {seen['rightmost']} of {seen['innerRight']} px;"
+           f" the crest ends at {seen['brandRight']}, the menu begins at {seen['navLeft']}")
+    r.check(not seen["broken"], f"at {width} px a label breaks onto two lines: " + ", ".join(seen["broken"]))
+    r.check(seen["rightmost"] <= seen["innerRight"] + 1, f"at {width} px the menu runs {seen['rightmost'] - seen['innerRight']} px past the page's edge")
+    r.check(seen["brandRight"] + 8 <= seen["navLeft"], f"at {width} px the menu runs into the crest ({seen['brandRight']} and {seen['navLeft']})")
+    r.check(seen["sideways"] <= 0, f"at {width} px the page slides sideways by {seen['sideways']} px")
+    return seen
+
+
+def site(c):
+    r = c.report
+    wide, tablet, narrow, p = c.screen("wide screen", 1280), c.screen("tablet", 1024, 768), c.screen("narrow screen", 920, 700), c.phone("site phone")
+    linked = FEATURES["site_sign_in"]
+
+    def on_wide():
+        seen = header(c, wide, "index.html")
+        if linked:
+            r.check(seen["labels"][-3:] == ["Sign in", "中文", "Join CalBlue"], "Sign in is not where it should be in the menu: " + " · ".join(seen["labels"]))
+            foot = wide.js("return [...document.querySelectorAll('footer a')].filter((a) => a.getAttribute('href') === 'app/#/sign-in').map((a) => a.textContent.trim())")
+            r.check(foot == ["Sign in"], "the footer has no Sign in link: " + json.dumps(foot))
+    r.step("The homepage on a wide screen (1280 px): the menu", wide, on_wide)
+
+    r.step("The homepage on a tablet held sideways (1024 px): the menu fits on one line", tablet, lambda: header(c, tablet, "index.html"))
+    r.step("The homepage just above the width where the menu folds (920 px)", narrow, lambda: header(c, narrow, "index.html"))
+    r.step("Another page on the tablet: the gallery", tablet, lambda: header(c, tablet, "gallery.html"))
+
+    def folded():
+        p.get(SITE + "index.html")
+        p.wait("return Boolean(document.querySelector('[data-menu-toggle]'))", 30, "the page")
+        p.click("[data-menu-toggle]")
+        p.wait("return document.querySelector('.site-nav').classList.contains('open')", 10, "the menu to open")
+        time.sleep(0.6)   # the menu slides in
+        labels = p.js("return [...document.querySelectorAll('.site-nav > a')].filter((a) => getComputedStyle(a).display !== 'none').map((a) => a.textContent.trim())")
+        r.note("the folded menu: " + " · ".join(labels))
+        if linked:
+            r.check("Sign in" in labels and labels[-1] == "Join CalBlue", "the folded menu has no Sign in above its button")
+    r.step("On a phone: the folded menu, opened", p, folded)
+
+    if linked:
+        def into_the_app():
+            p.click('.site-nav a[href="app/#/sign-in"]')
+            p.wait("return Boolean(document.querySelector('.app-sign-in h1'))", 30, "the app's sign-in page")
+            r.note("arrived at " + p.url().replace(SITE, "/") + ": “" + (p.text(".app-sign-in h1") or "") + "”")
+            r.check(p.url() == APP + "#/sign-in", "the link did not lead to the app's sign-in page: " + p.url())
+            r.check(not p.exists("[data-preview-banner]"), "the public link switched the preview on")
+        r.step("Tap Sign in: the app's sign-in page", p, into_the_app, full=True)
+
+    def chinese():
+        ready = ("return document.querySelector('.site-nav a[href=\"app/#/sign-in\"]')?.textContent.trim() === '登录' && document.fonts.status === 'loaded'" if linked
+                 else "return document.querySelector('.site-nav a')?.textContent.trim() === '新闻' && document.fonts.status === 'loaded'")
+        seen = header(c, wide, "index.html?lang=zh", wait=ready)
+        if linked:
+            r.check(seen["labels"][-3:] == ["登录", "English", "加入 CalBlue"], "the menu in Chinese is not as expected: " + " · ".join(seen["labels"]))
+    r.step("The menu in Chinese (1280 px)", wide, chinese)
+
+
 JOURNEYS = [("Organiser", "An organiser signs in with the email link and sets the club up", organiser, (), "sessions"),
             ("Member", "A member signs in with the code and signs up", member, ("sessions",), "member"),
             ("Guests", "Two phones without accounts add names; the waitlist moves", guests, ("sessions", "member"), "guests"),
@@ -2498,7 +2584,8 @@ JOURNEYS = [("Organiser", "An organiser signs in with the email link and sets th
             ("Newcomer", "A new member signs up with one field, as shipped", newcomer, ("weekly",), "newcomer"),
             ("League", "Two new members find themselves in the league; photos on the list", league, ("weekly",), "league"),
             ("Password", "Accounts with a password: create, confirm, sign in, set one later", password, (), "password"),
-            ("Presets", "An admin keeps a session as a preset and starts a draft from it", presets_journey, ("weekly",), "presets")]
+            ("Presets", "An admin keeps a session as a preset and starts a draft from it", presets_journey, ("weekly",), "presets"),
+            ("Site", "The public site's menu at four widths, and its way into the app", site, (), "site")]
 # Only the journeys whose feature this tree carries.
 JOURNEYS = [journey for journey in JOURNEYS
             if FEATURES.get({"Newcomer": "first_name", "League": "league", "Password": "passwords",
