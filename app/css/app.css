@@ -247,13 +247,35 @@ body {
   min-width: 0;
 }
 .app-sign-in-form label { font-weight: 700; }
-.app-sign-in-code { margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid #cbd5e1; }
+/* One tab for each way to sign in (a password, an email link, the code from that email): the page
+   shows one form at a time. Each tab is a full touch target. A tab is never narrower than its
+   longest word; on a narrow phone a name of two words goes onto two lines, and the tabs stay
+   one height. */
+.app-sign-in-tabs { display: flex; margin-top: 1.25rem; border-bottom: 2px solid #cbd5e1; }
+.app-sign-in-tab {
+  flex: 1 1 auto;
+  min-height: 44px;
+  margin: 0 0 -2px;
+  padding: 0.5rem 0.35rem;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  border-radius: 0;
+  background: none;
+  color: #475569;
+  font: inherit;
+  font-size: 0.95rem;
+  font-weight: 700;
+  line-height: 1.2;
+  cursor: pointer;
+}
+.app-sign-in-tab[aria-selected="true"] { color: var(--navy, #071b3f); border-bottom-color: var(--navy, #071b3f); }
+.app-sign-in-tab:focus-visible { outline: 3px solid var(--blue, #1268e8); outline-offset: -3px; }
+.app-sign-in-tab:disabled { cursor: default; }
 .app-sign-in-code h2 { margin: 0; }
-/* Sign-in with a password comes first on the page; the email link follows under its own heading. */
 .app-sign-in-password h2 { margin: 0; }
 .app-sign-in-password .app-sign-in-password-forgot { margin: 0; }
 .app-sign-in-password-status:empty { display: none; }
-#app-sign-in-link-title { margin: 1.5rem 0 0; padding-top: 1rem; border-top: 1px solid #cbd5e1; }
+#app-sign-in-link-title { margin: 1.5rem 0 0; }
 /* My identity: the block that sets a password. */
 .app-password form { display: grid; gap: 0.6rem; justify-items: start; min-width: 0; }
 .app-password form p { margin: 0; }

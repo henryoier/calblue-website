@@ -2,6 +2,9 @@ import { html, mount } from "../js/dom.js";
 
 const REQUEST_FAILED = "We could not request a sign-in link. Check your connection, wait at least one minute, and try again. If it still does not work, contact a CalBlue administrator.";
 const LINK_REQUESTED = "If this email address can receive a sign-in link, it will arrive shortly. Check your inbox and spam folder. Wait at least one minute before requesting another link.";
+const LINK_REQUESTED_WITH_CODE = `${LINK_REQUESTED} The email also carries a code: you can type it on the Email code tab instead of opening the link.`;
+// The name on each way's tab.
+const TAB_NAMES = { password: "Password", link: "Email link", code: "Email code" };
 const CALLBACK_FAILED = "That sign-in link could not be used. It may have expired, already been used, or been opened in a different browser. Request a new link below and open it in this browser.";
 
 // The app validates returnTo before passing it here. Keep the rendering boundary
@@ -54,10 +57,10 @@ function passwordErrorMessage(error, creating, withCode) {
     case "password_missing":
       return "Enter your password.";
     case "password_failed":
-      return "The email or password is not right. If this account has no password yet, sign in with an email link below, then set one in My identity.";
+      return "The email or password is not right. If this account has no password yet, sign in from the Email link tab, then set one in My identity.";
     case "email_not_confirmed":
       return withCode
-        ? "This email address is not confirmed yet. Open the link in the email that was sent to it, or type that email's code below."
+        ? "This email address is not confirmed yet. Open the link in the email that was sent to it, or type that email's code on the Email code tab."
         : "This email address is not confirmed yet. Open the link in the email that was sent to it.";
     case "password_weak":
       return "Use a password of 8 to 72 characters.";
@@ -113,6 +116,73 @@ export function signInView(mainEl, {
   // Offered only when the app is told passwords are on (PASSWORD_SIGN_IN_ENABLED).
   const canPassword = available === true && typeof signInWithPassword === "function";
   const canCreate = canPassword && typeof createAccount === "function";
+  // One tab for each way to sign in, so the page shows one form at a time. With the email link
+  // alone there is nothing to choose, and the page has no tabs.
+  const ways = [canPassword ? "password" : "", "link", canVerify ? "code" : ""].filter(Boolean);
+  const tabbed = ways.length > 1;
+  // A link that could not be used is answered where a new one is asked for.
+  const firstWay = tabbed && callbackError ? "link" : ways[0];
+  const passwordPart = canPassword ? html`
+    <form class="app-sign-in-form app-sign-in-password" aria-labelledby="app-sign-in-password-title" aria-busy="false" novalidate>
+      <h2 id="app-sign-in-password-title">Sign in with your password</h2>
+      <label for="app-sign-in-password-email">Email address</label>
+      <input id="app-sign-in-password-email" name="email" type="email" autocomplete="username"
+        inputmode="email" autocapitalize="none" spellcheck="false" maxlength="254">
+      <label for="app-sign-in-password">Password</label>
+      <input id="app-sign-in-password" name="password" type="password" autocomplete="current-password"
+        autocapitalize="none" spellcheck="false" maxlength="200" aria-describedby="app-sign-in-password-help">
+      <p id="app-sign-in-password-help" class="app-muted app-sign-in-help" hidden>Use 8 characters or more.</p>
+      <div class="app-sign-in-actions">
+        <button class="app-button app-sign-in-password-submit" type="submit">Sign in</button>
+        ${canCreate ? html`<button class="app-button app-sign-in-password-mode" type="button">Create an account instead</button>` : null}
+      </div>
+      <p class="app-sign-in-password-status" role="status" aria-live="polite" aria-atomic="true" tabindex="-1"></p>
+      <p class="app-error app-sign-in-password-error" role="alert" tabindex="-1" hidden></p>
+      <p class="app-muted app-sign-in-password-forgot">No password yet, or forgot it? Sign in from the Email link tab, then set a password in My identity.</p>
+    </form>
+  ` : null;
+  const linkPart = html`
+    ${tabbed ? html`<h2 id="app-sign-in-link-title">Sign in with an email link</h2>` : null}
+    <p>Enter your email address to receive a secure sign-in link. No password is needed.</p>
+    ${!canRequest ? html`<p class="app-error" role="status">Sign-in is temporarily unavailable on this page. Reload the page to try again, or contact a CalBlue administrator.</p>` : null}
+    <form class="app-sign-in-form" aria-labelledby="${tabbed ? "app-sign-in-link-title" : "app-sign-in-title"}" aria-busy="false">
+      <label for="app-sign-in-email">Email address</label>
+      <input id="app-sign-in-email" name="email" type="email" required autocomplete="email"
+        inputmode="email" autocapitalize="none" spellcheck="false" maxlength="254"
+        aria-describedby="app-sign-in-email-help app-sign-in-guidance">
+      <p id="app-sign-in-email-help" class="app-muted app-sign-in-help">Use an email address you can open on this device.</p>
+      <div class="app-sign-in-actions">
+        <button class="app-button app-sign-in-submit" type="submit">Send sign-in link</button>
+        <button class="app-button app-sign-in-retry" type="button" hidden>Request another link</button>
+      </div>
+      <p class="app-sign-in-status" role="status" aria-live="polite" aria-atomic="true" tabindex="-1"></p>
+      <p class="app-error app-sign-in-error" role="alert" tabindex="-1" hidden></p>
+    </form>
+    <div id="app-sign-in-guidance" class="app-sign-in-guidance">
+      <h2>Open the link here</h2>
+      <p>Open the email link in the <strong>same browser and on the same device</strong> that requested it. If your email app opens a different browser, copy the link into this browser instead.</p>
+      <p>Use only the latest link. Each link can be used once and expires. If it no longer works, wait at least one minute and request a new one.</p>
+      <p>On a shared device, sign out when you are finished.</p>
+    </div>
+  `;
+  const codePart = canVerify ? html`
+    <form class="app-sign-in-form app-sign-in-code" aria-labelledby="app-sign-in-code-title" aria-busy="false" novalidate>
+      <h2 id="app-sign-in-code-title">Type the code from the email</h2>
+      <p>Ask for an email on the Email link tab. It carries a code as well as the link. Type the code here instead of opening the link, and you are signed in on this page. Use one or the other: opening the link uses the code up.</p>
+      <label for="app-sign-in-code-email">Email address</label>
+      <input id="app-sign-in-code-email" name="email" type="email" autocomplete="email"
+        inputmode="email" autocapitalize="none" spellcheck="false" maxlength="254">
+      <label for="app-sign-in-code">Code from the email</label>
+      <input id="app-sign-in-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code"
+        maxlength="12" spellcheck="false">
+      <div class="app-sign-in-actions">
+        <button class="app-button app-sign-in-code-submit" type="submit">Sign in with the code</button>
+      </div>
+      <p class="app-sign-in-code-status" role="status" aria-live="polite" aria-atomic="true" tabindex="-1"></p>
+      <p class="app-error app-sign-in-code-error" role="alert" tabindex="-1" hidden></p>
+    </form>
+  ` : null;
+  const parts = { password: passwordPart, link: linkPart, code: codePart };
   mount(mainEl, html`
     <section class="app-state app-sign-in" aria-labelledby="app-sign-in-title">
       <p class="app-eyebrow">Account access</p>
@@ -126,73 +196,21 @@ export function signInView(mainEl, {
       ` : null}
       ${authenticated
         ? html`<p>You are already signed in.</p><a class="app-link-primary" href="${continueHref(returnTo)}">Continue to the members app</a>`
-        : html`
-          ${canPassword ? html`
-            <form class="app-sign-in-form app-sign-in-password" aria-labelledby="app-sign-in-password-title" aria-busy="false" novalidate>
-              <h2 id="app-sign-in-password-title">Sign in with your password</h2>
-              <label for="app-sign-in-password-email">Email address</label>
-              <input id="app-sign-in-password-email" name="email" type="email" autocomplete="username"
-                inputmode="email" autocapitalize="none" spellcheck="false" maxlength="254">
-              <label for="app-sign-in-password">Password</label>
-              <input id="app-sign-in-password" name="password" type="password" autocomplete="current-password"
-                autocapitalize="none" spellcheck="false" maxlength="200" aria-describedby="app-sign-in-password-help">
-              <p id="app-sign-in-password-help" class="app-muted app-sign-in-help" hidden>Use 8 characters or more.</p>
-              <div class="app-sign-in-actions">
-                <button class="app-button app-sign-in-password-submit" type="submit">Sign in</button>
-                ${canCreate ? html`<button class="app-button app-sign-in-password-mode" type="button">Create an account instead</button>` : null}
-              </div>
-              <p class="app-sign-in-password-status" role="status" aria-live="polite" aria-atomic="true" tabindex="-1"></p>
-              <p class="app-error app-sign-in-password-error" role="alert" tabindex="-1" hidden></p>
-              <p class="app-muted app-sign-in-password-forgot">No password yet, or forgot it? Sign in with an email link below, then set a password in My identity.</p>
-            </form>
-            <h2 id="app-sign-in-link-title">Or sign in with an email link</h2>
-          ` : null}
-          <p>Enter your email address to receive a secure sign-in link. No password is needed.</p>
-          ${!canRequest ? html`<p class="app-error" role="status">Sign-in is temporarily unavailable on this page. Reload the page to try again, or contact a CalBlue administrator.</p>` : null}
-          <form class="app-sign-in-form" aria-labelledby="app-sign-in-title" aria-busy="false">
-            <label for="app-sign-in-email">Email address</label>
-            <input id="app-sign-in-email" name="email" type="email" required autocomplete="email"
-              inputmode="email" autocapitalize="none" spellcheck="false" maxlength="254"
-              aria-describedby="app-sign-in-email-help app-sign-in-guidance">
-            <p id="app-sign-in-email-help" class="app-muted app-sign-in-help">Use an email address you can open on this device.</p>
-            <div class="app-sign-in-actions">
-              <button class="app-button app-sign-in-submit" type="submit">Send sign-in link</button>
-              <button class="app-button app-sign-in-retry" type="button" hidden>Request another link</button>
-            </div>
-            <p class="app-sign-in-status" role="status" aria-live="polite" aria-atomic="true" tabindex="-1"></p>
-            <p class="app-error app-sign-in-error" role="alert" tabindex="-1" hidden></p>
-          </form>
-          <div id="app-sign-in-guidance" class="app-sign-in-guidance">
-            <h2>Open the link here</h2>
-            <p>Open the email link in the <strong>same browser and on the same device</strong> that requested it. If your email app opens a different browser, copy the link into this browser instead.</p>
-            <p>Use only the latest link. Each link can be used once and expires. If it no longer works, wait at least one minute and request a new one.</p>
-            <p>On a shared device, sign out when you are finished.</p>
+        : tabbed ? html`
+          <div class="app-sign-in-tabs" role="tablist" aria-label="Ways to sign in">
+            ${ways.map((way) => html`<button class="app-sign-in-tab" type="button" role="tab" id="app-sign-in-tab-${way}"
+              data-sign-in-tab="${way}" aria-controls="app-sign-in-panel-${way}" aria-selected="false" tabindex="-1">${TAB_NAMES[way]}</button>`)}
           </div>
-          ${canVerify ? html`
-            <form class="app-sign-in-form app-sign-in-code" aria-labelledby="app-sign-in-code-title" aria-busy="false" novalidate>
-              <h2 id="app-sign-in-code-title">Or type the code from the email</h2>
-              <p>The email also carries a code. Type it here instead of opening the link, and you are signed in on this page. Use one or the other: opening the link uses the code up.</p>
-              <label for="app-sign-in-code-email">Email address</label>
-              <input id="app-sign-in-code-email" name="email" type="email" autocomplete="email"
-                inputmode="email" autocapitalize="none" spellcheck="false" maxlength="254">
-              <label for="app-sign-in-code">Code from the email</label>
-              <input id="app-sign-in-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code"
-                maxlength="12" spellcheck="false">
-              <div class="app-sign-in-actions">
-                <button class="app-button app-sign-in-code-submit" type="submit">Sign in with the code</button>
-              </div>
-              <p class="app-sign-in-code-status" role="status" aria-live="polite" aria-atomic="true" tabindex="-1"></p>
-              <p class="app-error app-sign-in-code-error" role="alert" tabindex="-1" hidden></p>
-            </form>
-          ` : null}
-        `}
+          ${ways.map((way) => html`<div class="app-sign-in-panel" role="tabpanel" id="app-sign-in-panel-${way}"
+            data-sign-in-panel="${way}" aria-labelledby="app-sign-in-tab-${way}">${parts[way]}</div>`)}
+        ` : linkPart}
     </section>
   `);
 
   if (authenticated) return () => { disposed = true; };
 
   const section = mainEl.querySelector(".app-sign-in");
-  // The form that asks for a link: the first one that is neither the password form nor the code form.
+  // The form that asks for a link: the one that is neither the password form nor the code form.
   const form = section.querySelector("form:not(.app-sign-in-password):not(.app-sign-in-code)");
   const emailInput = form.querySelector("input");
   const submitButton = form.querySelector(".app-sign-in-submit");
@@ -200,6 +218,38 @@ export function signInView(mainEl, {
   const status = form.querySelector(".app-sign-in-status");
   const errorMessage = form.querySelector(".app-sign-in-error");
   const isCurrent = () => routeIsCurrent() && mainEl.contains(section);
+  const tabList = section.querySelector(".app-sign-in-tabs");
+  const tabs = tabList ? [...tabList.querySelectorAll('[role="tab"]')] : [];
+
+  // Shows one way's form and hides the others. `focus` moves the keyboard to the tab, for the arrow keys.
+  function showWay(way, focus = false) {
+    for (const tab of tabs) {
+      const chosen = tab.dataset.signInTab === way;
+      tab.setAttribute("aria-selected", String(chosen));
+      tab.tabIndex = chosen ? 0 : -1;
+      section.querySelector(`[data-sign-in-panel="${tab.dataset.signInTab}"]`).hidden = !chosen;
+      if (chosen && focus) tab.focus();
+    }
+  }
+
+  function chooseTab(event) {
+    const tab = event.target.closest?.('[role="tab"]');
+    if (!tab || !isCurrent()) return;
+    showWay(tab.dataset.signInTab);
+  }
+
+  // Left and right move along the tabs and wrap around; Home and End go to the first and the last.
+  function moveTab(event) {
+    const at = tabs.indexOf(event.target.closest?.('[role="tab"]'));
+    if (at < 0 || !isCurrent()) return;
+    const to = { ArrowRight: (at + 1) % tabs.length, ArrowLeft: (at + tabs.length - 1) % tabs.length,
+      Home: 0, End: tabs.length - 1 }[event.key];
+    if (to === undefined) return;
+    event.preventDefault();
+    showWay(tabs[to].dataset.signInTab, true);
+  }
+
+  if (tabList) showWay(firstWay);
   let busy = false;
   let sent = false;
   emailInput.disabled = !canRequest;
@@ -231,7 +281,7 @@ export function signInView(mainEl, {
       sent = true;
       // The code form is for the same address.
       if (codeEmail && !codeEmail.value) codeEmail.value = emailInput.value;
-      status.textContent = LINK_REQUESTED;
+      status.textContent = canVerify ? LINK_REQUESTED_WITH_CODE : LINK_REQUESTED;
       status.classList.add("app-success");
       retryButton.hidden = false;
       setBusy(false);
@@ -347,7 +397,7 @@ export function signInView(mainEl, {
         // The code form is for the same address.
         if (codeEmail && !codeEmail.value) codeEmail.value = parts.email.value;
         parts.status.textContent = canVerify
-          ? "Almost done. If this address can have a new account, an email is on its way to it. Open its link in this browser, or type its code below, to finish. If you already have an account, sign in instead."
+          ? "Almost done. If this address can have a new account, an email is on its way to it. Open its link in this browser, or type its code on the Email code tab, to finish. If you already have an account, sign in instead."
           : "Almost done. If this address can have a new account, an email is on its way to it. Open its link in this browser to finish. If you already have an account, sign in instead.";
         parts.status.classList.add("app-success");
         parts.status.focus();
@@ -391,6 +441,11 @@ export function signInView(mainEl, {
       codeForm.removeEventListener("submit", submitCode);
       codeEmail.disabled = true; codeInput.disabled = true; codeButton.disabled = true;
     }
+    if (tabList) {
+      tabList.removeEventListener("click", chooseTab);
+      tabList.removeEventListener("keydown", moveTab);
+      for (const tab of tabs) tab.disabled = true;
+    }
     form.removeEventListener("submit", submit);
     retryButton.removeEventListener("click", retry);
     context?.signal?.removeEventListener("abort", cleanup);
@@ -401,6 +456,10 @@ export function signInView(mainEl, {
     retryButton.disabled = true;
   }
 
+  if (tabList) {
+    tabList.addEventListener("click", chooseTab);
+    tabList.addEventListener("keydown", moveTab);
+  }
   form.addEventListener("submit", submit);
   if (codeForm) codeForm.addEventListener("submit", submitCode);
   if (passwordForm) {

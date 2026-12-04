@@ -370,6 +370,8 @@ async function withCode(options, run) {
   const cleanup = signInView(main, { requestLink: async () => ({ sent: true }),
     verifyCode: async (email, code) => { calls.push([email, code]); return { signedIn: true, returnTo: "#/" }; }, ...options });
   const form = main.querySelector(".app-sign-in-code");
+  // The code form is behind its tab: open it, as a person would before typing into it.
+  main.querySelector('[data-sign-in-tab="code"]')?.click();
   const elements = { main, cleanup, calls, form,
     email: form?.querySelector('input[name="email"]'), code: form?.querySelector('input[name="code"]'),
     button: form?.querySelector(".app-sign-in-code-submit"), status: form?.querySelector(".app-sign-in-code-status"),
@@ -381,6 +383,7 @@ testAsync("[sign-in code] without the option the page has the one form it always
   await withSignIn({}, async ({ main }) => {
     t.equal(main.querySelectorAll("form").length, 1);
     t.equal(main.querySelector(".app-sign-in-code"), null);
+    t.equal(main.querySelector('[role="tablist"]'), null, "one way to sign in needs no tabs");
     t.assert(!main.textContent.includes("code from the email"), "no mention of a code the emails do not carry");
   });
   await withCode({ verifyCode: null }, async ({ form }) => { t.equal(form, null); });
@@ -388,11 +391,15 @@ testAsync("[sign-in code] without the option the page has the one form it always
   await withCode({ authenticated: true }, async ({ form }) => { t.equal(form, null); });
 });
 
-testAsync("[sign-in code] the second form sends the email and the code, and says what happened", async (t) => {
+testAsync("[sign-in code] the form on the Email code tab sends the email and the code, and says what happened", async (t) => {
   await withCode({}, async ({ main, form, email, code, button, status, error, calls }) => {
     t.equal(main.querySelectorAll("form").length, 2);
-    t.equal(main.querySelector("#app-sign-in-code-title").textContent, "Or type the code from the email");
+    t.equal([...main.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent).join(" | "), "Email link | Email code");
+    t.equal(main.querySelector('[data-sign-in-panel="code"]').hidden, false, "the helper opened the code's tab");
+    t.equal(main.querySelector('[data-sign-in-panel="link"]').hidden, true);
+    t.equal(main.querySelector("#app-sign-in-code-title").textContent, "Type the code from the email");
     const about = form.querySelector("p").textContent;
+    t.assert(about.startsWith("Ask for an email on the Email link tab."), about);
     t.assert(about.includes("instead of opening the link") && about.includes("opening the link uses the code up"), about);
     t.assert(!/six|\d+[- ]digit/i.test(form.textContent), "the page names no code length: the project decides it");
     t.equal(main.querySelector('label[for="app-sign-in-code"]').textContent, "Code from the email");
@@ -415,11 +422,15 @@ testAsync("[sign-in code] the second form sends the email and the code, and says
 
 testAsync("[sign-in code] the address a link was requested for is filled in for the code", async (t) => {
   await withCode({}, async ({ main, email }) => {
+    main.querySelector('[data-sign-in-tab="link"]').click();
     const first = main.querySelector("form");
+    t.equal(first.id, "", "the first form is the one that asks for a link");
+    t.equal(first.closest('[role="tabpanel"]').hidden, false);
     first.querySelector("input").value = "member@example.com";
     submit(first);
     await settle();
     t.equal(email.value, "member@example.com");
+    t.assert(first.querySelector(".app-sign-in-status").textContent.endsWith("you can type it on the Email code tab instead of opening the link."), "the answer says where the code goes");
     email.value = "other@example.com";
     main.querySelector(".app-sign-in-retry").click();
     first.querySelector("input").value = "third@example.com";

@@ -40,20 +40,31 @@ testAsync("[sign-in password] without the option the page is the page it was", a
     t.equal(form, null);
     t.equal(main.querySelectorAll("form").length, 1);
     t.equal(main.querySelector("#app-sign-in-link-title"), null);
+    t.equal(main.querySelector('[role="tablist"]'), null, "one way to sign in needs no tabs");
+    t.equal(main.querySelector('[role="tabpanel"]'), null);
+    t.equal(main.querySelector("form").getAttribute("aria-labelledby"), "app-sign-in-title", "the one form is named by the page's heading, as before");
     t.assert(!/password/i.test(main.textContent.replace("No password is needed.", "")), "no mention of a password that cannot be used");
   });
   await withPassword({ available: false }, async ({ form }) => { t.equal(form, null); });
   await withPassword({ authenticated: true }, async ({ form }) => { t.equal(form, null); });
 });
 
-testAsync("[sign-in password] the password form comes first, and the email link follows under its own heading", async (t) => {
+testAsync("[sign-in password] the password form is on the first tab, and the email link on the tab beside it", async (t) => {
   await withPassword({}, async ({ main, form, title, email, password, button, mode, help, forgot, status }) => {
     const forms = [...main.querySelectorAll("form")];
     t.equal(forms.length, 2);
     t.equal(forms[0], form, "the password form is the first form on the page");
     t.equal(title.textContent, "Sign in with your password");
-    t.equal(main.querySelector("#app-sign-in-link-title").textContent, "Or sign in with an email link");
-    t.assert(form.compareDocumentPosition(main.querySelector("#app-sign-in-link-title")) & Node.DOCUMENT_POSITION_FOLLOWING, "the link's heading follows");
+    const tabs = [...main.querySelectorAll('[role="tab"]')];
+    t.equal(tabs.map((tab) => tab.textContent).join(" | "), "Password | Email link");
+    const passwordPanel = main.querySelector('[data-sign-in-panel="password"]');
+    const linkPanel = main.querySelector('[data-sign-in-panel="link"]');
+    t.assert(passwordPanel.contains(form), "the password form is in its own panel");
+    t.equal(passwordPanel.hidden, false, "the page opens on the password");
+    t.equal(linkPanel.hidden, true, "the email link waits behind its tab");
+    t.equal(linkPanel.querySelector("#app-sign-in-link-title").textContent, "Sign in with an email link");
+    t.equal(forms[1].getAttribute("aria-labelledby"), "app-sign-in-link-title", "each form is named by its own heading");
+    t.equal(form.getAttribute("aria-labelledby"), "app-sign-in-password-title");
     t.equal(main.querySelector('label[for="app-sign-in-password-email"]').textContent, "Email address");
     t.equal(main.querySelector('label[for="app-sign-in-password"]').textContent, "Password");
     t.equal(email.type, "email");
@@ -65,14 +76,109 @@ testAsync("[sign-in password] the password form comes first, and the email link 
     t.equal(mode.type, "button");
     t.equal(help.hidden, true, "the rule for a new password is shown only when one is being made");
     t.equal(forgot.hidden, false);
-    t.assert(forgot.textContent.includes("Sign in with an email link below, then set a password in My identity."), forgot.textContent);
+    t.equal(forgot.textContent, "No password yet, or forgot it? Sign in from the Email link tab, then set a password in My identity.");
     t.equal(status.getAttribute("role"), "status");
     t.equal(form.getAttribute("aria-busy"), "false");
-    // The link form is still found and still works beside it.
+    // The link form is behind its tab, and works as it did.
+    tabs[1].click();
+    t.equal(linkPanel.hidden, false);
+    t.equal(passwordPanel.hidden, true, "one form on the screen at a time");
     forms[1].querySelector("input").value = "member@example.com";
     submit(forms[1]);
     await settle();
-    t.assert(forms[1].querySelector(".app-sign-in-status").textContent.startsWith("If this email address can receive a sign-in link"));
+    const sent = forms[1].querySelector(".app-sign-in-status").textContent;
+    t.assert(sent.startsWith("If this email address can receive a sign-in link"), sent);
+    t.assert(!sent.includes("code"), "no mention of a code this page cannot take");
+  });
+});
+
+testAsync("[sign-in password] one tab for each way to sign in, and one form on the screen at a time", async (t) => {
+  await withPassword({ verifyCode: async () => ({ signedIn: true, returnTo: "#/" }) }, async ({ main }) => {
+    const list = main.querySelector('[role="tablist"]');
+    const tabs = [...list.querySelectorAll('[role="tab"]')];
+    const panels = [...main.querySelectorAll('[role="tabpanel"]')];
+    const shown = () => panels.filter((panel) => !panel.hidden).map((panel) => panel.dataset.signInPanel).join(",");
+    const selected = () => tabs.filter((tab) => tab.getAttribute("aria-selected") === "true").map((tab) => tab.dataset.signInTab).join(",");
+    t.equal(list.getAttribute("aria-label"), "Ways to sign in");
+    t.equal(tabs.map((tab) => tab.textContent).join(" | "), "Password | Email link | Email code");
+    t.equal(panels.length, 3);
+    for (const [index, tab] of tabs.entries()) {
+      t.equal(tab.type, "button", "pressing a tab submits nothing");
+      t.equal(tab.getAttribute("aria-controls"), panels[index].id);
+      t.equal(panels[index].getAttribute("aria-labelledby"), tab.id);
+    }
+    t.assert(panels[0].querySelector(".app-sign-in-password"), "the password form is on the first tab");
+    t.assert(panels[1].querySelector("#app-sign-in-email"), "the email link is on the second");
+    t.assert(panels[2].querySelector(".app-sign-in-code"), "the code is on the third");
+    t.equal(shown(), "password");
+    t.equal(selected(), "password");
+    t.equal(tabs.map((tab) => tab.tabIndex).join(","), "0,-1,-1", "the Tab key stops at the chosen tab only");
+    tabs[2].click();
+    t.equal(shown(), "code");
+    t.equal(selected(), "code");
+    t.equal(tabs.map((tab) => tab.tabIndex).join(","), "-1,-1,0");
+    t.equal(getComputedStyle(panels[0]).display, "none", "a form behind another tab takes no room");
+    t.equal(main.querySelector("#app-sign-in-code-title").textContent, "Type the code from the email");
+    tabs[1].click();
+    t.equal(shown(), "link");
+    t.equal(selected(), "link");
+    // With the code on the page, the answer to a request says where the code is typed.
+    const linkForm = panels[1].querySelector("form");
+    linkForm.querySelector("input").value = "member@example.com";
+    submit(linkForm);
+    await settle();
+    t.equal(linkForm.querySelector(".app-sign-in-status").textContent, "If this email address can receive a sign-in link, it will arrive shortly. Check your inbox and spam folder. Wait at least one minute before requesting another link. The email also carries a code: you can type it on the Email code tab instead of opening the link.");
+    t.equal(main.querySelector("#app-sign-in-code-email").value, "member@example.com", "the code tab has the address already");
+  });
+});
+
+testAsync("[sign-in password] the arrow keys move along the tabs", async (t) => {
+  await withPassword({ verifyCode: async () => ({}) }, async ({ main }) => {
+    const tabs = [...main.querySelectorAll('[role="tab"]')];
+    const press = (tab, key) => {
+      const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+      tab.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    const chosen = () => tabs.findIndex((tab) => tab.getAttribute("aria-selected") === "true");
+    tabs[0].focus();
+    t.equal(press(tabs[0], "ArrowRight"), true, "the page does not scroll sideways instead");
+    t.equal(chosen(), 1);
+    t.equal(document.activeElement, tabs[1], "the keyboard follows the tab");
+    press(tabs[1], "ArrowRight");
+    t.equal(chosen(), 2);
+    press(tabs[2], "ArrowRight");
+    t.equal(chosen(), 0, "after the last tab comes the first");
+    press(tabs[0], "ArrowLeft");
+    t.equal(chosen(), 2);
+    press(tabs[2], "Home");
+    t.equal(chosen(), 0);
+    press(tabs[0], "End");
+    t.equal(chosen(), 2);
+    t.equal(press(tabs[2], "a"), false, "other keys are left alone");
+    t.equal(chosen(), 2);
+    t.equal(main.querySelector('[data-sign-in-panel="code"]').hidden, false);
+    t.equal(main.querySelector('[data-sign-in-panel="password"]').hidden, true);
+  });
+});
+
+testAsync("[sign-in password] a link that could not be used opens the Email link tab, where a new one is asked for", async (t) => {
+  await withPassword({ callbackError: "expired", verifyCode: async () => ({}) }, async ({ main }) => {
+    const panels = [...main.querySelectorAll('[role="tabpanel"]')];
+    t.equal(panels.filter((panel) => !panel.hidden).map((panel) => panel.dataset.signInPanel).join(","), "link");
+    t.equal(main.querySelector('[data-sign-in-tab="link"]').getAttribute("aria-selected"), "true");
+    t.assert(main.textContent.includes("Request a new link below"), "and the form it speaks of is the one shown");
+  });
+});
+
+testAsync("[sign-in password] leaving the page switches the tabs off", async (t) => {
+  await withPassword({ verifyCode: async () => ({}) }, async ({ main, cleanup }) => {
+    const tabs = [...main.querySelectorAll('[role="tab"]')];
+    cleanup();
+    t.equal(tabs.every((tab) => tab.disabled), true);
+    tabs[2].dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    t.equal(main.querySelector('[data-sign-in-panel="code"]').hidden, true, "a late press changes nothing");
+    t.equal(main.querySelector('[data-sign-in-panel="password"]').hidden, false);
   });
 });
 
@@ -142,7 +248,7 @@ testAsync("[sign-in password] a new account whose address must be confirmed is t
     password.value = "long enough";
     submit(form);
     await settle();
-    t.assert(status.textContent.includes("Open its link in this browser, or type its code below, to finish."), status.textContent);
+    t.assert(status.textContent.includes("Open its link in this browser, or type its code on the Email code tab, to finish."), status.textContent);
     t.equal(main.querySelector("#app-sign-in-code-email").value, "new@example.com");
   });
   // On a project that confirms nothing, the new account is signed in at once.
@@ -160,7 +266,7 @@ testAsync("[sign-in password] each problem selects fixed guidance, the password 
   const signingIn = [
     ["invalid_email", "Enter a valid email address."],
     ["password_missing", "Enter your password."],
-    ["password_failed", "The email or password is not right. If this account has no password yet, sign in with an email link below, then set one in My identity."],
+    ["password_failed", "The email or password is not right. If this account has no password yet, sign in from the Email link tab, then set one in My identity."],
     ["email_not_confirmed", "This email address is not confirmed yet. Open the link in the email that was sent to it."],
     ["rate_limited", "Too many attempts. Wait at least one minute, then try again."],
     ["auth_busy", "Another sign-in request is still finishing. Wait a moment, then try again."],
@@ -199,7 +305,7 @@ testAsync("[sign-in password] each problem selects fixed guidance, the password 
   await withPassword({ verifyCode: async () => ({}), signInWithPassword: failing("email_not_confirmed") }, async ({ form, error }) => {
     submit(form);
     await settle();
-    t.equal(error.textContent, "This email address is not confirmed yet. Open the link in the email that was sent to it, or type that email's code below.");
+    t.equal(error.textContent, "This email address is not confirmed yet. Open the link in the email that was sent to it, or type that email's code on the Email code tab.");
   });
   await withPassword({ signInWithPassword: async () => ({ error: { code: "password_failed" } }) }, async ({ form, error }) => {
     submit(form);
@@ -237,6 +343,24 @@ testAsync("[sign-in password] a 360px form fits its container with touch-sized c
     for (const control of [email, password, button, mode]) t.assert(parseFloat(getComputedStyle(control).minHeight) >= 44, control.className || control.name);
     t.assert(parseFloat(getComputedStyle(password).fontSize) >= 16, "a phone must not zoom into the password field");
     t.equal(main.querySelectorAll("form").length, 3, "password, link and code");
+    // The three tabs stand in one row and fill it, each a full touch target that holds its whole name.
+    const tabs = [...main.querySelectorAll('[role="tab"]')];
+    t.equal(tabs.length, 3);
+    const list = main.querySelector('[role="tablist"]').getBoundingClientRect();
+    const first = tabs[0].getBoundingClientRect();
+    for (const tab of tabs) {
+      const box = tab.getBoundingClientRect();
+      t.assert(box.height >= 44, `${tab.textContent} is ${box.height}px high`);
+      t.equal(box.top, first.top, "the tabs stand in one row");
+      t.equal(box.height, first.height, "and are one height");
+      t.assert(box.left >= list.left - 0.5 && box.right <= list.right + 0.5, `${tab.textContent} stays inside the row`);
+      t.assert(tab.scrollWidth <= tab.clientWidth + 1, `${tab.textContent} does not fit its tab: ${tab.scrollWidth} in ${tab.clientWidth}`);
+    }
+    t.assert(Math.abs(tabs[2].getBoundingClientRect().right - list.right) <= 1, "the row is filled to its end");
+    for (const tab of tabs) {
+      tab.click();
+      t.assert(main.scrollWidth <= 360, `${tab.textContent}: the page overflowed: ${main.scrollWidth}px`);
+    }
   });
 });
 
