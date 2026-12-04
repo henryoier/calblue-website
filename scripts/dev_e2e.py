@@ -80,6 +80,7 @@ FEATURES = {
     "admin_by_player": _has("app/js/admins.js", "ADMIN_PLAYER_COLUMNS"),        # the Admins page finds an account by its player's name
     "design_rules": _has("designs/codex-pro.css", "nav-signin"),                # the other designs leave Sign in out where it has no room
     "designs": _has("designs/registry.js"),                                     # the site still has its three other designs and their picker
+    "nav_button": _has("index.html", 'class="button button-small" href="app/#/sign-in"'),   # Sign in is the button that ends the public menu
     "presets": _has("app/views/presets.js"),                                     # presets on Manage sessions
 }
 # Sign-in with a password: three invented addresses and invented passwords, on this machine's throwaway stack.
@@ -2595,6 +2596,13 @@ def phone_header(c, b, address, pill, ready=None):
     return seen
 
 
+def menu_end(chinese=False):
+    """The last three things in the public menu, as a visitor reads them."""
+    if FEATURES["nav_button"]:   # the pages, the language, Join CalBlue, and Sign in as the button
+        return ["English", "加入 CalBlue", "登录"] if chinese else ["中文", "Join CalBlue", "Sign in"]
+    return ["登录", "English", "加入 CalBlue"] if chinese else ["Sign in", "中文", "Join CalBlue"]
+
+
 def site(c):
     r = c.report
     wide, tablet, narrow, p = c.screen("wide screen", 1280), c.screen("tablet", 1024, 768), c.screen("narrow screen", 920, 700), c.phone("site phone")
@@ -2603,7 +2611,10 @@ def site(c):
     def on_wide():
         seen = header(c, wide, "index.html")
         if linked:
-            r.check(seen["labels"][-3:] == ["Sign in", "中文", "Join CalBlue"], "Sign in is not where it should be in the menu: " + " · ".join(seen["labels"]))
+            r.check(seen["labels"][-3:] == menu_end(), "the menu does not end as expected: " + " · ".join(seen["labels"]))
+            if FEATURES["nav_button"]:
+                last = wide.js("const a = document.querySelector('.site-nav').lastElementChild; return [a.textContent.trim(), a.classList.contains('button'), a.getAttribute('href')]")
+                r.check(last == ["Sign in", True, "app/#/sign-in"], "the menu's button is not Sign in: " + json.dumps(last))
             foot = wide.js("return [...document.querySelectorAll('footer a')].filter((a) => a.getAttribute('href') === 'app/#/sign-in').map((a) => a.textContent.trim())")
             r.check(foot == ["Sign in"], "the footer has no Sign in link: " + json.dumps(foot))
     r.step("The homepage on a wide screen (1280 px): the menu", wide, on_wide)
@@ -2627,7 +2638,9 @@ def site(c):
         time.sleep(0.6)   # the menu slides in
         labels = p.js("return [...document.querySelectorAll('.site-nav > a')].filter((a) => getComputedStyle(a).display !== 'none').map((a) => a.textContent.trim())")
         r.note("the folded menu: " + " · ".join(labels))
-        if linked:
+        if linked and FEATURES["nav_button"]:
+            r.check(labels[-2:] == ["Join CalBlue", "Sign in"], "the folded menu does not end with Join CalBlue and the Sign in button: " + " · ".join(labels))
+        elif linked:
             r.check("Sign in" in labels and labels[-1] == "Join CalBlue", "the folded menu has no Sign in above its button")
     r.step("On a phone: the folded menu, opened", p, folded)
 
@@ -2650,7 +2663,7 @@ def site(c):
                  else "return document.querySelector('.site-nav a')?.textContent.trim() === '新闻' && document.fonts.status === 'loaded'")
         seen = header(c, wide, "index.html?lang=zh", wait=ready)
         if linked:
-            r.check(seen["labels"][-3:] == ["登录", "English", "加入 CalBlue"], "the menu in Chinese is not as expected: " + " · ".join(seen["labels"]))
+            r.check(seen["labels"][-3:] == menu_end(True), "the menu in Chinese is not as expected: " + " · ".join(seen["labels"]))
     r.step("The menu in Chinese (1280 px)", wide, chinese)
 
     if pill:
@@ -2678,7 +2691,7 @@ def site(c):
             r.note("stylesheets: " + ", ".join(plain["sheets"]))
             r.check(not plain["marked"] and not plain["picker"], "the page still marks a design or shows the Design button")
             r.check(not any("designs/" in sheet for sheet in plain["sheets"]), "the page still loads a design's stylesheet")
-            r.check(seen["labels"][-3:] == ["Sign in", "中文", "Join CalBlue"], "the menu is not the one design's: " + " · ".join(seen["labels"]))
+            r.check(seen["labels"][-3:] == menu_end(), "the menu is not the one design's: " + " · ".join(seen["labels"]))
         r.step("An address kept from the design picker (?design=floodlight) shows the site's one design", wide, old_address)
 
         def no_picker_on_phone():
@@ -2687,6 +2700,63 @@ def site(c):
             r.note("buttons fixed to the screen: " + json.dumps(p.js("return [...document.querySelectorAll('body *')].filter((e) => getComputedStyle(e).position === 'fixed'"
                                                                     " && e.getBoundingClientRect().width > 0).map((e) => e.className || e.tagName).slice(0, 8)")))
         r.step("On a phone: no Design button in the corner", p, no_picker_on_phone)
+
+    if FEATURES["nav_button"]:
+        def button():
+            header(c, wide, "index.html?lang=en", link=True)
+            wide.click(".site-nav a.button")
+            wide.wait("return Boolean(document.querySelector('.app-sign-in h1'))", 30, "the app's sign-in page")
+            r.note("arrived at " + wide.url().replace(SITE, "/"))
+            r.check(wide.url().split("?")[0].split("#")[0] == APP and wide.url().endswith("#/sign-in"), "the menu's button did not lead to the app's sign-in page: " + wide.url())
+        r.step("Press the menu's Sign in button on a wide screen: the app's sign-in page", wide, button)
+
+    # The app as a visitor from the public site finds it. The session screens are off for them: this
+    # browser never opened the preview's address.
+    UNFINISHED = r"placeholder|still being built|issue #|Not available yet|占位|建设中"
+
+    def opened_by_address():
+        wide.get(APP + "?lang=zh#/sign-in")
+        wide.wait("return document.querySelector('#app h1')?.textContent.trim() === '登录'", 30, "the sign-in page in Chinese")
+        time.sleep(0.5)
+        seen = wide.js("const main = document.querySelector('#app'), look = getComputedStyle(main);"
+                       " return { focused: document.activeElement === main, style: look.outlineStyle, width: look.outlineWidth,"
+                       " hint: (document.querySelector('#app-nav .app-nav-hint')?.textContent || '').replace(/\\s+/g, ' ').trim() }")
+        r.note(f"the content region: holds the keyboard's place: {seen['focused']}; its outline: {seen['style']} {seen['width']}")
+        r.note("under the menu: " + seen["hint"])
+        r.check(seen["style"] == "none" or seen["width"] == "0px", f"a frame is drawn around the whole content ({seen['width']} {seen['style']})")
+        r.check(not re.search(UNFINISHED, seen["hint"]), "the note under the menu calls pages placeholders: " + seen["hint"])
+    r.step("The app's sign-in page opened by its address, in Chinese, on a wide screen", wide, opened_by_address)
+
+    def visitor_home():
+        p.get(APP + "?lang=en#/")
+        p.wait("return document.querySelector('#app h1')?.textContent.trim() === 'Members home'", 30, "the app's home page")
+        r.check(not p.exists("[data-preview-banner]"), "this browser has the preview on")
+        home, menu = re.sub(r"\s+", " ", p.text("#app") or "").strip(), re.sub(r"\s+", " ", p.text("#app-nav") or "").strip()
+        r.note("home page: " + home)
+        r.note("menu: " + menu)
+        r.check(not re.search(UNFINISHED, home), "the home page describes something as unfinished")
+        r.check(not re.search(UNFINISHED, menu), "the menu's note describes something as unfinished")
+    r.step("The app's home page as a visitor from the site finds it", p, visitor_home, full=True)
+
+    def visitor_games():
+        p.click('#app-nav a[href="#/games"]')
+        p.wait("return document.querySelector('#app h1')?.textContent.trim() === 'Games'", 20, "the Games page")
+        page = re.sub(r"\s+", " ", p.text("#app") or "").strip()
+        r.note("the Games page: " + page)
+        r.check(not re.search(UNFINISHED, page), "the Games page calls itself a placeholder")
+    r.step("The Games page, from the menu", p, visitor_games, full=True)
+
+    def visitor_home_chinese():
+        z = c.phone("site phone zh")
+        z.get(APP + "?lang=zh#/")
+        z.wait("return document.documentElement.lang.startsWith('zh') && Boolean(document.querySelector('#app h1'))", 30, "the app's home page in Chinese")
+        time.sleep(0.4)
+        home, menu = re.sub(r"\s+", " ", z.text("#app") or "").strip(), re.sub(r"\s+", " ", z.text("#app-nav") or "").strip()
+        r.note("home page: " + home)
+        r.note("menu: " + menu)
+        r.check(not re.search(UNFINISHED, home + " " + menu), "the page in Chinese describes something as unfinished")
+        r.check(not re.search(r"[A-Za-z]{4,} [a-z]{3,} [a-z]{3,}", home.replace("CalBlue", "")), "a sentence of the home page is not in Chinese: " + home)
+    r.step("The same home page in Chinese", c.phone("site phone zh"), visitor_home_chinese, full=True)
     for design, pill_from in ((("codex-pro", 380), ("musecode-pro", 601), ("floodlight", 601)) if FEATURES["designs"] else ()):
         address = f"index.html?design={design}&switcher=off&lang=en"
         for browser, width in ((wide, 1280), (tablet, 1024), (narrow, 920)):
