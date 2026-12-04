@@ -74,6 +74,7 @@ FEATURES = {
     "league_admin": _has("app/views/league-admin.js"),                           # the admins' list of links
     "passwords": _has("app/config.js", "PASSWORD_SIGN_IN_ENABLED"),              # sign-in with a password
     "tabs": _has("app/views/sign-in.js", "data-sign-in-tab"),                    # the sign-in page shows one way at a time
+    "code_send": _has("app/views/sign-in.js", "app-sign-in-code-send"),         # the Email code tab sends the email itself
     "presets": _has("app/views/presets.js"),                                     # presets on Manage sessions
 }
 # Sign-in with a password: three invented addresses and invented passwords, on this machine's throwaway stack.
@@ -2089,6 +2090,8 @@ def league(c):
 # ---------------------------------------------------------------------------------------------
 # Sign-in with a password.
 
+TABBY = "tabby@example.com"   # an invented address for the Email code tab's own steps
+
 PASSWORD_ANSWER_JS = r"""
 const e = document.querySelector('.app-sign-in-password-error'); const s = document.querySelector('.app-sign-in-password-status');
 const u = document.querySelector('.app-session .app-user');
@@ -2156,6 +2159,34 @@ def password(c):
             r.check(t.js(shown_js) == "code" and t.js(forms_js) == 1, "pressing Email code did not show its form alone")
             r.note(f"the page is {t.js('return document.documentElement.scrollHeight')} px high")
         r.step("The Email code tab", t, code_tab, full=True)
+
+        if FEATURES["code_send"]:
+            def send_from_code_tab():
+                t.type("#app-sign-in-code-email", TABBY)
+                t.click(".app-sign-in-code-send")
+                said = t.wait("const e = document.querySelector('.app-sign-in-code-send-error'); const s = document.querySelector('.app-sign-in-code-send-status');"
+                              " if (e && !e.hidden && e.textContent.trim()) return 'E:' + e.textContent.trim();"
+                              " return s && s.textContent.includes('arrive shortly') ? 'S:' + s.textContent.trim() : '';", 25, "the request from the Email code tab to be answered")
+                r.note("the page says: " + said[2:])
+                r.check(said.startswith("S:"), "asking for the email from the Email code tab was refused")
+                r.check(t.js("return document.activeElement?.id") == "app-sign-in-code", "the code field did not take the keyboard")
+                r.check(t.js("return document.querySelector('.app-sign-in-code-send').textContent.trim()") == "Send the code again", "the button does not offer to send again")
+                message = c.mail.newest(TABBY)
+                r.note(f"email “{message['subject']}” arrived; code: {'yes' if mail_code(message) else 'NO'}")
+                t.type("#app-sign-in-code", mail_code(message) or "")
+                r.check(t.js(shown_js) == "code", "the page left the Email code tab")
+            r.step("On the Email code tab: Send me the code, and the email's code typed in", t, send_from_code_tab, full=True)
+
+            def code_signs_in():
+                t.click(".app-sign-in-code-submit")
+                answer = t.wait("const e = document.querySelector('.app-sign-in-code-error'); const u = document.querySelector('.app-session .app-user');"
+                                " if (u) return 'IN:' + u.textContent.trim(); return e && !e.hidden && e.textContent.trim() ? 'E:' + e.textContent.trim() : '';",
+                                25, "the code to be checked")
+                if not answer.startswith("IN:"):
+                    raise AssertionError("the code asked for from the Email code tab was refused: " + answer[2:])
+                r.note("signed in as: " + answer[3:] + ", without ever opening the Email link tab")
+                sign_out(c, t)
+            r.step("That code signs in, without leaving the tab", t, code_signs_in, full=True)
 
         def zh_tabs():
             t.get(APP + "?preview=sessions&lang=zh#/sign-in")
