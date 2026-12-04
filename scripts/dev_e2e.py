@@ -2194,10 +2194,15 @@ def password(c):
             names = t.js(tabs_js)
             r.note("the tabs in Chinese: " + " / ".join(names))
             r.check(names == ["密码*", "邮件链接", "邮件验证码"], "the tabs are not in Chinese")
-            for name in ("link", "code", "password"):
+            # The Email code tab comes last, so that the step's picture is of it.
+            for name in ("link", "password", "code"):
                 t.click(f'[data-sign-in-tab="{name}"]')
                 left = t.js(LEFT_ENGLISH_JS)
                 r.check(not left, f"English left on the {name} tab: " + " | ".join(left[:6]))
+            if FEATURES["code_send"]:
+                words = t.js("const f = document.querySelector('.app-sign-in-code'); return [...f.querySelectorAll('button')].map((b) => b.textContent.trim())")
+                r.note("the Email code tab's buttons in Chinese: " + " / ".join(words))
+                r.check(words == ["发送验证码", "用验证码登录"], "the Email code tab's buttons are not in Chinese")
         r.step("The tabs in Chinese", t, zh_tabs, full=True)
 
     def create():
