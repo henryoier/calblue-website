@@ -250,7 +250,16 @@
     ["Creating your identity from your league record…", "正在用你的联赛记录创建球员资料…"],
     ["Your identity was created from your league record. Open it to change the name or add your details.", "已经用你的联赛记录创建了球员资料。打开它可以改名字或补充其他信息。"],
     ["Your name as the league has it could not be used. Use Create my identity and type your name.", "联赛记录里的名字没法直接使用。请点“创建我的身份”，手动填写名字。"],
-    ["Your identity was created, but it was not linked to your league record. Another account is already linked to that league player. If that is you, tell an organiser.", "球员资料已经创建，但没有关联到你的联赛记录。已经有别的账号关联了这位联赛球员。如果那是你本人，请告诉组织者。"]
+    ["Your identity was created, but it was not linked to your league record. Another account is already linked to that league player. If that is you, tell an organiser.", "球员资料已经创建，但没有关联到你的联赛记录。已经有别的账号关联了这位联赛球员。如果那是你本人，请告诉组织者。"],
+    ["Share", "分享"],
+    ["Copy the text", "复制文字"],
+    ["Share the link…", "用手机的分享菜单…"],
+    ["Copied. Paste it into the chat.", "已复制，去群里粘贴就行。"],
+    ["Sign up:", "报名："],
+    ["Open its page: who is coming, and Share", "打开活动页面：看谁报名了，分享到群里"],
+    ["Sat, Jun 15, 2030, 7:00 PM PDT", "2030年6月15日 周六 下午 7:00 PDT"],
+    ["Thu, Dec 10, 7:00 PM PST", "12月10日 周四 下午 7:00 PST"],
+    ["Invented pickup 1 · Sat, Jun 15, 2030, 7:00 PM PDT — CalBlue members", "Invented pickup 1 · 2030年6月15日 周六 下午 7:00 PDT — CalBlue 成员"]
   ],
   "unchanged": [
     "Sam Example",

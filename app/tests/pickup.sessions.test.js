@@ -34,6 +34,20 @@ testAsync("[manage sessions] with sessions on, the screen names both types and s
   });
 });
 
+testAsync("[manage sessions] a session members can see links to its own page, where it is shared; a draft and a cancelled one do not", async (t) => {
+  const service = pickupTestService([typed(1, "pickup"), typed(2, "pickup", { status: "published" }),
+    typed(3, "training", { status: "reg_closed" }), typed(4, "pickup", { status: "cancelled", cancellation_reason: "Field closed" })]);
+  await withManage({ service, sessions: true }, async (view) => {
+    const links = [...view.main.querySelectorAll("[data-pickup-session-page]")];
+    t.equal(links.map((link) => link.getAttribute("href")).join(),
+      `#/sessions/${typed(2, "pickup").id},#/sessions/${typed(3, "training").id}`);
+    t.equal(links[0].textContent, "Open its page: who is coming, and Share");
+  });
+  await withManage({ service: pickupTestService([pickupTestRow(2, { status: "published" })]) }, async (view) => {
+    t.equal(view.main.querySelector("[data-pickup-session-page]"), null, "the pickup screen without sessions has no such page");
+  });
+});
+
 testAsync("[manage sessions] without the switch the screen is the pickup screen, with no type and no copy", async (t) => {
   await withManage({ service: pickupTestService([pickupTestRow(1)]) }, async (view) => {
     t.equal(view.main.querySelector("h1").textContent, "Manage pickup games");

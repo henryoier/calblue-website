@@ -149,6 +149,8 @@ function pickupRowTemplate(row, venues, sessions, presets = false) {
           ${sessions && presets ? html`<button type="button" class="app-button" data-pickup-action="preset" data-pickup-id="${row.id}">Save as a preset</button>` : null}
         </div>
         ${sessions && row.teams?.length ? html`<p data-pickup-teams-line>Teams: ${row.teams.map((team) => `${team.name} ${team.taken}/${team.capacity}`).join(" · ")}</p>` : null}
+        ${sessions && ["published", "reg_closed"].includes(row.status)
+          ? html`<p><a href="#/sessions/${row.id}" data-pickup-session-page>Open its page: who is coming, and Share</a></p>` : null}
       </li>`;
 }
 

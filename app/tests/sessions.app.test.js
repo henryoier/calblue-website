@@ -46,7 +46,7 @@ function sessionAppFactory() {
 function sessionAppFixture({ hash = "#/sessions", session = sessionAppSession(), factory = sessionAppFactory(),
   client = {}, enabled = true, peopleFactory = null, feeFactory = null, pickupFactory = null, preview = null,
   adminFactory = null, loadFixtures = null, identityFactory = null, leagueFactory = null, leagueLink = false,
-  presetFactory = null, sessionPresets = false } = {}) {
+  presetFactory = null, sessionPresets = false, shareTools = "shipped" } = {}) {
   const originalUrl = location.href; const originalTitle = document.title; const previousFocus = document.activeElement;
   history.replaceState(null, "", hash);
   const root = document.createElement("div");
@@ -79,6 +79,8 @@ function sessionAppFixture({ hash = "#/sessions", session = sessionAppSession(),
   options.sessionDevice = { get: () => null, ensure: () => "t".repeat(64) };
   // "shipped" leaves the switch out, which proves what app/config.js does on its own.
   if (enabled !== "shipped") options.sessionsEnabled = enabled;
+  // "shipped" leaves the app to read this page's own address, clipboard and title for Share.
+  if (shareTools !== "shipped") options.shareTools = shareTools;
   const app = createApp(options);
   const main = root.querySelector("#app");
   return { app, root, main, session, factory,
@@ -424,6 +426,50 @@ testAsync("[sessions app] every place on Manage opens its page, and the menu kee
       t.equal(view.root.querySelector('#app-nav a[href="#/manage"]').getAttribute("aria-current"), "true", href);
     }
   } finally { view.dispose(); }
+});
+
+testAsync("[sessions app] a session's page gets its Share from the app: the page's own address, and the session in the page's title", async (t) => {
+  const page = { hash: `#/sessions/${sessionTestId(1)}` };
+  const toggle = (view) => view.main.querySelector('[data-session-share] [data-share-action="toggle"]');
+  // As the app ships: the tools are read from the page that is open.
+  const shipped = sessionAppFixture(page);
+  try {
+    await shipped.app.start(); await sessionTestSettle();
+    t.equal(shipped.main.querySelector("h1").textContent, "Invented pickup 1");
+    t.equal(toggle(shipped).textContent, "Share");
+    toggle(shipped).click();
+    t.equal(shipped.main.querySelector("[data-share-text]").value, "Invented pickup 1\nSat, Jun 15, 2030, 7:00 PM PDT · Invented Park, Field 2\n"
+      + `Sign up: ${location.origin}${location.pathname}?lang=en#/sessions/${sessionTestId(1)}`);
+    t.equal(document.title, "Invented pickup 1 · Sat, Jun 15, 2030, 7:00 PM PDT — CalBlue members");
+  } finally { shipped.dispose(); }
+  // With tools of its own, the app hands the page exactly those.
+  const asked = [];
+  const tools = () => ({ address: (hash) => `https://calblue.example.invalid/app/?lang=zh${hash}`, translate: (text) => text,
+    clipboard: null, legacyCopy: () => false, send: null, setTitle: (text) => { asked.push(text); } });
+  const own = sessionAppFixture({ ...page, shareTools: tools });
+  try {
+    const before = document.title;
+    await own.app.start(); await sessionTestSettle();
+    toggle(own).click();
+    t.assert(own.main.querySelector("[data-share-text]").value.endsWith(`Sign up: https://calblue.example.invalid/app/?lang=zh#/sessions/${sessionTestId(1)}`));
+    t.equal(JSON.stringify(asked), JSON.stringify(["Invented pickup 1 · Sat, Jun 15, 2030, 7:00 PM PDT"]));
+    t.equal(document.title.includes("Invented pickup 1"), false, `the page's real title is left to the tools: ${before}`);
+  } finally { own.dispose(); }
+  // Without tools the page is as it was: no Share.
+  for (const shareTools of [null, () => null]) {
+    const none = sessionAppFixture({ ...page, shareTools });
+    try {
+      await none.app.start(); await sessionTestSettle();
+      t.equal(none.main.querySelector("h1").textContent, "Invented pickup 1");
+      t.equal(none.main.querySelector("[data-session-share]"), null);
+    } finally { none.dispose(); }
+  }
+  // The list of sessions has no Share: a session is shared from its own page.
+  const list = sessionAppFixture({});
+  try {
+    await list.app.start(); await sessionTestSettle();
+    t.equal(list.main.querySelector("[data-share-action]"), null);
+  } finally { list.dispose(); }
 });
 
 testAsync("[sessions app] the Admins page is for admins only and knows which account is signed in", async (t) => {
