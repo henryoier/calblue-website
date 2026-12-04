@@ -166,6 +166,9 @@ the sessions preview on (`?preview=sessions`) shows it before that.
    the photo leaves the list and the second phone can pick that player.
 3. Set `LEAGUE_LINK_ENABLED` to `true` in `app/config.js` (a one-line pull request).
 
+**Done on December 3, 2026.** Step 1 was checked that day: 14 teams and 485 players, each with a
+photo, and the app's own code reads the file. Step 2 was not made; the try-out is that pass.
+
 The switch and the preview only show or hide the picker. They are not access control. Once 0007
 is applied, the database answers these functions for any signed-in account, within the rules
 above.

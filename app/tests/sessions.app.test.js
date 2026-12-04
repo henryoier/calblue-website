@@ -45,8 +45,8 @@ function sessionAppFactory() {
 }
 function sessionAppFixture({ hash = "#/sessions", session = sessionAppSession(), factory = sessionAppFactory(),
   client = {}, enabled = true, peopleFactory = null, feeFactory = null, pickupFactory = null, preview = null,
-  adminFactory = null, loadFixtures = null, identityFactory = null, leagueFactory = null, leagueLink = "shipped",
-  presetFactory = null, sessionPresets = "shipped" } = {}) {
+  adminFactory = null, loadFixtures = null, identityFactory = null, leagueFactory = null, leagueLink = false,
+  presetFactory = null, sessionPresets = false } = {}) {
   const originalUrl = location.href; const originalTitle = document.title; const previousFocus = document.activeElement;
   history.replaceState(null, "", hash);
   const root = document.createElement("div");
@@ -89,9 +89,18 @@ function sessionAppFixture({ hash = "#/sessions", session = sessionAppSession(),
     } };
 }
 
-testAsync("[sessions app] as shipped, the session screens are switched off", async (t) => {
-  for (const enabled of ["shipped", false]) {
-    const view = sessionAppFixture({ enabled });
+testAsync("[sessions app] as shipped, the session screens are on for everyone; switched off, they are not there", async (t) => {
+  const shipped = sessionAppFixture({ enabled: "shipped" });
+  try {
+    await shipped.app.start(); await sessionTestSettle();
+    t.assert(shipped.factory.instances.length > 0, "the Sessions page asks for the sessions");
+    t.assert(shipped.nav().includes("Sessions") && !shipped.nav().includes("Games"), shipped.nav().join(","));
+    t.assert(Boolean(shipped.main.querySelector(".app-sessions")), "the Sessions page is drawn");
+    t.equal(shipped.main.querySelector("h1").textContent, "Sessions");
+    t.equal(shipped.root.querySelector("[data-preview-banner]"), null, "on for everyone is not a preview");
+  } finally { shipped.dispose(); }
+  {
+    const view = sessionAppFixture({ enabled: false });
     try {
       await view.app.start(); await sessionTestSettle();
       t.equal(view.factory.instances.length, 0);
@@ -206,7 +215,9 @@ testAsync("[sessions app] the preview shows the screens in this browser while th
 
 testAsync("[sessions app] no preview, no banner; and the banner is not shown once the switch is on for everyone", async (t) => {
   for (const [enabled, preview, sessions, banner] of [[false, { on: false, end() {} }, false, false], [false, null, false, false],
-    [true, { on: true, end() {} }, true, false], ["shipped", { on: "yes", end() {} }, false, false]]) {
+    [true, { on: true, end() {} }, true, false], [false, { on: "yes", end() {} }, false, false],
+    // As shipped the screens are on for everyone, so an old preview address shows no banner.
+    ["shipped", { on: true, end() {} }, true, false], ["shipped", null, true, false]]) {
     const view = sessionAppFixture({ enabled, preview });
     try {
       await view.app.start(); await sessionTestSettle();
@@ -420,19 +431,23 @@ testAsync("[sessions app] the home page sends people to the sessions when they a
     await preview.app.start(); await sessionTestSettle();
     t.assert(Boolean(preview.main.querySelector("[data-home-sessions]")), "the preview shows the same home page");
   } finally { preview.dispose(); }
-  for (const enabled of ["shipped", false]) {
-    const off = sessionAppFixture({ hash: "#/", enabled });
-    try {
-      await off.app.start(); await sessionTestSettle();
-      t.equal(off.main.querySelector("[data-home-sessions]"), null);
-      t.assert(Boolean(off.main.querySelector("[data-home-trial]")), "as shipped the page says sign-up is being tried out");
-      t.assert(!/placeholder|still being built|issue #/i.test(off.main.textContent), off.main.textContent);
-    } finally { off.dispose(); }
-  }
+  const shipped = sessionAppFixture({ hash: "#/", enabled: "shipped" });
+  try {
+    await shipped.app.start(); await sessionTestSettle();
+    t.equal(shipped.main.querySelector("[data-home-sessions]").getAttribute("href"), "#/sessions", "as shipped the home page sends people to the sessions");
+    t.equal(shipped.main.querySelector("[data-home-trial]"), null);
+  } finally { shipped.dispose(); }
+  const off = sessionAppFixture({ hash: "#/", enabled: false });
+  try {
+    await off.app.start(); await sessionTestSettle();
+    t.equal(off.main.querySelector("[data-home-sessions]"), null);
+    t.assert(Boolean(off.main.querySelector("[data-home-trial]")), "switched off, the page says sign-up is being tried out");
+    t.assert(!/placeholder|still being built|issue #/i.test(off.main.textContent), off.main.textContent);
+  } finally { off.dispose(); }
 });
 
 testAsync("[sessions app] My identity points to the Sessions page when they are on, and calls sign-up a future feature only when they are off", async (t) => {
-  for (const [enabled, on] of [[true, true], ["shipped", false], [false, false]]) {
+  for (const [enabled, on] of [[true, true], ["shipped", true], [false, false]]) {
     const identityFactory = () => ({ list: async () => ({ own: null, children: [] }) });
     const view = sessionAppFixture({ hash: "#/identity", enabled, identityFactory, session: sessionAppSession({ authenticated: true }) });
     try {
@@ -511,11 +526,12 @@ function sessionAppLeague() {
   return factory;
 }
 
-testAsync("[sessions app] finding yourself in the league is off as shipped, and on when it is switched on or in a preview", async (t) => {
+testAsync("[sessions app] finding yourself in the league is on as shipped and in a preview, and off when it is switched off", async (t) => {
   const page = { hash: `#/sessions/${sessionTestId(1)}` };
   const member = () => sessionAppSession({ authenticated: true });
   for (const [label, setup, shown] of [
-    ["as shipped", { session: member() }, false],
+    ["as shipped", { session: member(), leagueLink: "shipped" }, true],
+    ["as shipped, the screens and the link", { session: member(), enabled: "shipped", leagueLink: "shipped" }, true],
     ["switched off", { session: member(), leagueLink: false }, false],
     ["switched on", { session: member(), leagueLink: true }, true],
     ["in a preview", { session: member(), enabled: false, preview: { on: true, end() {} } }, true],
@@ -543,7 +559,7 @@ testAsync("[sessions app] My identity has the league block when finding yourself
     verification_status: "pending", is_public: false, default_positions: [], preferred_number: null };
   const identityFactory = () => ({ list: async () => ({ own, children: [] }), load: async () => { throw new Error("not used"); },
     create: async () => { throw new Error("not used"); }, update: async () => { throw new Error("not used"); } });
-  for (const [leagueLink, shown] of [[true, true], [false, false], ["shipped", false]]) {
+  for (const [leagueLink, shown] of [[true, true], [false, false], ["shipped", true]]) {
     const leagueFactory = sessionAppLeague();
     const view = sessionAppFixture({ hash: "#/identity", session: sessionAppSession({ authenticated: true }), identityFactory,
       leagueFactory, leagueLink });
@@ -558,7 +574,7 @@ testAsync("[sessions app] My identity has the league block when finding yourself
 });
 
 testAsync("[sessions app] the Admins page lists the league links when finding yourself in the league is on", async (t) => {
-  for (const [leagueLink, shown] of [[true, true], [false, false], ["shipped", false]]) {
+  for (const [leagueLink, shown] of [[true, true], [false, false], ["shipped", true]]) {
     const leagueFactory = sessionAppLeague();
     const view = sessionAppFixture({ hash: "#/admin/admins", session: sessionAppSession({ authenticated: true, roles: ["admin"] }),
       adminFactory: () => adminTestService(), leagueFactory, leagueLink });
@@ -575,7 +591,8 @@ testAsync("[sessions app] the Admins page lists the league links when finding yo
 testAsync("[sessions app] Manage sessions has the presets for an admin when they are switched on, and for nobody else", async (t) => {
   const admin = () => sessionAppSession({ authenticated: true, roles: ["admin"] });
   for (const [label, setup, shown] of [
-    ["as shipped", { session: admin() }, false],
+    ["as shipped", { session: admin(), sessionPresets: "shipped" }, true],
+    ["as shipped, the screens and the presets", { session: admin(), enabled: "shipped", sessionPresets: "shipped" }, true],
     ["switched off", { session: admin(), sessionPresets: false }, false],
     ["switched on", { session: admin(), sessionPresets: true }, true],
     ["switched on, a member who is not an admin", { session: sessionAppSession({ authenticated: true, roles: ["player"] }), sessionPresets: true }, false]]) {

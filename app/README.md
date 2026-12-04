@@ -23,12 +23,12 @@ See the [pickup game guide](pickup.md) for organizer scope, local-time handling,
 and a focused test checklist.
 See the [session guide](sessions.md) for sign-up with an account or by name, teams, waitlist,
 check-in, finishing, fees, the attendance report and admins, for training, pickup and games
-(issues #34–#38, migration 0006). Those screens are switched off by `SESSIONS_ENABLED` in
-`config.js`; until it is on, the home page and the Games page say that signing up here is being
-tried out with a small group first, and nothing a visitor reaches is called a placeholder.
+(issues #34–#38, migration 0006). Those screens are on for everyone: `SESSIONS_ENABLED` in
+`config.js` is `true` since December 3, 2026. With it off, the home page and the Games page say
+that signing up here is being tried out with a small group first.
 See the [league guide](league.md) for finding yourself in the NCCSF league: a member links their
 identity to the league's record of them, and the league's photo shows on the session lists
-(migration 0007). It is switched off by `LEAGUE_LINK_ENABLED` in `config.js`.
+(migration 0007). It is on: `LEAGUE_LINK_ENABLED` in `config.js` is `true`.
 
 ## The one rule
 

@@ -35,8 +35,9 @@ function passwordFixture({ hash = "#/sign-in", passwordSignIn, authenticated = f
   const authFlow = { assertSafeToLoad() {}, completeCallback: async () => ({ handled: false }), clearPending() {},
     requestLink: async () => ({ sent: true }) };
   for (const [name, run] of Object.entries(flow)) authFlow[name] = (...args) => run(session, ...args);
+  // About sign-in and the password block only: the session screens are left out (sessions.app.test.js has them).
   const options = { root, session, loadClient: async () => client, configured: () => true, authFlow,
-    loadFixtures: async () => ({ fixtures: [], failed: [] }),
+    loadFixtures: async () => ({ fixtures: [], failed: [] }), sessionsEnabled: false, leagueLink: false, sessionPresets: false,
     createIdentity: () => ({ list: async () => ({ own: null, children: [] }), load: async () => { throw new Error("not used"); },
       create: async () => { throw new Error("not used"); }, update: async () => { throw new Error("not used"); } }) };
   if (passwordSignIn !== undefined) options.passwordSignIn = passwordSignIn;

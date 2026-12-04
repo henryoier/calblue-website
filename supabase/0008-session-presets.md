@@ -113,6 +113,8 @@ with the sessions preview on (`?preview=sessions`) shows them to an admin before
    kick-off is on the next such weekday. Save the draft, then delete the preset: the draft stays.
 2. Set `SESSION_PRESETS_ENABLED` to `true` in `app/config.js` (a one-line pull request).
 
+**Done on December 3, 2026.** Step 1 was not made on production; the try-out is that pass.
+
 The switch and the preview only show or hide the block. They are not access control. Once 0008
 is applied, the database answers these functions for an admin and refuses everyone else.
 

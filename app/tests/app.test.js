@@ -177,7 +177,10 @@ function fixture(path, session = sessionDouble(), loadClient = async () => ({}),
     <footer id="app-footer" class="app-footer"></footer>
   `);
   document.body.append(root);
-  const app = createApp({ root, session, loadClient, configured: () => true, authFlow, createIdentity, createVerification });
+  // These tests are about the shell: routes, guards, focus, sign-out. They run it without the
+  // session screens, whose own suite (sessions.app.test.js) also proves what ships.
+  const app = createApp({ root, session, loadClient, configured: () => true, authFlow, createIdentity, createVerification,
+    sessionsEnabled: false, leagueLink: false, sessionPresets: false });
   return { app, root, session, identity: createIdentity,
     main: root.querySelector("#app"),
     dispose() { app.destroy(); root.remove(); history.replaceState(null, "", originalUrl); },
