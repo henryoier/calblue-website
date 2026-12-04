@@ -27,7 +27,8 @@ PICKUP = "0005_pickup_games.sql"
 SESSIONS = "0006_sessions.sql"
 LEAGUE = "0007_league_link.sql"
 PRESETS = "0008_session_presets.sql"
-LANDED_TARGETS = (CORE, MONEY, POLICIES, VERIFICATION, PICKUP, SESSIONS, LEAGUE, PRESETS)
+BIRTH = "0009_date_of_birth.sql"
+LANDED_TARGETS = (CORE, MONEY, POLICIES, VERIFICATION, PICKUP, SESSIONS, LEAGUE, PRESETS, BIRTH)
 CORE_TABLES = {
     "profiles", "players", "venues", "clubs", "teams", "competitions",
     "games", "role_grants", "competition_registrations", "game_registrations",
@@ -1038,6 +1039,53 @@ def additive_checks(name, scan, problems, contract):
             problems.append(f"{name}: expected exactly one statement like {pattern[:60]!r}, found {seen}")
 
 
+# 0009: the body of the released row guard on players, and nothing else. It creates no function,
+# no table and no privilege; the guard keeps running as its caller.
+BIRTH_CONTRACT = {
+    "helpers": set(),
+    "invoker": {"guard_verification()"},
+    "calls": set(),
+    "replaced": {"guard_verification()": "invoker"},
+    "ddl": (),
+}
+
+
+def birth_checks(scan, problems):
+    """What the replaced guard must still refuse. Behaviour is proved by the scratch-database script."""
+    bodies = [body for _, _, body in scan.bodies]
+    if len(bodies) != 1:
+        problems.append(f"{BIRTH}: expected the one guard and no other function")
+        return
+    code = re.sub(r"\s+", " ", scan_sql(bodies[0]).clean).lower()
+    kept = (
+        ("the table owner's own writes pass", r"if current_user = pg_catalog\.pg_get_userbyid\(.*\) then return new; end if;"),
+        ("a caller with no account is refused", r"if auth\.uid\(\) is null then raise exception"),
+        ("the ownership columns cannot change",
+         r"\(new\.id, new\.account_id, new\.guardian_account_id, new\.claim_code, new\.claimed_at, new\.created_at\) "
+         r"is distinct from \(old\.id, old\.account_id, old\.guardian_account_id, old\.claim_code, old\.claimed_at, old\.created_at\) "
+         r"then raise exception"),
+        ("the verification decision stays the admins'",
+         r"\(new\.verification_status, new\.verification_note\) is distinct from "
+         r"\(old\.verification_status, old\.verification_note\) then raise exception"),
+        ("a self-managed identity cannot become a minor's",
+         r"new\.date_of_birth is distinct from old\.date_of_birth and "
+         r"new\.date_of_birth > \(current_date - interval ?\)::date and new\.guardian_account_id is null then raise exception"),
+    )
+    for label, pattern in kept:
+        if len(re.findall(pattern, code)) != 1:
+            problems.append(f"{BIRTH}: guard_verification() must keep this rule, once: {label}")
+    # Text inside quotes is blanked above, so the age is read from the body with its strings in place:
+    # once where an identity is created, once where its date of birth is corrected.
+    spoken = re.sub(r"\s+", " ", scan_sql(bodies[0]).comments_removed).lower()
+    if len(re.findall(r"> \(current_date - interval '18 years'\)::date and new\.guardian_account_id is null", spoken)) != 2:
+        problems.append(f"{BIRTH}: guard_verification() must hold the age of 18 in both places, and only there")
+    if spoken.count("'minor_requires_guardian'") != 2 or spoken.count("'player_verification_forbidden'") != 2:
+        problems.append(f"{BIRTH}: guard_verification() must name its refusals as the released guard does")
+    # The date of birth is no longer part of what only an admin may change.
+    if re.search(r"new\.verification_note, new\.date_of_birth", code):
+        problems.append(f"{BIRTH}: guard_verification() still treats the date of birth as the admins' alone")
+
+
 def session_checks(scan, problems):
     """Bounded 0006 DDL/ACL checks. Behaviour is proved by the scratch-database scripts."""
     parts = list(statements(scan))
@@ -1162,7 +1210,8 @@ def check_migrations(migrations, required_targets=LANDED_TARGETS):
             stage = ("core" if target == CORE else "money" if target == MONEY
                      else "RLS" if target == POLICIES else "pickup" if target == PICKUP
                      else "sessions" if target == SESSIONS else "league link" if target == LEAGUE
-                     else "session presets" if target == PRESETS else target)
+                     else "session presets" if target == PRESETS
+                     else "date of birth" if target == BIRTH else target)
             problems.append(f"{target}: required {stage} migration is missing")
     seen, all_rls = set(), set()
     for name, sql in sorted(migrations.items()):
@@ -1211,6 +1260,9 @@ def check_migrations(migrations, required_targets=LANDED_TARGETS):
             additive_checks(name, scan, problems, LEAGUE_CONTRACT)
         if name == PRESETS:
             additive_checks(name, scan, problems, PRESET_CONTRACT)
+        if name == BIRTH:
+            additive_checks(name, scan, problems, BIRTH_CONTRACT)
+            birth_checks(scan, problems)
     if POLICIES in migrations:
         for table in sorted(seen - all_rls):
             problems.append(f"{POLICIES}: public.{table} never has row-level security enabled")

@@ -276,7 +276,9 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
 
   function showEditor(kind, row = null) {
     clearValues(detail);
-    editor = { kind, id: row?.id || null, creating: !row, verification: row?.verification_status || "pending", busy: false, uncertain: false };
+    // `birth` is the date of birth as it was loaded: the form sends the date only when it was changed.
+    editor = { kind, id: row?.id || null, creating: !row, verification: row?.verification_status || "pending", busy: false, uncertain: false,
+      birth: text(row?.date_of_birth) };
     failedSelection = null;
     const heading = row ? `Edit ${kind === "self" ? "your identity" : "child identity"}` : kind === "self" ? "Create my identity" : "Add child";
     mount(detail, html`
@@ -294,10 +296,8 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
           <div class="app-identity-fields">
             ${field("display_name", "text", "The name used on schedules and, if you opt in and are verified, the public roster.")}
             ${field("legal_name", "text", "Kept out of the public roster.")}
-            ${!row ? field("date_of_birth", "date", "Set this carefully. After creation, only an administrator can correct it. A known minor needs a guardian-managed identity.") : html`
-              <div class="app-identity-field"><span class="app-identity-label">Date of birth (read-only)</span>
-                <p data-identity-dob>${text(row.date_of_birth) || "Not provided"}</p>
-                <p class="app-muted app-identity-help">Only an administrator can correct a date of birth after creation. Contact an administrator if this is wrong or missing.</p></div>`}
+            ${field("date_of_birth", "date", row ? "Correct it here if it is wrong or missing. A known minor needs a guardian-managed identity."
+              : "You can correct it later. A known minor needs a guardian-managed identity.")}
             ${field("default_positions", "text", "Separate positions with commas, for example CM, CF.")}
             ${field("preferred_number", "number", "A whole number from 0 to 99.")}
             ${field("jersey_size")}
@@ -338,8 +338,9 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
     form.elements.namedItem("display_name").required = true;
     const number = form.elements.namedItem("preferred_number");
     number.min = "0"; number.max = "99"; number.step = "1";
-    const birth = form.elements.namedItem("date_of_birth");
-    if (birth) birth.max = identityToday();
+    const birth = form.querySelector("#identity-date_of_birth");
+    birth.max = identityToday();
+    birth.value = editor.birth;
     form.elements.namedItem("is_public").checked = row?.is_public === true;
     detail.setAttribute("aria-busy", "false");
     syncControls();
@@ -377,14 +378,17 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
     const values = {};
     for (const name of TEXT_FIELDS) values[name] = form.elements.namedItem(name).value;
     values.is_public = form.elements.namedItem("is_public").checked === true;
-    if (editor.creating) values.date_of_birth = form.elements.namedItem("date_of_birth").value;
+    // Read from the form's own field, by id: a field added under the same name is not the form's.
+    const birth = form.querySelector("#identity-date_of_birth").value;
+    if (editor.creating || birth !== editor.birth) values.date_of_birth = birth;
     return values;
   }
 
   function fieldErrors(form, errors, local = false) {
     let first = null;
     for (const name of Object.keys(LABELS)) {
-      const input = form.elements.namedItem(name);
+      // The form's own field, by id: a field added under the same name is not the form's.
+      const input = form.querySelector(`#identity-${name}`);
       const output = form.querySelector(`[data-field-error="${name}"]`);
       if (!input || !output) continue;
       const invalid = Object.prototype.hasOwnProperty.call(errors || {}, name);
@@ -422,7 +426,7 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
     try {
       const saved = state.creating
         ? await service.create(state.kind, checked.data, { signal: controller.signal })
-        : await service.update(state.id, checked.data, { signal: controller.signal });
+        : await service.update(state.id, checked.data, { signal: controller.signal, kind: state.kind });
       if (!active()) return;
       const savedSummary = summary(saved);
       if (!savedSummary || (!state.creating && saved.id !== state.id)) throw { code: "save_unconfirmed" };

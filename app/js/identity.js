@@ -44,6 +44,8 @@ function identityIsMinor(birth, today) {
   return age < 18;
 }
 
+const IDENTITY_MINOR = "A guardian must manage a minor's identity. Contact the club for help with an existing child login.";
+
 export function validateIdentity(values, { creating = false, kind = "self", today = identityToday() } = {}) {
   const source = values && typeof values === "object" && !Array.isArray(values) ? values : {};
   const data = {};
@@ -99,9 +101,10 @@ export function validateIdentity(values, { creating = false, kind = "self", toda
     else data.is_public = source.is_public;
   }
 
-  if (!creating && identityOwn(source, "date_of_birth")) {
-    errors.date_of_birth = "Date of birth is set when creating an identity. Contact a club administrator for corrections.";
-  } else if (creating) {
+  // The date of birth is optional. It is checked when an identity is created and, on an update,
+  // when it is sent: whoever manages an identity may correct it (migration 0009). `kind` says
+  // whose identity it is: an identity an account holds for itself stays an adult's.
+  if (creating || identityOwn(source, "date_of_birth")) {
     const value = identityInput(source, "date_of_birth");
     const date = typeof value === "string" ? value.trim() : value;
     if (date == null || date === "") data.date_of_birth = null;
@@ -111,8 +114,8 @@ export function validateIdentity(values, { creating = false, kind = "self", toda
       if (!birth) errors.date_of_birth = "Enter a valid date of birth.";
       else if (!current) errors.date_of_birth = "The current date is unavailable. Try again.";
       else if (date > today) errors.date_of_birth = "Date of birth cannot be in the future.";
-      else if (kind === "self" && identityIsMinor(birth, current)) {
-        errors.date_of_birth = "A guardian must manage a minor's identity. Contact the club for help with an existing child login.";
+      else if (kind !== "child" && identityIsMinor(birth, current)) {
+        errors.date_of_birth = IDENTITY_MINOR;
       } else data.date_of_birth = date;
     }
   }
@@ -201,6 +204,11 @@ export function createIdentityService({ client, accountId, isCurrent = () => tru
     if (result.error) {
       const code = result.error.code;
       if (code === "23505" && kind === "self") throw identityError("identity_exists");
+      // The database's own word on a date of birth. Its day is UTC's, so at the edge of a birthday
+      // it can refuse a date this browser accepted.
+      if (code === "42501" && result.error.message === "minor_requires_guardian") {
+        throw identityError("invalid_identity", { date_of_birth: IDENTITY_MINOR });
+      }
       if (["42501", "23503", "PGRST116"].includes(code)) throw identityError("identity_unavailable");
       throw identityError("save_unconfirmed");
     }
@@ -282,11 +290,13 @@ export function createIdentityService({ client, accountId, isCurrent = () => tru
       }, signal);
     },
 
-    async update(playerId, values, { signal } = {}) {
+    // `kind` is "self" or "child": whose identity this is, for the date of birth. Unsaid, the
+    // stricter rule applies; the database decides either way.
+    async update(playerId, values, { signal, kind = "self" } = {}) {
       return mutate(async () => {
         const id = identityId(playerId);
         if (!id) throw identityError("identity_unavailable");
-        const { data, errors } = validateIdentity(values);
+        const { data, errors } = validateIdentity(values, { kind: kind === "child" ? "child" : "self" });
         if (Object.keys(errors).length) throw identityError("invalid_identity", errors);
         return write(() => client.from("players").update(data).eq("id", id).or(ownerFilter)
           .select(IDENTITY_DETAIL_FIELDS.join(",")).single(), signal, { expectedId: id });

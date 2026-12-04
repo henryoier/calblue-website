@@ -33,11 +33,14 @@ Date of birth is optional when creating an identity. A supplied value must be a 
 and cannot be in the future. A known under-18 player cannot create a self identity without a
 guardian; a guardian must add them through their own account.
 
-**Date of birth is read-only after creation, including when it was left blank.** Released migration
-0003 deliberately prevents ordinary members and guardians from changing it, because age affects
-registration eligibility. This screen preserves that protection and explains that a correction
-requires an administrator. It does not provide an admin correction workflow or silently discard
-a submitted DOB edit. This is a deliberate limitation relative to the issue's broader edit wording.
+**Date of birth can be corrected after creation** (the owner's request of 2026-12-03, migration
+0009). Whoever manages an identity may change the date, fill it in where it was left blank, or
+take it away: the account itself for its own identity, the guardian for a child's. The same
+checks apply as when creating, so an identity an account holds for itself stays an adult's. The
+form sends the date only when it was changed, and the database decides: a date it refuses is shown
+on the field. Until 0009 is applied to a project, that project refuses a changed date and the form
+answers as it does for an identity the account cannot reach; every other field saves as before. A
+verified identity stays verified, and nothing records what the date was before.
 
 Preferred number accepts a whole number from **0 to 99**, or blank. Positions are comma-separated
 (for example `CM, CF`). Required fields and field errors are checked before saving, and the data
@@ -90,7 +93,8 @@ The automated suites use doubles and make no Supabase requests or writes.
    An account with no player identity should offer creation; no `player` role is required.
 2. Create your own identity, including number **0**. Leave public opt-in off. Expect one own identity
    and pending verification. Open it, edit permitted fields, save, reload and reopen: values persist.
-   There must be no option to add another identity for yourself or edit verification/DOB.
+   There must be no option to add another identity for yourself or edit verification. Change the
+   date of birth to another adult's date and save: it persists. A date under 18 is refused.
 3. Try an empty display name, number `100`/`-1`/`1.5`, and a future DOB during creation. Expect a
    clear validation error and no write. Cancel the form when finished.
 4. Add an invented child under your account. Confirm it is separate from your own identity, can

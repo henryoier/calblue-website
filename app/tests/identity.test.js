@@ -133,12 +133,15 @@ testAsync("[identity view] opening an identity loads one private editor with pro
     t.equal(service.calls.load[0].id, SELF_ID);
     t.equal(view.input("legal_name").value, "PRIVATE LEGAL NAME");
     t.equal(view.input("medical_notes").value, "PRIVATE MEDICAL NOTES");
-    t.equal(view.input("date_of_birth"), null, "DOB must not be an editable update field");
-    t.equal(view.main.querySelector("[data-identity-dob]").textContent, "2000-01-03");
+    t.equal(view.input("date_of_birth").value, "2000-01-03", "the date of birth is there to correct");
+    t.equal(view.input("date_of_birth").type, "date");
+    t.equal(view.input("date_of_birth").max, identityToday());
+    t.equal(view.main.querySelector("[data-identity-dob]"), null, "no read-only copy");
     t.equal(view.input("verification_status"), null);
     t.equal(view.input("verification_note"), null);
     t.equal(view.main.querySelector("[data-identity-verification]").textContent, "Pending verification");
-    t.assert(view.main.textContent.includes("Only an administrator can correct a date of birth"));
+    t.assert(!/only an administrator can correct|read-only/i.test(view.form().textContent), "nothing says the date cannot be corrected");
+    t.assert(view.main.textContent.includes("Correct it here if it is wrong or missing."));
     t.assert(view.main.textContent.includes("Authorized match staff"));
     t.equal(document.activeElement, view.main.querySelector("[data-identity-detail]"));
   });
@@ -227,7 +230,59 @@ testAsync("[identity view] public roster guidance distinguishes pending and veri
   }
 });
 
-testAsync("[identity view] update excludes DOB and protected metadata even when fields are injected", async (t) => {
+testAsync("[identity view] the date of birth can be corrected: it is checked first, and sent only when it was changed", async (t) => {
+  const service = identityService({ list: async () => ({ own: identityRow(), children: [identityRow(CHILD_ID, { date_of_birth: "2016-05-06" })] }) });
+  await withIdentity({ service }, async (view) => {
+    view.button("open").click(); await settleIdentity();
+    // A minor's date for one's own identity is refused in the form, and nothing is sent.
+    view.input("date_of_birth").value = identityToday();
+    submitIdentity(view.form()); await settleIdentity();
+    t.equal(service.calls.update.length, 0);
+    t.equal(view.input("date_of_birth").getAttribute("aria-invalid"), "true");
+    t.assert(view.main.querySelector('[data-field-error="date_of_birth"]').textContent.includes("A guardian must manage a minor's identity."));
+    // A corrected date is sent with the rest, for one's own identity.
+    view.input("date_of_birth").value = "1999-12-31";
+    submitIdentity(view.form()); await settleIdentity();
+    t.equal(service.calls.update.length, 1);
+    t.equal(service.calls.update[0].id, SELF_ID);
+    t.equal(service.calls.update[0].values.date_of_birth, "1999-12-31");
+    t.equal(service.calls.update[0].kind, "self");
+    t.equal(view.status().textContent, "Your changes were saved.");
+    // Taken away: the form's checks turn an empty date into none, and that is what is sent.
+    view.button("open").click(); await settleIdentity();
+    view.input("date_of_birth").value = "";
+    submitIdentity(view.form()); await settleIdentity();
+    t.equal(service.calls.update.length, 2);
+    t.assert("date_of_birth" in service.calls.update[1].values, "the change is sent");
+    t.equal(service.calls.update[1].values.date_of_birth, null);
+    // A child's identity: a minor's date is accepted, and the service is told it is a child's.
+    [...view.main.querySelectorAll('[data-identity-action="open"]')].find((button) => button.dataset.identityId === CHILD_ID).click();
+    await settleIdentity();
+    view.input("date_of_birth").value = "2016-05-07";
+    submitIdentity(view.form()); await settleIdentity();
+    t.equal(service.calls.update.length, 3);
+    t.equal(service.calls.update[2].id, CHILD_ID);
+    t.equal(service.calls.update[2].values.date_of_birth, "2016-05-07");
+    t.equal(service.calls.update[2].kind, "child");
+  });
+});
+
+testAsync("[identity view] a date of birth the database refuses is shown on its field, and the form can be corrected", async (t) => {
+  const service = identityService({ list: async () => ({ own: identityRow(), children: [] }),
+    update: async () => { throw Object.assign(new Error("invalid_identity"), { code: "invalid_identity",
+      fields: { date_of_birth: "A guardian must manage a minor's identity." } }); } });
+  await withIdentity({ service }, async (view) => {
+    view.button("open").click(); await settleIdentity();
+    view.input("date_of_birth").value = "1999-12-31";
+    submitIdentity(view.form()); await settleIdentity();
+    t.equal(view.input("date_of_birth").getAttribute("aria-invalid"), "true");
+    t.equal(view.form().querySelector("fieldset").disabled, false, "the form stays open to correct");
+    t.equal(view.form().querySelector("[data-identity-recovery]").hidden, true, "nothing was saved, so nothing to check");
+    t.assert(!view.error().hidden);
+  });
+});
+
+testAsync("[identity view] update excludes an unchanged DOB and protected metadata even when fields are injected", async (t) => {
   const service = identityService({ list: async () => ({ own: identityRow(), children: [] }) });
   await withIdentity({ service }, async (view) => {
     view.button("open").click(); await settleIdentity();
