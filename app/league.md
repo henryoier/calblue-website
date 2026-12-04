@@ -14,7 +14,7 @@ try-out.
 | Where | For | File |
 |---|---|---|
 | A session's page, in the name form | A signed-in member with no identity yet, signing up for the first time | `views/sessions.js`, `views/league-picker.js` |
-| My identity, the "League photo" block | A member with an identity of their own | `views/identity-league.js`, `views/league-picker.js` |
+| My identity, inside "Your player identity" | A member with no identity yet: picking themselves creates the identity from the league's record, with its name and photo. A member with an identity: links it, or removes the link | `views/identity-league.js`, `views/league-picker.js` |
 | Every session's list of names | Everyone: a linked player's avatar is their league photo | `views/avatar.js` |
 | The Admins page, the "League links" block | Admins: who is linked to which league player, and "Remove the link" | `views/league-admin.js` |
 
@@ -31,7 +31,10 @@ order: saves the identity, links it to the league player, signs them up. A link 
 stops the sign-up; the page says in one line why there is no photo.
 
 A league player linked to one account cannot be picked by another: the face stays in the list,
-greyed, with "Linked to another account". In My identity a member links, or removes their link.
+greyed, with "Linked to another account". In My identity a member with no identity yet creates it from the league's record (the league's
+name, and its photo through the link), and a member with an identity links it or removes the
+link; an identity that exists keeps the name the member chose. The link has no section of its
+own: it stands inside "Your player identity".
 
 ## Where the players come from
 
@@ -75,9 +78,9 @@ Team and player names are the league's and are not translated (`translate="no"`)
 | `tests/league.logic.js` | What is accepted from the league file and from the database, what is sent, the refusals by name (also run from the command line) |
 | `tests/league-picker.test.js` | The picker: closed, teams, faces, a taken player, lists that fail or are empty, a late answer; the avatar with a photo |
 | `tests/sessions.league.test.js` | A first sign-up with a pick: the order of the three steps, a link that fails, a profile that cannot be saved; photos on the list |
-| `tests/identity-league.test.js` | My identity's block: linking, removing, each refusal in words |
+| `tests/identity-league.test.js` | My identity: creating the identity from the league, linking, removing, each refusal in words |
 | `tests/league-admin.test.js` | The admins' block: the links with both names, a league player the lists no longer have, asking before removing, each refusal in words |
-| `tests/sessions.app.test.js` | Off as shipped, on with the switch and in a preview, never for a signed-out visitor; the Admins page has the block only when the league is on |
+| `tests/sessions.app.test.js` | On as shipped and in a preview, off with the switch off, never for a signed-out visitor; My identity and the Admins page have their league parts only when the league is on |
 
 The test page refuses pictures from other sites (its Content-Security-Policy), so no test fetches
 a photo from the league. A list drawn with photos is checked in a document that loads nothing.

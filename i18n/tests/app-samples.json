@@ -246,7 +246,11 @@
     ["Finished. Attendance is final. Written: 2 charges, $1,250.00 in total.", "已结束。出勤已定稿。已记账：2 笔，共 $1,250.00。"],
     ["Add 张三", "添加 张三"],
     ["张三 is in.", "张三 已报名。"],
-    ["Cancel 张三's place", "取消 张三 的报名"]
+    ["Cancel 张三's place", "取消 张三 的报名"],
+    ["Creating your identity from your league record…", "正在用你的联赛记录创建球员资料…"],
+    ["Your identity was created from your league record. Open it to change the name or add your details.", "已经用你的联赛记录创建了球员资料。打开它可以改名字或补充其他信息。"],
+    ["Your name as the league has it could not be used. Use Create my identity and type your name.", "联赛记录里的名字没法直接使用。请点“创建我的身份”，手动填写名字。"],
+    ["Your identity was created, but it was not linked to your league record. Another account is already linked to that league player. If that is you, tell an organiser.", "球员资料已经创建，但没有关联到你的联赛记录。已经有别的账号关联了这位联赛球员。如果那是你本人，请告诉组织者。"]
   ],
   "unchanged": [
     "Sam Example",

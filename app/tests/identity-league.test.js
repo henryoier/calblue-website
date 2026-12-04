@@ -1,4 +1,5 @@
-// My identity: linking one's own identity to a league player, with invented players.
+// My identity: creating one's own identity from a league player, and linking one that exists,
+// with invented players.
 // Every operation is an injected double; no account, database or other site is contacted.
 import { identityLeague } from "../views/identity-league.js";
 import { identityView } from "../views/identity.js";
@@ -37,9 +38,118 @@ testAsync("[identity league] nothing is shown or asked until the member's own id
     view.block.show("Demo Member");
     await sessionTestSettle();
     t.equal(view.league.calls.links.length, 1);
-    t.equal(view.root.querySelector("h2").textContent, "League photo");
+    t.equal(view.picker().dataset.league, "closed");
+    t.equal(view.root.querySelector("h2, h3"), null, "no heading of its own: it stands inside Your player identity");
     view.block.hide();
     t.equal(view.root.childNodes.length, 0);
+  });
+});
+
+// ---- An account with no identity yet -------------------------------------------------------------
+
+function creating(setup = {}) {
+  const calls = { create: [], created: [], busy: [] };
+  const saved = { id: "c0250000-0000-4000-8000-000000000201", display_name: "Sam Example", verification_status: "pending", is_public: false,
+    default_positions: [], preferred_number: null };
+  return { calls, saved, options: {
+    createIdentity: async (...args) => { calls.create.push(args); if (setup.fail) throw Object.assign(new Error(setup.fail), { code: setup.fail }); return saved; },
+    onCreated: (outcome) => calls.created.push(outcome), onBusy: (busy) => calls.busy.push(busy) } };
+}
+
+testAsync("[identity league] with no identity yet, the picker is offered and nothing is asked until it is opened", async (t) => {
+  const made = creating();
+  await withBlock({ options: made.options }, async (view) => {
+    view.block.offer();
+    await sessionTestSettle();
+    t.equal(view.picker().dataset.league, "closed");
+    t.equal(view.root.querySelector("[data-identity-league-state]").dataset.identityLeagueState, "create");
+    t.equal(view.league.calls.links.length + view.league.calls.lists.length, 0);
+    t.equal(view.button("unlink"), null);
+    view.block.offer();
+    t.equal(view.picker().dataset.league, "closed", "offered twice is offered once");
+  });
+  // Without a way to create an identity there is nothing to offer.
+  await withBlock({}, async (view) => {
+    view.block.offer();
+    await sessionTestSettle();
+    t.equal(view.root.childNodes.length, 0);
+  });
+});
+
+testAsync("[identity league] tapping oneself creates the identity with the league's name, links it, and tells the page", async (t) => {
+  const made = creating();
+  await withBlock({ options: made.options }, async (view) => {
+    view.block.offer();
+    await view.pick(701, "nccsf:12345");
+    t.equal(made.calls.create.length, 1);
+    t.equal(made.calls.create[0][0], "Sam Example", "the name as the league has it");
+    t.assert(made.calls.create[0][1].signal instanceof AbortSignal, "the request can be given up");
+    t.equal(view.league.calls.link.length, 1);
+    t.equal(JSON.stringify(view.league.calls.link[0].slice(0, 2)), JSON.stringify(["nccsf:12345", "jpg"]));
+    t.equal(JSON.stringify(made.calls.busy), JSON.stringify([true, false]));
+    t.equal(made.calls.created.length, 1);
+    t.equal(made.calls.created[0].identity, made.saved);
+    t.equal(made.calls.created[0].linked, true);
+    t.equal(made.calls.created[0].problem, null);
+    // The block itself now shows the link of the identity that exists.
+    t.assert(view.text().includes("Linked to your record in the NCCSF league."), view.text());
+    t.equal(view.button("unlink").textContent, "Remove the link");
+    t.equal(view.root.querySelector(".app-avatar").dataset.initials, "SE");
+    t.equal(view.picker(), null);
+  });
+});
+
+testAsync("[identity league] an identity that could not be created is not linked, and the picker is offered again", async (t) => {
+  const made = creating({ fail: "identity_exists" });
+  await withBlock({ options: made.options }, async (view) => {
+    view.block.offer();
+    await view.pick(701, "nccsf:12345");
+    t.equal(made.calls.create.length, 1);
+    t.equal(view.league.calls.link.length, 0, "nothing is linked");
+    t.equal(made.calls.created.length, 1);
+    t.equal(made.calls.created[0].identity, null);
+    t.equal(made.calls.created[0].linked, false);
+    t.equal(made.calls.created[0].problem.code, "identity_exists", "the page is given the error to put into words");
+    t.equal(view.picker().dataset.league, "closed");
+    t.equal(view.status().textContent, "");
+    t.equal(JSON.stringify(made.calls.busy), JSON.stringify([true, false]));
+  });
+});
+
+testAsync("[identity league] an identity that was created but could not be linked is reported as created, with the reason", async (t) => {
+  const made = creating();
+  await withBlock({ league: leagueTestService({ mine: null, fail: { link: "taken" } }), options: made.options }, async (view) => {
+    view.block.offer();
+    await view.pick(701, "nccsf:12345");
+    t.equal(made.calls.created.length, 1);
+    t.equal(made.calls.created[0].identity, made.saved);
+    t.equal(made.calls.created[0].linked, false);
+    t.equal(made.calls.created[0].problem, "Another account is already linked to that league player. If that is you, tell an organiser.");
+    t.equal(view.picker().dataset.league, "closed", "the identity exists and is not linked: linking is offered");
+    t.equal(view.root.querySelector("[data-identity-league-state]").dataset.identityLeagueState, "unlinked");
+  });
+});
+
+testAsync("[identity league] while the identity is being created the buttons wait, and a page that was left is told nothing", async (t) => {
+  let release;
+  const slow = new Promise((resolve) => { release = resolve; });
+  const made = creating();
+  const create = made.options.createIdentity;
+  made.options.createIdentity = async (...args) => { await slow; return create(...args); };
+  let shown = true;
+  made.options.isCurrent = () => shown;
+  await withBlock({ options: made.options }, async (view) => {
+    view.block.offer();
+    await view.pick(701, "nccsf:12345");
+    t.equal(view.status().textContent, "Creating your identity from your league record…");
+    t.assert([...view.root.querySelectorAll("button")].every((button) => button.disabled), "every button waits");
+    t.equal(JSON.stringify(made.calls.busy), JSON.stringify([true]));
+    shown = false;
+    release();
+    await sessionTestSettle();
+    t.equal(made.calls.created.length, 0, "the page that was left is not told");
+    t.equal(view.league.calls.link.length, 0);
+    t.equal(JSON.stringify(made.calls.busy), JSON.stringify([true, false]));
   });
 });
 
@@ -190,27 +300,113 @@ async function withIdentityPage(options, run) {
   }
 }
 
-testAsync("[identity league] My identity shows the league block under the member's own identity", async (t) => {
+testAsync("[identity league] My identity shows the league link inside Your player identity, under the member's own card", async (t) => {
   const league = leagueTestService();
   await withIdentityPage({ service: identityOwnService(true), league }, async (main) => {
     const block = main.querySelector("[data-identity-league]");
-    t.equal(block.querySelector("h2").textContent, "League photo");
+    const own = block.closest("section");
+    t.equal(own.querySelector("h2").textContent, "Your player identity", "no section of its own");
+    t.equal(main.querySelectorAll("h2").length, [...main.querySelectorAll("h2")].filter((h) => h.textContent !== "League photo").length, "no League photo heading");
+    t.equal(block.previousElementSibling.className, "app-identity-cards", "just under the card");
     t.equal(block.querySelector("[data-league]").dataset.league, "closed");
     t.equal(league.calls.links.length, 1);
     const order = [...main.querySelectorAll("[data-identity-list], [data-identity-league], [data-identity-detail]")]
       .map((element) => Object.keys(element.dataset)[0]).join();
-    t.equal(order, "identityList,identityLeague,identityDetail", "after the identities, before the private details");
+    t.equal(order, "identityList,identityLeague,identityDetail", "within the identities, before the private details");
   });
 });
 
-testAsync("[identity league] My identity has no league block without an identity of one's own, or with the option off", async (t) => {
-  const league = leagueTestService();
+testAsync("[identity league] with no identity yet, My identity offers the league first and typing by hand second; with the option off, only typing", async (t) => {
+  const league = leagueTestService({ mine: null });
   await withIdentityPage({ service: identityOwnService(false), league }, async (main) => {
+    const block = main.querySelector("[data-identity-league]");
+    t.equal(block.closest("section").querySelector("h2").textContent, "Your player identity");
+    t.equal(block.querySelector("[data-league]").dataset.league, "closed");
+    t.equal(block.querySelector('[data-league-action="open"]').textContent, "Find yourself in the league");
+    const byHand = main.querySelector('[data-identity-action="create-self"]');
+    t.equal(byHand.textContent, "Create my identity");
+    t.assert(Boolean(block.compareDocumentPosition(byHand) & Node.DOCUMENT_POSITION_FOLLOWING), "the league comes first");
+    t.equal(league.calls.links.length, 0, "nothing is asked until the picker is opened");
+    // The form that creates the identity by hand and the offer do not stand side by side.
+    byHand.click();
+    await sessionTestSettle();
+    t.equal(block.childNodes.length, 0, "the offer steps aside while the form is open");
+    main.querySelector('[data-identity-action="cancel"]').click();
+    await sessionTestSettle();
+    t.equal(block.querySelector("[data-league]").dataset.league, "closed", "and comes back when it is closed");
+  });
+  await withIdentityPage({ service: identityOwnService(false) }, async (main) => {
     t.equal(main.querySelector("[data-identity-league]").childNodes.length, 0);
-    t.equal(league.calls.links.length, 0);
+    t.assert(Boolean(main.querySelector('[data-identity-action="create-self"]')));
   });
   await withIdentityPage({ service: identityOwnService(true) }, async (main) => {
     t.equal(main.querySelector("[data-identity-league]").childNodes.length, 0);
+  });
+});
+
+async function pickOnPage(main, team, ref) {
+  main.querySelector('[data-identity-league] [data-league-action="open"]').click(); await sessionTestSettle();
+  const select = main.querySelector("[data-league-team]");
+  select.value = String(team); select.dispatchEvent(new Event("change", { bubbles: true })); await sessionTestSettle();
+  main.querySelector(`[data-league-player="${ref}"]`).click(); await sessionTestSettle(); await sessionTestSettle();
+}
+
+testAsync("[identity league] on My identity, finding yourself in the league creates your identity from the league's record", async (t) => {
+  const league = leagueTestService({ mine: null });
+  const service = identityOwnService(false);
+  const created = [];
+  service.create = async (kind, values, options) => {
+    created.push([kind, values, options]);
+    return { id: IDENTITY_SELF, account_id: LEAGUE_TEST_ME, guardian_account_id: null, display_name: values.display_name,
+      verification_status: "pending", is_public: false, default_positions: [], preferred_number: null, legal_name: null, date_of_birth: null };
+  };
+  await withIdentityPage({ service, league }, async (main) => {
+    await pickOnPage(main, 701, "nccsf:12345");
+    t.equal(created.length, 1);
+    t.equal(created[0][0], "self");
+    t.equal(JSON.stringify(created[0][1]), JSON.stringify({ display_name: "Sam Example" }), "only the name: the rest is added later");
+    t.equal(league.calls.link.length, 1);
+    t.equal(league.calls.link[0][0], "nccsf:12345");
+    // The page now has the identity, under the league's name, and says what happened.
+    t.equal(main.querySelector(".app-identity-card h3").textContent, "Sam Example");
+    t.equal(main.querySelector('[data-identity-action="create-self"]'), null, "nothing left to create");
+    const status = main.querySelector("[data-identity-status]");
+    t.equal(status.textContent, "Your identity was created from your league record. Open it to change the name or add your details.");
+    t.equal(document.activeElement, status);
+    t.assert(main.querySelector("[data-identity-league]").textContent.includes("Linked to your record in the NCCSF league."), "and its link");
+    t.assert(Boolean(main.querySelector('[data-identity-league="unlink"]')));
+    t.equal(service.calls.list, 1, "the list is not read again: the answer is shown");
+  });
+});
+
+testAsync("[identity league] on My identity, a creation that fails says so, and one that is not linked says that the identity exists", async (t) => {
+  for (const [code, sentence] of [
+    ["identity_exists", "Your account already has a player identity. Reload your identities to open the existing record."],
+    ["invalid_identity", "Your name as the league has it could not be used. Use Create my identity and type your name."],
+    ["save_unconfirmed", "We could not confirm whether your changes were saved. Reload your identities and check the record before trying again. Leaving this page does not undo a save already sent."]]) {
+    const league = leagueTestService({ mine: null });
+    const service = identityOwnService(false);
+    service.create = async () => { throw Object.assign(new Error(code), { code }); };
+    await withIdentityPage({ service, league }, async (main) => {
+      await pickOnPage(main, 701, "nccsf:12345");
+      const failure = main.querySelector("[data-identity-error]");
+      t.equal(failure.textContent, sentence, code);
+      t.equal(failure.hidden, false);
+      t.equal(league.calls.link.length, 0);
+      t.equal(main.querySelector(".app-identity-card"), null, "no identity is shown");
+      t.equal(main.querySelector("[data-identity-league] [data-league]").dataset.league, "closed", "the league is offered again");
+      t.equal(main.querySelector('[data-identity-action="create-self"]').disabled, false, "and so is typing by hand");
+    });
+  }
+  const league = leagueTestService({ mine: null, fail: { link: "taken" } });
+  const service = identityOwnService(false);
+  service.create = async (_kind, values) => ({ id: IDENTITY_SELF, display_name: values.display_name, verification_status: "pending",
+    is_public: false, default_positions: [], preferred_number: null });
+  await withIdentityPage({ service, league }, async (main) => {
+    await pickOnPage(main, 701, "nccsf:12345");
+    t.equal(main.querySelector(".app-identity-card h3").textContent, "Sam Example", "the identity exists and is shown");
+    t.equal(main.querySelector("[data-identity-error]").textContent,
+      "Your identity was created, but it was not linked to your league record. Another account is already linked to that league player. If that is you, tell an organiser.");
   });
 });
 

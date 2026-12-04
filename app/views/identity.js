@@ -65,8 +65,10 @@ function field(name, type = "text", hint = "") {
 }
 
 // `sessions`: the session screens are on, so signing up is no longer described as a future feature.
-// `league` is the league service (js/league.js). With it, the member can link their own identity to
-// the NCCSF league's record of them (views/identity-league.js).
+// `league` is the league service (js/league.js). With it, a member with no identity can find
+// themselves in the NCCSF league's lists and have their identity created from the league's record,
+// and a member with an identity can link it to that record (views/identity-league.js). Both stand
+// inside "Your player identity".
 // `setPassword(password)` saves a password for the account that is signed in, and `email` is that
 // account's address. With it, the page has a block to set one (views/password.js).
 export function identityView(mainEl, { service, context = {}, sessions = false, league = null, setPassword = null,
@@ -102,7 +104,6 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
       <p data-identity-status role="status" aria-live="polite" aria-atomic="true" tabindex="-1"></p>
       <div class="app-error" data-identity-error role="alert" tabindex="-1" hidden></div>
       <div data-identity-list aria-busy="true"><p role="status">Loading your identities...</p></div>
-      <div data-identity-league></div>
       <div data-identity-password></div>
       <section class="app-state app-identity-detail" data-identity-detail aria-label="Private identity details" tabindex="-1"></section>
     </section>
@@ -114,7 +115,16 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
   const failure = section.querySelector("[data-identity-error]");
   const reload = section.querySelector('[data-identity-action="reload"]');
   const switchHelp = section.querySelector("[data-identity-switch-help]");
-  const leagueBlock = league ? identityLeague(section.querySelector("[data-identity-league]"), { league, isCurrent: () => isCurrent() }) : null;
+  // The league block is drawn once and kept. It waits after the list, empty, and each time the
+  // list is drawn it is moved inside "Your player identity".
+  const leagueRoot = document.createElement("div");
+  leagueRoot.setAttribute("data-identity-league", "");
+  list.after(leagueRoot);
+  let leagueBusy = false;
+  const leagueBlock = league ? identityLeague(leagueRoot, { league, isCurrent: () => isCurrent(),
+    createIdentity: (displayName, options) => service.create("self", { display_name: displayName }, options),
+    onBusy(busy) { leagueBusy = busy === true; if (isCurrent()) syncControls(); },
+    onCreated: (outcome) => leagueCreated(outcome) }) : null;
   const passwordPart = typeof setPassword === "function"
     ? passwordBlock(section.querySelector("[data-identity-password]"), { setPassword, email, isCurrent: () => isCurrent() }) : null;
   const isCurrent = () => routeCurrent() && mainEl.contains(section) && section.isConnected;
@@ -136,9 +146,44 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
   }
 
   function syncControls() {
-    reload.disabled = !available || listBusy || Boolean(editor);
+    reload.disabled = !available || listBusy || leagueBusy || Boolean(editor);
     switchHelp.hidden = !editor;
-    for (const button of list.querySelectorAll("button")) button.disabled = listBusy || Boolean(editor);
+    // The league block keeps its own buttons (views/identity-league.js).
+    for (const button of list.querySelectorAll("button")) {
+      if (!leagueRoot.contains(button)) button.disabled = listBusy || leagueBusy || Boolean(editor);
+    }
+  }
+
+  // What the league block shows follows what the account has: its identity's link, or the offer to
+  // create the identity from the league's record. The offer steps aside while the form that
+  // creates the identity by hand is open, so the two cannot both create one.
+  function syncLeague() {
+    if (!leagueBlock) return;
+    if (!rows) leagueBlock.hide();
+    else if (rows.own) leagueBlock.show(rows.own.display_name);
+    else if (editor?.creating && editor.kind === "self") leagueBlock.hide();
+    else leagueBlock.offer();
+  }
+
+  function leagueCreated({ identity, linked, problem }) {
+    if (!isCurrent() || !rows) return;
+    if (!identity) {
+      // There is no form here to correct: a name the league holds that cannot be used is typed by hand.
+      announce(problem?.code === "invalid_identity"
+        ? "Your name as the league has it could not be used. Use Create my identity and type your name."
+        : errorText(problem, true), true, true);
+      return;
+    }
+    const created = summary(identity);
+    if (!created) {
+      // The answer is not an identity we can show. Read the list again rather than guess.
+      void loadList();
+      return;
+    }
+    rows.own = created;
+    renderList();
+    if (linked) announce("Your identity was created from your league record. Open it to change the name or add your details.", false, true);
+    else announce(`Your identity was created, but it was not linked to your league record. ${problem}`, true, true);
   }
 
   function emptyDetail() {
@@ -151,10 +196,12 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
     detailController?.abort();
     detailController = null;
     clearValues(detail);
+    const offerAgain = Boolean(editor?.creating && editor.kind === "self");
     editor = null;
     failedSelection = null;
     emptyDetail();
     syncControls();
+    if (offerAgain && rows && !rows.own) syncLeague();
   }
 
   function card(row) {
@@ -171,10 +218,11 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
 
   function renderList() {
     mount(list, html`
-      <section class="app-state" aria-labelledby="identity-own-title">
+      <section class="app-state" aria-labelledby="identity-own-title" data-identity-own>
         <h2 id="identity-own-title">Your player identity</h2>
-        ${rows.own ? html`<ul class="app-identity-cards">${card(rows.own)}</ul>` : html`
+        ${rows.own ? html`<ul class="app-identity-cards">${card(rows.own)}</ul><div data-identity-league-slot></div>` : html`
           <p>You have not created your own player identity yet.</p>
+          <div data-identity-league-slot></div>
           <button type="button" class="app-button" data-identity-action="create-self">Create my identity</button>`}
       </section>
       <section class="app-state" aria-labelledby="identity-children-title">
@@ -183,9 +231,9 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
         <button type="button" class="app-button" data-identity-action="create-child">Add child</button>
       </section>
     `);
+    list.querySelector("[data-identity-league-slot]").replaceWith(leagueRoot);
     syncControls();
-    if (rows.own) leagueBlock?.show(rows.own.display_name);
-    else leagueBlock?.hide();
+    syncLeague();
   }
 
   async function loadList() {
@@ -198,6 +246,7 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
     listBusy = true;
     rows = null;
     leagueBlock?.hide();
+    list.after(leagueRoot);   // out of the list, which is about to be drawn again
     announce("");
     mount(list, html`<p role="status">Loading your identities...</p>`);
     list.setAttribute("aria-busy", "true");
@@ -294,6 +343,7 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
     form.elements.namedItem("is_public").checked = row?.is_public === true;
     detail.setAttribute("aria-busy", "false");
     syncControls();
+    if (!row && kind === "self") syncLeague();   // the offer to create it from the league steps aside
     detail.focus();
   }
 
