@@ -936,6 +936,7 @@ def warm_up(c):
 def way(b, name):
     """With tabs the sign-in page shows one way to sign in at a time: open the tab of the form about to be used.
     On a tree without tabs, or on a page with one way only, there is nothing to open."""
+    b.find("#app-sign-in-email")   # the sign-in page is drawn: a tap on "Sign in" elsewhere takes a moment to get here
     b.js("const t = document.querySelector('[data-sign-in-tab=\"" + name + "\"]');"
          " if (t && t.getAttribute('aria-selected') !== 'true') t.click(); return true;")
 
