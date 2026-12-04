@@ -440,6 +440,7 @@ window.CALBLUE_ZH = {
     "Make someone an admin": "任命管理员",
     "Someone has to sign in to the app once before they can be made an admin. After the change they use \"Refresh my access\", or sign out and in again, to get the admin screens.": "对方需要先登录过一次应用，才能被任命为管理员。任命之后，对方点“刷新我的权限”，或者退出后重新登录，就能看到管理员页面。",
     "Find an account by name or email": "按名字或邮箱找账号",
+    "The name is the one the person shows on the sign-up lists.": "名字指的是对方在报名名单上显示的名字。",
     "Type at least two letters of the name or email.": "请至少输入名字或邮箱的两个字母。",
     "No account matches.": "没有匹配的账号。",
     "No account matches. They need to sign in to the app once first.": "没有匹配的账号。对方需要先登录一次应用。",

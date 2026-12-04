@@ -113,7 +113,7 @@ function run(argv) {
   evaluate(`presetLogicTests({ PRESET_LIMITS, createPresetService, presetClean, presetClockText, presetDraft, presetName, presetWeekday }, { test, assert, equal, testAsync });`);
   evaluate(source("app/js/admins.js"));
   evaluate(source("app/tests/admins.data.test.js"));
-  evaluate(`adminDataTests({ adminSearchPattern, createAdminService }, { testAsync });`);
+  evaluate(`adminDataTests({ adminSearchPattern, adminShownName, createAdminService }, { testAsync });`);
   evaluate(source("app/js/fees.js"));
   evaluate(source("app/tests/fees.logic.js"));
   evaluate(source("app/tests/fees.data.test.js"));

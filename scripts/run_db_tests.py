@@ -262,6 +262,26 @@ def contract_calls(today):
                                         "where roles @> array['admin'] order by display_name, id limit 200")),
         ("admins.find", 31, admin, rows("select id,display_name,email,roles from public.profiles "
                                         "where email ilike '%contract-3%' order by display_name, id limit 20")),
+        # The page shows each account by the name of its player profile, and finds an account by that
+        # name. These are the page's other questions, each as the admin asks it.
+        ("admins.list.names", 31, admin, rows("select account_id,display_name from public.players "
+                                              f"where account_id in ('{race_id(31)}') limit 1")),
+        ("admins.find.players", 31, admin, rows("select account_id,display_name from public.players "
+                                                "where display_name ilike '%contract-3%' and account_id is not null "
+                                                "order by display_name, account_id limit 20")),
+        ("admins.find.names", 31, admin, rows("select account_id,display_name from public.players where account_id in ("
+                                              + ",".join(f"'{race_id(number)}'" for number in range(31, 37)) + ") limit 6")),
+        # "sam ex" is in no account's own name and in no email: only Sam's player profile has it.
+        ("admins.name.profiles", 31, admin, rows("select id,display_name,email,roles from public.profiles "
+                                                 "where display_name ilike '%sam ex%' or email ilike '%sam ex%' "
+                                                 "order by display_name, id limit 20")),
+        ("admins.name.players", 31, admin, rows("select account_id,display_name from public.players "
+                                                "where display_name ilike '%sam ex%' and account_id is not null "
+                                                "order by display_name, account_id limit 20")),
+        ("admins.name.account", 31, admin, rows("select id,display_name,email,roles from public.profiles "
+                                                f"where id in ('{race_id(32)}') limit 1")),
+        ("admins.name.names", 31, admin, rows("select account_id,display_name from public.players "
+                                              f"where account_id in ('{race_id(32)}') limit 1")),
         ("admins.set", 31, admin, f"with written as (update public.profiles set roles = array['admin'] "
                                   f"where id = '{race_id(32)}' and roles @> array[]::text[] and roles <@ array[]::text[] "
                                   f"returning id,display_name,email,roles) select '{CONTRACT_MARK}' || "

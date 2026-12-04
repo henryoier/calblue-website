@@ -2,6 +2,7 @@
 // All wording here is new copy.
 import { html, mount } from "../js/dom.js";
 import { createNotice } from "../js/notice.js";
+import { adminShownName } from "../js/admins.js";
 import { leagueLinksBlock } from "./league-admin.js";
 
 function adminProblem(code) {
@@ -16,7 +17,8 @@ function adminProblem(code) {
     default: return "Accounts could not be loaded. Check your connection and reload.";
   }
 }
-const adminName = (account) => account.display_name.trim() || account.email;
+// The name people know the account's owner by: the one on the sign-up lists.
+const adminName = adminShownName;
 
 // `league` is the league service (js/league.js). With it, the page also lists who is linked to
 // which league player, and an admin can remove a link (views/league-admin.js).
@@ -36,7 +38,8 @@ export function adminsView(mainEl, { service, context = {}, self = null, league 
       <section class="app-state" aria-labelledby="admins-add"><h2 id="admins-add">Make someone an admin</h2>
         <form data-admins-search class="app-sessions-fields">
           <div class="app-sessions-field"><label for="admins-q">Find an account by name or email</label>
-            <input id="admins-q" name="q" type="search" autocomplete="off" maxlength="80"></div>
+            <p id="admins-q-help" class="app-muted">The name is the one the person shows on the sign-up lists.</p>
+            <input id="admins-q" name="q" type="search" autocomplete="off" maxlength="80" aria-describedby="admins-q-help"></div>
           <button type="submit" class="app-button">Search</button>
         </form>
         <div data-admins-found></div></section>
@@ -66,7 +69,7 @@ export function adminsView(mainEl, { service, context = {}, self = null, league 
     list.setAttribute("aria-busy", busy ? "true" : "false");
   }
   const line = (account, action) => html`<li data-admin-account="${account.id}">
-    <span>${adminName(account)}${account.display_name.trim() ? html` <span class="app-muted">${account.email}</span>` : null}</span>
+    <span>${adminName(account)}${adminName(account) !== account.email ? html` <span class="app-muted">${account.email}</span>` : null}</span>
     ${action}</li>`;
   function render() {
     mount(list, !admins ? null : admins.length === 0 ? html`<p>No account is an admin.</p>`
@@ -103,7 +106,9 @@ export function adminsView(mainEl, { service, context = {}, self = null, league 
     let failed = false;
     try {
       const saved = await service.setAdmin(account.id, admin, { roles: account.roles, self, signal: signal() });
-      message = admin ? `${adminName(saved)} is now an admin.` : `${adminName(saved)} is no longer an admin.`;
+      // By the name the row showed: the saved account row carries no player name.
+      const shown = adminName({ ...saved, player: account.player });
+      message = admin ? `${shown} is now an admin.` : `${shown} is no longer an admin.`;
     } catch (error) {
       message = adminProblem(error?.code);
       failed = true;

@@ -5,6 +5,12 @@
 const ADMIN_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ADMIN_ROLES = ["player", "coach", "referee", "treasurer", "admin", "developer"];
 const ADMIN_COLUMNS = "id,display_name,email,roles";
+// An account's own player profile carries the name its owner typed when they first signed up for
+// a session. An account row's own name is empty unless something set it, so this is the name
+// people know each other by.
+const ADMIN_PLAYER_COLUMNS = "account_id,display_name";
+// How many accounts' players are asked for in one request: the ids travel in the address.
+const ADMIN_NAMES_AT_ONCE = 50;
 
 function adminError(code) {
   const error = new Error(code);
@@ -27,7 +33,19 @@ function adminCleanAccount(source) {
       || !Array.isArray(source.roles) || source.roles.length > ADMIN_ROLES.length
       || source.roles.some((role) => !ADMIN_ROLES.includes(role))) return null;
   return { id: source.id.toLowerCase(), display_name: source.display_name, email: source.email,
-    roles: [...source.roles], admin: source.roles.includes("admin") };
+    roles: [...source.roles], admin: source.roles.includes("admin"), player: "" };
+}
+
+function adminCleanPlayer(source) {
+  if (source === null || typeof source !== "object" || Array.isArray(source)) return null;
+  if (typeof source.account_id !== "string" || !ADMIN_UUID.test(source.account_id)
+      || typeof source.display_name !== "string" || source.display_name.length > 400) return null;
+  return { account_id: source.account_id.toLowerCase(), display_name: source.display_name };
+}
+
+/** The name an account is shown by: its player's name, else the account's own name, else its email. */
+export function adminShownName(account) {
+  return (typeof account?.player === "string" && account.player.trim()) || account.display_name.trim() || account.email;
 }
 
 export function createAdminService({ client, isCurrent = () => true }) {
@@ -40,28 +58,43 @@ export function createAdminService({ client, isCurrent = () => true }) {
     if (!current) throw adminError(sent ? "unconfirmed" : "stale_request");
   }
   const bound = (query, signal) => signal && typeof query?.abortSignal === "function" ? query.abortSignal(signal) : query;
-  async function rows(build, signal, maximum) {
+  async function rows(build, signal, maximum, cleaned = adminCleanAccount) {
     live(signal);
     let response;
     try { response = await bound(build(), signal); } catch { live(signal); throw adminError("load_failed"); }
     live(signal);
     if (response?.error?.code === "42501") throw adminError("access_denied");
     if (!response || response.error || !Array.isArray(response.data) || response.data.length > maximum) throw adminError("load_failed");
-    const clean = response.data.map(adminCleanAccount);
+    const clean = response.data.map(cleaned);
     if (clean.includes(null)) throw adminError("load_failed");
     return clean;
   }
-  const byName = (left, right) => (left.display_name || left.email).localeCompare(right.display_name || right.email)
-    || (left.id < right.id ? -1 : 1);
+  const byName = (left, right) => adminShownName(left).localeCompare(adminShownName(right)) || (left.id < right.id ? -1 : 1);
+
+  /** The same accounts, each with the name of its own player profile ("" when it has none). */
+  async function named(accounts, signal) {
+    const names = new Map();
+    for (let start = 0; start < accounts.length; start += ADMIN_NAMES_AT_ONCE) {
+      const ids = accounts.slice(start, start + ADMIN_NAMES_AT_ONCE).map((account) => account.id);
+      // An account has at most one player profile, so there are never more answers than ids.
+      const players = await rows(() => client.from("players").select(ADMIN_PLAYER_COLUMNS).in("account_id", ids).limit(ids.length),
+        signal, ids.length, adminCleanPlayer);
+      for (const player of players) names.set(player.account_id, player.display_name);
+    }
+    return accounts.map((account) => ({ ...account, player: names.get(account.id) || "" }));
+  }
 
   return {
     /** Every account that is an admin. */
     async list({ signal } = {}) {
-      return (await rows(() => client.from("profiles").select(ADMIN_COLUMNS).contains("roles", ["admin"])
-        .order("display_name", { ascending: true }).order("id", { ascending: true }).limit(200), signal, 200)).sort(byName);
+      return (await named(await rows(() => client.from("profiles").select(ADMIN_COLUMNS).contains("roles", ["admin"])
+        .order("display_name", { ascending: true }).order("id", { ascending: true }).limit(200), signal, 200), signal)).sort(byName);
     },
 
-    /** Up to twenty accounts whose name or email contains the text. */
+    /**
+     * Up to twenty accounts found by the text: in the name of the account's player profile, in the
+     * account's own name, or in its email.
+     */
     async find(text, { signal } = {}) {
       const pattern = adminSearchPattern(text);
       if (!pattern) throw adminError("invalid_search");
@@ -69,7 +102,16 @@ export function createAdminService({ client, isCurrent = () => true }) {
         .order("display_name", { ascending: true }).order("id", { ascending: true }).limit(20), signal, 20);
       const found = new Map();
       for (const account of [...await search("display_name"), ...await search("email")]) found.set(account.id, account);
-      return [...found.values()].sort(byName).slice(0, 20);
+      // Players with that name who have an account. A name added to a list without an account has none.
+      const players = await rows(() => client.from("players").select(ADMIN_PLAYER_COLUMNS).ilike("display_name", pattern)
+        .not("account_id", "is", null).order("display_name", { ascending: true }).order("account_id", { ascending: true }).limit(20),
+        signal, 20, adminCleanPlayer);
+      const missing = [...new Set(players.map((player) => player.account_id))].filter((id) => !found.has(id));
+      if (missing.length) {
+        for (const account of await rows(() => client.from("profiles").select(ADMIN_COLUMNS).in("id", missing).limit(missing.length),
+          signal, missing.length)) found.set(account.id, account);
+      }
+      return (await named([...found.values()], signal)).sort(byName).slice(0, 20);
     },
 
     /**
