@@ -99,8 +99,35 @@ export function authLogicTests(auth, t) {
     }
   });
 
+  t.test("a sign-in email's own link is the hash of its key and the kind email, in the address's query and nowhere else", () => {
+    const key = "pkce_" + "0123456789abcdef".repeat(3) + "01234567";
+    const link = auth.parseAuthCallback({ search: "?token_hash=" + key + "&type=email", hash: "" });
+    t.equal(link.kind, "link");
+    t.equal(link.tokenHash, key);
+    t.equal(auth.parseAuthCallback({ search: "?type=email&token_hash=" + key, hash: "#/sign-in" }).kind, "link", "either order, before the app's own route");
+    t.equal(auth.parseAuthCallback({ search: "?token_hash=" + key + "&type=email&utm_source=mail", hash: "" }).kind, "link",
+      "what a mail program adds is ignored");
+    t.equal(auth.parseAuthCallback({ search: "?token_hash=" + key.slice(5) + "&type=email", hash: "" }).tokenHash, key.slice(5),
+      "a key without the prefix");
+    for (const search of ["?token_hash=" + key, "?token_hash=" + key + "&type=recovery", "?token_hash=" + key + "&type=signup",
+      "?token_hash=" + key + "&type=magiclink", "?token_hash=" + key + "&type=", "?token_hash=" + key + "&type=email&code=abc",
+      "?token_hash=" + key + "&token_hash=" + key + "&type=email", "?token_hash=" + key + "&type=email&type=email",
+      "?token_hash=short&type=email", "?token_hash=&type=email", "?token_hash=" + "a".repeat(257) + "&type=email",
+      "?token_hash=has+space0000000000&type=email", "?token_hash=" + key + "%3Cb%3E&type=email", "?TOKEN_HASH=" + key + "&type=email",
+      "?token_hash=" + key + "&TYPE=email", "?token_hash=" + key + "&type=EMAIL", "?token_hash=" + key + "&type=email&error=denied",
+      "?token_hash=%broken&type=email"]) {
+      t.equal(auth.parseAuthCallback({ search, hash: "" }).kind, "error", search);
+    }
+    for (const hash of ["#token_hash=" + key + "&type=email", "#/sign-in?token_hash=" + key + "&type=email",
+      "#?token_hash=" + key + "&type=email"]) {
+      t.equal(auth.parseAuthCallback({ search: "", hash }).kind, "error", hash);
+      t.equal(auth.parseAuthCallback({ search: "?token_hash=" + key + "&type=email", hash }).kind, "error", "both: " + hash);
+    }
+  });
+
   t.test("factory scrubs callback material synchronously, before any SDK load", () => {
     for (const callback of [{ search: "?code=synthetic-code_123", hash: "#/identity" },
+      { search: "?token_hash=pkce_0123456789abcdef0123456789abcdef&type=email", hash: "" },
       { search: "", hash: "#?code=synthetic-code_123" },
       { search: "?error_description=UNTRUSTED", hash: "#access_token=secret" }]) {
       const environment = authTestEnvironment(callback);

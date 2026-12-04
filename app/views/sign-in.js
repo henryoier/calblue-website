@@ -6,6 +6,8 @@ const LINK_REQUESTED_WITH_CODE = `${LINK_REQUESTED} The email also carries a cod
 // The name on each way's tab.
 const TAB_NAMES = { password: "Password", link: "Email link", code: "Email code" };
 const CALLBACK_FAILED = "That sign-in link could not be used. It may have expired, already been used, or been opened in a different browser. Request a new link below and open it in this browser.";
+// The link of the newer emails is used by pressing a button on this page, in any browser.
+const LINK_FAILED = "That sign-in link has been used already or has expired. A link and its code work once, for one hour. Ask for a new email.";
 
 // The app validates returnTo before passing it here. Keep the rendering boundary
 // fragment-only as well: escaping an attribute does not make an arbitrary URL safe.
@@ -22,7 +24,7 @@ function requestErrorMessage(error) {
     case "invalid_email":
       return "Enter a valid email address, then request a new sign-in link.";
     case "storage_unavailable":
-      return "Allow browser storage for this website, then reload the page and request a new sign-in link. Open the link in this same browser and device.";
+      return "Allow browser storage for this website, then reload the page and request a new sign-in link.";
     case "unsupported_origin":
       return "Sign-in is not available at this website address. Open the official CalBlue members app or contact a CalBlue administrator for the correct link.";
     case "rate_limited":
@@ -45,7 +47,21 @@ function codeErrorMessage(error) {
     case "auth_busy":
       return "Another sign-in request is still finishing. Wait a moment, then try again.";
     default:
-      return "That code did not work. Check it against the newest email for this address. A code works once, and opening the link in the same email uses it up: if you opened the link, request a new email and type its code without opening the link.";
+      return "That code did not work. Check it against the newest email for this address. A code works once, and signing in with the link in the same email uses it up. If that happened, ask for a new email and type its code.";
+  }
+}
+
+// Pressing the button on the page the email's link opens.
+function confirmErrorMessage(error) {
+  switch (error?.code) {
+    case "link_failed":
+      return LINK_FAILED;
+    case "rate_limited":
+      return "Too many attempts. Wait at least one minute, then press the button again.";
+    case "auth_busy":
+      return "Another sign-in request is still finishing. Wait a moment, then try again.";
+    default:
+      return "Sign-in could not be completed. Check your connection and press the button again.";
   }
 }
 
@@ -105,6 +121,7 @@ function callbackErrorMessage(error, authenticated) {
   if (error?.code === "storage_unavailable" || error?.code === "unsupported_origin") {
     return requestErrorMessage(error) + (authenticated ? " Your existing account is still signed in." : "");
   }
+  if (error?.code === "link_failed" && !authenticated) return LINK_FAILED;
   return authenticated
     ? "That sign-in link could not be used. Your existing account is still signed in. Continue with that account, or sign out before requesting a new link for a different account."
     : CALLBACK_FAILED;
@@ -120,6 +137,9 @@ export function signInView(mainEl, {
   verifyCode = null,
   signInWithPassword = null,
   createAccount = null,
+  linkWaiting = false,
+  confirmLink = null,
+  dismissLink = null,
   context = {},
 } = {}) {
   let disposed = false;
@@ -130,6 +150,98 @@ export function signInView(mainEl, {
   const canRequest = available === true && typeof requestLink === "function";
   // Offered only when the app is told the emails carry a code (SIGN_IN_CODE_ENABLED).
   const canVerify = available === true && typeof verifyCode === "function";
+
+  // A sign-in email's link was opened here (js/auth.js, completeLink). One button finishes the
+  // sign-in, and nothing is used up until it is pressed: the page shows that button and no form.
+  if (!authenticated && linkWaiting === true && typeof confirmLink === "function") {
+    const canConfirm = available === true;
+    const canLeave = typeof dismissLink === "function";
+    mount(mainEl, html`
+      <section class="app-state app-sign-in" aria-labelledby="app-sign-in-title" data-sign-in-confirm>
+        <p class="app-eyebrow">Account access</p>
+        <h1 id="app-sign-in-title">Sign in</h1>
+        <div class="app-sign-in-confirm" role="group" aria-labelledby="app-sign-in-confirm-title">
+          <h2 id="app-sign-in-confirm-title">Finish signing in</h2>
+          <p>You opened the link from a CalBlue sign-in email. Press the button to sign in in this browser.</p>
+          ${!canConfirm ? html`<p class="app-error" role="status">Sign-in is temporarily unavailable on this page. Wait a moment, then open the link in the email again.</p>` : null}
+          <div class="app-sign-in-actions">
+            <button class="app-button app-sign-in-confirm-submit" type="button">Sign in here</button>
+            ${canLeave ? html`<button class="app-button app-sign-in-confirm-dismiss" type="button">Sign in another way</button>` : null}
+          </div>
+          <p class="app-sign-in-confirm-status" role="status" aria-live="polite" aria-atomic="true" tabindex="-1"></p>
+          <p class="app-error app-sign-in-confirm-error" role="alert" tabindex="-1" hidden></p>
+        </div>
+        <div class="app-sign-in-guidance">
+          <h2>Asked for the email in WeChat or another app?</h2>
+          ${canVerify
+            ? html`<p>The button signs in this browser, not that app. To be signed in there, go back to it and type the code from the same email on the Email code tab.</p>`
+            : html`<p>The button signs in this browser, not that app.</p>`}
+          <p>The link and the code in an email are one key: once one of them is used, the other stops working.</p>
+        </div>
+      </section>
+    `);
+    const section = mainEl.querySelector(".app-sign-in");
+    const submit = section.querySelector(".app-sign-in-confirm-submit");
+    const dismiss = section.querySelector(".app-sign-in-confirm-dismiss");
+    const status = section.querySelector(".app-sign-in-confirm-status");
+    const problem = section.querySelector(".app-sign-in-confirm-error");
+    const isCurrent = () => routeIsCurrent() && mainEl.contains(section);
+    let busy = false;
+    // The link was refused or has signed in: either way the button has nothing more to do.
+    let finished = false;
+    submit.disabled = !canConfirm;
+
+    async function press() {
+      if (!isCurrent() || busy || finished || !canConfirm) return;
+      busy = true;
+      problem.hidden = true;
+      problem.textContent = "";
+      status.textContent = "Signing in...";
+      submit.disabled = true;
+      if (dismiss) dismiss.disabled = true;
+      try {
+        const result = await confirmLink();
+        if (!isCurrent()) return;
+        if (result?.error) throw result.error;
+        finished = true;
+        // The app shows the signed-in page next; this line is for the moment in between.
+        status.textContent = "Signed in.";
+      } catch (error) {
+        if (!isCurrent()) return;
+        finished = error?.code === "link_failed";
+        status.textContent = "";
+        problem.textContent = confirmErrorMessage(error);
+        problem.hidden = false;
+        problem.focus();
+      } finally {
+        busy = false;
+        if (isCurrent()) {
+          submit.disabled = finished || !canConfirm;
+          if (dismiss) dismiss.disabled = false;
+        }
+      }
+    }
+
+    function leave() {
+      if (!isCurrent() || busy) return;
+      dismissLink();
+    }
+
+    function cleanupConfirm() {
+      if (disposed) return;
+      disposed = true;
+      submit.removeEventListener("click", press);
+      dismiss?.removeEventListener("click", leave);
+      context?.signal?.removeEventListener("abort", cleanupConfirm);
+      submit.disabled = true;
+      if (dismiss) dismiss.disabled = true;
+    }
+
+    submit.addEventListener("click", press);
+    dismiss?.addEventListener("click", leave);
+    context?.signal?.addEventListener("abort", cleanupConfirm, { once: true });
+    return cleanupConfirm;
+  }
   // Offered only when the app is told passwords are on (PASSWORD_SIGN_IN_ENABLED).
   const canPassword = available === true && typeof signInWithPassword === "function";
   const canCreate = canPassword && typeof createAccount === "function";
@@ -176,16 +288,18 @@ export function signInView(mainEl, {
       <p class="app-error app-sign-in-error" role="alert" tabindex="-1" hidden></p>
     </form>
     <div id="app-sign-in-guidance" class="app-sign-in-guidance">
-      <h2>Open the link here</h2>
-      <p>Open the email link in the <strong>same browser and on the same device</strong> that requested it. If your email app opens a different browser, copy the link into this browser instead.</p>
-      <p>Use only the latest link. Each link can be used once and expires. If it no longer works, wait at least one minute and request a new one.</p>
+      <h2>Where the link signs you in</h2>
+      ${canVerify
+        ? html`<p>The link opens a page with one button, and signs in the browser it opens in. If that is not this one, for example because you are inside WeChat, type the code from the same email on the Email code tab instead: that signs in here.</p>`
+        : html`<p>The link opens a page with one button, and signs in the browser it opens in.</p>`}
+      <p>Use only the latest email. Its link works once and expires after an hour. If it no longer works, wait at least one minute and request a new one.</p>
       <p>On a shared device, sign out when you are finished.</p>
     </div>
   `;
   const codePart = canVerify ? html`
     <form class="app-sign-in-form app-sign-in-code" aria-labelledby="app-sign-in-code-title" aria-busy="false" novalidate>
       <h2 id="app-sign-in-code-title">Type the code from the email</h2>
-      <p>Enter your email address and press Send me the code. The email that arrives carries a code as well as a link. Type the code here instead of opening the link, and you are signed in on this page. Use one or the other: opening the link uses the code up.</p>
+      <p>Enter your email address and press Send me the code. The email that arrives carries a code as well as a link. Type the code here and you are signed in on this page. The code and the link are one key: once one of them is used, the other stops working.</p>
       <label for="app-sign-in-code-email">Email address</label>
       <input id="app-sign-in-code-email" name="email" type="email" autocomplete="email"
         inputmode="email" autocapitalize="none" spellcheck="false" maxlength="254">
@@ -217,7 +331,9 @@ export function signInView(mainEl, {
         </div>
       ` : null}
       ${authenticated
-        ? html`<p>You are already signed in.</p><a class="app-link-primary" href="${continueHref(returnTo)}">Continue to the members app</a>`
+        ? html`<p>You are already signed in.</p>
+          ${linkWaiting === true ? html`<p class="app-muted" data-sign-in-link-unused>The link you opened was not used. To sign in with it as a different account, sign out first, then open the link again.</p>` : null}
+          <a class="app-link-primary" href="${continueHref(returnTo)}">Continue to the members app</a>`
         : tabbed ? html`
           <div class="app-sign-in-tabs" role="tablist" aria-label="Ways to sign in">
             ${ways.map((way) => html`<button class="app-sign-in-tab" type="button" role="tab" id="app-sign-in-tab-${way}"
@@ -471,8 +587,8 @@ export function signInView(mainEl, {
         // The code form is for the same address.
         if (codeEmail && !codeEmail.value) codeEmail.value = parts.email.value;
         parts.status.textContent = canVerify
-          ? "Almost done. If this address can have a new account, an email is on its way to it. Open its link in this browser, or type its code on the Email code tab, to finish. If you already have an account, sign in instead."
-          : "Almost done. If this address can have a new account, an email is on its way to it. Open its link in this browser to finish. If you already have an account, sign in instead.";
+          ? "Almost done. If this address can have a new account, an email is on its way to it. Open its link, or type its code on the Email code tab, to finish. If you already have an account, sign in instead."
+          : "Almost done. If this address can have a new account, an email is on its way to it. Open its link to finish. If you already have an account, sign in instead.";
         parts.status.classList.add("app-success");
         parts.status.focus();
       }

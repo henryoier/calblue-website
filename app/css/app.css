@@ -333,18 +333,25 @@ body {
 }
 .app-sign-in-submit,
 .app-sign-in-code-submit,
-.app-sign-in-password-submit {
+.app-sign-in-password-submit,
+.app-sign-in-confirm-submit {
   background: var(--navy, #071b3f);
   color: #fff;
   border-color: var(--navy, #071b3f);
 }
-.app-sign-in-form button:disabled {
+.app-sign-in-form button:disabled,
+.app-sign-in-confirm button:disabled {
   cursor: not-allowed;
   background: #e2e8f0;
   border-color: #94a3b8;
   color: #475569;
 }
 .app-sign-in [hidden] { display: none; }
+/* The page a sign-in email's link opens: one button finishes the sign-in. */
+.app-sign-in-confirm { display: grid; gap: 0.65rem; margin-block: 1.5rem; min-width: 0; }
+.app-sign-in-confirm h2,
+.app-sign-in-confirm p { margin: 0; }
+.app-sign-in-confirm-status:empty { display: none; }
 .app-sign-in-status,
 .app-sign-in-error { margin: 0; }
 .app-sign-in-guidance {

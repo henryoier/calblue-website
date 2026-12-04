@@ -29,7 +29,9 @@ const MESSAGES = {
   callback_failed: "This link could not sign you in. Open it in the same browser where you requested it, or request a new link here.",
   callback_scrub_failed: "The sign-in link could not be cleared safely. Close this tab and open the app again.",
   invalid_code: "Enter the code from the email. It has digits only.",
-  code_failed: "That code did not work. Use the code from the newest email, and do not open that email's link first.",
+  code_failed: "That code did not work. Use the code from the newest email. Signing in with that email's link uses its code up.",
+  link_failed: "That sign-in link has been used already or has expired. Ask for a new email.",
+  link_unavailable: "Sign-in could not be completed. Check your connection and try again.",
   password_missing: "Enter your password.",
   password_failed: "The email or password is not right.",
   password_unavailable: "Sign-in could not be completed. Check your connection and try again.",
@@ -137,14 +139,25 @@ export function parseAuthCallback(location) {
   hash = hash.replace(/^\?/, "");
   const fragment = parameters(hash);
   const keys = new Set(["code", "error", "error_code", "error_description", "access_token", "refresh_token",
-    "provider_token", "provider_refresh_token", "expires_in", "expires_at", "token_type", "type"]);
+    "provider_token", "provider_refresh_token", "expires_in", "expires_at", "token_type", "type", "token_hash"]);
   const relevant = (pair) => keys.has(pair[0].toLowerCase());
   const top = query.pairs.filter(relevant);
   const embedded = fragment.pairs.filter(relevant);
   if (!top.length && !embedded.length) return { kind: "none" };
-  if (!query.valid || !fragment.valid || embedded.length || top.length !== 1 || top[0][0] !== "code"
-      || !/^[A-Za-z0-9._~-]{1,2048}$/.test(top[0][1])) return { kind: "error" };
-  return { kind: "code", code: top[0][1] };
+  if (!query.valid || !fragment.valid || embedded.length) return { kind: "error" };
+  // An older email's link: Supabase checked it and sent back a code that only the browser that
+  // asked for the email can exchange.
+  if (top.length === 1 && top[0][0] === "code" && /^[A-Za-z0-9._~-]{1,2048}$/.test(top[0][1])) {
+    return { kind: "code", code: top[0][1] };
+  }
+  // The email's link as the templates write it now (app/sign-in.md): it comes straight to the app
+  // with the hash of the email's key and the kind "email", and nothing else that matters here.
+  if (top.length === 2) {
+    const hash = top.find((pair) => pair[0] === "token_hash");
+    const type = top.find((pair) => pair[0] === "type");
+    if (hash && type && type[1] === "email" && /^[A-Za-z0-9_-]{16,256}$/.test(hash[1])) return { kind: "link", tokenHash: hash[1] };
+  }
+  return { kind: "error" };
 }
 
 export function createAuthFlow({
@@ -272,6 +285,9 @@ export function createAuthFlow({
     assertSafeToLoad();
     if (callbackTask) return callbackTask;
     if (captured.kind === "none") return Promise.resolve({ handled: false });
+    // A link that carries the key itself is never used by loading the page: it waits for the
+    // person to press the button (completeLink).
+    if (captured.kind === "link") return Promise.resolve({ handled: false, link: true });
     // The loader may be retried without losing the only in-memory copy of code.
     if (!client?.auth?.exchangeCodeForSession) return Promise.reject(failure("request_failed"));
     if (requestTask || verifyTask || passwordTask) return Promise.reject(failure("auth_busy"));
@@ -333,6 +349,59 @@ export function createAuthFlow({
       throw failure(Object.prototype.hasOwnProperty.call(MESSAGES, error?.code) ? error.code : "code_failed");
     }).finally(() => { verifyTask = null; });
     return verifyTask;
+  }
+
+  // The link in the email, as the templates write it now, brings the hash of the email's key to this
+  // page. Opening the page spends nothing: the key is sent only when the person presses the button.
+  // So the link works in whichever browser the mail app opens, a mail program that follows links
+  // uses nothing up, and the code in the same email works until one of the two is used. It needs
+  // no stored request; where this browser did ask, the person goes on to where they were going.
+  const linkWaiting = () => captured.kind === "link";
+
+  function completeLink(client) {
+    if (requestTask || callbackRunning || verifyTask || passwordTask) return Promise.reject(failure("auth_busy"));
+    if (captured.kind !== "link") return Promise.reject(failure("link_failed"));
+    if (!client?.auth?.verifyOtp) return Promise.reject(failure("link_unavailable"));
+    const link = captured;
+    const epoch = generation;
+    verifyTask = Promise.resolve().then(() => exclusive(async () => {
+      if (epoch !== generation) throw failure("auth_busy");
+      assertSafeToLoad();
+      let returnTo = "#/";
+      try {
+        const pending = readPending();
+        if (pending) returnTo = safeReturnTo(pending.returnTo);
+      } catch (_) { /* No storage here: the link still signs in, and leads to the home page. */ }
+      let result;
+      try { result = await client.auth.verifyOtp({ token_hash: link.tokenHash, type: "email" }); }
+      catch (_) { throw failure("link_unavailable"); }
+      if (epoch !== generation) throw failure("auth_busy");
+      const status = result?.error ? result.error.status : null;
+      if (status === 429) throw failure("rate_limited");
+      // The service refused the key: it was used, it is too old, or it never was one. It is of no
+      // further use, so the page stops offering it. Anything else may work on a second press.
+      const refused = typeof status === "number" && status >= 400 && status < 500;
+      if (result?.error || !signedIn(result?.data)) {
+        if (refused || !result?.error) {
+          if (captured === link) captured = { kind: "none" };
+          throw failure("link_failed");
+        }
+        throw failure("link_unavailable");
+      }
+      if (captured === link) captured = { kind: "none" };
+      removePending(); // A link requested in this browser is no longer needed.
+      return { signedIn: true, returnTo };
+    })).catch((error) => {
+      // Only our finite message/code vocabulary leaves the service.
+      throw failure(Object.prototype.hasOwnProperty.call(MESSAGES, error?.code) ? error.code : "link_unavailable");
+    }).finally(() => { verifyTask = null; });
+    return verifyTask;
+  }
+
+  // The person chose another way to sign in: the page stops offering the link. The email's link
+  // can be opened again, and its code still works.
+  function dismissLink() {
+    if (captured.kind === "link") captured = { kind: "none" };
   }
 
   // One password operation at a time, and never beside a link request, a callback or a code.
@@ -427,6 +496,7 @@ export function createAuthFlow({
     removePending();
   }
 
-  return { assertSafeToLoad, requestLink, completeCallback, verifyCode, signInWithPassword, createAccount, setPassword,
+  return { assertSafeToLoad, requestLink, completeCallback, verifyCode, linkWaiting, completeLink, dismissLink,
+    signInWithPassword, createAccount, setPassword,
     clearPending };
 }

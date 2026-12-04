@@ -236,7 +236,7 @@ testAsync("[sign-in password] a new account whose address must be confirmed is t
     t.equal(status.textContent, "Creating your account...");
     await settle();
     t.equal(JSON.stringify(calls), JSON.stringify([["create", "new@example.com", "long enough"]]));
-    t.equal(status.textContent, "Almost done. If this address can have a new account, an email is on its way to it. Open its link in this browser to finish. If you already have an account, sign in instead.");
+    t.equal(status.textContent, "Almost done. If this address can have a new account, an email is on its way to it. Open its link to finish. If you already have an account, sign in instead.");
     t.assert(status.classList.contains("app-success"));
     t.equal(document.activeElement, status);
     t.equal(password.value, "");
@@ -248,7 +248,7 @@ testAsync("[sign-in password] a new account whose address must be confirmed is t
     password.value = "long enough";
     submit(form);
     await settle();
-    t.assert(status.textContent.includes("Open its link in this browser, or type its code on the Email code tab, to finish."), status.textContent);
+    t.assert(status.textContent.includes("Open its link, or type its code on the Email code tab, to finish."), status.textContent);
     t.equal(main.querySelector("#app-sign-in-code-email").value, "new@example.com");
   });
   // On a project that confirms nothing, the new account is signed in at once.

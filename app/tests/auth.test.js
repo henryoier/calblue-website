@@ -359,6 +359,121 @@ testAsync("[auth] one sign-in operation at a time: a code waits for nothing and 
   await rejectsCode(waiting, "auth_busy", t);
 });
 
+// ---- The email's own link: one button, in any browser ------------------------------------------
+const LINK_KEY = "pkce_" + "0123456789abcdef".repeat(3) + "01234567";
+const linkPage = (overrides = {}) => authTestEnvironment({ search: "?token_hash=" + LINK_KEY + "&type=email", hash: "", ...overrides });
+const SIGNED_IN = { data: { session: { access_token: "synthetic-session", user: { id: "one" } } }, error: null };
+
+testAsync("[auth link] opening the email's link uses nothing: it waits, and the button signs in with the key's hash", async (t) => {
+  const environment = linkPage();
+  pending(environment, "#/identity");
+  const flow = auth.createAuthFlow(environment);
+  t.equal(environment.replacements[0], "http://localhost:8080/app/#/sign-in", "the key leaves the address at once");
+  const client = codeClient();
+  client.auth.exchangeCodeForSession = async () => { throw new Error("a link is never exchanged"); };
+  t.equal(JSON.stringify(await flow.completeCallback(client)), JSON.stringify({ handled: false, link: true }));
+  t.equal(JSON.stringify(await flow.completeCallback(null)), JSON.stringify({ handled: false, link: true }), "it needs no client to wait");
+  t.equal(client.calls.length, 0, "loading the page sends nothing");
+  t.equal(flow.linkWaiting(), true);
+  t.equal(environment.storage.getItem(pendingKey) !== null, true, "the request made in this browser is kept until the button is pressed");
+  const result = await flow.completeLink(client);
+  t.equal(JSON.stringify(client.calls), JSON.stringify([{ token_hash: LINK_KEY, type: "email" }]));
+  t.equal(JSON.stringify(result), JSON.stringify({ signedIn: true, returnTo: "#/identity" }));
+  t.equal(flow.linkWaiting(), false);
+  t.equal(environment.storage.getItem(pendingKey), null, "a link requested in this browser is no longer needed");
+  await rejectsCode(flow.completeLink(client), "link_failed", t);
+  t.equal(client.calls.length, 1, "a link that signed in is not sent again");
+});
+
+testAsync("[auth link] the link needs no stored request: another browser, blocked storage and any address sign in", async (t) => {
+  // The browser the mail app opened: nothing was asked for here.
+  const result = await auth.createAuthFlow(linkPage()).completeLink(codeClient());
+  t.equal(JSON.stringify(result), JSON.stringify({ signedIn: true, returnTo: "#/" }));
+  const blocked = linkPage();
+  blocked.storage.getItem = () => { throw new Error("blocked"); };
+  blocked.storage.setItem = () => { throw new Error("blocked"); };
+  blocked.storage.removeItem = () => { throw new Error("blocked"); };
+  t.equal((await auth.createAuthFlow(blocked).completeLink(codeClient())).returnTo, "#/", "blocked storage does not stop a link");
+  const elsewhere = linkPage({ origin: "https://elsewhere.example", pathname: "/app/" });
+  t.equal((await auth.createAuthFlow(elsewhere).completeLink(codeClient())).signedIn, true);
+  const unsafe = linkPage();
+  pending(unsafe, "https://evil.example");
+  t.equal((await auth.createAuthFlow(unsafe).completeLink(codeClient())).returnTo, "#/", "an unsafe stored destination becomes the home page");
+  const old = linkPage();
+  pending(old, "#/identity", 60 * 60 * 1000 + 1);
+  t.equal((await auth.createAuthFlow(old).completeLink(codeClient())).returnTo, "#/", "a request older than an hour is not followed");
+});
+
+testAsync("[auth link] a refused link is spent; a rate limit, a failing service and a dropped connection leave it for another press", async (t) => {
+  const attempt = (answer) => {
+    const flow = auth.createAuthFlow(linkPage());
+    return { flow, done: flow.completeLink(codeClient(answer)) };
+  };
+  const spent = attempt(async () => ({ data: { session: null, user: null },
+    error: { status: 403, code: "otp_expired", message: "Email link is invalid or has expired for secret@example.com" } }));
+  const refused = await rejectsCode(spent.done, "link_failed", t);
+  t.assert(!refused.message.includes("secret@example.com") && !refused.message.includes("invalid"), refused.message);
+  t.equal(spent.flow.linkWaiting(), false, "a refused link is not offered again");
+  for (const answer of [{ data: {}, error: null }, { data: { session: { user: { id: "one" } } }, error: null },
+    { data: { session: { access_token: "x", user: {} } }, error: null }, null,
+    { data: null, error: { status: 400, message: "raw" } }, { data: null, error: { status: 422, message: "raw" } }]) {
+    const nothing = attempt(async () => answer);
+    await rejectsCode(nothing.done, "link_failed", t);
+    t.equal(nothing.flow.linkWaiting(), false, JSON.stringify(answer));
+  }
+  for (const [answer, code] of [
+    [async () => ({ data: null, error: { status: 429, message: "raw secret" } }), "rate_limited"],
+    [async () => ({ data: null, error: { status: 500, message: "raw secret" } }), "link_unavailable"],
+    [async () => ({ data: null, error: { status: 0, name: "AuthRetryableFetchError", message: "raw secret" } }), "link_unavailable"],
+    [async () => ({ data: null, error: { message: "raw secret, no status" } }), "link_unavailable"],
+    [async () => { throw new Error("network secret"); }, "link_unavailable"]]) {
+    const later = attempt(answer);
+    const error = await rejectsCode(later.done, code, t);
+    t.assert(!error.message.includes("secret"), error.message);
+    t.equal(later.flow.linkWaiting(), true, code + ": the link can be pressed again");
+    t.equal((await later.flow.completeLink(codeClient())).signedIn, true, code + ": and then signs in");
+  }
+  const noService = auth.createAuthFlow(linkPage());
+  await rejectsCode(noService.completeLink({ auth: {} }), "link_unavailable", t);
+  await rejectsCode(noService.completeLink(null), "link_unavailable", t);
+  t.equal(noService.linkWaiting(), true);
+  const none = auth.createAuthFlow(authTestEnvironment());
+  t.equal(none.linkWaiting(), false);
+  await rejectsCode(none.completeLink(codeClient()), "link_failed", t);
+  const older = auth.createAuthFlow(authTestEnvironment({ search: "?code=synthetic-code_123" }));
+  t.equal(older.linkWaiting(), false, "an older email's code is not a link to press");
+});
+
+testAsync("[auth link] one sign-in operation at a time; a dismissed link and a sign-out forget it", async (t) => {
+  const gate = deferredAuth();
+  const flow = auth.createAuthFlow(linkPage());
+  const client = codeClient(() => gate.promise);
+  const first = flow.completeLink(client);
+  await rejectsCode(flow.completeLink(client), "auth_busy", t);
+  await rejectsCode(flow.verifyCode(client, "member@example.com", "123456"), "auth_busy", t);
+  await rejectsCode(flow.requestLink(client, "member@example.com"), "auth_busy", t);
+  gate.resolve(SIGNED_IN);
+  t.equal((await first).signedIn, true);
+  t.equal(client.calls.length, 1);
+  // The person chose another way: the page stops offering the link, and nothing was sent.
+  const dismissed = auth.createAuthFlow(linkPage());
+  const unused = codeClient();
+  dismissed.dismissLink();
+  t.equal(dismissed.linkWaiting(), false);
+  await rejectsCode(dismissed.completeLink(unused), "link_failed", t);
+  t.equal(unused.calls.length, 0);
+  t.equal((await dismissed.verifyCode(unused, "member@example.com", "123456")).signedIn, true, "the code of the same email can still be typed");
+  // A sign-out while the link is being checked: the answer is not used, and the link is forgotten.
+  const late = deferredAuth();
+  const cancelled = auth.createAuthFlow(linkPage());
+  const waiting = cancelled.completeLink(codeClient(() => late.promise));
+  await Promise.resolve(); await Promise.resolve();
+  cancelled.clearPending();
+  late.resolve(SIGNED_IN);
+  await rejectsCode(waiting, "auth_busy", t);
+  t.equal(cancelled.linkWaiting(), false);
+});
+
 // ---- Sign-in with a password -------------------------------------------------------------------
 
 const PASSWORD_SESSION = { data: { session: { access_token: "synthetic-session", user: { id: "one" } }, user: { id: "one" } }, error: null };

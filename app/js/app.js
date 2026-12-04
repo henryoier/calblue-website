@@ -264,6 +264,28 @@ export function createApp({ root = document, session = defaultSession, loadClien
         if (!destroyed && result?.signedIn) window.location.hash = safeReturnTo(result.returnTo);
         return result;
       } : null,
+      // A sign-in email's link was opened in this browser: the page shows one button, and the
+      // link is used only when it is pressed. A link the service refuses is of no further use:
+      // the ordinary sign-in page comes back, with the reason on top.
+      linkWaiting: typeof authFlow.linkWaiting === "function" && authFlow.linkWaiting() === true,
+      confirmLink: typeof authFlow.completeLink === "function" ? async () => {
+        try {
+          const result = await authFlow.completeLink(client);
+          callbackError = "";
+          if (!destroyed && result?.signedIn) window.location.hash = safeReturnTo(result.returnTo);
+          return result;
+        } catch (error) {
+          if (!destroyed && error?.code === "link_failed") {
+            callbackError = { code: "link_failed" };
+            void router.render();
+          }
+          throw error;
+        }
+      } : null,
+      dismissLink: typeof authFlow.dismissLink === "function" ? () => {
+        authFlow.dismissLink();
+        if (!destroyed) void router.render();
+      } : null,
     }) },
     { pattern: "/sign-out", title: "Sign out", auth: true, view: async (_params, _query, context) => {
       signingOut = true;

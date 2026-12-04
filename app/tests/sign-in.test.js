@@ -56,9 +56,11 @@ testAsync("[sign-in] email form has a label, native validation, and delivery gui
     t.equal(status.getAttribute("aria-live"), "polite");
     t.assert(!send.disabled);
     t.assert(retry.hidden);
-    t.assert(main.textContent.includes("same browser and on the same device"));
-    t.assert(main.textContent.includes("Use only the latest link"));
-    t.assert(main.textContent.includes("used once and expires"));
+    t.assert(main.textContent.includes("signs in the browser it opens in"));
+    t.assert(!main.textContent.includes("same browser"), "the link is not tied to the browser that asked for it");
+    t.assert(!main.textContent.includes("Email code tab"), "with no code form the page names no code tab");
+    t.assert(main.textContent.includes("Use only the latest email"));
+    t.assert(main.textContent.includes("works once and expires after an hour"));
     t.assert(main.textContent.includes("one minute"));
     t.assert(!main.querySelector('input[type="password"]'));
   });
@@ -402,7 +404,10 @@ testAsync("[sign-in code] the form on the Email code tab sends the email and the
     t.equal(main.querySelector("#app-sign-in-code-title").textContent, "Type the code from the email");
     const about = form.querySelector("p").textContent;
     t.assert(about.startsWith("Enter your email address and press Send me the code."), about);
-    t.assert(about.includes("instead of opening the link") && about.includes("opening the link uses the code up"), about);
+    t.assert(about.includes("Type the code here and you are signed in on this page.")
+      && about.includes("once one of them is used, the other stops working"), about);
+    t.assert(main.querySelector('[data-sign-in-panel="link"]').textContent
+      .includes("type the code from the same email on the Email code tab instead: that signs in here"), "the link's tab says where the code goes");
     t.assert(!/six|\d+[- ]digit/i.test(form.textContent), "the page names no code length: the project decides it");
     t.equal(main.querySelector('label[for="app-sign-in-code"]').textContent, "Code from the email");
     t.equal(code.getAttribute("inputmode"), "numeric");
@@ -554,8 +559,8 @@ testAsync("[sign-in code] each problem selects fixed guidance, and raw errors ar
     ["invalid_code", "Enter the code from the email. It has digits only."],
     ["rate_limited", "Too many attempts. Wait at least one minute, then request a new email and use its code."],
     ["auth_busy", "Another sign-in request is still finishing. Wait a moment, then try again."],
-    ["code_failed", "That code did not work. Check it against the newest email for this address. A code works once, and opening the link in the same email uses it up: if you opened the link, request a new email and type its code without opening the link."],
-    ["something_else", "That code did not work. Check it against the newest email for this address. A code works once, and opening the link in the same email uses it up: if you opened the link, request a new email and type its code without opening the link."]];
+    ["code_failed", "That code did not work. Check it against the newest email for this address. A code works once, and signing in with the link in the same email uses it up. If that happened, ask for a new email and type its code."],
+    ["something_else", "That code did not work. Check it against the newest email for this address. A code works once, and signing in with the link in the same email uses it up. If that happened, ask for a new email and type its code."]];
   for (const [code, text] of cases) {
     const verifyCode = async () => { const error = new Error("raw secret@example.com detail"); error.code = code; throw error; };
     await withCode({ verifyCode }, async ({ form, error, status, button }) => {
@@ -591,4 +596,169 @@ testAsync("[sign-in code] a second press while checking sends nothing, and leavi
       await settle();
       t.equal(status.textContent, "Checking the code...", "the late answer changed nothing");
     });
+});
+
+// ---- The page a sign-in email's link opens: one button -------------------------------------------
+const LINK_FAILED = "That sign-in link has been used already or has expired. A link and its code work once, for one hour. Ask for a new email.";
+async function drain() { for (let turn = 0; turn < 10; turn += 1) await Promise.resolve(); }
+
+async function withConfirm(options, run) {
+  const calls = { confirm: 0, dismiss: 0 };
+  await withSignIn({ linkWaiting: true, verifyCode: async () => ({ signedIn: true, returnTo: "#/" }),
+    confirmLink: async () => { calls.confirm += 1; return { signedIn: true, returnTo: "#/" }; },
+    dismissLink: () => { calls.dismiss += 1; }, ...options }, async (elements) => {
+    const { main } = elements;
+    await run({ ...elements, calls, button: main.querySelector(".app-sign-in-confirm-submit"),
+      other: main.querySelector(".app-sign-in-confirm-dismiss"), status: main.querySelector(".app-sign-in-confirm-status"),
+      error: main.querySelector(".app-sign-in-confirm-error") });
+  });
+}
+
+testAsync("[sign-in link] the page the email's link opens has one button and no form, and says which browser it signs in", async (t) => {
+  await withConfirm({}, async ({ main, form, button, other, status, error, calls }) => {
+    t.equal(form, null, "no form: there is nothing to type");
+    t.equal(main.querySelectorAll('[role="tab"]').length, 0);
+    t.equal(main.querySelector("h1").textContent, "Sign in");
+    t.equal(main.querySelector("#app-sign-in-confirm-title").textContent, "Finish signing in");
+    t.equal(main.querySelector(".app-sign-in-confirm").getAttribute("aria-labelledby"), "app-sign-in-confirm-title");
+    t.equal(button.textContent, "Sign in here");
+    t.equal(button.type, "button");
+    t.equal(button.disabled, false);
+    t.equal(other.textContent, "Sign in another way");
+    t.equal(status.getAttribute("role"), "status");
+    t.equal(status.textContent, "");
+    t.equal(error.hidden, true);
+    t.assert(main.textContent.includes("Press the button to sign in in this browser."), main.textContent);
+    t.assert(main.textContent.includes("go back to it and type the code from the same email on the Email code tab"),
+      "it says where to go to be signed in where the email was asked for");
+    t.assert(main.textContent.includes("once one of them is used, the other stops working"));
+    t.equal(calls.confirm, 0, "showing the page uses nothing");
+  });
+  // Without the code switched on, the page names no code tab.
+  await withConfirm({ verifyCode: null }, async ({ main }) => {
+    t.assert(!main.textContent.includes("Email code tab"), main.textContent);
+    t.assert(main.textContent.includes("The button signs in this browser, not that app."));
+  });
+});
+
+testAsync("[sign-in link] pressing the button signs in once; a second press while it runs sends nothing", async (t) => {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  let calls = 0;
+  await withConfirm({ confirmLink: async () => { calls += 1; await gate; return { signedIn: true, returnTo: "#/" }; } },
+    async ({ button, other, status, calls: counted }) => {
+      button.click();
+      await settle();
+      t.equal(status.textContent, "Signing in...");
+      t.equal(button.disabled && other.disabled, true, "both buttons wait for the answer");
+      button.click();
+      other.click();
+      await settle();
+      t.equal(calls, 1);
+      t.equal(counted.dismiss, 0, "the link is not handed back while it is being used");
+      release();
+      await drain();
+      t.equal(status.textContent, "Signed in.");
+      t.equal(button.disabled, true, "a link that signed in is not pressed again");
+      button.click();
+      await drain();
+      t.equal(calls, 1);
+    });
+});
+
+testAsync("[sign-in link] a refused link says so and cannot be pressed again; other problems leave the button", async (t) => {
+  const failing = (code) => async () => { const error = new Error("raw secret@example.com detail"); error.code = code; throw error; };
+  await withConfirm({ confirmLink: failing("link_failed") }, async ({ button, other, status, error }) => {
+    button.click();
+    await drain();
+    t.equal(error.textContent, LINK_FAILED);
+    t.equal(error.hidden, false);
+    t.equal(document.activeElement, error);
+    t.equal(status.textContent, "");
+    t.equal(button.disabled, true, "the link is of no further use");
+    t.equal(other.disabled, false, "the other ways are one press away");
+  });
+  for (const [code, text] of [["rate_limited", "Too many attempts. Wait at least one minute, then press the button again."],
+    ["auth_busy", "Another sign-in request is still finishing. Wait a moment, then try again."],
+    ["link_unavailable", "Sign-in could not be completed. Check your connection and press the button again."],
+    ["something_else", "Sign-in could not be completed. Check your connection and press the button again."]]) {
+    await withConfirm({ confirmLink: failing(code) }, async ({ button, error }) => {
+      button.click();
+      await drain();
+      t.equal(error.textContent, text, code);
+      t.equal(document.activeElement, error, code);
+      t.equal(button.disabled, false, code + ": another press is possible");
+    });
+  }
+  await withConfirm({ confirmLink: async () => ({ error: { code: "link_failed" } }) }, async ({ button, error }) => {
+    button.click();
+    await drain();
+    t.equal(error.textContent, LINK_FAILED, "a returned error object is a failure");
+    t.equal(button.disabled, true);
+  });
+});
+
+testAsync("[sign-in link] Sign in another way hands the link back, and leaving the page ignores a late answer", async (t) => {
+  await withConfirm({}, async ({ other, calls }) => {
+    other.click();
+    t.equal(calls.dismiss, 1);
+    t.equal(calls.confirm, 0);
+  });
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  await withConfirm({ confirmLink: async () => { await gate; return { signedIn: true, returnTo: "#/" }; } },
+    async ({ button, other, status, cleanup, calls }) => {
+      button.click();
+      await settle();
+      cleanup();
+      t.equal(button.disabled && other.disabled, true, "the buttons are switched off with the page");
+      other.click();
+      t.equal(calls.dismiss, 0);
+      release();
+      await drain();
+      t.equal(status.textContent, "Signing in...", "the late answer changed nothing");
+    });
+});
+
+testAsync("[sign-in link] the button is not offered to a signed-in account, without its function, or when no link waits", async (t) => {
+  await withConfirm({ authenticated: true, returnTo: "#/identity" }, async ({ main, button }) => {
+    t.equal(button, null, "a signed-in account is never switched by a link");
+    t.assert(main.textContent.includes("already signed in"));
+    t.equal(main.querySelector("[data-sign-in-link-unused]").textContent,
+      "The link you opened was not used. To sign in with it as a different account, sign out first, then open the link again.");
+    t.equal(main.querySelector(".app-link-primary").getAttribute("href"), "#/identity");
+  });
+  await withSignIn({ authenticated: true }, async ({ main }) => {
+    t.equal(main.querySelector("[data-sign-in-link-unused]"), null, "no link was opened: nothing is said about one");
+  });
+  for (const options of [{ confirmLink: null }, { linkWaiting: false }, { linkWaiting: "yes" }]) {
+    await withConfirm(options, async ({ main, button, form }) => {
+      t.equal(button, null, JSON.stringify(Object.keys(options)));
+      t.assert(form, "the ordinary sign-in page");
+      t.equal(main.querySelector("[data-sign-in-confirm]"), null);
+    });
+  }
+  await withConfirm({ available: false }, async ({ main, button, calls }) => {
+    t.equal(button.disabled, true);
+    t.assert(main.textContent.includes("Sign-in is temporarily unavailable on this page. Wait a moment, then open the link in the email again."));
+    button.click();
+    await drain();
+    t.equal(calls.confirm, 0);
+  });
+  await withConfirm({ dismissLink: null }, async ({ other, button }) => {
+    t.equal(other, null, "nothing to hand the link back to");
+    t.equal(button.disabled, false);
+  });
+});
+
+testAsync("[sign-in link] a link the service refused shows its reason above the ordinary sign-in page", async (t) => {
+  await withSignIn({ callbackError: { code: "link_failed", message: "PRIVATE" }, verifyCode: async () => ({}) }, async ({ main, form }) => {
+    const notice = main.querySelector('[role="alert"]');
+    t.equal(notice.textContent.trim(), LINK_FAILED);
+    t.assert(form, "a new email can be asked for");
+    t.equal(main.querySelector("[data-sign-in-confirm]"), null);
+  });
+  await withSignIn({ authenticated: true, callbackError: { code: "link_failed" } }, async ({ main }) => {
+    t.assert(main.querySelector('[role="alert"]').textContent.includes("existing account is still signed in"));
+  });
 });

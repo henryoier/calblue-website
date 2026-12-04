@@ -9,8 +9,10 @@ check-in and billing remain placeholders.
 
 - An accessible email form at `#/sign-in`, with sending, generic success, retry and error states.
   Only submitting the form sends a request; viewing the page never sends email.
-- PKCE callback handling before session/profile initialization. A protected route such as
-  `#/identity` returns to that route after sign-in rather than always going home.
+- The link in the email opens the sign-in page with one button, which signs in the browser it is
+  pressed in (see "The email's link" below). An email sent with the older template comes back
+  through a PKCE callback, handled before session/profile initialization. A protected route such
+  as `#/identity` returns to that route after sign-in rather than always going home.
 - Supabase-managed session persistence and automatic token refresh. Reloading the same origin
   restores the login and reloads the signed-in account's own profile.
 - Blank `display_name` is valid: the app uses the account email and explains that editing comes later.
@@ -23,11 +25,15 @@ check-in and billing remain placeholders.
 
 ## Important behavior
 
-Open the email link in the **same browser, browser profile and device** that requested it. The
-browser stores the PKCE verifier. Another browser cannot finish that exchange: request a new link
-there and open the new link there. A new request replaces the verifier; use only the latest link.
-Links are one-time and their expiration is controlled by Supabase. Inbox security scanners can
-consume links; request a replacement if needed. Avoid repeatedly requesting emails while waiting.
+The link in a sign-in email comes straight to the app with the hash of the email's one-time key
+(see "The email's link" below). Opening it uses nothing: the page shows one button, and the key
+is sent when the person presses it. So the link signs in whichever browser it is opened in.
+
+An email sent with the older template leads through Supabase instead, and comes back with a code
+that only the browser that asked for the email can exchange: that browser stores the PKCE
+verifier, and a new request replaces it. The app still finishes such a link, in that browser
+only; opening it anywhere uses the key up. Use only the latest email. Links are one-time and
+their expiration is controlled by Supabase. Avoid repeatedly requesting emails while waiting.
 
 The app stores only a validated destination and timestamps alongside the SDK's own Auth storage;
 it does not store the requested email or callback code in its destination record. The destination
@@ -43,6 +49,64 @@ access-token/refresh-token fragments. Provider error descriptions are not render
 `no-referrer` policy avoids forwarding callback URLs through app resource/navigation referrers.
 The initial callback request still reaches the static host; host logging policies are separate.
 
+## The email's link: one button, in any browser
+
+Until December 2026 the link in the email led to Supabase, which checked it and sent the person
+back with a code that only the browser that had asked for the email could exchange. The first
+person to try the app on a phone created an account in one browser and opened the email's link
+in another. The address was confirmed, that browser could not be signed in, and the link had
+used up the code in the same email. A link tapped in a mail app opens the phone's own browser, so
+everyone who asks for the email inside a chat app meets this.
+
+Now the project's two email templates write the link as
+
+```
+{{ .SiteURL }}?token_hash={{ .TokenHash }}&type=email
+```
+
+It opens the app itself, at the project's Site URL. What happens then:
+
+- The key's hash is taken out of the address before anything else runs and is kept in memory
+  only. A reload forgets it; the link in the email can be opened again.
+- The sign-in page shows **Finish signing in** and one button, **Sign in here**. Nothing has been
+  sent to Supabase at that point: a mail service that opens links to scan them, a preview and a
+  tap by mistake use nothing up, and the code in the same email still works.
+- Pressing the button sends the hash (`verifyOtp` with `token_hash`, type `email`). Supabase
+  checks it, confirms a new address, and answers with the session. It needs no stored request,
+  so the browser the mail app opened is signed in. Where this browser did ask for the email, the
+  person goes on to the page they were heading for; anywhere else, to the home page.
+- The page says which browser the button signs in, and how to be signed in inside the app the
+  email was asked from: go back to it and type the code from the same email.
+- **Sign in another way** puts the link aside and shows the ordinary page.
+- A key Supabase refuses (used already, or older than the project's expiry) is of no further use:
+  the ordinary page comes back with "That sign-in link has been used already or has expired" on
+  top. A failure that may pass (no connection, a failing service, too many attempts) leaves the
+  button for another press.
+- A browser that is signed in is never moved to another account by a link: the page says that the
+  link was not used, and how to use it (sign out, then open it again).
+- Only a well-formed hash with `type=email` in the address's query is taken. Anything else that
+  looks like sign-in material is removed from the address and refused, as before.
+
+**What this gives up.** The older link could sign in only the browser that had asked for it, so
+a link that somebody else passed on did nothing. This one signs in whoever presses the button,
+as the code does for whoever types it. Someone could ask for an email for their own account and
+pass its link on; a person who pressed the button would then be using that other account, and
+what they typed on My identity would be read by its owner. They would see that account's email
+address in the header. For this reason the page never signs in when it loads, and never replaces
+an account that is signed in. Most sign-in links work this way. The club chose a link that works
+in the browser a phone opens over one that is tied to the browser that asked.
+
+**The templates.** In the Supabase dashboard, under Authentication → Emails, the **Magic Link**
+and **Confirm signup** templates (a first-time address gets the second one) lead with the code
+and carry the link second. Each has these two lines; the words around them are the club's own:
+
+```html
+<p>{{ .Token }}</p>
+<p><a href="{{ .SiteURL }}?token_hash={{ .TokenHash }}&amp;type=email">Sign in</a></p>
+```
+
+The app has to be live before the templates change: an app from before this change does not
+know the new link. The other way round is safe, because the app still finishes an older link.
 
 ## One way at a time
 
@@ -69,16 +133,17 @@ Email link and 1183 px on Email code, on a phone 844 px high (menu and footer in
 
 ## Sign-in with a code
 
-The email link only works in the browser that asked for it. A link tapped inside a chat app or a
-mail app often opens somewhere else, and that browser cannot finish the sign-in. The same email
-can carry a code instead: typing it on the sign-in page signs in whichever browser it is typed
-into.
+The link in the email signs in the browser it opens in. A link tapped in a mail app opens the
+phone's own browser, which is not where a person who asked from inside a chat app was. The same
+email carries a code: typing it on the sign-in page signs in whichever browser it is typed into,
+so the person stays where they are.
 
 **The link and the code are one key.** Supabase issues one one-time token per email and shows it
-twice: inside the link, and as the code. Opening the link uses the token up, in any browser, also
-in one that cannot finish the sign-in. The code from that email is then refused. So a person
-uses one or the other, and after a link that went wrong they need a new email. The page says so.
-A mail service that opens links to scan them uses the token up the same way.
+twice: its hash inside the link, and the code. Whichever is used first uses the token up: after
+the link's button has signed in, the code is refused, and after the code has signed in, the
+link's button is. So a person uses one or the other. The page says so. Opening the link's page
+without pressing its button uses nothing. (With the older template, opening the link used the
+token up, in any browser, also in one that could not finish the sign-in.)
 
 **Switched on** for the try-out of December 2026: `SIGN_IN_CODE_ENABLED` in `config.js` is `true`.
 With it `false` the sign-in page offers no code. The form is only of use when the project's
@@ -88,12 +153,8 @@ no email holds.
 What the project's owner did to switch it on, in this order:
 
 1. In the Supabase dashboard, under Authentication → Emails, open the **Magic Link** template and
-   the **Confirm signup** template (a first-time address gets the second one). Add this line to
-   each and save. Leave the rest of each template as it is.
-
-   ```html
-   <p>Or type this code on the sign-in page instead of opening the link: <strong>{{ .Token }}</strong></p>
-   ```
+   the **Confirm signup** template (a first-time address gets the second one). Each must show
+   `{{ .Token }}`: see "The templates" under "The email's link" above.
 
 2. Set `SIGN_IN_CODE_ENABLED` to `true` in `config.js`.
 
@@ -111,13 +172,14 @@ How it works:
   digits.
 
 Tried in a real browser against a local Supabase (its Auth service, its mail catcher, both
-templates with the line above): a first-time address and a returning one sign in with the code;
-a link opened in another browser is refused there, and it uses up that email's code; the code of
-the next email signs in; a wrong code is refused.
+templates with the code and the link above): a first-time address and a returning one sign in
+with the code; the link opened in another browser shows the button and uses nothing, and the
+code of that same email then signs in where it was asked for; the link of another email, with its
+button pressed in the other browser, signs that browser in, and the code of that email is then
+refused; a wrong code is refused.
 
 Not tested: an email delivered to a real inbox, and the browser inside a chat app. After
-switching it on, try it once: request an email, type its code without opening the link, and
-check that you are signed in.
+switching it on, try it once: request an email, type its code, and check that you are signed in.
 
 ## Sign-in with a password
 
@@ -133,8 +195,8 @@ What a person sees when it is on:
 - **The sign-in page** opens on the Password tab, "Sign in with your password": email address and
   password. The email link and the code are on the tabs beside it (see "One way at a time" below).
 - **"Create an account instead"** turns the same form into the one for a new account. Where the
-  project confirms addresses, the page then says that an email is on its way; opening its link in
-  the same browser, or typing its code, finishes the account and signs the person in. Where the
+  project confirms addresses, the page then says that an email is on its way; opening its link and
+  pressing the button, or typing its code, finishes the account and signs the person in. Where the
   project confirms nothing, the person is signed in at once.
 - **My identity** gets a "Password" block: one field, "Save password". An account that has only
   ever used the email link has no password; this sets its first. It also replaces an old one.
@@ -174,7 +236,7 @@ The project's minimum password length should be 8, the same as the app asks for.
 Tried in a real browser against a local Supabase (its Auth service and its mail catcher, "Confirm
 email" on, both templates with the code line): a new account is told that an email is on its way;
 before the address is confirmed its password is refused and the page says why; the confirmation
-link opened in the same browser signs in, and so does the code from that email; after signing out
+link and its button sign in, and so does the code from that email; after signing out
 the email address and the password sign in with no email; a wrong password and an address with no
 account are refused with the same sentence; an account that had only used the email link sets a
 password in My identity and signs in with it; the form and the password block read in Chinese.
@@ -259,8 +321,8 @@ could still be typed into a page that was not sent encrypted.
    `http://localhost:8091/app/#/identity`.
 2. Click **Go to sign in**. Enter an email account you control and click **Send sign-in link**.
    There should be one request, then a generic inbox/spam notice, without revealing account existence.
-3. Open the latest email link in this same browser/profile/device. It should finish at **My identity**
-   (the identity summary/forms), not always at home. Callback credentials must disappear from
+3. Open the latest email link in this same browser and press **Sign in here**. It should finish at
+   **My identity** (the identity summary/forms), not always at home. The key must disappear from
    the address bar. A new account with a blank display name must not crash or show `undefined`.
 4. Visit Members home and reload. You should still be signed in, with your own email/name.
 
@@ -268,10 +330,10 @@ could still be typed into a page that was not sent encrypted.
 
 1. Click **Sign out**. Confirm the success notice, signed-out header, hidden private navigation and
    no old email/name/profile left on the page. Reload: still signed out.
-2. Reopen the already-used email link. It must show a readable recovery message and email form,
-   without a blank page, exposed token or permanent spinner.
-3. Wait at least one minute before requesting a replacement. Test a new link in a different browser:
-   it should explain the failure; requesting a new link in that browser provides a recovery path.
+2. Reopen the already-used email link and press the button. It must show a readable recovery
+   message and the sign-in forms, without a blank page, exposed token or permanent spinner.
+3. Wait at least one minute before requesting a replacement. Open the new link in a different
+   browser: the button signs that browser in, and it lands on the home page.
 4. Also test a genuinely expired link if practical. The exact expiration is a project setting,
    not a timer introduced by this PR. An email that never arrives is an SMTP/rate-limit/dashboard
    investigation, not proof that the callback code is broken.

@@ -65,7 +65,7 @@ function run(argv) {
   evaluate(source("app/tests/identity.logic.js"));
   evaluate(source("app/tests/identity.data.test.js"));
   evaluate(`
-    var identity = { createIdentityService, validateIdentity, identityToday, IDENTITY_LIMITS };
+    var identity = { createIdentityService, validateIdentity, identityToday, identityPicture, IDENTITY_LIMITS };
     identityLogicTests(identity, { test, assert, equal });
     identityDataTests(identity, { testAsync });
   `);
@@ -96,7 +96,7 @@ function run(argv) {
   evaluate(source("app/tests/sessions.data.test.js"));
   evaluate(`
     var sessions = { SESSION_LIMITS, createSessionPeopleService, createSessionService, sessionActionLabel,
-      sessionAttendanceLabel, sessionAvatar, sessionChargeText, sessionChoice, sessionCleanDetail, sessionCleanList,
+      sessionAttendanceLabel, sessionAvatar, sessionChargeText, sessionChoice, sessionChineseName, sessionCleanDetail, sessionCleanList,
       sessionCleanPreview, sessionCleanReport, sessionCleanToFinish, sessionClockText, sessionClubToday,
       sessionCountsText, sessionDate, sessionDayText, sessionFeeText, sessionGuestName, sessionId, sessionListName,
       sessionNamePattern, sessionNotPlayedText, sessionPhoto, sessionPlacesText, sessionPlayedText,
