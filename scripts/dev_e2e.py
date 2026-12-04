@@ -85,6 +85,7 @@ FEATURES = {
     "shipped_on": _has("app/config.js", "export const SESSIONS_ENABLED = true;"),             # the session screens ship switched on for everyone
     "league_shipped": _has("app/config.js", "export const LEAGUE_LINK_ENABLED = true;"),       # ... and so does finding yourself in the league
     "identity_from_league": _has("app/views/identity-league.js", "createIdentity"),            # My identity creates an identity from the league's record
+    "birth_editable": _has("supabase/migrations/0009_date_of_birth.sql"),                      # whoever manages an identity may correct its date of birth
     "presets": _has("app/views/presets.js"),                                     # presets on Manage sessions
 }
 # Sign-in with a password: three invented addresses and invented passwords, on this machine's throwaway stack.
@@ -1959,6 +1960,63 @@ def newcomer(c):
         else:
             r.check(not there, "the league block shows although finding yourself in the league is switched off")
     r.step("My identity has the name that was typed", b, identity, full=True)
+
+    if FEATURES["birth_editable"]:
+        birth_field = "#identity-date_of_birth"
+        saved_birth = "select coalesce(date_of_birth::text, '(none)') from public.players where display_name = 'Robin Newcomer'"
+
+        def open_editor():
+            b.click('[data-identity-action="open"]')
+            b.find(birth_field)
+            return b.js(f"return document.querySelector('{birth_field}').value")
+
+        def set_birth(value):
+            b.js(f"const f = document.querySelector('{birth_field}'); f.value = '{value}';"
+                 " f.dispatchEvent(new Event('input', { bubbles: true })); f.dispatchEvent(new Event('change', { bubbles: true }));")
+
+        def answered():
+            return b.wait("const s = document.querySelector('[data-identity-status]'), e = document.querySelector('[data-identity-error]');"
+                          " return s && s.textContent.trim() && s.textContent.trim() !== 'Saving your identity...' ? 'S:' + s.textContent.trim()"
+                          " : e && !e.hidden && e.textContent.trim() ? 'E:' + e.textContent.trim() : ''", 30, "the form to be answered")
+
+        def fill_in():
+            held = open_editor()
+            r.note("the date of birth field holds: " + (held or "(nothing)") + " · it is a field, not read-only text: "
+                   + str(b.js(f"const f = document.querySelector('{birth_field}'); return f.type === 'date' && !f.readOnly && !f.disabled")))
+            r.check(held == "", "a member who never gave a date of birth has one in the form")
+            r.check(not re.search(r"read-only|only an administrator can correct", b.text("[data-identity-form]") or "", re.I),
+                    "the form still says the date of birth cannot be corrected")
+            set_birth("1994-05-06")
+            b.click('[data-identity-action="save"]')
+            said = answered()
+            r.note("the page says: " + said[2:])
+            r.check(said == "S:Your changes were saved.", "filling in a date of birth was not saved")
+            stored = c.sql(saved_birth)
+            r.note("in the database: " + stored)
+            r.check(stored == "1994-05-06", "the database does not hold the date of birth that was filled in")
+        r.step("Open the identity: the date of birth can be filled in after the identity was created", b, fill_in, full=True)
+
+        def correct():
+            held = open_editor()
+            r.note("opened again, the field holds: " + held)
+            r.check(held == "1994-05-06", "the saved date of birth is not in the form when it is opened again")
+            today = b.js("return new Date().toISOString().slice(0, 10)")
+            set_birth(today)
+            b.click('[data-identity-action="save"]')
+            refused = b.wait("const o = document.querySelector('[data-field-error=\"date_of_birth\"]');"
+                             " return o && !o.hidden && o.textContent.trim() ? o.textContent.trim() : ''", 20, "the date under 18 to be refused")
+            r.note(f"a date under 18 ({today}) is refused on the field: " + refused)
+            r.check(refused.startswith("A guardian must manage a minor's identity."), "a date under 18 was not refused with the guardian sentence")
+            r.check(c.sql(saved_birth) == "1994-05-06", "a refused date of birth changed what the database holds")
+            set_birth("1993-04-05")
+            b.click('[data-identity-action="save"]')
+            b.wait("return !document.querySelector('[data-identity-form]')", 30, "the form to close after saving")
+            said = answered()
+            r.note("the page says: " + said[2:])
+            stored = c.sql(saved_birth)
+            r.note("in the database: " + stored)
+            r.check(said == "S:Your changes were saved." and stored == "1993-04-05", "correcting the date of birth was not saved")
+        r.step("Open it again: a date under 18 is refused, another adult's date is saved", b, correct, full=True)
 
 
 def league(c):
