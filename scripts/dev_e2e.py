@@ -927,18 +927,21 @@ def pickup_wait(c, b, expected, timeout=30):
 
 def admin_places(b, there=True, label="what only an admin is offered"):
     """Wait until this browser shows, or no longer shows, what only an admin is offered: the admin
-    entries of the menu, or, where the menu has four entries, the admin places on the Manage page."""
+    entries of the menu, or, where the menu is short, its Manage entry and the admin places on
+    the Manage page."""
     if FEATURES["manage_menu"]:
+        entry = "document.querySelector('#app-nav a[href=\"#/manage\"]')"
+        if not there:
+            b.wait(f"return !{entry}", 25, label)
+            return
+        b.wait(f"return Boolean({entry})", 25, label + ": the menu's Manage entry")
         if not b.exists("[data-manage]"):
             b.click('#app-nav a[href="#/manage"]')
             b.wait("return Boolean(document.querySelector('[data-manage]'))", 20, "the Manage page")
-        found = "Boolean(document.querySelector('[data-manage] a[href=\"#/admin/fees\"]'))"
-        # Without the role the page itself is still there, with the two places everyone signed in has.
-        gone = "Boolean(document.querySelector('[data-manage]')) && !document.querySelector('[data-manage] a[href=\"#/admin/fees\"]')"
+        b.wait("return Boolean(document.querySelector('[data-manage] a[href=\"#/admin/fees\"]'))", 25, label + ": the admin places on the Manage page")
     else:
         found = "Boolean(document.querySelector('#app-nav a[href=\"#/admin/fees\"]'))"
-        gone = "!document.querySelector('#app-nav a[href=\"#/admin/fees\"]')"
-    b.wait("return " + (found if there else gone), 25, label)
+        b.wait("return " + (found if there else "!" + found), 25, label)
 
 
 def nav(c, b, href):
@@ -946,8 +949,14 @@ def nav(c, b, href):
     organiser or an admin opens is one tap further: on the Manage page."""
     if b.exists(f'#app-nav a[href="{href}"]'):
         b.click(f'#app-nav a[href="{href}"]')
-    elif b.exists('#app-nav a[href="#/manage"]'):
-        b.click('#app-nav a[href="#/manage"]')
+    elif FEATURES["manage_menu"]:
+        # An admin has Manage in the menu. Anyone else who is signed in finds it on the home page.
+        if b.exists('#app-nav a[href="#/manage"]'):
+            b.click('#app-nav a[href="#/manage"]')
+        else:
+            b.click('#app-nav a[href="#/"]')
+            b.find('.app-home-links a[href="#/manage"]')
+            b.click('.app-home-links a[href="#/manage"]')
         b.wait("return Boolean(document.querySelector('[data-manage]'))", 20, "the Manage page")
         if b.exists(f'[data-manage] a[href="{href}"]'):
             b.click(f'[data-manage] a[href="{href}"]')
@@ -1600,15 +1609,14 @@ def admins(c):
 
     def refreshed():
         if FEATURES["manage_menu"]:
-            m.click('#app-nav a[href="#/manage"]')
-            m.wait("return Boolean(document.querySelector('[data-manage]'))", 20, "the Manage page")
-            before = m.js("return [...document.querySelectorAll('[data-manage] .app-manage-list a')].map((a) => a.textContent.trim())")
-            r.note("before refreshing, the member's Manage page has: " + " · ".join(before))
-            r.check(before == ["Manage sessions", "Run sessions"], "a member who is not an admin does not have exactly the two places on Manage")
+            menu = m.js("return [...document.querySelectorAll('#app-nav .app-nav-list a[href^=\"#/\"]')].map((a) => a.textContent.trim())")
+            r.note("before refreshing, the member's menu: " + " · ".join(menu))
+            r.check(menu == ["Home", "Sessions", "My identity"], "a member who is not an admin does not have exactly three entries in the menu")
         m.click("[data-refresh-access]")
         admin_places(m, True, "the admin pages on the member's phone")
         if FEATURES["manage_menu"]:
-            r.note("after refreshing: " + " · ".join(m.js("return [...document.querySelectorAll('[data-manage] .app-manage-list a')].map((a) => a.textContent.trim())")))
+            r.note("after refreshing, the menu: " + " · ".join(m.js("return [...document.querySelectorAll('#app-nav .app-nav-list a[href^=\"#/\"]')].map((a) => a.textContent.trim())"))
+                   + " · the Manage page: " + " · ".join(m.js("return [...document.querySelectorAll('[data-manage] .app-manage-list a')].map((a) => a.textContent.trim())")))
         nav(c, m, "#/admin/admins")
         m.wait("return document.querySelectorAll('[data-admins-list] li').length === 2", 20, "two admins on the list")
         r.note("the member sees: " + " / ".join(m.js("return [...document.querySelectorAll('[data-admins-list] li')].map((li) => li.innerText.replace(/\\s+/g, ' ').trim())")))
@@ -1624,8 +1632,8 @@ def admins(c):
             # The member is on the Admins page: it is taken away, and Manage is back to its two places.
             m.wait("return (document.querySelector('#app h1')?.textContent || '').trim() === 'You do not have access'", 25, "the Admins page to be taken away")
             r.note("the member's page now: " + (m.text("#app h1") or ""))
-            admin_places(m, False, "the admin places to leave the member's Manage page")
-            r.note("the member's Manage page now has: " + " · ".join(m.js("return [...document.querySelectorAll('[data-manage] .app-manage-list a')].map((a) => a.textContent.trim())")))
+            admin_places(m, False, "Manage to leave the member's menu")
+            r.note("the member's menu now: " + " · ".join(m.js("return [...document.querySelectorAll('#app-nav .app-nav-list a[href^=\"#/\"]')].map((a) => a.textContent.trim())")))
         else:
             m.wait("return !document.querySelector('#app-nav a[href=\"#/admin/admins\"]')", 25, "the admin links to leave the member's menu")
             r.note("the member's page now: " + (m.text("#app h1") or ""))
