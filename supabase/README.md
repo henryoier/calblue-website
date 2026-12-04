@@ -29,6 +29,10 @@ Apply migrations in order, once each:
    details under a name and starts a draft from it with only the date left to check; needs 0007. It adds
    one table no client can reach and three functions that refuse everyone but an admin, and creates no
    account, role grant or data.
+9. [0009_date_of_birth.sql](migrations/0009_date_of_birth.sql): the owner's request of 2026-12-03. Read
+   the [date of birth migration and test guide](0009-date-of-birth.md). Whoever manages an identity may
+   correct its date of birth; an identity an account holds for itself stays an adult's. It replaces the
+   body of the released row guard on `players` and nothing else: no table, function, privilege or data.
 
 Migrations 0001–0004 have owner-reported scratch verification; PR #107 recorded the results and
 remaining manual coverage. Migration 0005 still needs its own owner-run execution checks. On a
@@ -88,8 +92,8 @@ python3 scripts/check_sql.py
 python3 -m unittest discover -s tests -v
 ```
 
-Default generation/checking now requires **0001 through 0008**. Sections 11 to 15 append
-forward-only verification, pickup, session, league-link and preset changes without rewriting released sections. Future files require explicit repeatable
+Default generation/checking now requires **0001 through 0009**. Sections 11 to 16 append
+forward-only verification, pickup, session, league-link, preset and date-of-birth changes without rewriting released sections. Future files require explicit repeatable
 `--target` selections; they are not silently created as part of this issue. `--check` never writes
 files or creates directories and fails if a required file is missing or different.
 

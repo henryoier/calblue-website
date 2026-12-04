@@ -4860,3 +4860,72 @@ revoke all on function public.save_session_preset(uuid, text, boolean) from publ
 revoke all on function public.delete_session_preset(uuid) from public, anon, authenticated;
 grant execute on function public.list_session_presets(),
   public.save_session_preset(uuid, text, boolean), public.delete_session_preset(uuid) to authenticated;
+
+
+-- =====================================================================
+-- 16. A DATE OF BIRTH ITS MANAGER CAN CORRECT  (owner request of 2026-12-03 — additive after 0008)
+-- =====================================================================
+
+-- A date of birth was set when an identity was created. After that only an
+-- admin could change it, and no screen let an admin do so: a wrong or missing
+-- date stayed wrong. Whoever manages an identity may now correct its date of
+-- birth: the account itself for its own identity, the guardian for a child's.
+-- Row-level security already limits an update to those two and the admins.
+--
+-- What stays as it was:
+--   - an identity an account holds for itself is an adult's: a date that
+--     makes it a minor's is refused (minor_requires_guardian), as it is when
+--     the identity is created;
+--   - the verification decision and its note are the admins' alone
+--     (player_verification_forbidden);
+--   - the ownership columns cannot change (player_identity_immutable).
+-- A verified identity stays verified when its date of birth is corrected.
+--
+-- This replaces the body of the released guard and nothing else: the function
+-- keeps its owner, its privileges and the trigger that calls it.
+create or replace function public.guard_verification() returns trigger
+language plpgsql security invoker set search_path = '' as $$
+begin
+  if current_user = pg_catalog.pg_get_userbyid((select relowner from pg_catalog.pg_class where oid = tg_relid)) then
+    return new;
+  end if;
+  if auth.uid() is null then
+    raise exception 'authentication_required' using errcode = '42501';
+  end if;
+  if tg_op = 'UPDATE' then
+    if (new.id, new.account_id, new.guardian_account_id, new.claim_code, new.claimed_at, new.created_at)
+       is distinct from
+       (old.id, old.account_id, old.guardian_account_id, old.claim_code, old.claimed_at, old.created_at) then
+      raise exception 'player_identity_immutable' using errcode = '42501';
+    end if;
+  end if;
+  if public.is_admin() then return new; end if;
+  if tg_op = 'INSERT' then
+    if not coalesce((new.account_id = auth.uid() and new.guardian_account_id is null)
+                    or (new.account_id is null and new.guardian_account_id = auth.uid()), false) then
+      raise exception 'player_ownership_forbidden' using errcode = '42501';
+    end if;
+    if new.verification_status <> 'pending' or new.verification_note is not null
+       or new.claim_code is not null or new.claimed_at is not null then
+      raise exception 'player_verification_forbidden' using errcode = '42501';
+    end if;
+    if new.date_of_birth > (current_date - interval '18 years')::date
+       and new.guardian_account_id is null then
+      raise exception 'minor_requires_guardian' using errcode = '42501';
+    end if;
+    new.created_at := now();
+  else
+    if (new.verification_status, new.verification_note)
+       is distinct from (old.verification_status, old.verification_note) then
+      raise exception 'player_verification_forbidden' using errcode = '42501';
+    end if;
+    -- The date of birth can be corrected by whoever manages the identity.
+    -- An identity an account holds for itself stays an adult's.
+    if new.date_of_birth is distinct from old.date_of_birth
+       and new.date_of_birth > (current_date - interval '18 years')::date
+       and new.guardian_account_id is null then
+      raise exception 'minor_requires_guardian' using errcode = '42501';
+    end if;
+  end if;
+  return new;
+end $$;

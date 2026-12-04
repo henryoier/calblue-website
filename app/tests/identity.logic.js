@@ -108,12 +108,37 @@ export function identityLogicTests(identity, t) {
     t.equal(creation({ date_of_birth: "2006-02-28" }, { today: "2024-02-29" }).data.date_of_birth, "2006-02-28");
   });
 
-  t.test("identity DOB is create-only, including attempts to fill a previously blank date", () => {
-    for (const date_of_birth of [null, "", "2000-01-01"]) {
-      const result = validate({ display_name: "Member", date_of_birth });
-      t.assert(Boolean(result.errors.date_of_birth));
-      t.assert(!Object.prototype.hasOwnProperty.call(result.data, "date_of_birth"));
+  t.test("identity DOB can be corrected on an update: checked when it is sent, left alone when it is not", () => {
+    const has = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
+    const untouched = validate({ display_name: "Member" });
+    t.equal(Object.keys(untouched.errors).length, 0);
+    t.assert(!has(untouched.data, "date_of_birth"), "a date that is not sent is not changed");
+    t.equal(validate({ display_name: "Member", date_of_birth: "2000-01-01" }).data.date_of_birth, "2000-01-01");
+    t.equal(validate({ display_name: "Member", date_of_birth: " 2000-01-01 " }).data.date_of_birth, "2000-01-01");
+    // A date can be taken away, and one can be filled in where there was none.
+    for (const blank of [null, ""]) {
+      const result = validate({ display_name: "Member", date_of_birth: blank });
+      t.equal(Object.keys(result.errors).length, 0);
+      t.equal(result.data.date_of_birth, null);
     }
+    // The same checks as when an identity is created.
+    for (const date_of_birth of ["2026-02-29", "2026-09-18", "2026-9-17", {}, 20000101]) {
+      const result = validate({ display_name: "Member", date_of_birth }, { kind: "child" });
+      t.assert(Boolean(result.errors.date_of_birth), String(date_of_birth));
+      t.assert(!has(result.data, "date_of_birth"));
+    }
+    t.assert(Boolean(validate({ display_name: "Member", date_of_birth: "2000-01-01" }, { today: "invalid" }).errors.date_of_birth));
+  });
+
+  t.test("identity DOB on an update: one's own identity stays an adult's, a child's may be a minor's", () => {
+    const update = (date_of_birth, options) => validate({ display_name: "Member", date_of_birth }, options);
+    t.assert(Boolean(update("2008-09-18").errors.date_of_birth), "one day short of eighteen");
+    t.assert(Boolean(update("2008-09-18", { kind: "self" }).errors.date_of_birth));
+    t.equal(update("2008-09-17").data.date_of_birth, "2008-09-17", "eighteen today");
+    t.equal(update("2016-09-17", { kind: "child" }).data.date_of_birth, "2016-09-17");
+    t.equal(update("2000-01-01", { kind: "child" }).data.date_of_birth, "2000-01-01");
+    // Whose identity it is must be said to get the child's rule.
+    t.assert(Boolean(update("2016-09-17", { kind: "somebody" }).errors.date_of_birth));
   });
 
   t.test("identity validation whitelists writes and ignores inherited optional input", () => {

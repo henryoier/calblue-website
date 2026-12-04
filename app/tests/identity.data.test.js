@@ -235,13 +235,52 @@ export function identityDataTests(identity, t) {
     a.assert(Boolean(step(call, "single")));
   });
 
-  t.testAsync("[identity] update cannot send DOB even when blank or unchanged", async (a) => {
-    const client = database();
-    for (const date_of_birth of [null, "", "1990-01-01"]) {
-      const error = await rejectCode(service(client).update(playerA, { display_name: "Member", date_of_birth }), "invalid_identity", a);
-      a.assert(Boolean(error.fields.date_of_birth));
+  t.testAsync("[identity] update sends a corrected date of birth, and one taken away as none", async (a) => {
+    const client = database({ data: row({ date_of_birth: "1991-02-03" }), error: null }, { data: row({ date_of_birth: null }), error: null });
+    const saved = await service(client).update(playerA, { display_name: "Member", date_of_birth: " 1991-02-03 " });
+    a.equal(saved.date_of_birth, "1991-02-03");
+    a.equal(JSON.stringify(step(client.calls[0], "update")[0]), JSON.stringify({ display_name: "Member", date_of_birth: "1991-02-03" }));
+    for (const blank of [""]) {
+      const cleared = await service(client).update(playerA, { display_name: "Member", date_of_birth: blank });
+      a.equal(cleared.date_of_birth, null);
     }
-    a.equal(client.calls.length, 0);
+    a.equal(step(client.calls[1], "update")[0].date_of_birth, null);
+    a.equal(client.calls.length, 2);
+  });
+
+  t.testAsync("[identity] update checks a date of birth before sending it, by whose identity it is", async (a) => {
+    const refused = database();
+    for (const date_of_birth of ["2026-02-31", "not a date", "2999-01-01", identity.identityToday()]) {
+      const error = await rejectCode(service(refused).update(playerA, { display_name: "Member", date_of_birth }), "invalid_identity", a);
+      a.assert(Boolean(error.fields.date_of_birth), date_of_birth);
+    }
+    a.equal(refused.calls.length, 0);
+    // A child's identity may hold a minor's date, when the caller says it is a child's.
+    const child = row({ id: playerB, account_id: null, guardian_account_id: accountA, date_of_birth: "2016-01-01" });
+    const guardian = database({ data: child, error: null });
+    const saved = await service(guardian).update(playerB, { display_name: "Member", date_of_birth: "2016-01-01" }, { kind: "child" });
+    a.equal(saved.date_of_birth, "2016-01-01");
+    a.equal(step(guardian.calls[0], "update")[0].date_of_birth, "2016-01-01");
+    // Unsaid, or said as anything else, the stricter rule applies and nothing is sent.
+    const unsaid = database();
+    await rejectCode(service(unsaid).update(playerB, { display_name: "Member", date_of_birth: "2016-01-01" }), "invalid_identity", a);
+    await rejectCode(service(unsaid).update(playerB, { display_name: "Member", date_of_birth: "2016-01-01" }, { kind: "admin" }), "invalid_identity", a);
+    a.equal(unsaid.calls.length, 0);
+  });
+
+  t.testAsync("[identity] the database's refusal of a minor's date is a problem with the date of birth, not a lost identity", async (a) => {
+    const minor = { data: null, error: { code: "42501", message: "minor_requires_guardian" } };
+    const updating = database(minor);
+    const onUpdate = await rejectCode(service(updating).update(playerA, { display_name: "Member", date_of_birth: "2000-01-01" }), "invalid_identity", a);
+    a.assert(Boolean(onUpdate.fields.date_of_birth));
+    const creating = database({ data: null, error: null }, minor);
+    const onCreate = await rejectCode(service(creating).create("self", form), "invalid_identity", a);
+    a.assert(Boolean(onCreate.fields.date_of_birth));
+    // Any other refusal with the same code is still an identity the account cannot reach.
+    for (const message of ["player_verification_forbidden", "player_identity_immutable", "permission denied for table players", undefined]) {
+      const other = database({ data: null, error: { code: "42501", message } });
+      await rejectCode(service(other).update(playerA, { display_name: "Member", date_of_birth: "2000-01-01" }), "identity_unavailable", a);
+    }
   });
 
   t.testAsync("[identity] explicit opt-in remains a preference and cannot self-verify", async (a) => {
