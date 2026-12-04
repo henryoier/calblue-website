@@ -2598,8 +2598,8 @@ def phone_header(c, b, address, pill, ready=None):
 
 def menu_end(chinese=False):
     """The last three things in the public menu, as a visitor reads them."""
-    if FEATURES["nav_button"]:   # the pages, the language, Join CalBlue, and Sign in as the button
-        return ["English", "加入 CalBlue", "登录"] if chinese else ["中文", "Join CalBlue", "Sign in"]
+    if FEATURES["nav_button"]:   # the pages, Join CalBlue, the language, and Sign in as the button
+        return ["加入 CalBlue", "English", "登录"] if chinese else ["Join CalBlue", "中文", "Sign in"]
     return ["登录", "English", "加入 CalBlue"] if chinese else ["Sign in", "中文", "Join CalBlue"]
 
 
