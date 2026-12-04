@@ -1579,6 +1579,23 @@ def admins(c):
     holder = {}
 
     by_player = FEATURES["admin_by_player"]
+    MENU_JS = "return [...document.querySelectorAll('#app-nav .app-nav-list a[href^=\"#/\"]')].map((a) => a.textContent.trim())"
+
+    if FEATURES["manage_menu"]:
+        def member_manage():
+            m.click('#app-nav a[href="#/"]')
+            m.find('.app-home-links a[href="#/manage"]')
+            menu = m.js(MENU_JS)
+            r.note("a member's menu: " + " · ".join(menu))
+            r.check(menu == ["Home", "Sessions", "My identity"], "a member who is not an admin does not have exactly three entries in the menu")
+            r.note("the home page's line: " + re.sub(r"\s+", " ", m.js("return document.querySelector('.app-home-links a[href=\"#/manage\"]').closest('li').innerText")))
+            m.click('.app-home-links a[href="#/manage"]')
+            m.wait("return Boolean(document.querySelector('[data-manage]'))", 20, "the Manage page")
+            places = m.js("return [...document.querySelectorAll('[data-manage] .app-manage-list a')].map((a) => a.textContent.trim())")
+            r.note("the member's Manage page: " + " · ".join(places) + " · " + (m.text("[data-manage-note]") or "(no note)"))
+            r.check(places == ["Manage sessions", "Run sessions"], "a member who is not an admin does not have exactly the two places on Manage")
+            r.check(m.exists("[data-manage-note]"), "the page does not say whom these places are for")
+        r.step("A member who is not an admin: three entries in the menu; the home page leads to Manage, with two places", m, member_manage, full=True)
 
     def find():
         nav(c, b, "#/admin/admins")
@@ -2246,6 +2263,23 @@ def league(c):
             r.check("联赛关联" in block and "解除关联" in block, "the league links are not in Chinese")
             r.check("Devon Example" in block and "Invented Rovers" in block, "the league's names should stay as the league writes them")
         r.step("The Admins page in Chinese: the league links, with the league's names as written", boss, admin_links_zh, full=True)
+
+        if FEATURES["manage_menu"]:
+            def manage_zh():
+                menu = boss.js("return [...document.querySelectorAll('#app-nav .app-nav-list a[href^=\"#/\"]')].map((a) => a.textContent.trim()"
+                               " + (a.getAttribute('aria-current') ? '=' + a.getAttribute('aria-current') : ''))")
+                r.note("on the Admins page the menu reads: " + " · ".join(menu))
+                r.check(menu == ["首页", "活动", "我的资料", "管理=true"], "the Chinese menu is not 首页 · 活动 · 我的资料 · 管理, with 管理 marked for the Admins page")
+                boss.click('#app-nav a[href="#/manage"]')
+                boss.wait("return Boolean(document.querySelector('[data-manage]'))", 20, "the Manage page")
+                places = boss.js("return [...document.querySelectorAll('[data-manage] .app-manage-list li')].map((li) => li.innerText.replace(/\\s+/g, ' ').trim())")
+                r.note("the Manage page in Chinese: " + (boss.text("#app h1") or "") + " · " + " / ".join(places))
+                r.check(len(places) == 6 and (boss.text("#app h1") or "") == "管理", "the Manage page in Chinese does not have its heading and six places")
+                english = [place for place in places if not re.search(r"[\u3400-\u9fff]", place)]
+                r.check(not english, "a place on the Manage page is not in Chinese: " + " | ".join(english))
+                left = boss.js(LEFT_ENGLISH_JS)
+                r.check(not left, "English left on the Manage page: " + " | ".join(left[:6]))
+            r.step("The Manage page in Chinese, from the menu", boss, manage_zh, full=True)
 
         def admin_links():
             boss.get(APP + "?preview=sessions&lang=en#/admin/admins")
