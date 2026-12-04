@@ -6,6 +6,8 @@ import { html, mount } from "../js/dom.js";
 import { createNotice } from "../js/notice.js";
 import { avatarTemplate, avatarFallback } from "./avatar.js";
 import { leaguePicker } from "./league-picker.js";
+import { sessionShare } from "./session-share.js";
+import { shareText, shareTitle } from "../js/share.js";
 import { SESSION_LIMITS, sessionId, sessionActionLabel, sessionChoice, sessionClockText, sessionDayText,
   sessionFeeText, sessionListName, sessionPlacesText, sessionProblemText, sessionResultText, sessionStateText,
   sessionTypeLabel } from "../js/sessions.js";
@@ -261,8 +263,11 @@ const PROFILE_PROBLEMS = {
 // id. With it, a member who has no profile yet is asked for a name once, here, and signed up with it.
 // `league` is the league service (js/league.js). With it, that member can pick themselves from the
 // NCCSF league's players instead of typing, and their league photo is linked to the new profile.
+// `share` is what the Share button needs from the browser (js/app.js, shareTools): address(hash),
+// translate(text), clipboard, legacyCopy(), send(data) and setTitle(text). Without it the page has
+// no Share button and leaves the page's title alone.
 export function sessionDetailView(mainEl, { service, context = {}, session: requested, signInHref = "#/sign-in",
-  createProfile = null, league = null } = {}) {
+  createProfile = null, league = null, share = null } = {}) {
   mount(mainEl, html`
     <section class="app-sessions app-sessions-detail" aria-labelledby="session-title">
       <p><a href="#/sessions">All sessions</a></p>
@@ -290,6 +295,33 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
   let picker = null;
   let leaguePick = null;
   let leagueNote = "";
+  // The Share part keeps what it shows, too.
+  let shareRoot = null;
+  let sharePart = null;
+
+  // When the session is, as one piece of text: "Sat, Jun 15, 7:00 PM PDT".
+  const whenText = (session) => `${sessionDayText(session)}, ${sessionClockText(session.start_time, session.timezone, true)}`;
+  const shareWords = () => {
+    if (!data || typeof share?.address !== "function") return "";
+    const { session } = data;
+    const address = share.address(sessionHref(session));
+    return !address ? "" : shareText({ title: sessionTitle(session), when: whenText(session), place: sessionPlace(session), address },
+      typeof share.translate === "function" ? share.translate : undefined);
+  };
+
+  function placeShare() {
+    const slot = body.querySelector("[data-session-share]");
+    if (!slot) return;
+    if (!sharePart) {
+      shareRoot = mainEl.ownerDocument.createElement("div");
+      sharePart = sessionShare(shareRoot, { text: shareWords, isCurrent: view.current,
+        link: () => (data ? { title: shareTitle({ title: sessionTitle(data.session), when: whenText(data.session) }),
+          url: share.address(sessionHref(data.session)) } : null),
+        clipboard: share.clipboard || null, legacyCopy: share.legacyCopy || null, send: share.send || null });
+    }
+    slot.append(shareRoot);
+    sharePart.refresh();
+  }
 
   function controls() {
     for (const button of section.querySelectorAll("button")) button.disabled = busy || !available || !key;
@@ -440,6 +472,7 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
         ${session.notes ? html`<p class="app-sessions-notes">${session.notes}</p>` : null}
         ${session.fee > 0 ? html`<p data-session-fee>Fee: ${fee}, charged after the session to those who played.</p>` : null}
         ${viewer.canCheckIn ? html`<p><a href="#/sessions/${session.id}/check-in" data-session-check-in>Run this session: the roster and teams</a></p>` : null}
+        ${share && session.status !== "cancelled" && shareWords() ? html`<div data-session-share></div>` : null}
       </header>
       <section class="app-state" aria-labelledby="session-sign-up-title">
         <h2 id="session-sign-up-title">Sign-up</h2>
@@ -458,6 +491,7 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
         ${people()}
       </section>`);
     placePicker();
+    placeShare();
   }
 
   async function load() {
@@ -473,6 +507,10 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
       if (ticket !== generation || !view.current()) return;
       data = loaded;
       render();
+      // The page's title says which session this is: a chat app that makes a card of a shared page reads it.
+      if (typeof share?.setTitle === "function") {
+        share.setTitle(shareTitle({ title: sessionTitle(loaded.session), when: whenText(loaded.session) }));
+      }
       view.say("");
     } catch (error) {
       if (ticket !== generation || !view.current()) return;
@@ -512,5 +550,6 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
     controllers.write?.abort();
     stopPhotos();
     picker?.dispose();
+    sharePart?.dispose();
   };
 }

@@ -14,6 +14,7 @@ import { createLeagueService } from "./league.js";
 import { FIXTURE_SOURCES, LEAGUE_LINK_ENABLED, LEAGUE_SOURCE, PASSWORD_SIGN_IN_ENABLED, SESSIONS_ENABLED,
   SESSION_PRESETS_ENABLED, SIGN_IN_CODE_ENABLED } from "../config.js";
 import { createPresetService } from "./presets.js";
+import { shareToolsFromPage } from "./share.js";
 import * as defaultSession from "./session.js";
 import { createRouter, navigate, buildHash } from "./router.js";
 import { renderLayout, renderLoading, renderError, renderAccessDenied, renderConnectionStatus } from "./layout.js";
@@ -40,7 +41,8 @@ export function createApp({ root = document, session = defaultSession, loadClien
   loadFixtures = ({ signal } = {}) => draftLoadFixtures((url, init) => fetch(url, init), FIXTURE_SOURCES, { signal }),
   signInCode = SIGN_IN_CODE_ENABLED, passwordSignIn = PASSWORD_SIGN_IN_ENABLED, leagueLink = LEAGUE_LINK_ENABLED,
   createLeague = (options) => createLeagueService({ fetcher: (url, init) => fetch(url, init), url: LEAGUE_SOURCE, ...options }),
-  sessionPresets = SESSION_PRESETS_ENABLED, createPresets = createPresetService } = {}) {
+  sessionPresets = SESSION_PRESETS_ENABLED, createPresets = createPresetService,
+  shareTools = shareToolsFromPage } = {}) {
   // The session screens are shown when they are switched on for everyone, or when this browser
   // asked to preview them (js/preview.js). Either way the database decides what an account may do.
   const previewing = sessionsForEveryone !== true && preview?.on === true;
@@ -194,7 +196,9 @@ export function createApp({ root = document, session = defaultSession, loadClien
     return view(mainEl, { service, context: sessionsContext, signInHref: signInHref(), createProfile, league, ...options });
   }
   const renderSessions = (_params, _query, context) => sessionScreen(sessionsView, {}, context);
-  const renderSession = (params, _query, context) => sessionScreen(sessionDetailView, { session: params.session }, context);
+  // A session's page has a Share button: the text for a chat and the address that opens the session.
+  const renderSession = (params, _query, context) => sessionScreen(sessionDetailView,
+    { session: params.session, share: typeof shareTools === "function" ? shareTools() : null }, context);
   const renderSessionsRun = (_params, _query, context) => sessionScreen(sessionsRunView, {}, context);
   // Finding a member and adding a guest are admin-only in the database; the helper is built for
   // admins only, and the check-in screen offers walk-ins only when the database also says admin.

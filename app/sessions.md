@@ -93,6 +93,32 @@ no translation.
 Clearing the browser's storage loses the secret: the names stay on their lists, and only an
 admin can take them off. A name added this way has no account, so its fee reaches nobody's bill.
 
+## Sharing a session
+
+A session's page has a **Share** button under its details (not for a cancelled session). It opens
+the text for a chat, three lines: the title, when and where, and "Sign up:" with the address that
+opens the session. The app's own words in it (the date, "Place to be confirmed", "Sign up:") are in
+the language the page is shown in; what an organiser typed stays as written. The address carries
+that language (`?lang=zh`), so the people who open it read the page as the sharer did, and nothing
+else of the sharer's address: `js/share.js`.
+
+**Copy the text** puts it on the clipboard. A browser that lets no script copy (some browsers
+inside chat apps) has the text selected and is told to press and hold it. **Share the link…** is
+there where the browser has a share menu of its own (`navigator.share`), and hands it the title
+and the address. On Manage sessions, a session that members can see links to its page.
+
+**The card a chat app draws for the link.** `index.html` carries `og:title`, `og:description` and
+`og:image` (the crest), and the app sets the page's title to the session's title and time once
+the session is loaded. Whether a chat app uses any of it is the chat app's decision:
+
+- The site is static files, so every address of the app is served the same `index.html`. A reader
+  that runs no script sees the same name and picture for every session. Only a page rendered by a
+  server for each session could say more.
+- WeChat lets a page choose its own card only through its JS-SDK, which needs a verified Official
+  Account and a domain with an ICP filing in mainland China. calbluefc.com has neither. Without
+  it, WeChat decides by itself what the card shows, and versions differ. This was not tested on a
+  phone when it was written.
+
 ## The switch and the preview link
 
 - `SESSIONS_ENABLED = true` in `config.js` turns the screens on for everyone. That is how the

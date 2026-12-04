@@ -84,6 +84,7 @@ app/
     fees.js         The fee list for training, pickup and games
     preview.js      The ?preview=sessions link for trying switched-off screens
     device.js       This browser's secret for names added to a list without an account
+    share.js        The text and the address that a session's Share button gives to a chat
     admins.js       Who is an admin, and making another account one
     notice.js       The message bar the session screens share
     drafts.js       Which sessions to suggest next, from past sessions and the league schedules
