@@ -42,14 +42,15 @@ function codeFixture({ hash = "#/sign-in", signInCode, verifyCode } = {}) {
     dispose() { app.destroy(); root.remove(); history.replaceState(null, "", originalUrl); } };
 }
 
-testAsync("[sign-in code app] as shipped the sign-in page offers no code, and an Auth flow without it offers none either", async (t) => {
-  for (const setup of [{ verifyCode: async () => ({ signedIn: true, returnTo: "#/" }) }, { signInCode: true }, { signInCode: false,
-    verifyCode: async () => ({ signedIn: true, returnTo: "#/" }) }]) {
+testAsync("[sign-in code app] as shipped the sign-in page offers the code; switched off, or with an Auth flow without it, it offers none", async (t) => {
+  // The first setup leaves the switch out, which proves what app/config.js does on its own.
+  for (const [setup, offered] of [[{ verifyCode: async () => ({ signedIn: true, returnTo: "#/" }) }, true], [{ signInCode: true }, false],
+    [{ signInCode: false, verifyCode: async () => ({ signedIn: true, returnTo: "#/" }) }, false], [{}, false]]) {
     const view = codeFixture(setup);
     try {
       await view.app.start(); await settle();
       t.equal(view.main.querySelector("h1").textContent, "Sign in");
-      t.equal(view.main.querySelector(".app-sign-in-code"), null, JSON.stringify(Object.keys(setup)));
+      t.equal(Boolean(view.main.querySelector(".app-sign-in-code")), offered, JSON.stringify(Object.keys(setup)));
     } finally { view.dispose(); }
   }
 });

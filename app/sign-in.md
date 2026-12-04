@@ -57,11 +57,12 @@ in one that cannot finish the sign-in. The code from that email is then refused.
 uses one or the other, and after a link that went wrong they need a new email. The page says so.
 A mail service that opens links to scan them uses the token up the same way.
 
-**Switched off.** `SIGN_IN_CODE_ENABLED` in `config.js` is `false`, and the sign-in page is then
-exactly as before. The emails the project sends today carry no code, so offering the form first
-would only confuse.
+**Switched on** for the try-out of December 2026: `SIGN_IN_CODE_ENABLED` in `config.js` is `true`.
+With it `false` the sign-in page offers no code. The form is only of use when the project's
+emails carry the code: without the line below in both templates, the page asks for a code that
+no email holds.
 
-To switch it on, the project's owner does two things, in this order:
+What the project's owner did to switch it on, in this order:
 
 1. In the Supabase dashboard, under Authentication → Emails, open the **Magic Link** template and
    the **Confirm signup** template (a first-time address gets the second one). Add this line to
@@ -71,7 +72,7 @@ To switch it on, the project's owner does two things, in this order:
    <p>Or type this code on the sign-in page instead of opening the link: <strong>{{ .Token }}</strong></p>
    ```
 
-2. Set `SIGN_IN_CODE_ENABLED` to `true` in `config.js` (a one-line pull request).
+2. Set `SIGN_IN_CODE_ENABLED` to `true` in `config.js`.
 
 How it works:
 
@@ -101,8 +102,8 @@ An email each time is slow, and inside a chat app's browser the link often canno
 sign-in at all. With a password a member signs in on the page they are on, and the browser keeps
 them signed in afterwards, as it does today.
 
-**Switched off.** `PASSWORD_SIGN_IN_ENABLED` in `config.js` is `false`. The sign-in page and My
-identity are then exactly as before, and nothing mentions a password.
+**Switched on** for the try-out of December 2026: `PASSWORD_SIGN_IN_ENABLED` in `config.js` is
+`true`. With it `false` the sign-in page and My identity mention no password.
 
 What a person sees when it is on:
 
@@ -134,18 +135,18 @@ How it works:
 - A password signs in at any address the app is served from and with browser storage blocked. It
   needs no redirect address.
 
-**Before switching it on, the owner decides how a new address is confirmed.** In the Supabase
-dashboard, under Authentication, the Email provider has a "Confirm email" switch:
+**How a new address is confirmed is the project's setting, and the owner's decision.** In the
+Supabase dashboard, under Authentication, the Email provider has a "Confirm email" switch:
 
-- **"Confirm email" on** (as the test project is today): a new account must open the link in an
-  email, or type its code, before its password works. This is the setting to launch with. It
-  needs emails that arrive: the built-in mail service sends very few per hour, so set up custom
-  SMTP first (the same step the code needs).
+- **"Confirm email" on** (the owner's choice of 2026-12-03, and how the test project is set): a
+  new account must open the link in an email, or type its code, before its password works. It
+  needs emails that arrive: the built-in mail service sends very few per hour, so custom SMTP
+  comes first (the same step the code needs).
 - **"Confirm email" off**: anyone can create an account for any address, their own or not, and is
   signed in at once. The page then also tells an address that has an account from one that has
   not ("This email address has an account already"). Not for launch.
 
-Then set `PASSWORD_SIGN_IN_ENABLED` to `true` in `config.js` (a one-line pull request).
+The project's minimum password length should be 8, the same as the app asks for.
 
 Tried in a real browser against a local Supabase (its Auth service and its mail catcher, "Confirm
 email" on, both templates with the code line): a new account is told that an email is on its way;
