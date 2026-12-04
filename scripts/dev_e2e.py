@@ -92,6 +92,7 @@ FEATURES = {
     "identity_details": _has("supabase/migrations/0010_player_details.sql"),                   # an identity has its own picture, a Chinese name and contact
     "presets": _has("app/views/presets.js"),                                     # presets on Manage sessions
     "link_button": _has("app/js/auth.js", "token_hash"),                         # the email's link opens a page with one button, in any browser
+    "typed_search": _has("app/views/typed-search.js"),                           # the search fields search while the person types
 }
 if FEATURES["link_button"]:
     # The two templates as the club's project has them from December 2026 (app/sign-in.md, "The email's link"):
@@ -1644,6 +1645,19 @@ def run_session(c):
         act(c, b, lambda: b.select(f'[data-checkin-team="{mason}"]', white), "Mason Member is in White")
     r.step("Move Mason from Black to White, although White is full", b, move)
 
+    if FEATURES["typed_search"]:
+        def typed_walk_in():
+            b.type("#walkin-q", "mas")
+            found = b.wait("const l = document.querySelector('[data-walkin-found] [data-walkin-results]'); return l ? l.innerText.replace(/\\s+/g, ' ').trim() : ''", 20,
+                           "the players found, with no button pressed")
+            r.note("found: " + found)
+            r.check("Mason Member" in found and "already signed up" in found, "typing did not find Mason, who is on the list")
+            typed_field(r, b, "#walkin-q", "mas")
+            b.type("#walkin-q", "m")
+            b.wait("return document.querySelector('[data-walkin-found]').children.length === 0 ? 'yes' : ''", 10, "the results to go when one letter is left")
+            typed_field(r, b, "#walkin-q", "m")
+        r.step("The roster: type part of a name, press nothing: the players appear; one letter left, and they go", b, typed_walk_in, full=True)
+
     def walk_in():
         b.select("#walkin-team", b.js("return [...document.querySelector('#walkin-team').options].find((o) => o.textContent.trim().startsWith('Black'))?.value"))
         r.check(not b.exists("#walkin-present"), "the roster still offers to mark a person present: the club does not take roll")
@@ -1823,14 +1837,19 @@ def admins(c):
         # Where the tree finds accounts that way: by the name on the sign-up lists. The member's email does not hold it.
         typed = "mason" if by_player else "member"
         b.type("#admins-q", typed)
-        b.click('[data-admins-search] button[type="submit"]')
-        holder["id"] = b.wait("return document.querySelector('[data-admin-add]')?.dataset.adminAdd", 20, "the account in the search results")
+        if FEATURES["typed_search"]:
+            # No button is pressed: the results come a moment after the last key.
+            holder["id"] = b.wait("return document.querySelector('[data-admin-add]')?.dataset.adminAdd", 20, "the account in the results, with no button pressed")
+            typed_field(r, b, "#admins-q", typed)
+        else:
+            b.click('[data-admins-search] button[type="submit"]')
+            holder["id"] = b.wait("return document.querySelector('[data-admin-add]')?.dataset.adminAdd", 20, "the account in the search results")
         r.note(f"typed “{typed}”; search result: " + b.text("[data-admins-results]").replace("\n", " "))
         if by_player:
             r.check(b.js("return document.querySelectorAll('[data-admins-results] [data-admin-account]').length") == 1, "the name did not find exactly one account")
             r.check(b.text(f'[data-admin-add="{holder["id"]}"]') == "Make Mason Member an admin", "the account is not offered by its player's name")
-    r.step("Admins: find the member's account" + (" by the name on the sign-up lists" if by_player else " (by email: the tree finds no account by a player's name)"),
-           b, find, full=True)
+    r.step("Admins: find the member's account" + (" by the name on the sign-up lists" if by_player else " (by email: the tree finds no account by a player's name)")
+           + (", by typing alone: no button is pressed" if FEATURES["typed_search"] else ""), b, find, full=True)
 
     def make():
         fine, said = act(c, b, lambda: b.click(f'[data-admin-add="{holder["id"]}"]'))
@@ -1871,6 +1890,20 @@ def admins(c):
             m.wait("return !document.querySelector('#app-nav a[href=\"#/admin/admins\"]')", 25, "the admin links to leave the member's menu")
             r.note("the member's page now: " + (m.text("#app h1") or ""))
     r.step("Remove the role again; the member's admin pages go away", b, remove, full=True)
+
+    if FEATURES["typed_search"]:
+        def verify():
+            nav(c, b, "#/admin/verify")
+            b.wait("return document.querySelector('[data-verification-list]')?.getAttribute('aria-busy') === 'false'", 25, "the queue of identities")
+            r.note("the page opens with: " + (b.text("#verification-results-title") or ""))
+            b.type("#verification-search", "mason")
+            title = b.wait("const t = document.querySelector('#verification-results-title').textContent.trim(); return t.startsWith('Name results') ? t : '';", 20,
+                           "the names found, with no button pressed")
+            rows = b.js("return [...document.querySelectorAll('.app-verification-row h3')].map((h) => h.textContent.trim())")
+            r.note(f"the list is now “{title}”: " + (" / ".join(rows) or "(nobody)"))
+            r.check("Mason Member" in rows, "typing “mason” did not find Mason Member")
+            typed_field(r, b, "#verification-search", "mason")
+        r.step("Verify players: type part of a name, press nothing: the names appear", b, verify, full=True)
 
 
 def weekly(c):
@@ -1940,6 +1973,19 @@ def weekly(c):
         r.note("sign-up part: " + part)
         r.check("You're in" not in part and "had a place" in part, "the page of a cancelled session still tells a signed-up member “You're in”")
     r.step("The member sees the training is cancelled, with the reason, and nothing to press", m, sees_cancelled, full=True)
+
+
+FIELD_JS = ("const f = document.querySelector(arguments[0]); return { keyboard: document.activeElement === f, text: f.value, off: f.disabled,"
+            " bar: (document.querySelector('[data-sessions-status]')?.textContent || '').trim(),"
+            " problem: [...document.querySelectorAll('[data-sessions-error]:not([hidden]), [data-verification-error]:not([hidden])')].map((e) => e.textContent.trim()).join(' ') };")
+
+
+def typed_field(r, b, css, text):
+    """After a search that typing ran: the field still has the keyboard and its text, and no message came up."""
+    state = b.js(FIELD_JS, css)
+    r.note(f"typed “{text}” and pressed nothing; the field afterwards: " + json.dumps(state))
+    r.check(state["keyboard"] and state["text"] == text and not state["off"], "after the results came the field lost the keyboard or its text")
+    r.check(state["bar"] == "" and state["problem"] == "", "a message came up while typing: " + (state["bar"] or state["problem"]))
 
 
 CONFIRM_JS = ("const s = document.querySelector('[data-sign-in-confirm]'); if (!s) return null;"
