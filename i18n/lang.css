@@ -10,8 +10,7 @@ html.lang-pending body { visibility: hidden; }
 
    "Sign in", the way into the members app, has the same two places: each page writes it once in
    the menu and once before the menu button (class signin-bar). Its rules are here, with the
-   switch's, because this file is loaded in every design of the site; a design's own stylesheet is
-   not. */
+   switch's: beside the menu button the two are one row of pills. */
 .lang-switch-bar, .signin-bar { display: none; }
 @media (max-width: 900px) {
   .lang-switch-menu { display: none; }
@@ -48,7 +47,7 @@ html.lang-pending body { visibility: hidden; }
    keep the design. */
 html[data-lang="zh"] :is(h1, h2, h3, h4)[data-zh] { line-height: 1.16 !important; letter-spacing: 0 !important; text-wrap: balance; }
 /* A page or section heading holds a few words in narrow capitals; the same heading in Chinese is
-   as many full squares, so it is drawn smaller, in every design. Without this a four-character
+   as many full squares, so it is drawn smaller. Without this a four-character
    page heading leaves its last character alone on a line at a phone's width. */
 html[data-lang="zh"] :is(h1, h2)[data-zh] { zoom: .72; }
 /* The members app: the switch is the last item of its menu, at the far end of the row. Its

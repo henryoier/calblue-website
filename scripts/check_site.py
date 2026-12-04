@@ -36,13 +36,8 @@ ALBUMS = {
     "kylin-kirin": 28,
     "kylin-dallas-third": 14,
 }
-DESIGN_PAGES = tuple(page for page in PAGES if page.name not in {"design-preview.html", "roster.html"})
-THEME_ASSETS = {
-    "classic": "styles.css",
-    "codex-pro": "designs/codex-pro.css",
-    "musecode-pro": "designs/musecode-pro/theme.css",
-    "floodlight": "designs/floodlight/theme.css",
-}
+# Every page but the redirect is drawn with the site's one stylesheet.
+STYLED_PAGES = tuple(page for page in PAGES if page.name != "roster.html")
 
 
 class PageParser(HTMLParser):
@@ -188,26 +183,19 @@ def main() -> int:
     if not (ROOT / "assets" / "matchday" / "calblue-vs-sf-glens-2026-09-13.webp").exists():
         errors.append("assets/matchday: missing the CalBlue vs SF Glens poster")
 
-    for page in DESIGN_PAGES:
+    # The site has one design. The three alternatives, their picker and the preview page were
+    # removed in December 2026; a page that named one of them again would ask for a missing file.
+    for page in STYLED_PAGES:
         source = page.read_text(encoding="utf-8")
-        if "data-site-stylesheet" not in source:
-            errors.append(f"{page.name}: missing fallback site stylesheet")
+        if not re.search(r'<link rel="stylesheet" href="styles\.css\?v=[0-9a-z]+" />', source):
+            errors.append(f"{page.name}: missing the site stylesheet")
         if "site-nav" in source and "competitions.html" not in source:
             errors.append(f"{page.name}: missing competitions navigation")
-        for asset in ("designs/registry.js", "designs/switcher.js", "designs/switcher.css"):
-            if asset not in source:
-                errors.append(f"{page.name}: missing {asset}")
-
-    registry = (ROOT / "designs" / "registry.js").read_text(encoding="utf-8")
-    for design_id, asset in THEME_ASSETS.items():
-        if f"id: '{design_id}'" not in registry:
-            errors.append(f"designs/registry.js: missing {design_id} design")
-        if not (ROOT / asset).exists():
-            errors.append(f"designs/registry.js: missing theme asset {asset}")
-
-    preview = (ROOT / "design-preview.html").read_text(encoding="utf-8")
-    if "designs/registry.js" not in preview or "switcher=off" not in preview:
-        errors.append("design-preview.html: missing registry-driven embedded previews")
+        for gone in ("designs/", "data-site-stylesheet", "design-preview.html"):
+            if gone in source:
+                errors.append(f"{page.name}: names {gone}, which the site no longer has")
+    if (ROOT / "designs").exists() or (ROOT / "design-preview.html").exists():
+        errors.append("designs/ and design-preview.html were removed: the site has one design")
 
     media_config = (ROOT / "media-config.js").read_text(encoding="utf-8")
     if not re.search(r"baseUrl:\s*'https://[^']+'", media_config):

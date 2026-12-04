@@ -11,10 +11,6 @@ python3 -m http.server 8080
 
 Open `http://localhost:8080`.
 
-For simultaneous desktop and mobile review, open `http://localhost:8080/design-preview.html`. The preview can switch pages and compare the preserved **Classic** site with all three redesigns: **Codex Stadium**, **Muse Pro Stadium**, and **Claude — Floodlight**.
-
-The on-site design picker remembers a visitor's choice. You can also link directly to a design with `?design=classic`, `?design=codex-pro`, `?design=musecode-pro`, or `?design=floodlight`.
-
 Or run the included helper:
 
 ```bash
@@ -164,15 +160,7 @@ competition-swpl.html    Complete upcoming SWPL schedule
 competition-nccsf.html   Complete upcoming NCCSF Fall schedule
 gallery.html             2026 match gallery across five competitions
 gallery-*.html           Individual match albums backed by Cloudflare R2
-styles.css                         Classic responsive visual system
-designs/codex-pro.css              Codex Stadium design layer
-designs/musecode-pro/theme.css     Muse Pro Stadium design
-designs/floodlight/theme.css       Floodlight design
-designs/floodlight/theme.js        Floodlight motion enhancements
-designs/registry.js                Shared design registry
-designs/switcher.js                Persistent multi-design loader and picker
-designs/switcher.css               Theme-neutral picker styling
-design-preview.html                Multi-page desktop/mobile review tool
+styles.css               The site's responsive visual system
 i18n/lang.js             Language switch: the pages as written, or in Chinese
 i18n/zh.js               The Chinese text, keyed by the English text
 i18n/zh-app.js           The members app's Chinese text

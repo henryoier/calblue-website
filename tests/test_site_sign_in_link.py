@@ -6,10 +6,8 @@ import re
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-LINK = '<a href="app/#/sign-in">Sign in</a>'                       # in the footer
-MENU = '<a class="nav-signin" href="app/#/sign-in">Sign in</a>'    # in the menu
+LINK = '<a href="app/#/sign-in">Sign in</a>'                       # in the menu, and in the footer
 PILL = '<a class="signin-bar" href="app/#/sign-in">Sign in</a>'    # beside the menu button, where the menu is folded
-OTHER_DESIGNS = ("designs/codex-pro.css", "designs/musecode-pro/theme.css", "designs/floodlight/theme.css")
 NAV = re.compile(r'<nav class="site-nav".*?</nav>', re.S)
 CONNECT = re.compile(r"<div><span>Connect</span>.*?</div>", re.S)
 
@@ -29,11 +27,11 @@ class SiteSignInLinkTest(unittest.TestCase):
                 menus = NAV.findall(page.read_text(encoding="utf-8"))
                 self.assertEqual(len(menus), 1)
                 menu = menus[0]
-                self.assertEqual(menu.count(MENU), 1)
+                self.assertEqual(menu.count(LINK), 1)
                 self.assertEqual(menu.count("app/#/sign-in"), 1)
                 # The menu ends with its call-to-action button; the language switch is put before that button by a
                 # script, so the order a visitor sees is: the pages, Sign in, the language, Join CalBlue.
-                tail = menu[menu.index(MENU) + len(MENU):]
+                tail = menu[menu.index(LINK) + len(LINK):]
                 self.assertRegex(tail, r'^\s*<a class="button button-small" href="[^"]*#join">Join CalBlue</a>\s*</nav>$')
 
     def test_every_header_has_the_link_beside_the_menu_button(self):
@@ -78,12 +76,10 @@ class SiteSignInLinkTest(unittest.TestCase):
         styles = (ROOT / "styles.css").read_text(encoding="utf-8")
         self.assertRegex(styles, r"@media \(min-width: 901px\) and \(max-width: 1180px\) \{\n  \.site-nav \{ gap: 20px; \}")
         self.assertRegex(styles, r"@media \(min-width: 901px\) and \(max-width: 1000px\) \{\n  \.site-nav \{ gap: 13px; font-size: 13px; \}")
-        # The other designs build on this stylesheet: nothing here may change how their labels wrap.
-        self.assertNotIn("white-space", styles[styles.index(".site-nav {"):styles.index(".site-nav {") + 400])
 
-    def test_the_header_link_is_styled_where_every_design_loads_it(self):
-        # One of the site's designs does not load styles.css, so the rules that show the link beside the menu
-        # button are in i18n/lang.css, which every page loads whatever the design.
+    def test_the_header_link_is_styled_with_the_language_switch(self):
+        # The link beside the menu button and the language switch beside it are one row of two pills:
+        # their rules are together, in i18n/lang.css, which every page loads.
         rules = (ROOT / "i18n" / "lang.css").read_text(encoding="utf-8")
         self.assertNotIn("signin-bar", (ROOT / "styles.css").read_text(encoding="utf-8"))
         # Hidden on a wide screen, shown where the menu folds, hidden again on the narrowest phones.
@@ -99,37 +95,11 @@ class SiteSignInLinkTest(unittest.TestCase):
             with self.subTest(page=page.name):
                 self.assertRegex(page.read_text(encoding="utf-8"), r'<link rel="stylesheet" href="i18n/lang\.css\?v=[0-9a-z]+"')
 
-    def test_the_other_designs_leave_the_link_out_where_their_top_bar_has_no_room(self):
-        # Their menus are wider than the classic one. Up to 1279px the link is left out of the unfolded menu,
-        # and on a phone it is left out from beside the menu button; the footer and the folded menu keep it.
-        for stylesheet in OTHER_DESIGNS:
-            with self.subTest(stylesheet=stylesheet):
-                rules = (ROOT / stylesheet).read_text(encoding="utf-8")
-                menu = rules.index("@media (min-width: 901px) and (max-width: 1279px) {")
-                self.assertRegex(rules[menu:menu + 160], r"\.site-nav \.nav-signin \{ display: none; \}")
-                self.assertRegex(rules[menu:], r"@media \(max-width: (379|600)px\) \{\n[^}]*\.signin-bar \{ display: none; \}")
-                # Nothing else in a design's stylesheet touches the two links.
-                self.assertEqual(rules.count("nav-signin"), 2)    # the comment and the rule
-                self.assertEqual(rules.count("signin-bar"), 3)    # the comment and the two rules
-
-    def test_the_design_switcher_asks_for_each_design_stylesheet_under_one_new_address(self):
-        registry = (ROOT / "designs" / "registry.js").read_text(encoding="utf-8")
-        for stylesheet in OTHER_DESIGNS:
-            with self.subTest(stylesheet=stylesheet):
-                self.assertTrue((ROOT / stylesheet).is_file())
-                self.assertEqual(len(re.findall(re.escape(stylesheet) + r"\?v=[0-9a-z]+", registry)), 1)
-
-    def test_every_page_and_the_design_switcher_ask_for_the_same_stylesheet(self):
-        # The design switcher sets the page's stylesheet again from designs/registry.js. If the two named
-        # different versions, the switcher would put an older, cached stylesheet back.
+    def test_every_page_asks_for_the_same_stylesheet(self):
         asked = set()
-        for source in [*sorted(ROOT.glob("*.html")), ROOT / "designs" / "registry.js"]:
-            asked.update(re.findall(r"""(?<![\w/.-])styles\.css\?v=([0-9a-z]+)""", source.read_text(encoding="utf-8")))
-        self.assertEqual(len(asked), 1, sorted(asked))
-        registry = set()
         for page in sorted(ROOT.glob("*.html")):
-            registry.update(re.findall(r"designs/registry\.js\?v=([0-9a-z]+)", page.read_text(encoding="utf-8")))
-        self.assertEqual(len(registry), 1, sorted(registry))
+            asked.update(re.findall(r"""(?<![\w/.-])styles\.css\?v=([0-9a-z]+)""", page.read_text(encoding="utf-8")))
+        self.assertEqual(len(asked), 1, sorted(asked))
 
 
 if __name__ == "__main__":
