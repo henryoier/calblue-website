@@ -451,11 +451,13 @@ def build_site(target, key, sessions_on, passwords_on=False):
     text = config.read_text()
     changes = [(r'export const SUPABASE_URL = "[^"]*";', f'export const SUPABASE_URL = "{PROXY}";'),
                (r'export const SUPABASE_ANON_KEY = "[^"]*";', f'export const SUPABASE_ANON_KEY = "{key}";'),
-               (r"export const SIGN_IN_CODE_ENABLED = false;", "export const SIGN_IN_CODE_ENABLED = true;")]
+               # Each switch is set to what this copy of the site needs, whatever the tree ships it as.
+               (r"export const SIGN_IN_CODE_ENABLED = (?:false|true);", "export const SIGN_IN_CODE_ENABLED = true;")]
     if sessions_on:
-        changes.append((r"export const SESSIONS_ENABLED = false;", "export const SESSIONS_ENABLED = true;"))
-    if passwords_on and FEATURES["passwords"]:
-        changes.append((r"export const PASSWORD_SIGN_IN_ENABLED = false;", "export const PASSWORD_SIGN_IN_ENABLED = true;"))
+        changes.append((r"export const SESSIONS_ENABLED = (?:false|true);", "export const SESSIONS_ENABLED = true;"))
+    if FEATURES["passwords"]:
+        changes.append((r"export const PASSWORD_SIGN_IN_ENABLED = (?:false|true);",
+                        f"export const PASSWORD_SIGN_IN_ENABLED = {'true' if passwords_on else 'false'};"))
     for pattern, replacement in changes:
         text, count = re.subn(pattern, lambda _match, value=replacement: value, text)
         if count != 1:
