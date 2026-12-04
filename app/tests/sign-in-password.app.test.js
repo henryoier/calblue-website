@@ -47,8 +47,8 @@ function passwordFixture({ hash = "#/sign-in", passwordSignIn, authenticated = f
 const allThree = { signInWithPassword: async () => ({ signedIn: true, returnTo: "#/" }),
   createAccount: async () => ({ signedIn: false, confirm: true }), setPassword: async () => ({ saved: true }) };
 
-testAsync("[sign-in password app] as shipped no page mentions a password, and an Auth flow without it offers none either", async (t) => {
-  for (const setup of [{ flow: allThree }, { passwordSignIn: false, flow: allThree }, { passwordSignIn: true }]) {
+testAsync("[sign-in password app] switched off, or with an Auth flow without it, no page mentions a password", async (t) => {
+  for (const setup of [{ passwordSignIn: false, flow: allThree }, { passwordSignIn: true }, {}]) {
     const view = passwordFixture(setup);
     try {
       await view.app.start(); await settle();
@@ -63,6 +63,24 @@ testAsync("[sign-in password app] as shipped no page mentions a password, and an
       t.equal(identity.main.querySelector("[data-identity-password]").childNodes.length, 0);
     } finally { identity.dispose(); }
   }
+});
+
+testAsync("[sign-in password app] as shipped the sign-in page begins with the password form and My identity has the password block", async (t) => {
+  // The switch is left out, which proves what app/config.js does on its own.
+  const view = passwordFixture({ flow: allThree });
+  try {
+    await view.app.start(); await settle();
+    t.equal(view.main.querySelector("h1").textContent, "Sign in");
+    const forms = [...view.main.querySelectorAll("form")];
+    t.equal(forms.length, 2, "the password form and the email link's form");
+    t.assert(forms[0].classList.contains("app-sign-in-password"), "the password form comes first");
+  } finally { view.dispose(); }
+  const identity = passwordFixture({ flow: allThree, hash: "#/identity", authenticated: true });
+  try {
+    await identity.app.start(); await settle();
+    t.equal(identity.main.querySelector("h1").textContent, "My identity");
+    t.assert(identity.main.querySelector("[data-identity-password]").childNodes.length > 0, "the password block is drawn");
+  } finally { identity.dispose(); }
 });
 
 testAsync("[sign-in password app] switched on, a password is checked with the loaded client, and the person goes where they were going", async (t) => {

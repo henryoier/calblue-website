@@ -16,9 +16,10 @@ export const SUPABASE_CLIENT_VERSION = "2.45.4";
 export const SESSIONS_ENABLED = false;
 
 // Sign-in with the code from the email, for browsers that never receive the link (inside a chat
-// app, for example). Keep this false until the project's two email templates carry the code:
-// app/sign-in.md, "Sign-in with a code".
-export const SIGN_IN_CODE_ENABLED = false;
+// app, for example). On since the try-out of December 2026. The project's two email templates
+// must carry the code, or the form asks for a code no email holds: app/sign-in.md, "Sign-in with
+// a code".
+export const SIGN_IN_CODE_ENABLED = true;
 
 // Linking an identity to the NCCSF league's record of the player, so that their name and photo are
 // filled in (migration 0007). Keep this false until 0007 is applied to the production project and
@@ -30,10 +31,10 @@ export const LEAGUE_SOURCE = "../data/nccsf-league.json";
 // Presets on Manage sessions: what an admin types again every week, kept under a name. They need
 // migration 0008 (supabase/0008-session-presets.md). Keep this false until it is installed.
 export const SESSION_PRESETS_ENABLED = false;
-// Sign-in with a password, and creating an account with one. Keep this false until the owner has
-// decided how new addresses are confirmed on the production project: app/sign-in.md, "Sign-in with
-// a password".
-export const PASSWORD_SIGN_IN_ENABLED = false;
+// Sign-in with a password, and creating an account with one. On since the try-out of December
+// 2026. The project must confirm new addresses ("Confirm email" on) and send its emails through
+// a mail service that delivers: app/sign-in.md, "Sign-in with a password".
+export const PASSWORD_SIGN_IN_ENABLED = true;
 // The league schedules the public site publishes (its sync jobs write them). The drafts screen
 // reads them to suggest the coming games. The addresses are relative to the app's page.
 export const FIXTURE_SOURCES = Object.freeze([
