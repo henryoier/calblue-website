@@ -275,6 +275,8 @@ body {
 .app-sign-in-password h2 { margin: 0; }
 .app-sign-in-password .app-sign-in-password-forgot { margin: 0; }
 .app-sign-in-password-status:empty { display: none; }
+.app-sign-in-code-send-status { margin: 0; }
+.app-sign-in-code-send-status:empty { display: none; }
 #app-sign-in-link-title { margin: 1.5rem 0 0; }
 /* My identity: the block that sets a password. */
 .app-password form { display: grid; gap: 0.6rem; justify-items: start; min-width: 0; }
@@ -305,6 +307,7 @@ body {
   margin-top: 0.35rem;
 }
 .app-sign-in-submit,
+.app-sign-in-code-submit,
 .app-sign-in-password-submit {
   background: var(--navy, #071b3f);
   color: #fff;

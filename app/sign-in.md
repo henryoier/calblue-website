@@ -58,6 +58,10 @@ Email link and 1183 px on Email code, on a phone 844 px high (menu and footer in
   in the code's form, and nothing typed is lost when switching.
 - A sentence that sends a person to another form names its tab ("sign in from the Email link
   tab", "type its code on the Email code tab").
+- **Email code** stands on its own: "Send me the code" under its email field asks for the same
+  email the Email link tab asks for, so a person who wants the code never leaves the tab. The
+  code field takes the keyboard when the email is on its way. Enter in the email field sends the
+  email while no code is typed; with a code typed it signs in.
 - The tabs are buttons in a `tablist`: the Tab key stops at the open one, the left and right
   arrows move along them and wrap around, Home and End go to the first and the last.
 - With the email link alone (both switches off) there is nothing to choose: the page has no tabs
