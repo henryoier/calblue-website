@@ -75,19 +75,6 @@ window.CALBLUE_ZH = {
     "2026 · Fall season": "2026 · 秋季",
     "NCCSF Fall League": "NCCSF 秋季联赛",
 
-    // The design picker (designs/switcher.js, designs/registry.js).
-    "Choose website design": "选择网站设计",
-    "Website design": "网站设计",
-    "Design": "设计",
-    "Design lab": "设计实验室",
-    "Choose your view": "选择外观",
-    "Original CalBlue": "CalBlue 原版",
-    "Classic Blue": "经典蓝",
-    "The existing navy-and-gold editorial design.": "现有的设计：海军蓝配金色，杂志风格。",
-    "Bold stadium editorial with oversized type and sharp match graphics.": "大胆的球场风格：超大字号，锐利的比赛图形。",
-    "Centered matchday presentation inspired by San Ramon FC.": "居中的比赛日版式，灵感来自 San Ramon FC。",
-    "Broadcast matchday styling with electric blue and italic display type.": "转播风格的比赛日设计：电光蓝配斜体标题字。",
-    "Desktop + mobile preview": "桌面与手机预览",
     "Club information": "俱乐部信息",
     "EST. 1996 · BAY AREA · SWPL PACIFIC PREMIER": "成立于 1996 · 湾区 · SWPL PACIFIC PREMIER",
 
@@ -492,8 +479,6 @@ window.CALBLUE_ZH = {
     { "match": "^Open photo (\\d+) of (\\d+)$", "zh": "打开第 $1 张照片，共 $2 张" },
     // Fall 2026
     { "match": "^(Spring|Summer|Fall|Winter) (20\\d{2})$", "zh": "$2 {season:$1}" },
-    // 4 designs
-    { "match": "^(\\d+) designs$", "zh": "$1 套设计" },
     // General, so last: a year before a name, an arrow after a label
     { "match": "^(20\\d{2}) ([A-Z].+)$", "zh": "$1 {t:$2}" },
     { "match": "^(.+) (→|↗)$", "zh": "{t:$1} $2" },
@@ -520,7 +505,5 @@ window.CALBLUE_ZH = {
     // The club, leagues and competitions, by their own names.
     "CalBlue", "CalBlue FC", "SWPL", "NCCSF", "Pacific.", "SWPL Pacific Premier League", "SWPL Pacific", "SWPL Pacific →",
     "Beyond the Game", "Beyond the Game ↗", "Kylin Cup", "Abronzino Cup", "Instagram", "vs", "VS",
-    // The names of the site's designs, in the design picker.
-    "Codex Stadium", "Muse Pro Stadium", "Claude — Floodlight", "Codex", "MuseCode", "Claude",
   ],
 };

@@ -193,7 +193,7 @@ testAsync("[language] with no choice made, the browser's first language decides,
 }));
 
 testAsync("[language] the switch is a link to the same page in the other language", (t) => withPages(async () => {
-  const chinese = await open("fixture.html?lang=zh&design=classic#news");
+  const chinese = await open("fixture.html?lang=zh&poster=1#news");
   const toEnglish = chinese.doc.querySelector(".site-nav [data-lang-switch]");
   t.equal(toEnglish.textContent, "English");
   t.equal(toEnglish.getAttribute("lang"), "en");
@@ -201,7 +201,7 @@ testAsync("[language] the switch is a link to the same page in the other languag
   const address = new URL(toEnglish.href);
   t.equal(address.pathname.split("/").pop(), "fixture.html");
   t.equal(address.searchParams.get("lang"), "en");
-  t.equal(address.searchParams.get("design"), "classic", "the rest of the address is kept");
+  t.equal(address.searchParams.get("poster"), "1", "the rest of the address is kept");
   t.equal(address.hash, "#news");
   const nav = chinese.doc.querySelector(".site-nav");
   t.equal(nav.lastElementChild.className, "button", "the menu's button stays last");

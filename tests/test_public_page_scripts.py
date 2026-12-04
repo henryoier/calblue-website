@@ -43,7 +43,7 @@ def scripts(text):
 
 class PublicPageScriptsTest(unittest.TestCase):
     def test_the_rule_tells_the_sites_own_paths_from_everything_else(self):
-        for address in ("script.js", "i18n/lang.js?v=20261201a", "designs/switcher.js", "../i18n/lang.js", "/album.js"):
+        for address in ("script.js", "i18n/lang.js?v=20261201a", "swpl-schedule.js", "../i18n/lang.js", "/album.js"):
             self.assertTrue(own(address), address)
         for address in ("https://cdn.example/x.js", "http://cdn.example/x.js", "//cdn.example/x.js", " HTTPS://cdn.example/x.js",
                         "data:text/javascript,alert(1)", "javascript:alert(1)", "blob:https://calbluefc.com/1", "\\\\cdn.example\\x.js",
@@ -83,19 +83,6 @@ class PublicPageScriptsTest(unittest.TestCase):
                     continue
                 with self.subTest(page=page.name):
                     self.assertIsNone(ELSEWHERE.search(body), f"a script written into {page.name} names another site")
-
-    def test_what_the_design_switcher_loads_is_the_sites_own(self):
-        # designs/switcher.js adds the stylesheets and the one script a design names in the registry.
-        registry = (ROOT / "designs/registry.js").read_text(encoding="utf-8")
-        named = re.findall(r"""['"]([^'"\s]+\.(?:js|css)(?:\?[^'"]*)?)['"]""", registry)
-        self.assertGreaterEqual(len(named), 4)
-        for address in named:
-            with self.subTest(asset=address):
-                self.assertTrue(own(address), address)
-        switcher = (ROOT / "designs/switcher.js").read_text(encoding="utf-8")
-        self.assertIn("script.src = active.script;", switcher)
-        self.assertIsNone(ELSEWHERE.search(re.sub(r"//[^\n]*", "", switcher).replace("new URL(window.location.href)", "")),
-                          "designs/switcher.js names another site")
 
     def test_no_script_file_of_the_public_site_names_a_script_on_another_site(self):
         files = sorted({ROOT / source.split("?")[0].lstrip("/") for page in public_pages()

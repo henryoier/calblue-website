@@ -27,8 +27,8 @@ DICTIONARY = "i18n/zh.js"
 # (app/tests/zh.guard.js); here the dictionary is read, and the app's page is checked.
 APP_DICTIONARY = "i18n/zh-app.js"
 APP_PAGE = "app/index.html"
-# Not part of the public site: the design review tool and a redirect.
-SKIPPED_PAGES = {"design-preview.html", "roster.html"}
+# Not part of the public site: a redirect.
+SKIPPED_PAGES = {"roster.html"}
 # Pages whose own text is translated in a later step. Their header and footer are checked now.
 # Remove a page from this set when its text is in the dictionary.
 NOT_YET = set()
