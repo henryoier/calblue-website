@@ -79,6 +79,7 @@ FEATURES = {
     "site_pill": _has("i18n/lang.css", ".signin-bar") or _has("styles.css", ".signin-bar"),   # ... and show that link beside the menu button on a phone
     "admin_by_player": _has("app/js/admins.js", "ADMIN_PLAYER_COLUMNS"),        # the Admins page finds an account by its player's name
     "design_rules": _has("designs/codex-pro.css", "nav-signin"),                # the other designs leave Sign in out where it has no room
+    "designs": _has("designs/registry.js"),                                     # the site still has its three other designs and their picker
     "presets": _has("app/views/presets.js"),                                     # presets on Manage sessions
 }
 # Sign-in with a password: three invented addresses and invented passwords, on this machine's throwaway stack.
@@ -2668,7 +2669,25 @@ def site(c):
     # The site's other three designs (the "Design" button). "switcher=off" shows a design without remembering it;
     # "lang=en" because the wide screen was just read in Chinese, and Chinese labels are shorter.
     rules = FEATURES["design_rules"]
-    for design, pill_from in (("codex-pro", 380), ("musecode-pro", 601), ("floodlight", 601)):
+    if not FEATURES["designs"]:
+        # One design: an address someone kept from the days of the picker shows the same page as any other.
+        def old_address():
+            seen = header(c, wide, "index.html?design=floodlight&lang=en", link=linked)
+            plain = wide.js("return { marked: document.documentElement.hasAttribute('data-design'), picker: Boolean(document.querySelector('.design-switcher')),"
+                            " sheets: [...document.querySelectorAll('link[rel=stylesheet]')].map((l) => l.getAttribute('href').split('?')[0]) }")
+            r.note("stylesheets: " + ", ".join(plain["sheets"]))
+            r.check(not plain["marked"] and not plain["picker"], "the page still marks a design or shows the Design button")
+            r.check(not any("designs/" in sheet for sheet in plain["sheets"]), "the page still loads a design's stylesheet")
+            r.check(seen["labels"][-3:] == ["Sign in", "中文", "Join CalBlue"], "the menu is not the one design's: " + " · ".join(seen["labels"]))
+        r.step("An address kept from the design picker (?design=floodlight) shows the site's one design", wide, old_address)
+
+        def no_picker_on_phone():
+            phone_header(c, p, "index.html?lang=en", pill)
+            r.check(not p.exists(".design-switcher"), "the Design button is still on the page")
+            r.note("buttons fixed to the screen: " + json.dumps(p.js("return [...document.querySelectorAll('body *')].filter((e) => getComputedStyle(e).position === 'fixed'"
+                                                                    " && e.getBoundingClientRect().width > 0).map((e) => e.className || e.tagName).slice(0, 8)")))
+        r.step("On a phone: no Design button in the corner", p, no_picker_on_phone)
+    for design, pill_from in ((("codex-pro", 380), ("musecode-pro", 601), ("floodlight", 601)) if FEATURES["designs"] else ()):
         address = f"index.html?design={design}&switcher=off&lang=en"
         for browser, width in ((wide, 1280), (tablet, 1024), (narrow, 920)):
             # Where the tree has the designs' own rules, the menu carries the link on a wide screen only.
