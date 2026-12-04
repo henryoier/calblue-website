@@ -44,6 +44,25 @@ access-token/refresh-token fragments. Provider error descriptions are not render
 The initial callback request still reaches the static host; host logging policies are separate.
 
 
+## One way at a time
+
+With more than one way to sign in switched on, the sign-in page has a tab for each: **Password**,
+**Email link**, **Email code**. One form is on the screen at a time. With all three stacked the
+page was about three phone screens long; with tabs it is 1064 px on the Password tab, 1342 px on
+Email link and 1183 px on Email code, on a phone 844 px high (menu and footer included).
+
+- The page opens on the first tab: Password when that is on, Email link otherwise. When the page
+  is reached through a link that could not be used, it opens on Email link, where a new one is
+  asked for.
+- The forms stay in the page while their tab is closed, so an address typed for a link is already
+  in the code's form, and nothing typed is lost when switching.
+- A sentence that sends a person to another form names its tab ("sign in from the Email link
+  tab", "type its code on the Email code tab").
+- The tabs are buttons in a `tablist`: the Tab key stops at the open one, the left and right
+  arrows move along them and wrap around, Home and End go to the first and the last.
+- With the email link alone (both switches off) there is nothing to choose: the page has no tabs
+  and is the page it always was.
+
 ## Sign-in with a code
 
 The email link only works in the browser that asked for it. A link tapped inside a chat app or a
@@ -107,8 +126,8 @@ them signed in afterwards, as it does today.
 
 What a person sees when it is on:
 
-- **The sign-in page** starts with "Sign in with your password": email address and password. The
-  email link follows under its own heading, and the code form after it when that is on.
+- **The sign-in page** opens on the Password tab, "Sign in with your password": email address and
+  password. The email link and the code are on the tabs beside it (see "One way at a time" below).
 - **"Create an account instead"** turns the same form into the one for a new account. Where the
   project confirms addresses, the page then says that an email is on its way; opening its link in
   the same browser, or typing its code, finishes the account and signs the person in. Where the

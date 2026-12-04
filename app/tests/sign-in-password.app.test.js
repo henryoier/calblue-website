@@ -74,6 +74,9 @@ testAsync("[sign-in password app] as shipped the sign-in page begins with the pa
     const forms = [...view.main.querySelectorAll("form")];
     t.equal(forms.length, 2, "the password form and the email link's form");
     t.assert(forms[0].classList.contains("app-sign-in-password"), "the password form comes first");
+    t.equal([...view.main.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent).join(" | "), "Password | Email link");
+    t.equal(view.main.querySelector('[data-sign-in-panel="password"]').hidden, false, "the page opens on the password");
+    t.equal(view.main.querySelector('[data-sign-in-panel="link"]').hidden, true);
   } finally { view.dispose(); }
   const identity = passwordFixture({ flow: allThree, hash: "#/identity", authenticated: true });
   try {
