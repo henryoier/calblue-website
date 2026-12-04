@@ -2526,11 +2526,19 @@ return { width: window.innerWidth, labels: shown.map((e) => e.textContent.trim()
 """
 
 
+def settle(b):
+    """A design's stylesheet is put in after the page starts, and the folded menu then slides out of sight
+    (a transition of about 0.3 s); its fonts follow. Measure and photograph the page at rest."""
+    time.sleep(0.9)
+    b.wait("return document.fonts.status === 'loaded'", 15, "the design's fonts")
+
+
 def header(c, b, page, wait=None, link=None):
     """Open a public page and measure its menu row: does it fit between the crest and the page's edge, each label on one line?
     `link` says whether Sign in must be one of the menu's links (None: not checked)."""
     b.get(SITE + page)
     b.wait(wait or "return Boolean(document.querySelector('.site-nav [data-lang-switch]')) && document.fonts.status === 'loaded'", 30, "the page's menu and fonts")
+    settle(b)
     seen, r = b.js(HEADER_JS), c.report
     width = seen["width"]
     r.note(f"{page} at {width} px: " + " · ".join(seen["labels"]) + f" | the row ends at {seen['rightmost']} of {seen['innerRight']} px;"
@@ -2561,6 +2569,7 @@ def phone_header(c, b, address, pill, ready=None):
     """Open a public page at a phone's width and measure its top bar: the crest, Sign in, the language, the menu button."""
     b.get(SITE + address)
     b.wait(ready or "return Boolean(document.querySelector('.lang-switch-bar'))", 30, "the page's top bar")
+    settle(b)
     seen, r = b.js(PHONE_HEADER_JS), c.report
     width = seen["width"]
     r.note(f"{address} at {width} px: the crest {seen['brand']}, Sign in {seen['pill']} “{seen['pillText']}”, the language {seen['lang']},"
