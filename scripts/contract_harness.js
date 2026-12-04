@@ -9,10 +9,14 @@ const results = [];
 let current = null;
 
 function answering(functions = {}, tables = {}) {
+  // A table's answer may depend on what was asked of it: then it is a function of the steps of the query.
   const answer = (data) => {
-    const builder = { then(resolve, reject) { return Promise.resolve({ data, error: null }).then(resolve, reject); } };
-    for (const step of ["abortSignal", "select", "is", "in", "ilike", "order", "limit", "insert", "single", "contains", "containedBy",
-      "eq", "update"]) builder[step] = () => builder;
+    const steps = [];
+    const builder = { then(resolve, reject) {
+      return Promise.resolve({ data: typeof data === "function" ? data(steps) : data, error: null }).then(resolve, reject);
+    } };
+    for (const step of ["abortSignal", "select", "is", "in", "not", "ilike", "order", "limit", "insert", "single", "contains", "containedBy",
+      "eq", "update"]) builder[step] = (...args) => { steps.push([step, ...args]); return builder; };
     return builder;
   };
   const own = (source, name) => Object.prototype.hasOwnProperty.call(source, name);
@@ -218,14 +222,34 @@ const { open, played, cancelled, sam, pat, lee, guest, from, to, teams, black, w
       && detail.roster.filter((row) => row.team_id === white).length === 2,
     "the name with no account cannot be billed": (detail) => detail.roster.some((row) => row.player_id === name_1 && !row.billable),
   });
-  const accounts = (data) => createAdminService({ client: answering({}, { profiles: data }) });
-  await accepted("admins.list", (data) => accounts(data).list(), {
+  // The Admins page asks several things of two tables. Each answer below is the database's own answer to that
+  // question: accounts found by name or email, accounts read by id, players found by name, players read by account.
+  const asked = (steps, step, column) => steps.some(([name, at]) => name === step && at === column);
+  const accounts = ({ profiles, byId, players, names }) => createAdminService({ client: answering({}, {
+    profiles: (steps) => (asked(steps, "in", "id") ? byId : profiles),
+    players: (steps) => (asked(steps, "ilike", "display_name") ? players : names),
+  }) });
+  const sample = (name) => SAMPLES[name];
+  // One reading of the page uses several answers; it is run once for each, so that each is marked as read.
+  const listed = () => accounts({ profiles: sample("admins.list"), names: sample("admins.list.names") }).list();
+  for (const name of ["admins.list", "admins.list.names"]) await accepted(name, listed, {
     "the one admin": (list) => list.length === 1 && list[0].id === FACTS.admin_account && list[0].admin === true,
+    "shown by the name of their player": (list) => list[0].player === "Admin Example" && list[0].display_name === "",
   });
-  await accepted("admins.find", (data) => accounts(data).find("contract-3"), {
+  const byEmail = () => accounts({ profiles: sample("admins.find"), players: sample("admins.find.players"),
+    names: sample("admins.find.names") }).find("contract-3");
+  for (const name of ["admins.find", "admins.find.players", "admins.find.names"]) await accepted(name, byEmail, {
     "six accounts found by email": (list) => list.length === 6 && list.every((account) => account.email.includes("contract-3")),
+    "the four that have a player carry its name": (list) => list.map((account) => account.player).filter(Boolean).sort().join()
+      === "Admin Example,Kim Example,Pat Example,Sam Example",
   });
-  await accepted("admins.set", (data) => accounts(data).setAdmin(FACTS.sam_account, true, { roles: [], self: FACTS.admin_account }), {
+  const byName = () => accounts({ profiles: sample("admins.name.profiles"), players: sample("admins.name.players"),
+    byId: sample("admins.name.account"), names: sample("admins.name.names") }).find("sam ex");
+  for (const name of ["admins.name.profiles", "admins.name.players", "admins.name.account", "admins.name.names"]) await accepted(name, byName, {
+    "one account, found by its player's name alone": (list) => list.length === 1 && list[0].id === FACTS.sam_account
+      && list[0].display_name === "" && !list[0].email.includes("sam") && list[0].player === "Sam Example",
+  });
+  await accepted("admins.set", (data) => accounts({ profiles: data }).setAdmin(FACTS.sam_account, true, { roles: [], self: FACTS.admin_account }), {
     "the account is now an admin": (account) => account.id === FACTS.sam_account && account.admin === true,
   });
   // Drafts from the schedule. The draft the app builds for a league fixture is, key for key, the

@@ -124,7 +124,12 @@ placeholder, and "Manage pickup" with pickup games only.
 - **A cancelled session** that somebody is signed up for stays on the list until its kick-off,
   marked "Cancelled" with the reason.
 - **Admins.** Nobody changes their own admin role, so the last admin cannot lock everyone out.
-  A change is refused when the account's roles changed since the list was loaded.
+  A change is refused when the account's roles changed since the list was loaded. An account is
+  found, and shown, by the name of its player profile: the name its owner typed when they first
+  signed up for a session. An account row has no name of its own unless something set one, so
+  without this only the email found anyone. The email is shown beside the name, to tell two people
+  of one name apart. A name added to a list without an account belongs to no account and is not
+  found.
 - **Drafts from the schedule.** The page lists what is coming up and does not exist yet: each
   weekly training and pickup of the next eight days, as a copy of the latest one on that weekday
   and time, with its teams; and each league game of the next four weeks listed in the public

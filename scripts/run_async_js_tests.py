@@ -87,7 +87,7 @@ presetLogicTests({ PRESET_LIMITS, createPresetService, presetClean, presetClockT
 const fees = { FEE_LIMITS, FEE_TYPES, createFeeService, feeAmount, feeDate, feeDateText, feeInForce, feeText, feeUpcoming };
 feeLogicTests(fees, { test, assert, equal });
 feeDataTests(fees, { testAsync });
-adminDataTests({ adminSearchPattern, createAdminService }, { testAsync });
+adminDataTests({ adminSearchPattern, adminShownName, createAdminService }, { testAsync });
 (async () => {
   const records = [];
   for (const item of tests) {
