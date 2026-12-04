@@ -2402,7 +2402,8 @@ def newcomer(c):
             b.type("#identity-chinese_name", "罗宾")
             b.type("#identity-wechat_id", "robin_newcomer")
             b.type("#identity-phone", "+1 (650) 555-0142")
-            b.js("document.querySelector('[data-identity-picture]').scrollIntoView({ block: 'center' })")
+            # The picture is in the picture of the whole form; what the screen shows at the end is the contact.
+            b.js("document.querySelector('#identity-wechat_id').scrollIntoView({ block: 'center' })")
         r.step("Open the identity: choose a picture, type a Chinese name, a WeChat ID and a phone number", b, fill, full=True)
 
         def save_details():
