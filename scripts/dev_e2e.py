@@ -2139,16 +2139,26 @@ def league(c):
     if FEATURES["identity_from_league"]:
         three = c.phone("league 3")
 
-        def from_league():
+        def league_offer():
             sign_in_with_code(c, three, JORDAN)
             nav(c, three, "#/identity")
             three.wait("return Boolean(document.querySelector('[data-identity-league] [data-league-action=\"open\"]'))", 25, "the offer to find yourself in the league")
             r.note("Your player identity says: " + re.sub(r"\s+", " ", three.text("[data-identity-own]") or ""))
             r.check(three.exists('[data-identity-action="create-self"]'), "typing the identity by hand is no longer offered")
+            first = three.js("const a = document.querySelector('[data-identity-league] [data-league-action=\"open\"]'), b = document.querySelector('[data-identity-action=\"create-self\"]');"
+                             " return Boolean(a && b && (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING))")
+            r.check(first, "Find yourself in the league does not come before Create my identity")
             r.check("League photo" not in (three.text("#app") or ""), "the page still has a League photo section")
+        r.step("A new account with no identity opens My identity: the league first, typing by hand second", three, league_offer, full=True)
+
+        def league_faces():
             _, seen = open_picker(three)
+            r.note("players shown: " + json.dumps(seen))
             jordan = next((player for player in seen if player["name"] == "Jordan Example"), None)
             r.check(jordan and jordan["canPick"], "Jordan Example cannot be picked")
+        r.step("Find yourself in the league, on My identity: choose a team, its players", three, league_faces, full=True)
+
+        def from_league():
             three.click('[data-league-player="nccsf:90103"]')
             name = three.wait("return (document.querySelector('.app-identity-card h3')?.textContent || '').trim()", 30, "the identity to be created")
             said = three.wait("const s = document.querySelector('[data-identity-status]'); return s && s.textContent.trim() ? s.textContent.trim() : ''", 15,
@@ -2163,7 +2173,7 @@ def league(c):
                           " from public.players where display_name = 'Jordan Example'")
             r.note("in the database: " + saved)
             r.check(saved == "Jordan Example nccsf:90103 photo:true account:true", "the database does not hold one identity with the league's name, link and photo")
-        r.step("A new account with no identity: My identity creates it from the league's record", three, from_league, full=True)
+        r.step("Tap yourself: the identity is created from the league's record, with its name and photo", three, from_league, full=True)
 
         def from_league_chinese():
             three.get(APP + "?preview=sessions&lang=zh#/identity")
