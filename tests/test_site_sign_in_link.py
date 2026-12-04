@@ -1,4 +1,4 @@
-"""The public site's way into the members app: "Sign in" in every page's menu, beside the menu button on a phone, and in the footer.
+"""The public site's way into the members app: "Sign in", the button that ends every page's menu, beside the menu button on a phone, and in the footer.
 
 Without it the app can only be reached by someone who was sent its address."""
 import pathlib
@@ -6,8 +6,10 @@ import re
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-LINK = '<a href="app/#/sign-in">Sign in</a>'                       # in the menu, and in the footer
-PILL = '<a class="signin-bar" href="app/#/sign-in">Sign in</a>'    # beside the menu button, where the menu is folded
+LINK = '<a href="app/#/sign-in">Sign in</a>'                                   # in the footer
+BUTTON = '<a class="button button-small" href="app/#/sign-in">Sign in</a>'     # the button that ends the menu
+PILL = '<a class="signin-bar" href="app/#/sign-in">Sign in</a>'                # beside the menu button, where the menu is folded
+JOIN = re.compile(r'<a href="(?:index\.html)?#join">Join CalBlue</a>')
 NAV = re.compile(r'<nav class="site-nav".*?</nav>', re.S)
 CONNECT = re.compile(r"<div><span>Connect</span>.*?</div>", re.S)
 
@@ -21,18 +23,23 @@ class SiteSignInLinkTest(unittest.TestCase):
         self.assertGreaterEqual(len(pages_with_a_menu()), 20)
         self.assertIn(ROOT / "index.html", pages_with_a_menu())
 
-    def test_every_menu_has_the_link_once_just_before_its_button(self):
+    def test_every_menu_ends_with_join_calblue_and_then_the_sign_in_button(self):
         for page in pages_with_a_menu():
             with self.subTest(page=page.name):
                 menus = NAV.findall(page.read_text(encoding="utf-8"))
                 self.assertEqual(len(menus), 1)
                 menu = menus[0]
-                self.assertEqual(menu.count(LINK), 1)
+                self.assertEqual(menu.count(BUTTON), 1)
                 self.assertEqual(menu.count("app/#/sign-in"), 1)
-                # The menu ends with its call-to-action button; the language switch is put before that button by a
-                # script, so the order a visitor sees is: the pages, Sign in, the language, Join CalBlue.
-                tail = menu[menu.index(LINK) + len(LINK):]
-                self.assertRegex(tail, r'^\s*<a class="button button-small" href="[^"]*#join">Join CalBlue</a>\s*</nav>$')
+                self.assertEqual(menu.count('class="button'), 1, "the menu has one button")
+                # Sign in is the button, last. Join CalBlue is the link written just before it. A script puts
+                # the language switch before the menu's button (i18n/lang.js), so the order a visitor sees is:
+                # the pages, Join CalBlue, the language, Sign in.
+                self.assertRegex(menu[menu.index(BUTTON) + len(BUTTON):], r"^\s*</nav>$")
+                joins = JOIN.findall(menu)
+                self.assertEqual(len(joins), 1)
+                self.assertRegex(menu[menu.index(joins[0]) + len(joins[0]):menu.index(BUTTON)], r"^\s*$")
+                self.assertNotIn("data-lang-switch", menu, "the page itself does not place the language switch")
 
     def test_every_header_has_the_link_beside_the_menu_button(self):
         # Where the menu is folded away this one is shown. It stands just before the menu button; the language

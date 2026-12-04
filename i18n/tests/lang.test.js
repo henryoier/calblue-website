@@ -354,7 +354,7 @@ for (const name of REAL_PAGES) {
 testAsync("[language] the home page in Chinese: menu, sentences with links and headings read as written in the dictionary", (t) => withPages(async () => {
   const { doc } = await realPage("index.html");
   const menu = [...doc.querySelectorAll(".site-nav > a")].map((link) => link.textContent).join("|");
-  t.equal(menu, "新闻|俱乐部|球队|球员|相册|赛事|联系我们|登录|加入 CalBlue");
+  t.equal(menu, "新闻|俱乐部|球队|球员|相册|赛事|联系我们|加入 CalBlue|登录");
   t.equal(squash(doc.querySelector(".hero-pitch").textContent), "首支代表美国华人征战美国足协（USSF）半职业联赛 ↗的社区足球俱乐部。");
   t.equal(doc.querySelector(".hero-pitch a").getAttribute("href"), "https://pacific.swplsoccer.com/teams");
   t.equal(doc.querySelector("#news h2").innerHTML, "来自球队的<br>最新消息。");
