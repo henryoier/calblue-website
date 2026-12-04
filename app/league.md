@@ -5,9 +5,9 @@ Their name is filled in from it, and the league's small photo of them shows besi
 the session lists. The database side is migration 0007:
 [supabase/0007-league-link.md](../supabase/0007-league-link.md).
 
-**Switched off.** `LEAGUE_LINK_ENABLED` in `config.js` is `false`, so nobody is offered the picker.
-A browser with the sessions preview on (`?preview=sessions`) is offered it. Every word on it is
-new copy that the owner has not reviewed.
+**Switched on** since December 3, 2026: `LEAGUE_LINK_ENABLED` in `config.js` is `true`, with the
+session screens. The wording was written without the owner's review and is being read in the
+try-out.
 
 ## Where it shows
 

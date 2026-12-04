@@ -11,9 +11,11 @@ export const SUPABASE_ANON_KEY = "sb_publishable_E6Nev6Kb2-8WF5YC0ZNJkA_2reaQUvU
 // reviewable instead of changing underneath the no-build application.
 export const SUPABASE_CLIENT_VERSION = "2.45.4";
 
-// Session sign-up, check-in and finishing (migration 0006). Keep this false until 0006 is
-// applied to the production project: the screens call database functions it creates.
-export const SESSIONS_ENABLED = false;
+// Session sign-up, check-in and finishing (migration 0006): the Sessions page and the screens
+// behind it, for everyone. On since the try-out of December 2026; the production project has
+// had 0006 since December 3. While it was off, one browser could switch the screens on for
+// itself with ?preview=sessions (js/preview.js); that address now opens the app as any other.
+export const SESSIONS_ENABLED = true;
 
 // Sign-in with the code from the email, for browsers that never receive the link (inside a chat
 // app, for example). On since the try-out of December 2026. The project's two email templates
@@ -22,15 +24,16 @@ export const SESSIONS_ENABLED = false;
 export const SIGN_IN_CODE_ENABLED = true;
 
 // Linking an identity to the NCCSF league's record of the player, so that their name and photo are
-// filled in (migration 0007). Keep this false until 0007 is applied to the production project and
-// the site publishes the league's player lists: app/league.md.
-export const LEAGUE_LINK_ENABLED = false;
+// filled in (migration 0007). On since the try-out of December 2026: the production project has
+// 0007, and the site publishes the league's player lists (app/league.md).
+export const LEAGUE_LINK_ENABLED = true;
 // The league's player lists the public site publishes (scripts/sync_league.py writes them).
 // The address is relative to the app's page.
 export const LEAGUE_SOURCE = "../data/nccsf-league.json";
 // Presets on Manage sessions: what an admin types again every week, kept under a name. They need
-// migration 0008 (supabase/0008-session-presets.md). Keep this false until it is installed.
-export const SESSION_PRESETS_ENABLED = false;
+// migration 0008 (supabase/0008-session-presets.md). On since the try-out of December 2026: the
+// production project has 0008.
+export const SESSION_PRESETS_ENABLED = true;
 // Sign-in with a password, and creating an account with one. On since the try-out of December
 // 2026. The project must confirm new addresses ("Confirm email" on) and send its emails through
 // a mail service that delivers: app/sign-in.md, "Sign-in with a password".

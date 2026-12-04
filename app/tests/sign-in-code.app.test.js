@@ -34,8 +34,9 @@ function codeFixture({ hash = "#/sign-in", signInCode, verifyCode } = {}) {
   const authFlow = { assertSafeToLoad() {}, completeCallback: async () => ({ handled: false }), clearPending() {},
     requestLink: async () => ({ sent: true }) };
   if (verifyCode) authFlow.verifyCode = (...args) => verifyCode(session, ...args);
+  // About the sign-in page only: the session screens are left out (sessions.app.test.js has them).
   const options = { root, session, loadClient: async () => client, configured: () => true, authFlow,
-    loadFixtures: async () => ({ fixtures: [], failed: [] }) };
+    loadFixtures: async () => ({ fixtures: [], failed: [] }), sessionsEnabled: false, leagueLink: false, sessionPresets: false };
   if (signInCode !== undefined) options.signInCode = signInCode;
   const app = createApp(options);
   return { app, client, main: root.querySelector("#app"),

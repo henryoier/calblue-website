@@ -4,9 +4,11 @@ Screens for training sessions, pickups and games, on top of migration 0006. The 
 reasons are in [docs/design/sessions.md](../docs/design/sessions.md); the database functions and
 how to apply them are in [supabase/0006-sessions.md](../supabase/0006-sessions.md).
 
-**Switched off.** `SESSIONS_ENABLED` in `config.js` is `false`, so none of these screens or their
-navigation entries exist for anyone. Every word on them is new copy that the owner has not
-reviewed.
+**Switched on** for everyone since December 3, 2026: `SESSIONS_ENABLED` in `config.js` is `true`.
+The owner switched them on to start the try-out; the pass by hand that
+[the guide](../supabase/0006-sessions.md) asks for before the switch was not made, and the
+try-out is that pass. The wording was written without the owner's review and is being read in
+the try-out.
 
 ## Screens
 
@@ -46,7 +48,8 @@ that has the preset's weekday and whose kick-off is still to come; the admin che
 saves the draft like any other. A name in use is replaced only after a second, explicit press.
 
 Presets need migration 0008 ([the guide](../supabase/0008-session-presets.md)) and are shown to
-an admin when `SESSION_PRESETS_ENABLED` in `config.js` is `true`, or in the sessions preview.
+an admin when `SESSION_PRESETS_ENABLED` in `config.js` is `true` (it is, since December 3, 2026),
+or in the sessions preview.
 The code is `js/presets.js` (the service and the draft) and `views/presets.js` (the block).
 
 ## The list of who is coming
@@ -73,10 +76,12 @@ admin can take them off. A name added this way has no account, so its fee reache
 
 ## The switch and the preview link
 
-- `SESSIONS_ENABLED = true` in `config.js` turns the screens on for everyone.
+- `SESSIONS_ENABLED = true` in `config.js` turns the screens on for everyone. That is how the
+  app ships.
 - `?preview=sessions` on the app's address (for example
   `http://localhost:8080/app/?preview=sessions`) turns them on in one browser while the switch is
-  off. A banner says so and has a button to turn it off; `?preview=off` does the same.
+  off. A banner says so and has a button to turn it off; `?preview=off` does the same. With the
+  switch on, the address opens the app as any other and there is no banner.
 
 Neither is access control. They show or hide screens. What anyone may read or do is decided by
 the database, whether or not a screen for it is shown.

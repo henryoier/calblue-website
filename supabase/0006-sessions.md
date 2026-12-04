@@ -213,6 +213,10 @@ a banner at the top turns them off again.
    a real charge: a written charge cannot be voided from a screen yet.
 3. Set `SESSIONS_ENABLED` to `true` in `app/config.js` (a one-line pull request).
 
+**Done on December 3, 2026**, with the league link and the presets. Step 1 was done in part (one
+admin, no fees set); step 2 was not: the owner switched the screens on to start the try-out, and
+the try-out is the pass by hand.
+
 The switch and the preview link only show or hide screens. They are not access control. Once 0006
 is applied, the database answers these functions for any account that calls them, within the
 rules above.

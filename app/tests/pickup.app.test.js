@@ -49,7 +49,10 @@ function pickupAppFixture({ session = pickupAppSession(), factory = pickupAppFac
   const app = createApp({ root, session, loadClient: async () => client, configured: () => true,
     authFlow: { assertSafeToLoad() {}, completeCallback: async () => ({ handled: false }), clearPending() {},
       requestLink: async () => { throw new Error("This test must not request an email link."); } },
-    createPickup: factory });
+    createPickup: factory,
+    // The pickup screen as it is without the session screens; with them it is "Manage sessions"
+    // (sessions.app.test.js).
+    sessionsEnabled: false, leagueLink: false, sessionPresets: false });
   const main = root.querySelector("#app");
   return { app, root, main, session, factory,
     dispose() {
