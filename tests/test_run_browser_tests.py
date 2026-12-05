@@ -89,6 +89,25 @@ class ReadReportTests(unittest.TestCase):
         self.assertEqual(judge(read_report(unfinished)), ["the page did not finish: its title is still 'CalBlue app tests'"])
         self.assertEqual(judge(read_report("")), ["the browser returned no page"])
 
+    def test_a_page_that_never_reported_names_the_test_that_was_running(self):
+        stuck = ('<html lang="en" data-running-test="[picture] a real photo &amp; its &lt;canvas&gt;"><head>'
+                 '<title>CalBlue app tests</title></head><body><div id="out">running…</div>'
+                 '<html data-running-test="a fixture inside the page"></html></body></html>')
+        report = read_report(stuck)
+        self.assertEqual(report["running"], "[picture] a real photo & its <canvas>")
+        problems = judge(report)
+        self.assertEqual(problems[:2], ["the page did not finish: its title is still 'CalBlue app tests'",
+                                        "the test that was running: [picture] a real photo & its <canvas>"])
+        self.assertIn("offThread (app/tests/runner.js)", problems[2])
+        self.assertEqual(len(problems), 3)
+        # A page that reported no longer says so, and a finished page is judged as before.
+        self.assertIsNone(read_report(PASSING)["running"])
+        self.assertEqual(judge(read_report(PASSING.replace("<html", '<html data-running-test="left behind"', 1))), [])
+        # Only the page's own root element says it.
+        inside = PASSING.replace("<body>", '<body><html data-running-test="markup a test wrote"></html>', 1)
+        self.assertIn("markup a test wrote", inside)
+        self.assertIsNone(read_report(inside)["running"])
+
     def test_a_module_that_could_not_load_is_reported_as_such(self):
         broken = "<title>FAIL — test modules could not load</title><div id=\"out\">FAIL: missing</div>"
         self.assertEqual(judge(read_report(broken)),
