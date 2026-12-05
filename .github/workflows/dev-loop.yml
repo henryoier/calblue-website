@@ -41,7 +41,7 @@ jobs:
         run: |
           python3 scripts/run_browser_tests.py --no-sandbox --min-tests 250 > browser.log 2>&1 && echo "VERDICT browser PASS $(tail -1 browser.log | cut -c1-160)" || { grep -v '^  pass' browser.log | cut -c1-400 | tail -150; echo "VERDICT browser FAIL"; }
           python3 scripts/run_browser_tests.py --no-sandbox --page i18n/tests/ --min-tests 24 > i18n.log 2>&1 && echo "VERDICT i18n PASS $(tail -1 i18n.log | cut -c1-160)" || { grep -v '^  pass' i18n.log | cut -c1-400 | tail -120; echo "VERDICT i18n FAIL"; }
-      - name: The real test page, and what Chrome's virtual clock does while a picture is decoded (a temporary experiment)
+      - name: The test page with the fix, with every decode made slow, and with the fix switched off (a temporary experiment)
         run: |
           python3 - <<'PY'
           import pathlib, re, shutil, subprocess, sys, tempfile, time
@@ -64,24 +64,14 @@ jobs:
             for (let i = 0; i < text.length; i += 1) bytes[i] = text.charCodeAt(i);
             return new Blob([bytes], { type: "image/png" });
           }
-          // Keeps a task queued until the promise settles: a message passed back and forth.
-          function awake(promise) {
-            let settled = false;
-            const stop = () => { settled = true; };
-            promise.then(stop, stop);
-            const channel = new MessageChannel();
-            channel.port1.onmessage = () => { if (settled) channel.port1.close(); else channel.port2.postMessage(0); };
-            channel.port2.postMessage(0);
-            return promise;
-          }
           """
-          def run_page(root, page, hogs_wanted):
+          def run_page(hogs_wanted):
               hogs = [subprocess.Popen(["sh", "-c", "while :; do :; done"]) for _ in range(hogs_wanted)]
               profile = tempfile.mkdtemp(prefix="race-profile-")
               started = time.time()
               try:
-                  with r.serve(root) as (server, base):
-                      done = subprocess.run(r.browser_command(browser, base + page, profile, no_sandbox=True), capture_output=True, timeout=400)
+                  with r.serve(r.ROOT) as (server, base):
+                      done = subprocess.run(r.browser_command(browser, base + "app/tests/", profile, no_sandbox=True), capture_output=True, timeout=400)
               finally:
                   for hog in hogs:
                       hog.kill()
@@ -89,23 +79,6 @@ jobs:
               dom = done.stdout.decode("utf-8", "replace")
               found = r.TITLE.search(dom)
               return (found.group(1).strip() if found else "no title")[:40], dom, time.time() - started
-
-          # ---- Part A: invented pages. Does a message passed back and forth make the clock wait?
-          PAGES = {
-              "big createImageBitmap, nothing else (control)": "const blob = bytesOf(noisy(2000)); document.title = 'BLOB READY'; await createImageBitmap(blob); document.title = 'PASS 1/1';",
-              "big createImageBitmap, kept awake by messages": "const blob = bytesOf(noisy(2000)); document.title = 'BLOB READY'; await awake(createImageBitmap(blob)); document.title = 'PASS 1/1';",
-              "200 small pictures, kept awake by messages": "for (let n = 0; n < 200; n += 1) { const c = noisy(64); const blob = await new Promise((done) => c.toBlob(done, 'image/png')); await awake(createImageBitmap(blob)); document.title = 'AT ' + n; } document.title = 'PASS 1/1';",
-              "kept awake, then timers still run: 50 waits of 100 ms after a decode": "const blob = bytesOf(noisy(500)); await awake(createImageBitmap(blob)); const t0 = performance.now(); for (let n = 0; n < 50; n += 1) await new Promise((done) => setTimeout(done, 100)); document.title = performance.now() - t0 >= 5000 ? 'PASS 1/1' : 'CLOCK ' + Math.round(performance.now() - t0);",
-          }
-          root = pathlib.Path(tempfile.mkdtemp(prefix="race-"))
-          for index, (label, body) in enumerate(PAGES.items()):
-              (root / f"page{index}.html").write_text("<!doctype html><meta charset='utf-8'><title>WAITING</title><script type='module'>" + NOISE + body + "</script>")
-              for hogs in (0, 4):
-                  for attempt in (1, 2, 3):
-                      title, _, took = run_page(root, f"page{index}.html", hogs)
-                      print(f"VERDICT pump [{label}] busy loops {hogs} #{attempt}: {title} ({took:.1f} s real)", flush=True)
-
-          # ---- Parts B and C: the app's own test page, with createImageBitmap watched (B) and made slow on purpose (C).
           WATCH = """<script>
           (() => {
             const real = window.createImageBitmap;
@@ -114,7 +87,7 @@ jobs:
             if (typeof real === "function") {
               window.createImageBitmap = function (...args) {
                 const before = performance.now();
-                const done = () => note("bitmap-wait", Math.round(performance.now() - before) + " ms of the page's clock passed, from " + Math.round(before));
+                const done = () => note("bitmap-wait", Math.round(performance.now() - before) + " ms from " + Math.round(before));
                 const answer = FIRST.then(() => real.apply(window, args));
                 answer.then(done, done);
                 return answer;
@@ -125,26 +98,38 @@ jobs:
           })();
           </script>
           """
-          SLOW = NOISE.replace("// Keeps a task queued", "// (unused here) Keeps a task queued") + "let big = null; const bigBlob = () => { if (!big) big = bytesOf(noisy(2000)); return big; };"
+          SLOW = NOISE + "let big = null; const bigBlob = () => { if (!big) big = bytesOf(noisy(2000)); return big; };"
           page = pathlib.Path("app/tests/index.html")
-          original = page.read_text(encoding="utf-8")
+          runner = pathlib.Path("app/tests/runner.js")
+          original, original_runner = page.read_text(encoding="utf-8"), runner.read_text(encoding="utf-8")
           assert original.count("<body>\n") == 1
+          HELPER = "export function offThread(promise) {\n"
+          assert original_runner.count(HELPER) == 1, "this tree has no offThread"
           def report(label, hogs, attempt):
-              title, dom, took = run_page(r.ROOT, "app/tests/", hogs)
+              title, dom, took = run_page(hogs)
               waits = re.findall(r'<meta name="bitmap-wait" content="([^"]*)"', dom)
               finished = re.findall(r'<meta name="finished-at" content="([^"]*)"', dom)
-              print(f"VERDICT real [{label}] busy loops {hogs} #{attempt}: {title} ({took:.0f} s real) | finished at {finished[0] if finished else '-'} ms of the page's clock | bitmaps: " + " ; ".join(waits), flush=True)
+              running = re.findall(r'<html[^>]*data-running-test="([^"]*)"', dom)
+              print(f"VERDICT fix [{label}] busy loops {hogs} #{attempt}: {title} ({took:.0f} s real) | finished at {finished[0] if finished else '-'} ms of the page's clock"
+                    f" | page clock across each createImageBitmap: {' ; '.join(waits)}" + (f" | running: {running[0][:90]}" if running else ""), flush=True)
           try:
               page.write_text(original.replace("<body>\n", "<body>\n" + WATCH.replace("SLOWPART", "").replace("FIRST", "Promise.resolve()")), encoding="utf-8")
               for hogs in (0, 4):
                   for attempt in range(1, 7):
-                      report("watched", hogs, attempt)
+                      report("as it is", hogs, attempt)
               page.write_text(original.replace("<body>\n", "<body>\n" + WATCH.replace("SLOWPART", SLOW).replace("FIRST", "real.call(window, bigBlob())")), encoding="utf-8")
               for hogs in (0, 4):
                   for attempt in range(1, 4):
-                      report("every decode made slow: a 2000 px picture is decoded first", hogs, attempt)
+                      report("every decode made slow", hogs, attempt)
+              page.write_text(original, encoding="utf-8")
+              runner.write_text(original_runner.replace(HELPER, HELPER + "  return promise;   // switched off for this experiment\n"), encoding="utf-8")
+              for attempt in range(1, 5):
+                  done = subprocess.run([sys.executable, "scripts/run_browser_tests.py", "--no-sandbox", "--min-tests", "250", "--quiet"], capture_output=True, text=True, timeout=400)
+                  lines = [line for line in done.stdout.strip().splitlines() if line.strip()][-4:]
+                  print(f"VERDICT fix [offThread switched off, the repository's own runner] #{attempt}: exit {done.returncode} | " + " | ".join(line.strip()[:230] for line in lines), flush=True)
           finally:
               page.write_text(original, encoding="utf-8")
+              runner.write_text(original_runner, encoding="utf-8")
           PY
       - name: Save every piece of text the app's screens showed
         run: python3 scripts/dev_collect.py "$RUNNER_TEMP/zh-app" || echo "VERDICT collect FAIL"
