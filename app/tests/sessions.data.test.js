@@ -385,36 +385,45 @@ export function sessionDataTests(sessions, t) {
     await rejects(service(database(refused("42501", "session_forbidden"))).report("2026-10-01", "2026-12-31"), "access_denied", a);
   });
 
-  // A stand-in for the table query builder: records every step, answers once awaited.
-  function table(response) {
+  // A stand-in for the table query builder: records every step, answers once awaited. Each `from`
+  // begins a query of its own (`queries`); `steps` has every step in order. The answers are given
+  // in order, and the last one answers every query after it.
+  function table(...responses) {
     const steps = [];
-    const builder = {
-      steps,
-      then(resolve, reject) {
-        return Promise.resolve().then(() => {
-          if (response instanceof Error) throw response;
-          return response;
-        }).then(resolve, reject);
-      },
-    };
-    for (const name of ["select", "ilike", "order", "limit", "insert", "single", "abortSignal"]) {
-      builder[name] = (...args) => { steps.push([name, ...args]); return builder; };
-    }
-    const client = { steps, tables: [], rpc() { throw new Error("no function call here"); },
-      from(name) { client.tables.push(name); return builder; } };
+    const queries = [];
+    const client = { steps, queries, tables: [], rpc() { throw new Error("no function call here"); },
+      from(name) {
+        client.tables.push(name);
+        const own = [];
+        queries.push(own);
+        const response = responses[Math.min(queries.length, responses.length) - 1];
+        const builder = {
+          then(resolve, reject) {
+            return Promise.resolve().then(() => {
+              if (response instanceof Error) throw response;
+              return response;
+            }).then(resolve, reject);
+          },
+        };
+        for (const step of ["select", "ilike", "order", "limit", "insert", "single", "abortSignal"]) {
+          builder[step] = (...args) => { steps.push([step, ...args]); own.push([step, ...args]); return builder; };
+        }
+        return builder;
+      } };
     return client;
   }
   const people = (client, values = {}) => sessions.createSessionPeopleService({ client, ...values });
 
-  t.testAsync("[sessions people] a search reads two columns of at most twenty players by name", async (a) => {
-    const client = table(result([{ id: player, display_name: "Sam Example", legal_name: "PRIVATE" }]));
+  t.testAsync("[sessions people] a search reads three columns of at most twenty players, by name and then by Chinese name", async (a) => {
+    const client = table(result([{ id: player, display_name: "Sam Example", chinese_name: null, legal_name: "PRIVATE" }]), result([]));
     const signal = { aborted: false };
     const found = await people(client).find("  Sam ", { signal });
-    a.equal(client.tables.join(), "players");
-    a.equal(JSON.stringify(client.steps), JSON.stringify([["select", "id,display_name"], ["ilike", "display_name", "%Sam%"],
+    a.equal(client.tables.join(), "players,players");
+    const asked = (column) => [["select", "id,display_name,chinese_name"], ["ilike", column, "%Sam%"],
       ["order", "display_name", { ascending: true }], ["order", "id", { ascending: true }], ["limit", 20],
-      ["abortSignal", signal]]));
-    a.equal(JSON.stringify(found), JSON.stringify([{ id: player, display_name: "Sam Example" }]));
+      ["abortSignal", signal]];
+    a.equal(JSON.stringify(client.queries), JSON.stringify([asked("display_name"), asked("chinese_name")]));
+    a.equal(JSON.stringify(found), JSON.stringify([{ id: player, display_name: "Sam Example", chinese_name: null }]));
     const idle = table(result([]));
     for (const bad of ["", "a", null]) await rejects(people(idle).find(bad), "invalid_session", a);
     a.equal(idle.tables.length, 0);
@@ -423,6 +432,37 @@ export function sessionDataTests(sessions, t) {
     await rejects(people(table(result([{ id: "x", display_name: "Sam" }]))).find("Sam"), "load_failed", a);
     await rejects(people(table(result(Array.from({ length: 21 }, () => ({ id: player, display_name: "Sam" }))))).find("Sam"), "load_failed", a);
     await rejects(people(table(result([])), { isCurrent: () => false }).find("Sam"), "stale_request", a);
+  });
+
+  t.testAsync("[sessions people] a player is found by the Chinese name, from one character, and each player once", async (a) => {
+    const id = (number) => `cccccccc-cccc-4ccc-8ccc-${String(number).padStart(12, "0")}`;
+    const amy = { id: id(1), display_name: "Amy Example", chinese_name: "秦生" };
+    const both = { id: id(2), display_name: "Bo 秦", chinese_name: " 秦博 " };
+    const sam = { id: id(3), display_name: "Sam 秦", chinese_name: null };
+    const zed = { id: id(4), display_name: "Zed Example", chinese_name: "小秦" };
+    // By name: Sam and Bo. By Chinese name: Zed, Bo again, and Amy.
+    const client = table(result([both, sam]), result([zed, both, amy]));
+    const found = await people(client).find("秦");
+    a.equal(JSON.stringify(client.queries.map((query) => query[1])), JSON.stringify([["ilike", "display_name", "%秦%"], ["ilike", "chinese_name", "%秦%"]]));
+    a.equal(found.map((one) => one.display_name).join(" | "), "Amy Example | Bo 秦 | Sam 秦 | Zed Example", "in the order of the names on the lists");
+    a.equal(JSON.stringify(found.map((one) => one.chinese_name)), JSON.stringify(["秦生", "秦博", null, "小秦"]));
+    // No more than twenty in all.
+    const many = (from) => Array.from({ length: 20 }, (_unused, index) => ({ id: id(100 + from + index),
+      display_name: `Player ${String(from + index).padStart(2, "0")}`, chinese_name: "秦" }));
+    const full = await people(table(result(many(0)), result(many(10)))).find("秦");
+    a.equal(full.length, 20);
+    a.equal(`${full[0].display_name} … ${full[19].display_name}`, "Player 00 … Player 19");
+    // One Latin letter is still too little, and asks nothing.
+    const idle = table(result([]));
+    await rejects(people(idle).find("q"), "invalid_session", a);
+    a.equal(idle.tables.length, 0);
+    // A Chinese name that is not one, in either answer, stops the search.
+    for (const bad of [7, "", "x".repeat(41), "秦\u0000"]) {
+      await rejects(people(table(result([{ ...amy, chinese_name: bad }]), result([]))).find("秦"), "load_failed", a);
+      await rejects(people(table(result([]), result([{ ...amy, chinese_name: bad }]))).find("秦"), "load_failed", a);
+    }
+    await rejects(people(table(result([]), refused("42501", "denied"))).find("秦"), "access_denied", a);
+    await rejects(people(table(result([]), result(Array.from({ length: 21 }, () => amy)))).find("秦"), "load_failed", a);
   });
 
   t.testAsync("[sessions people] a guest is stored with a name only, and an unclear answer says so", async (a) => {

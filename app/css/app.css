@@ -502,6 +502,8 @@ body {
 .app-sessions-fields { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: end; }
 .app-sessions-field { display: grid; gap: 0.3rem; min-width: 0; }
 .app-sessions-found { list-style: none; margin: 0.5rem 0; padding: 0; }
+/* A player's Chinese name beside the name, where an admin looks someone up. */
+.app-admins-alias { color: #475569; }
 .app-sessions-found li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.75rem; padding-block: 0.35rem; border-bottom: 1px solid #e2e8f0; }
 .app-sessions p, .app-sessions h1, .app-sessions h2, .app-sessions h3, .app-sessions li { overflow-wrap: anywhere; }
 .app-sessions-actions { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; }

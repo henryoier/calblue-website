@@ -458,6 +458,10 @@ export function sessionLogicTests(sessions, t) {
     t.equal(sessions.sessionNamePattern("  Sam   Ex "), "%Sam Ex%");
     t.equal(sessions.sessionNamePattern("100%_real\\name"), "%100\\%\\_real\\\\name%");
     for (const bad of ["", " ", "a", "a".repeat(81), "Sam\u0000", null, 7]) t.equal(sessions.sessionNamePattern(bad), null, String(bad).slice(0, 10));
+    // One character is enough when it is a Chinese, Japanese or Korean one; of anything else it takes two.
+    for (const one of ["秦", "㐀", "あ", "カ", "김"]) t.equal(sessions.sessionNamePattern(` ${one} `), `%${one}%`, one);
+    for (const bad of ["é", "7", "%", "_", "。", "，", "Ａ", "\u3000"]) t.equal(sessions.sessionNamePattern(bad), null, bad);
+    t.equal(sessions.sessionNamePattern("秦_"), "%秦\\_%");
     t.equal(sessions.sessionGuestName("  Guest   G  "), "Guest G");
     t.equal(sessions.sessionGuestName("G"), "G");
     for (const bad of ["", "   ", "a".repeat(121), "Guest\u0007", null, {}]) t.equal(sessions.sessionGuestName(bad), null);
