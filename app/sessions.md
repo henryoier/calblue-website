@@ -53,9 +53,35 @@ With the session screens off, the menu is as it was before them: one entry for e
 | `js/admins.js` | Account rows, for the Admins page |
 | `js/preview.js` | The preview link |
 | `js/notice.js` | Nothing: the status line and error box every session screen shares |
+| `views/typed-search.js` | Nothing: runs a search field's search a moment after the last key |
 
 Each module checks every field of every answer and refuses an answer that is not exactly as
 expected, so a screen never shows half-understood data.
+
+## Searching while typing
+
+The app has three search fields: "Find an account by name or email" on Admins, "Find a player by
+name" on a session's roster, and "Search by name" on Verify players. Each searches while the
+person types, with no button to press. The owner asked for this on 2026-12-04: the first admin
+typed a name and waited for an answer that only the Search button gave.
+
+- The search is sent 300 ms after the last key (`TYPED_SEARCH_MS` in `views/typed-search.js`):
+  one request for a burst of keys.
+- The field is left alone. It is not switched off while its search runs, the page around it is
+  not drawn again, and nothing takes the keyboard: on a phone, any of these would close the
+  keyboard in the middle of a name. Only the results change. No message bar comes up; a screen
+  reader hears the results, whose place on the page is a polite live region.
+- A newer search takes the place of an older one: the older request is given up, and an answer
+  that arrives late is dropped.
+- Admins and the roster search from two characters on, as before. With fewer, nothing is asked,
+  nothing is complained about, and the results for an earlier text go. Verify players has no
+  minimum; an emptied field shows the pending queue again.
+- Text an input method is still composing is searched for too. A phone's keyboard composes every
+  word, so waiting for the composition to end would mean waiting for a space. For a name typed as
+  pinyin this searches for the letters first and for the characters once they are chosen.
+- Enter and the Search button are still there and search at once, as they did.
+- On the roster the search field now keeps the name its results are for when the page is drawn
+  again. Adding a player from the results empties it.
 
 ## Presets
 

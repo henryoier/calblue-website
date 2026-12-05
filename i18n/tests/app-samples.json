@@ -279,7 +279,9 @@
     ["Sign in here", "在这里登录"],
     ["Sign in another way", "换一种方式登录"],
     ["That sign-in link has been used already or has expired. A link and its code work once, for one hour. Ask for a new email.", "这个登录链接已经用过，或者已经过期。链接和验证码只能用一次，一小时内有效。请重新申请一封邮件。"],
-    ["The link you opened was not used. To sign in with it as a different account, sign out first, then open the link again.", "你打开的链接没有被使用。想用它登录另一个账号，请先退出登录，再重新打开链接。"]
+    ["The link you opened was not used. To sign in with it as a different account, sign out first, then open the link again.", "你打开的链接没有被使用。想用它登录另一个账号，请先退出登录，再重新打开链接。"],
+    ["Results appear as you type.", "边输入边显示结果。"],
+    ["The name is the one the person shows on the sign-up lists. Results appear as you type.", "名字指的是对方在报名名单上显示的名字。边输入边显示结果。"]
   ],
   "unchanged": [
     "Sam Example",

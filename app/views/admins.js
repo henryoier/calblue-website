@@ -2,8 +2,9 @@
 // All wording here is new copy.
 import { html, mount } from "../js/dom.js";
 import { createNotice } from "../js/notice.js";
-import { adminShownName } from "../js/admins.js";
+import { adminSearchPattern, adminShownName } from "../js/admins.js";
 import { leagueLinksBlock } from "./league-admin.js";
+import { typedSearch } from "./typed-search.js";
 
 function adminProblem(code) {
   switch (code) {
@@ -22,7 +23,8 @@ const adminName = adminShownName;
 
 // `league` is the league service (js/league.js). With it, the page also lists who is linked to
 // which league player, and an admin can remove a link (views/league-admin.js).
-export function adminsView(mainEl, { service, context = {}, self = null, league = null } = {}) {
+// `searchDelay` is how long after the last key a search is sent; the tests wait for none.
+export function adminsView(mainEl, { service, context = {}, self = null, league = null, searchDelay } = {}) {
   mount(mainEl, html`
     <section class="app-sessions app-sessions-admin" aria-labelledby="admins-title">
       <header class="app-state">
@@ -38,11 +40,11 @@ export function adminsView(mainEl, { service, context = {}, self = null, league 
       <section class="app-state" aria-labelledby="admins-add"><h2 id="admins-add">Make someone an admin</h2>
         <form data-admins-search class="app-sessions-fields">
           <div class="app-sessions-field"><label for="admins-q">Find an account by name or email</label>
-            <p id="admins-q-help" class="app-muted">The name is the one the person shows on the sign-up lists.</p>
+            <p id="admins-q-help" class="app-muted">The name is the one the person shows on the sign-up lists. Results appear as you type.</p>
             <input id="admins-q" name="q" type="search" autocomplete="off" maxlength="80" aria-describedby="admins-q-help"></div>
           <button type="submit" class="app-button">Search</button>
         </form>
-        <div data-admins-found></div></section>
+        <div data-admins-found aria-live="polite"></div></section>
       <div data-admins-league></div>
     </section>
   `);
@@ -71,17 +73,52 @@ export function adminsView(mainEl, { service, context = {}, self = null, league 
   const line = (account, action) => html`<li data-admin-account="${account.id}">
     <span>${adminName(account)}${adminName(account) !== account.email ? html` <span class="app-muted">${account.email}</span>` : null}</span>
     ${action}</li>`;
+  function renderFound() {
+    mount(foundEl, found === null ? null : found.length === 0 ? html`<p data-admins-none>No account matches. They need to sign in to the app once first.</p>`
+      : html`<ul class="app-sessions-found" data-admins-results>${found.map((account) => line(account, account.admin
+        ? html`<span class="app-muted">already an admin</span>`
+        : html`<button type="button" class="app-button" data-admin-add="${account.id}">Make ${adminName(account)} an admin</button>`))}</ul>`);
+  }
   function render() {
     mount(list, !admins ? null : admins.length === 0 ? html`<p>No account is an admin.</p>`
       : html`<ul class="app-sessions-found">${admins.map((account) => line(account, account.id === self
         ? html`<span class="app-muted" data-admin-self>you</span>`
         : html`<button type="button" class="app-button" data-admin-remove="${account.id}">Remove admin</button>`))}</ul>`);
-    mount(foundEl, found === null ? null : found.length === 0 ? html`<p data-admins-none>No account matches. They need to sign in to the app once first.</p>`
-      : html`<ul class="app-sessions-found" data-admins-results>${found.map((account) => line(account, account.admin
-        ? html`<span class="app-muted">already an admin</span>`
-        : html`<button type="button" class="app-button" data-admin-add="${account.id}">Make ${adminName(account)} an admin</button>`))}</ul>`);
+    renderFound();
     controls();
   }
+  // A search run by typing. The field stays usable, so this never sets `busy` and draws the
+  // results alone. A newer search replaces an older one, and an answer that arrives after
+  // something else began is dropped.
+  let typedTicket = 0;
+  let typedRequest = null;
+  function dropTyped() {
+    typedTicket += 1;
+    if (typedRequest) { typedRequest.abort(); controllers.delete(typedRequest); typedRequest = null; }
+  }
+  function searchTyped(text) {
+    if (busy || !current() || !available) return;
+    dropTyped();
+    if (adminSearchPattern(text) === null) {
+      // Too short to search for: nothing is asked, and the results for an earlier text go.
+      if (found !== null) { found = null; renderFound(); }
+      return;
+    }
+    const ticket = typedTicket;
+    const request = new AbortController(); controllers.add(request); typedRequest = request;
+    service.find(text, { signal: request.signal }).then((results) => {
+      if (ticket !== typedTicket || busy || !current()) return;
+      found = results; renderFound();
+      say("");
+    }, (error) => {
+      if (ticket !== typedTicket || busy || !current()) return;
+      say(adminProblem(error?.code), true);
+    }).finally(() => {
+      controllers.delete(request);
+      if (typedRequest === request) typedRequest = null;
+    });
+  }
+  const typing = typedSearch(section, "#admins-q", searchTyped, searchDelay === undefined ? {} : { delay: searchDelay });
   async function load(message = "", failed = false) {
     if (!current() || !available) return;
     const ticket = ++generation;
@@ -100,6 +137,7 @@ export function adminsView(mainEl, { service, context = {}, self = null, league 
   }
   async function change(account, admin) {
     if (busy || !account) return;
+    typing.cancel(); dropTyped();
     busy = true; controls();
     say("Saving…");
     let message = "";
@@ -126,6 +164,8 @@ export function adminsView(mainEl, { service, context = {}, self = null, league 
   section.addEventListener("submit", (event) => {
     event.preventDefault();
     if (busy || !current() || !available) return;
+    // Enter or the button: the search runs at once, in place of one that typing started.
+    typing.cancel(); dropTyped();
     busy = true; controls();
     say("Searching…");
     service.find(event.target.elements.namedItem("q").value, { signal: signal() }).then((results) => {
@@ -142,7 +182,8 @@ export function adminsView(mainEl, { service, context = {}, self = null, league 
   else void load();
   const leaguePart = league ? leagueLinksBlock(section.querySelector("[data-admins-league]"), { league, isCurrent: current }) : null;
   return () => {
-    disposed = true; notice.dispose(); generation += 1; for (const controller of controllers) controller.abort();
+    disposed = true; typing.dispose(); typedTicket += 1; notice.dispose(); generation += 1;
+    for (const controller of controllers) controller.abort();
     leaguePart?.dispose();
   };
 }

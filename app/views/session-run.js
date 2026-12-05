@@ -4,8 +4,9 @@
 import { html, mount, raw } from "../js/dom.js";
 import { createNotice } from "../js/notice.js";
 import { sessionId, sessionAttendanceLabel, sessionClockText, sessionCountsText, sessionDayText, sessionFeeText,
-  sessionGuestName, sessionNotPlayedText, sessionPlayedText, sessionPreviewGroups, sessionProblemText,
+  sessionGuestName, sessionNamePattern, sessionNotPlayedText, sessionPlayedText, sessionPreviewGroups, sessionProblemText,
   sessionTypeLabel } from "../js/sessions.js";
+import { typedSearch } from "./typed-search.js";
 
 const runTitle = (session) => session.title.trim() || "Untitled session";
 const runName = (person) => person.display_name.trim() || "Unnamed player";
@@ -83,8 +84,11 @@ export function sessionsRunView(mainEl, { service, context = {} } = {}) {
   return () => { view.dispose(); generation += 1; controller?.abort(); };
 }
 
-/** One session's roster for the people who run it, then finishing it. */
-export function sessionCheckInView(mainEl, { service, people = null, context = {}, session: requested } = {}) {
+/**
+ * One session's roster for the people who run it, then finishing it.
+ * `searchDelay` is how long after the last key a search is sent; the tests wait for none.
+ */
+export function sessionCheckInView(mainEl, { service, people = null, context = {}, session: requested, searchDelay } = {}) {
   const key = sessionId(requested);
   mount(mainEl, html`
     <section class="app-sessions app-sessions-checkin" aria-labelledby="checkin-title">
@@ -105,6 +109,7 @@ export function sessionCheckInView(mainEl, { service, people = null, context = {
   let data = null;
   let preview = null;      // shown after "Finish session", or for a finished session
   let found = null;        // search results for a walk-in
+  let wanted = "";         // the name those results are for: the search field keeps it when the page is drawn again
   let generation = 0;
   let busy = false;
 
@@ -166,9 +171,19 @@ export function sessionCheckInView(mainEl, { service, people = null, context = {
       </section>`;
   }
 
+  // What a search found, drawn on its own: a search run by typing puts it on the page without
+  // drawing the field again.
+  function walkInResults() {
+    if (found === null) return null;
+    if (found.length === 0) return html`<p data-walkin-none>No player has that name.</p>`;
+    const taken = new Set(playing().map((row) => row.player_id));
+    return html`<ul class="app-sessions-found" data-walkin-results>${found.map((person) => html`<li>${runName(person)}
+      ${taken.has(person.id) ? html`<span class="app-muted">already signed up</span>`
+        : html`<button type="button" class="app-button" data-walkin-add="${person.id}">Add ${runName(person)}</button>`}</li>`)}</ul>`;
+  }
+
   function walkInSection() {
     if (!data.viewer.isAdmin || !canFind || !open()) return null;
-    const taken = new Set(playing().map((row) => row.player_id));
     return html`
       <section class="app-state" aria-labelledby="walkin-title">
         <h2 id="walkin-title">Add someone to the list</h2>
@@ -177,13 +192,12 @@ export function sessionCheckInView(mainEl, { service, people = null, context = {
         ${teams().length ? html`<p><label>Team <select id="walkin-team">${teamOptions(null, "The team with the most room")}</select></label></p>` : null}
         <form data-walkin-search class="app-sessions-fields">
           <div class="app-sessions-field"><label for="walkin-q">Find a player by name</label>
-            <input id="walkin-q" name="q" type="search" autocomplete="off" maxlength="80"></div>
+            <p id="walkin-q-help" class="app-muted">Results appear as you type.</p>
+            <input id="walkin-q" name="q" type="search" autocomplete="off" maxlength="80" value="${wanted}"
+              aria-describedby="walkin-q-help"></div>
           <button type="submit" class="app-button">Search</button>
         </form>
-        ${found === null ? null : found.length === 0 ? html`<p data-walkin-none>No player has that name.</p>`
-          : html`<ul class="app-sessions-found" data-walkin-results>${found.map((person) => html`<li>${runName(person)}
-            ${taken.has(person.id) ? html`<span class="app-muted">already signed up</span>`
-              : html`<button type="button" class="app-button" data-walkin-add="${person.id}">Add ${runName(person)}</button>`}</li>`)}</ul>`}
+        <div data-walkin-found aria-live="polite">${walkInResults()}</div>
         <form data-walkin-guest class="app-sessions-fields">
           <div class="app-sessions-field"><label for="walkin-guest">Or add a guest who has no account</label>
             <input id="walkin-guest" name="name" type="text" autocomplete="off" maxlength="120"></div>
@@ -334,6 +348,45 @@ export function sessionCheckInView(mainEl, { service, people = null, context = {
     }
   }
 
+  // A search run by typing. The field stays usable, so this never sets `busy` and draws the
+  // results alone. A newer search replaces an older one, and an answer that arrives after
+  // something else began, or after the page was drawn again, is dropped.
+  let typedTicket = 0;
+  let typedRequest = null;
+  function dropTyped() {
+    typedTicket += 1;
+    if (typedRequest) { typedRequest.abort(); controllers.delete(typedRequest); typedRequest = null; }
+  }
+  function showFound() {
+    const place = section.querySelector("[data-walkin-found]");
+    if (place) mount(place, walkInResults());
+  }
+  function searchTyped(text, field) {
+    if (busy || !data || !view.current() || !canFind) return;
+    dropTyped();
+    wanted = text;
+    if (sessionNamePattern(text) === null) {
+      // Too short to search for: nothing is asked, and the results for an earlier text go.
+      if (found !== null) { found = null; showFound(); }
+      return;
+    }
+    const ticket = typedTicket;
+    const request = new AbortController(); controllers.add(request); typedRequest = request;
+    const mine = () => ticket === typedTicket && !busy && view.current() && field.isConnected;
+    people.find(text, { signal: request.signal }).then((results) => {
+      if (!mine()) return;
+      found = results; showFound();
+      view.say("");
+    }, (error) => {
+      if (!mine()) return;
+      view.say(sessionProblemText(error?.code, true), true);
+    }).finally(() => {
+      controllers.delete(request);
+      if (typedRequest === request) typedRequest = null;
+    });
+  }
+  const typing = typedSearch(section, "#walkin-q", searchTyped, searchDelay === undefined ? {} : { delay: searchDelay });
+
   section.addEventListener("click", (event) => {
     const button = event.target.closest("button");
     if (!button || button.disabled || button.type === "submit" || !section.contains(button) || !view.current() || !data) return;
@@ -341,7 +394,8 @@ export function sessionCheckInView(mainEl, { service, people = null, context = {
     if (button.dataset.walkinAdd && player) {
       const person = found?.find((candidate) => candidate.id === player);
       const how = adding();
-      found = null;
+      typing.cancel(); dropTyped();
+      found = null; wanted = "";
       void act(() => service.addPlayer(key, player, { ...how, signal: signal() }),
         () => `${person ? runName(person) : "The player"} is added to the list.`);
     } else if (button.dataset.checkinSeat && sessionId(button.dataset.checkinSeat)) {
@@ -385,6 +439,9 @@ export function sessionCheckInView(mainEl, { service, people = null, context = {
     const form = event.target;
     if (form.matches("[data-walkin-search]")) {
       const text = form.elements.namedItem("q").value;
+      // Enter or the button: the search runs at once, in place of one that typing started.
+      typing.cancel(); dropTyped();
+      wanted = text;
       busy = true; controls();
       view.say("Searching…");
       people.find(text, { signal: signal() }).then((results) => {
@@ -416,6 +473,7 @@ export function sessionCheckInView(mainEl, { service, people = null, context = {
   else if (!available) view.say(sessionProblemText("load_failed", true), true);
   else void load();
   return () => {
+    typing.dispose(); typedTicket += 1;
     view.dispose();
     generation += 1;
     for (const controller of controllers) controller.abort();
