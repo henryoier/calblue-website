@@ -41,23 +41,41 @@ jobs:
         run: |
           python3 scripts/run_browser_tests.py --no-sandbox --min-tests 250 > browser.log 2>&1 && echo "VERDICT browser PASS $(tail -1 browser.log | cut -c1-160)" || { grep -v '^  pass' browser.log | cut -c1-400 | tail -150; echo "VERDICT browser FAIL"; }
           python3 scripts/run_browser_tests.py --no-sandbox --page i18n/tests/ --min-tests 24 > i18n.log 2>&1 && echo "VERDICT i18n PASS $(tail -1 i18n.log | cut -c1-160)" || { grep -v '^  pass' i18n.log | cut -c1-400 | tail -120; echo "VERDICT i18n FAIL"; }
-      - name: How much virtual time the browser suites use (a temporary measurement)
+      - name: The browser suites from a cold start and on a busy machine (a temporary measurement)
         run: |
           python3 - <<'PY'
-          import shutil, subprocess, sys, tempfile, time
+          import re, shutil, subprocess, sys, tempfile, time
           sys.path.insert(0, "scripts")
           import run_browser_tests as r
           browser = r.find_browser(None)
-          for ms, times in ((200000, 1), (350000, 1), (500000, 1), (600000, 6), (1500000, 2)):
-              for attempt in range(1, times + 1):
-                  profile = tempfile.mkdtemp(prefix="budget-")
-                  started = time.time()
+          def once(label, hogs_wanted):
+              subprocess.run(["sudo", "sh", "-c", "sync; echo 3 > /proc/sys/vm/drop_caches"], check=False)
+              hogs = [subprocess.Popen(["sh", "-c", "while :; do :; done"]) for _ in range(hogs_wanted)]
+              profile = tempfile.mkdtemp(prefix="cold-")
+              started = time.time()
+              try:
                   with r.serve(r.ROOT) as (server, base):
-                      done = subprocess.run(r.browser_command(browser, base + "app/tests/", profile, virtual_ms=ms, no_sandbox=True),
-                                            capture_output=True, timeout=400)
-                  found = r.TITLE.search(done.stdout.decode("utf-8", "replace"))
-                  print(f"VERDICT budget {ms} #{attempt}: {(found.group(1).strip() if found else 'no title')[:40]} ({time.time() - started:.0f} s real)", flush=True)
-                  shutil.rmtree(profile, ignore_errors=True)
+                      done = subprocess.run(r.browser_command(browser, base + "app/tests/", profile, no_sandbox=True), capture_output=True, timeout=400)
+              finally:
+                  for hog in hogs:
+                      hog.kill()
+              dom = done.stdout.decode("utf-8", "replace")
+              found = r.TITLE.search(dom)
+              title = (found.group(1).strip() if found else "no title")[:40]
+              print(f"VERDICT cold {label}: {title} ({time.time() - started:.0f} s real)", flush=True)
+              if not title.startswith("PASS"):
+                  body = dom[dom.find("<body"):]
+                  body = re.sub(r"(?s)<script.*?</script>|<style.*?</style>", " ", body)
+                  text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", body)).strip()
+                  print(f"    COLDFAIL the page is {len(dom)} bytes; its text: {text[:1800]}", flush=True)
+                  print("    COLDFAIL stderr: " + done.stderr.decode("utf-8", "replace")[-500:].replace(chr(10), " | "), flush=True)
+              shutil.rmtree(profile, ignore_errors=True)
+          for i in range(1, 11):
+              once(f"no load #{i}", 0)
+          for i in range(1, 11):
+              once(f"2 busy loops #{i}", 2)
+          for i in range(1, 7):
+              once(f"6 busy loops #{i}", 6)
           PY
       - name: Save every piece of text the app's screens showed
         run: python3 scripts/dev_collect.py "$RUNNER_TEMP/zh-app" || echo "VERDICT collect FAIL"
