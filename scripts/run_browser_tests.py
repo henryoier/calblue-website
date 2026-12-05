@@ -11,6 +11,13 @@ page and exits non-zero unless every test passed.
 
 Nothing is installed: Python's standard library and a browser that is already on the machine. The
 suites use injected doubles, so the page requests nothing but the repository's own files.
+
+The browser's clock is virtual, so a run waits for nothing: the clock stands still while a request
+is on its way, and jumps to the next timer when the page has nothing queued. With no timer left it
+jumps to its end, and the page is printed as it is. The clock does not know about work that is
+neither a request nor a timer, such as a picture being decoded for createImageBitmap. A test that
+waits for such work wraps that wait in `offThread` (app/tests/runner.js); without it the page may
+never report. When that happens, this script says which test was running.
 """
 
 import argparse
@@ -62,12 +69,17 @@ class Report(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.tests = []
+        self.running = None       # the test the page says is running: none once it has reported
+        self._root_seen = False
         self._depth = 0           # > 0 while inside <div id="out">; fixtures elsewhere are not results
         self._item = None
         self._in_detail = False
 
     def handle_starttag(self, tag, attrs):
         attributes = dict(attrs)
+        if tag == "html" and not self._root_seen:   # the page's own root element, not markup a test wrote
+            self._root_seen = True
+            self.running = attributes.get("data-running-test") or None
         if not self._depth:
             if tag == "div" and attributes.get("id") == "out":
                 self._depth = 1
@@ -112,6 +124,7 @@ def read_report(dom):
         "count": int(verdict.group(2)) if verdict else None,      # passed for PASS, failed for FAIL
         "total": int(verdict.group(3)) if verdict else None,
         "tests": parser.tests,
+        "running": parser.running,
     }
 
 
@@ -123,7 +136,12 @@ def judge(report, min_tests=1):
     if report["verdict"] is None:
         if title.startswith("FAIL"):
             return [f"the page could not load its test modules (title: {title})"]
-        return [f"the page did not finish: its title is still {title!r}"]
+        problems = [f"the page did not finish: its title is still {title!r}"]
+        if report.get("running"):
+            problems += [f"the test that was running: {report['running']}",
+                         "if that test waits for work the browser does away from the page's own thread, "
+                         "wrap the wait in offThread (app/tests/runner.js)"]
+        return problems
     total = report["total"]
     failed = report["count"] if report["verdict"] == "FAIL" else total - report["count"]
     listed_failed = [test for test in tests if not test["ok"]]

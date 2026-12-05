@@ -2,7 +2,7 @@
 // against a document double, so that each step can be watched; the last ones use a real canvas.
 import { pictureFromFile } from "../views/picture.js";
 import { identityPicture } from "../js/identity.js";
-import { testAsync } from "./runner.js";
+import { offThread, testAsync } from "./runner.js";
 
 const PICTURE_SHORT = "data:image/jpeg;base64," + "A".repeat(377);
 const PICTURE_LONG = "data:image/jpeg;base64," + "A".repeat(13000);
@@ -107,6 +107,8 @@ testAsync("[picture] a browser that opens a kind of photo only as an image eleme
 });
 
 // ---- With a real canvas ---------------------------------------------------------------------------
+// Here the browser decodes a real file, away from the page's own thread. Each such wait is
+// wrapped in offThread (runner.js), or the headless run's clock could run out during it.
 
 const pictureCanvas = (() => { try { return Boolean(document.createElement("canvas").getContext("2d")); } catch { return false; } })();
 
@@ -131,7 +133,7 @@ async function picturePixels(address) {
 
 testAsync("[picture] a real photo becomes a 128 by 128 JPEG of its middle square that an identity can keep", async (t) => {
   if (!pictureCanvas) return;   // no canvas here: the cases above still ran
-  const made = await pictureFromFile(await picturePhoto());
+  const made = await offThread(pictureFromFile(await picturePhoto()));
   t.equal(identityPicture(made), made, "it is a picture an identity can keep");
   t.assert(made.length < 6000, `a flat picture is short: ${made.length} characters`);
   const pixels = await picturePixels(made);
@@ -149,8 +151,8 @@ testAsync("[picture] a see-through photo gets a white ground, and a file that is
   const canvas = document.createElement("canvas");
   canvas.width = 64; canvas.height = 64;   // nothing drawn: wholly see-through
   const blob = await new Promise((resolve) => { canvas.toBlob(resolve, "image/png"); });
-  const pixels = await picturePixels(await pictureFromFile(new File([blob], "clear.png", { type: "image/png" })));
+  const pixels = await picturePixels(await offThread(pictureFromFile(new File([blob], "clear.png", { type: "image/png" }))));
   t.assert(pixels.at(64, 64).every((value) => value > 240), `white, not black: ${pixels.at(64, 64)}`);
   const fake = new File(["this is not a picture"], "fake.jpg", { type: "image/jpeg" });
-  t.equal(await pictureProblem(pictureFromFile(fake)), "unreadable");
+  t.equal(await pictureProblem(offThread(pictureFromFile(fake))), "unreadable");
 });

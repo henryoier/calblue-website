@@ -137,7 +137,12 @@ or macOS `osascript`; no package installation is needed. For the separate DOM te
 in an installed Chrome or Chromium without opening a window (CI runs it on every pull request); or
 serve the repository and open `http://localhost:8080/app/tests/`. Opened by hand, the page may pause
 for up to ten seconds: Chrome ignores a page's address changes after 200 within ten seconds, and
-the page waits instead of letting that happen (`tests/address-guard.js`). Passing logic tests alone does not verify
+the page waits instead of letting that happen (`tests/address-guard.js`). The headless run's clock
+is virtual: it knows about requests and timers, and not about work the browser does away from the
+page's own thread, such as decoding a picture. A test that waits for such work wraps that wait in
+`offThread` (`tests/runner.js`); otherwise the clock can run out while the test waits, and the page
+never reports. When a page does not report, the script names the test that was running.
+Passing logic tests alone does not verify
 browser parsing or module loading. The separate macOS async diagnostic runs SDK/session doubles
 in JavaScriptCore, not a browser. The site check validates local module references and reachability,
 not JavaScript exports, execution, CDN availability or database authorization.
