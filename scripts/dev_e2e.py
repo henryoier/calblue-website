@@ -93,6 +93,7 @@ FEATURES = {
     "presets": _has("app/views/presets.js"),                                     # presets on Manage sessions
     "link_button": _has("app/js/auth.js", "token_hash"),                         # the email's link opens a page with one button, in any browser
     "typed_search": _has("app/views/typed-search.js"),                           # the search fields search while the person types
+    "cn_search": _has("app/js/sessions.js", "SESSION_ONE_IS_ENOUGH"),            # Admins and the roster look in the Chinese name too, from one character
 }
 if FEATURES["link_button"]:
     # The two templates as the club's project has them from December 2026 (app/sign-in.md, "The email's link"):
@@ -2643,6 +2644,41 @@ def newcomer(c):
             r.check("robin_newcomer" not in table and "555-0142" not in table, "a visitor can read contact details from the table")
             other.js("document.querySelector(arguments[0]).scrollIntoView({ block: 'center' })", people)
         r.step("A visitor who is not signed in sees the picture and the Chinese name, and nothing of the contact", c.phone("friend"), visitor_sees, full=True)
+
+        if FEATURES["cn_search"]:
+            boss = c.phone("organiser")
+
+            def admins_by_chinese():
+                nav(c, boss, "#/admin/admins")
+                boss.wait("return Boolean(document.querySelector('[data-admins-list] li, [data-admins-list] p'))", 20, "the list of admins")
+                boss.type("#admins-q", "罗")
+                alias = boss.wait("return (document.querySelector('[data-admins-results] [data-admin-alias]')?.textContent || '').trim()", 20,
+                                  "an account found by one Chinese character, with no button pressed")
+                rows = boss.js("return [...document.querySelectorAll('[data-admins-results] [data-admin-account]')].map((li) => li.innerText.replace(/\\s+/g, ' ').trim())")
+                r.note("typed “罗” and pressed nothing; found: " + " / ".join(rows))
+                r.check(len(rows) == 1 and alias == "罗宾" and rows[0].startswith("Robin Newcomer 罗宾"),
+                        "one Chinese character did not find exactly Robin Newcomer, with the Chinese name beside the name")
+                typed_field(r, boss, "#admins-q", "罗")
+            r.step("Admins: one Chinese character finds the account by its player's Chinese name", boss, admins_by_chinese, full=True)
+
+            def one_latin_letter():
+                boss.type("#admins-q", "r")
+                boss.wait("return document.querySelector('[data-admins-found]').children.length === 0 ? 'yes' : ''", 10, "the results to go when one Latin letter is left")
+                typed_field(r, boss, "#admins-q", "r")
+            r.step("Admins: one Latin letter is still too little: the results go, and nothing is complained about", boss, one_latin_letter, full=True)
+
+            def roster_by_chinese():
+                nav(c, boss, "#/sessions")
+                open_session(c, boss, NEXT_PICKUP)
+                boss.click("[data-session-check-in]")
+                boss.wait("return document.querySelectorAll('[data-checkin-row]').length", 25, "the roster")
+                boss.type("#walkin-q", "罗")
+                found = boss.wait("const l = document.querySelector('[data-walkin-found] [data-walkin-results]'); return l ? l.innerText.replace(/\\s+/g, ' ').trim() : ''", 20,
+                                  "a player found by one Chinese character, with no button pressed")
+                r.note("typed “罗” and pressed nothing; found: " + found)
+                r.check(found.startswith("Robin Newcomer 罗宾"), "one Chinese character did not find Robin Newcomer, with the Chinese name beside the name")
+                typed_field(r, boss, "#walkin-q", "罗")
+            r.step("The roster of next week's pickup: one Chinese character finds the player by the Chinese name", boss, roster_by_chinese, full=True)
 
         def chinese_form():
             b.get(APP_ON + "?lang=zh#/identity")
