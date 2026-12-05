@@ -41,41 +41,61 @@ jobs:
         run: |
           python3 scripts/run_browser_tests.py --no-sandbox --min-tests 250 > browser.log 2>&1 && echo "VERDICT browser PASS $(tail -1 browser.log | cut -c1-160)" || { grep -v '^  pass' browser.log | cut -c1-400 | tail -150; echo "VERDICT browser FAIL"; }
           python3 scripts/run_browser_tests.py --no-sandbox --page i18n/tests/ --min-tests 24 > i18n.log 2>&1 && echo "VERDICT i18n PASS $(tail -1 i18n.log | cut -c1-160)" || { grep -v '^  pass' i18n.log | cut -c1-400 | tail -120; echo "VERDICT i18n FAIL"; }
-      - name: The browser suites from a cold start and on a busy machine (a temporary measurement)
+      - name: Does Chrome's virtual clock wait for a picture being made? (a temporary experiment)
         run: |
           python3 - <<'PY'
-          import re, shutil, subprocess, sys, tempfile, time
+          import pathlib, shutil, subprocess, sys, tempfile, time
           sys.path.insert(0, "scripts")
           import run_browser_tests as r
           browser = r.find_browser(None)
-          def once(label, hogs_wanted):
-              subprocess.run(["sudo", "sh", "-c", "sync; echo 3 > /proc/sys/vm/drop_caches"], check=False)
+          NOISE = """
+          function noisy(size) {
+            const canvas = document.createElement("canvas"); canvas.width = size; canvas.height = size;
+            const context = canvas.getContext("2d");
+            const data = context.createImageData(size, size);
+            let seed = 12345;
+            for (let i = 0; i < data.data.length; i += 1) { seed = (seed * 1103515245 + 12345) & 0x7fffffff; data.data[i] = i % 4 === 3 ? 255 : seed & 255; }
+            context.putImageData(data, 0, 0);
+            return canvas;
+          }
+          function bytesOf(canvas) {
+            const text = atob(canvas.toDataURL("image/png").split(",")[1]);
+            const bytes = new Uint8Array(text.length);
+            for (let i = 0; i < text.length; i += 1) bytes[i] = text.charCodeAt(i);
+            return new Blob([bytes], { type: "image/png" });
+          }
+          """
+          BEAT = "const beat = setInterval(() => {}, 20);"
+          PAGES = {
+              "big toBlob, no timer": "const c = noisy(2000); await new Promise((done) => c.toBlob(done, 'image/png')); document.title = 'PASS 1/1';",
+              "big createImageBitmap, no timer": "const blob = bytesOf(noisy(2000)); document.title = 'BLOB READY'; await createImageBitmap(blob); document.title = 'PASS 1/1';",
+              "big createImageBitmap, with a timer always pending": BEAT + " const blob = bytesOf(noisy(2000)); document.title = 'BLOB READY'; await createImageBitmap(blob); clearInterval(beat); document.title = 'PASS 1/1';",
+              "big toBlob, with a timer always pending": BEAT + " const c = noisy(2000); await new Promise((done) => c.toBlob(done, 'image/png')); clearInterval(beat); document.title = 'PASS 1/1';",
+              "200 small pictures as the suites make them, no timer": "for (let n = 0; n < 200; n += 1) { const c = noisy(64); const blob = await new Promise((done) => c.toBlob(done, 'image/png')); await createImageBitmap(blob); document.title = 'AT ' + n; } document.title = 'PASS 1/1';",
+              "200 small pictures as the suites make them, with a timer always pending": BEAT + " for (let n = 0; n < 200; n += 1) { const c = noisy(64); const blob = await new Promise((done) => c.toBlob(done, 'image/png')); await createImageBitmap(blob); document.title = 'AT ' + n; } clearInterval(beat); document.title = 'PASS 1/1';",
+          }
+          root = pathlib.Path(tempfile.mkdtemp(prefix="race-"))
+          names = {}
+          for index, (label, body) in enumerate(PAGES.items()):
+              names[label] = f"page{index}.html"
+              (root / names[label]).write_text("<!doctype html><meta charset='utf-8'><title>WAITING</title><script type='module'>" + NOISE + body + "</script>")
+          def once(label, hogs_wanted, attempt):
               hogs = [subprocess.Popen(["sh", "-c", "while :; do :; done"]) for _ in range(hogs_wanted)]
-              profile = tempfile.mkdtemp(prefix="cold-")
+              profile = tempfile.mkdtemp(prefix="race-profile-")
               started = time.time()
               try:
-                  with r.serve(r.ROOT) as (server, base):
-                      done = subprocess.run(r.browser_command(browser, base + "app/tests/", profile, no_sandbox=True), capture_output=True, timeout=400)
+                  with r.serve(root) as (server, base):
+                      done = subprocess.run(r.browser_command(browser, base + names[label], profile, no_sandbox=True), capture_output=True, timeout=300)
               finally:
                   for hog in hogs:
                       hog.kill()
-              dom = done.stdout.decode("utf-8", "replace")
-              found = r.TITLE.search(dom)
-              title = (found.group(1).strip() if found else "no title")[:40]
-              print(f"VERDICT cold {label}: {title} ({time.time() - started:.0f} s real)", flush=True)
-              if not title.startswith("PASS"):
-                  body = dom[dom.find("<body"):]
-                  body = re.sub(r"(?s)<script.*?</script>|<style.*?</style>", " ", body)
-                  text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", body)).strip()
-                  print(f"    COLDFAIL the page is {len(dom)} bytes; its text: {text[:1800]}", flush=True)
-                  print("    COLDFAIL stderr: " + done.stderr.decode("utf-8", "replace")[-500:].replace(chr(10), " | "), flush=True)
+              found = r.TITLE.search(done.stdout.decode("utf-8", "replace"))
+              print(f"VERDICT race [{label}] busy loops {hogs_wanted} #{attempt}: {(found.group(1).strip() if found else 'no title')[:40]} ({time.time() - started:.1f} s real)", flush=True)
               shutil.rmtree(profile, ignore_errors=True)
-          for i in range(1, 11):
-              once(f"no load #{i}", 0)
-          for i in range(1, 11):
-              once(f"2 busy loops #{i}", 2)
-          for i in range(1, 7):
-              once(f"6 busy loops #{i}", 6)
+          for label in PAGES:
+              for hogs in (0, 4):
+                  for attempt in (1, 2, 3):
+                      once(label, hogs, attempt)
           PY
       - name: Save every piece of text the app's screens showed
         run: python3 scripts/dev_collect.py "$RUNNER_TEMP/zh-app" || echo "VERDICT collect FAIL"
