@@ -180,8 +180,18 @@ const { open, played, cancelled, sam, pat, lee, guest, from, to, teams, black, w
     .set("training", "3.5", "2031-01-01"), {
     "the new training fee": (row) => row.amount === 3.5 && row.effective_from === "2031-01-01",
   });
-  await accepted("people", (data) => createSessionPeopleService({ client: answering({}, { players: data }) }).find("example"), {
+  // The roster's search asks the players' table twice: by name, and by Chinese name.
+  const lookedUp = (byName, byChinese) => createSessionPeopleService({ client: answering({}, {
+    players: (steps) => (steps.some(([step, column]) => step === "ilike" && column === "chinese_name") ? SAMPLES[byChinese] : SAMPLES[byName]),
+  }) });
+  for (const name of ["people", "people.chinese"]) await accepted(name, () => lookedUp("people", "people.chinese").find("example"), {
     "six players found by name": (people) => people.length === 6,
+    "the one who has a Chinese name carries it, the others carry none": (people) => people.filter((one) => one.chinese_name !== null).length === 1
+      && people.find((one) => one.id === pat).chinese_name === FACTS.pat_chinese,
+  });
+  for (const name of ["people.one", "people.one.chinese"]) await accepted(name, () => lookedUp("people.one", "people.one.chinese").find(FACTS.pat_chinese[0]), {
+    "one player, found by one character of the Chinese name alone": (people) => people.length === 1 && people[0].id === pat
+      && people[0].display_name === "Pat Example" && people[0].chinese_name === FACTS.pat_chinese,
   });
   await accepted("guest", (data) => createSessionPeopleService({ client: answering({}, { players: data }) }).addGuest("Guest Two"), {
     "the guest as recorded": (person) => person.display_name === "Guest Two",
@@ -230,9 +240,9 @@ const { open, played, cancelled, sam, pat, lee, guest, from, to, teams, black, w
   // The Admins page asks several things of two tables. Each answer below is the database's own answer to that
   // question: accounts found by name or email, accounts read by id, players found by name, players read by account.
   const asked = (steps, step, column) => steps.some(([name, at]) => name === step && at === column);
-  const accounts = ({ profiles, byId, players, names }) => createAdminService({ client: answering({}, {
+  const accounts = ({ profiles, byId, players, chinese, names }) => createAdminService({ client: answering({}, {
     profiles: (steps) => (asked(steps, "in", "id") ? byId : profiles),
-    players: (steps) => (asked(steps, "ilike", "display_name") ? players : names),
+    players: (steps) => (asked(steps, "ilike", "display_name") ? players : asked(steps, "ilike", "chinese_name") ? chinese : names),
   }) });
   const sample = (name) => SAMPLES[name];
   // One reading of the page uses several answers; it is run once for each, so that each is marked as read.
@@ -242,17 +252,25 @@ const { open, played, cancelled, sam, pat, lee, guest, from, to, teams, black, w
     "shown by the name of their player": (list) => list[0].player === "Admin Example" && list[0].display_name === "",
   });
   const byEmail = () => accounts({ profiles: sample("admins.find"), players: sample("admins.find.players"),
-    names: sample("admins.find.names") }).find("contract-3");
-  for (const name of ["admins.find", "admins.find.players", "admins.find.names"]) await accepted(name, byEmail, {
+    chinese: sample("admins.find.chinese"), names: sample("admins.find.names") }).find("contract-3");
+  for (const name of ["admins.find", "admins.find.players", "admins.find.chinese", "admins.find.names"]) await accepted(name, byEmail, {
     "six accounts found by email": (list) => list.length === 6 && list.every((account) => account.email.includes("contract-3")),
     "the four that have a player carry its name": (list) => list.map((account) => account.player).filter(Boolean).sort().join()
       === "Admin Example,Kim Example,Pat Example,Sam Example",
+    "the one whose player has a Chinese name carries it": (list) => list.filter((account) => account.alias).length === 1
+      && list.find((account) => account.id === FACTS.pat_account).alias === FACTS.pat_chinese,
   });
   const byName = () => accounts({ profiles: sample("admins.name.profiles"), players: sample("admins.name.players"),
-    byId: sample("admins.name.account"), names: sample("admins.name.names") }).find("sam ex");
-  for (const name of ["admins.name.profiles", "admins.name.players", "admins.name.account", "admins.name.names"]) await accepted(name, byName, {
+    chinese: sample("admins.name.chinese"), byId: sample("admins.name.account"), names: sample("admins.name.names") }).find("sam ex");
+  for (const name of ["admins.name.profiles", "admins.name.players", "admins.name.chinese", "admins.name.account", "admins.name.names"]) await accepted(name, byName, {
     "one account, found by its player's name alone": (list) => list.length === 1 && list[0].id === FACTS.sam_account
-      && list[0].display_name === "" && !list[0].email.includes("sam") && list[0].player === "Sam Example",
+      && list[0].display_name === "" && !list[0].email.includes("sam") && list[0].player === "Sam Example" && list[0].alias === "",
+  });
+  const byCharacter = () => accounts({ profiles: sample("admins.one.profiles"), players: sample("admins.one.players"),
+    chinese: sample("admins.one.chinese"), byId: sample("admins.one.account"), names: sample("admins.one.names") }).find(FACTS.pat_chinese[0]);
+  for (const name of ["admins.one.profiles", "admins.one.players", "admins.one.chinese", "admins.one.account", "admins.one.names"]) await accepted(name, byCharacter, {
+    "one account, found by one character of its player's Chinese name alone": (list) => list.length === 1 && list[0].id === FACTS.pat_account
+      && list[0].player === "Pat Example" && list[0].alias === FACTS.pat_chinese,
   });
   await accepted("admins.set", (data) => accounts({ profiles: data }).setAdmin(FACTS.sam_account, true, { roles: [], self: FACTS.admin_account }), {
     "the account is now an admin": (account) => account.id === FACTS.sam_account && account.admin === true,

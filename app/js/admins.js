@@ -7,8 +7,11 @@ const ADMIN_ROLES = ["player", "coach", "referee", "treasurer", "admin", "develo
 const ADMIN_COLUMNS = "id,display_name,email,roles";
 // An account's own player profile carries the name its owner typed when they first signed up for
 // a session. An account row's own name is empty unless something set it, so this is the name
-// people know each other by.
-const ADMIN_PLAYER_COLUMNS = "account_id,display_name";
+// people know each other by. Its Chinese name, when it has one, is shown beside it and found too.
+const ADMIN_PLAYER_COLUMNS = "account_id,display_name,chinese_name";
+// One character is enough to search for when it is a Chinese, Japanese or Korean one: a family
+// name is often a single character. Of Latin letters, digits and signs it takes two.
+const ADMIN_ONE_IS_ENOUGH = /^[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]$/;
 // How many accounts' players are asked for in one request: the ids travel in the address.
 const ADMIN_NAMES_AT_ONCE = 50;
 
@@ -22,7 +25,8 @@ function adminError(code) {
 export function adminSearchPattern(text) {
   if (typeof text !== "string") return null;
   const wanted = text.trim().replace(/\s+/g, " ");
-  if (wanted.length < 2 || wanted.length > 80 || /[\u0000-\u001f\u007f-\u009f]/.test(wanted)) return null;
+  if ((wanted.length < 2 && !ADMIN_ONE_IS_ENOUGH.test(wanted)) || wanted.length > 80
+      || /[\u0000-\u001f\u007f-\u009f]/.test(wanted)) return null;
   return `%${wanted.replace(/[\\%_]/g, "\\$&")}%`;
 }
 
@@ -33,14 +37,17 @@ function adminCleanAccount(source) {
       || !Array.isArray(source.roles) || source.roles.length > ADMIN_ROLES.length
       || source.roles.some((role) => !ADMIN_ROLES.includes(role))) return null;
   return { id: source.id.toLowerCase(), display_name: source.display_name, email: source.email,
-    roles: [...source.roles], admin: source.roles.includes("admin"), player: "" };
+    roles: [...source.roles], admin: source.roles.includes("admin"), player: "", alias: "" };
 }
 
 function adminCleanPlayer(source) {
   if (source === null || typeof source !== "object" || Array.isArray(source)) return null;
   if (typeof source.account_id !== "string" || !ADMIN_UUID.test(source.account_id)
       || typeof source.display_name !== "string" || source.display_name.length > 400) return null;
-  return { account_id: source.account_id.toLowerCase(), display_name: source.display_name };
+  // The Chinese name (migration 0010) is null where the player gave none.
+  const chinese = source.chinese_name === null ? "" : source.chinese_name;
+  if (typeof chinese !== "string" || chinese.length > 80) return null;
+  return { account_id: source.account_id.toLowerCase(), display_name: source.display_name, chinese_name: chinese.trim() };
 }
 
 /** The name an account is shown by: its player's name, else the account's own name, else its email. */
@@ -71,7 +78,10 @@ export function createAdminService({ client, isCurrent = () => true }) {
   }
   const byName = (left, right) => adminShownName(left).localeCompare(adminShownName(right)) || (left.id < right.id ? -1 : 1);
 
-  /** The same accounts, each with the name of its own player profile ("" when it has none). */
+  /**
+   * The same accounts, each with the name of its own player profile as `player` and that player's
+   * Chinese name as `alias` ("" when it has none).
+   */
   async function named(accounts, signal) {
     const names = new Map();
     for (let start = 0; start < accounts.length; start += ADMIN_NAMES_AT_ONCE) {
@@ -79,9 +89,10 @@ export function createAdminService({ client, isCurrent = () => true }) {
       // An account has at most one player profile, so there are never more answers than ids.
       const players = await rows(() => client.from("players").select(ADMIN_PLAYER_COLUMNS).in("account_id", ids).limit(ids.length),
         signal, ids.length, adminCleanPlayer);
-      for (const player of players) names.set(player.account_id, player.display_name);
+      for (const player of players) names.set(player.account_id, player);
     }
-    return accounts.map((account) => ({ ...account, player: names.get(account.id) || "" }));
+    return accounts.map((account) => ({ ...account, player: names.get(account.id)?.display_name || "",
+      alias: names.get(account.id)?.chinese_name || "" }));
   }
 
   return {
@@ -92,8 +103,8 @@ export function createAdminService({ client, isCurrent = () => true }) {
     },
 
     /**
-     * Up to twenty accounts found by the text: in the name of the account's player profile, in the
-     * account's own name, or in its email.
+     * Up to twenty accounts found by the text: in the name of the account's player profile, in
+     * that player's Chinese name, in the account's own name, or in its email.
      */
     async find(text, { signal } = {}) {
       const pattern = adminSearchPattern(text);
@@ -102,10 +113,12 @@ export function createAdminService({ client, isCurrent = () => true }) {
         .order("display_name", { ascending: true }).order("id", { ascending: true }).limit(20), signal, 20);
       const found = new Map();
       for (const account of [...await search("display_name"), ...await search("email")]) found.set(account.id, account);
-      // Players with that name who have an account. A name added to a list without an account has none.
-      const players = await rows(() => client.from("players").select(ADMIN_PLAYER_COLUMNS).ilike("display_name", pattern)
+      // Players with that name, or that Chinese name, who have an account. A name added to a list
+      // without an account has none.
+      const owned = (column) => rows(() => client.from("players").select(ADMIN_PLAYER_COLUMNS).ilike(column, pattern)
         .not("account_id", "is", null).order("display_name", { ascending: true }).order("account_id", { ascending: true }).limit(20),
         signal, 20, adminCleanPlayer);
+      const players = [...await owned("display_name"), ...await owned("chinese_name")];
       const missing = [...new Set(players.map((player) => player.account_id))].filter((id) => !found.has(id));
       if (missing.length) {
         for (const account of await rows(() => client.from("profiles").select(ADMIN_COLUMNS).in("id", missing).limit(missing.length),

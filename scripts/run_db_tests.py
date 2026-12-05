@@ -245,8 +245,16 @@ def contract_calls(today):
         ("fee.set", 31, admin, written(f"insert into public.fee_schedules(name,game_type,amount,effective_from) "
                                        f"values('Training fee from 2031-01-01','training',3.5,date '2031-01-01') "
                                        f"returning {fee_columns}")),
-        ("people", 31, admin, rows("select id, display_name from public.players where display_name ilike '%example%' "
+        ("people", 31, admin, rows("select id, display_name, chinese_name from public.players where display_name ilike '%example%' "
                                    "order by display_name, id limit 20")),
+        # The roster's search asks the same of the Chinese name. Nobody's holds "example". One
+        # character, 帕, is in no player's name and in one player's Chinese name.
+        ("people.chinese", 31, admin, rows("select id, display_name, chinese_name from public.players where chinese_name ilike '%example%' "
+                                           "order by display_name, id limit 20")),
+        ("people.one", 31, admin, rows("select id, display_name, chinese_name from public.players where display_name ilike '%帕%' "
+                                       "order by display_name, id limit 20")),
+        ("people.one.chinese", 31, admin, rows("select id, display_name, chinese_name from public.players where chinese_name ilike '%帕%' "
+                                               "order by display_name, id limit 20")),
         ("guest", 31, admin, written("insert into public.players(display_name) values('Guest Two') "
                                      "returning id, display_name")),
         # A game with two teams of two, and names added from a phone with no account.
@@ -267,24 +275,44 @@ def contract_calls(today):
                                         "where email ilike '%contract-3%' order by display_name, id limit 20")),
         # The page shows each account by the name of its player profile, and finds an account by that
         # name. These are the page's other questions, each as the admin asks it.
-        ("admins.list.names", 31, admin, rows("select account_id,display_name from public.players "
+        ("admins.list.names", 31, admin, rows("select account_id,display_name,chinese_name from public.players "
                                               f"where account_id in ('{race_id(31)}') limit 1")),
-        ("admins.find.players", 31, admin, rows("select account_id,display_name from public.players "
+        ("admins.find.players", 31, admin, rows("select account_id,display_name,chinese_name from public.players "
                                                 "where display_name ilike '%contract-3%' and account_id is not null "
                                                 "order by display_name, account_id limit 20")),
-        ("admins.find.names", 31, admin, rows("select account_id,display_name from public.players where account_id in ("
+        ("admins.find.chinese", 31, admin, rows("select account_id,display_name,chinese_name from public.players "
+                                                "where chinese_name ilike '%contract-3%' and account_id is not null "
+                                                "order by display_name, account_id limit 20")),
+        ("admins.find.names", 31, admin, rows("select account_id,display_name,chinese_name from public.players where account_id in ("
                                               + ",".join(f"'{race_id(number)}'" for number in range(31, 37)) + ") limit 6")),
         # "sam ex" is in no account's own name and in no email: only Sam's player profile has it.
         ("admins.name.profiles", 31, admin, rows("select id,display_name,email,roles from public.profiles "
                                                  "where display_name ilike '%sam ex%' or email ilike '%sam ex%' "
                                                  "order by display_name, id limit 20")),
-        ("admins.name.players", 31, admin, rows("select account_id,display_name from public.players "
+        ("admins.name.players", 31, admin, rows("select account_id,display_name,chinese_name from public.players "
                                                 "where display_name ilike '%sam ex%' and account_id is not null "
+                                                "order by display_name, account_id limit 20")),
+        ("admins.name.chinese", 31, admin, rows("select account_id,display_name,chinese_name from public.players "
+                                                "where chinese_name ilike '%sam ex%' and account_id is not null "
                                                 "order by display_name, account_id limit 20")),
         ("admins.name.account", 31, admin, rows("select id,display_name,email,roles from public.profiles "
                                                 f"where id in ('{race_id(32)}') limit 1")),
-        ("admins.name.names", 31, admin, rows("select account_id,display_name from public.players "
+        ("admins.name.names", 31, admin, rows("select account_id,display_name,chinese_name from public.players "
                                               f"where account_id in ('{race_id(32)}') limit 1")),
+        # 帕 is in no account's name, in no email and in no player's name: only in Pat's Chinese name.
+        ("admins.one.profiles", 31, admin, rows("select id,display_name,email,roles from public.profiles "
+                                                "where display_name ilike '%帕%' or email ilike '%帕%' "
+                                                "order by display_name, id limit 20")),
+        ("admins.one.players", 31, admin, rows("select account_id,display_name,chinese_name from public.players "
+                                               "where display_name ilike '%帕%' and account_id is not null "
+                                               "order by display_name, account_id limit 20")),
+        ("admins.one.chinese", 31, admin, rows("select account_id,display_name,chinese_name from public.players "
+                                               "where chinese_name ilike '%帕%' and account_id is not null "
+                                               "order by display_name, account_id limit 20")),
+        ("admins.one.account", 31, admin, rows("select id,display_name,email,roles from public.profiles "
+                                               f"where id in ('{race_id(33)}') limit 1")),
+        ("admins.one.names", 31, admin, rows("select account_id,display_name,chinese_name from public.players "
+                                             f"where account_id in ('{race_id(33)}') limit 1")),
         ("admins.set", 31, admin, f"with written as (update public.profiles set roles = array['admin'] "
                                   f"where id = '{race_id(32)}' and roles @> array[]::text[] and roles <@ array[]::text[] "
                                   f"returning id,display_name,email,roles) select '{CONTRACT_MARK}' || "
@@ -315,7 +343,7 @@ def contract_facts(today):
     noon = datetime.datetime.combine(today, datetime.time(12), tzinfo=datetime.timezone.utc)
     return {"draft_fixture": fixture, "draft_details": details, "now_ms": int(noon.timestamp() * 1000),"teams": CONTRACT_TEAMS, "black": CONTRACT_BLACK, "white": CONTRACT_WHITE, "phone": CONTRACT_PHONE,
             "name_1": race_id(3501), "name_2": race_id(3502), "kim": player(36), "picture": CONTRACT_PICTURE,
-            "admin_account": race_id(31), "sam_account": race_id(32),
+            "admin_account": race_id(31), "sam_account": race_id(32), "pat_account": race_id(33), "pat_chinese": "帕特",
             "open": CONTRACT_OPEN, "played": CONTRACT_PLAYED, "cancelled": CONTRACT_CANCELLED,
             "sam": player(32), "pat": player(33), "lee": player(34), "guest": player(35),
             "from": str(today - datetime.timedelta(days=40)), "to": str(today + datetime.timedelta(days=40))}

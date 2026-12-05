@@ -12,11 +12,12 @@ export function adminTestService(overrides = {}) {
   const accounts = [{ id: ME, display_name: "Invented Owner", email: "owner@example.invalid", roles: ["admin"], admin: true, player: "" },
     { id: MORGAN, display_name: "Invented Morgan", email: "morgan@example.invalid", roles: ["player"], admin: false, player: "" },
     { id: NONAME, display_name: "", email: "noname@example.invalid", roles: [], admin: false, player: "" },
-    { id: RILEY, display_name: "", email: "r7@example.invalid", roles: [], admin: false, player: "Invented Riley" }];
+    // `alias` is the Chinese name of the account's player: only this one has one.
+    { id: RILEY, display_name: "", email: "r7@example.invalid", roles: [], admin: false, player: "Invented Riley", alias: "莱利" }];
   const calls = { list: [], find: [], setAdmin: [] };
   const implementations = {
     list: async () => accounts.filter((account) => account.admin).map((account) => ({ ...account })),
-    find: async (text) => accounts.filter((account) => `${account.display_name} ${account.email} ${account.player}`.toLowerCase()
+    find: async (text) => accounts.filter((account) => `${account.display_name} ${account.email} ${account.player} ${account.alias || ""}`.toLowerCase()
       .includes(text.trim().toLowerCase())).map((account) => ({ ...account })),
     setAdmin: async (id, admin) => {
       const account = accounts.find((candidate) => candidate.id === id);
@@ -96,7 +97,7 @@ testAsync("[admins] an account is found and shown by the name of its player, wit
   await withAdmins({}, async (view) => {
     const field = view.main.querySelector("#admins-q");
     const help = view.main.querySelector(`#${field.getAttribute("aria-describedby")}`);
-    t.equal(help.textContent, "The name is the one the person shows on the sign-up lists. Results appear as you type.");
+    t.equal(help.textContent, "The name is the one the person shows on the sign-up lists, or their Chinese name. Results appear as you type.");
     // The account has no name of its own, and "riley" is not in its email.
     await view.search("riley");
     t.equal(view.status().textContent, "1 found.");
@@ -202,6 +203,32 @@ testAsync("[admins] Enter and the Search button search at once, in place of a se
   });
 });
 
+testAsync("[admins] an account is found by its player's Chinese name, from one character, and that name stands beside the name", async (t) => {
+  await withAdmins({}, async (view) => {
+    await view.type("莱");
+    t.equal(view.service.calls.find.length, 1, "one Chinese character is searched for");
+    t.equal(view.service.calls.find[0][0], "莱");
+    const row = view.main.querySelector(`[data-admins-results] [data-admin-account="${RILEY}"]`);
+    const alias = row.querySelector("[data-admin-alias]");
+    t.equal(alias.textContent, "莱利");
+    t.equal(`${alias.getAttribute("lang")} ${alias.getAttribute("translate")}`, "zh-Hans no", "a name is in its own language and is never translated");
+    t.equal(row.querySelector("span").textContent.replace(/\s+/g, " ").trim(), "Invented Riley 莱利 r7@example.invalid");
+    t.equal(view.main.querySelector(`[data-admin-add="${RILEY}"]`).textContent, "Make Invented Riley an admin");
+    // One Latin letter is still too little: nothing is asked, and the results go.
+    await view.type("r");
+    t.equal(view.service.calls.find.length, 1);
+    t.equal(view.main.querySelector("[data-admins-found]").children.length, 0);
+    // An account whose player has no Chinese name shows none.
+    await view.type("morgan");
+    t.equal(view.main.querySelector(`[data-admin-account="${MORGAN}"] [data-admin-alias]`), null);
+    // Made an admin, the account keeps its Chinese name on the list of admins.
+    await view.type("莱利");
+    view.main.querySelector(`[data-admin-add="${RILEY}"]`).click(); await sessionTestSettle();
+    t.equal(view.status().textContent, "Invented Riley is now an admin.");
+    t.equal(view.main.querySelector(`[data-admins-list] [data-admin-account="${RILEY}"] [data-admin-alias]`).textContent, "莱利");
+  });
+});
+
 testAsync("[admins] a search that finds nobody says why, and refusals are explained", async (t) => {
   await withAdmins({}, async (view) => {
     await view.search("nobody");
@@ -210,7 +237,7 @@ testAsync("[admins] a search that finds nobody says why, and refusals are explai
   const short = adminTestService({ find: async () => { throw sessionTestError("invalid_search"); } });
   await withAdmins({ service: short }, async (view) => {
     await view.search("a");
-    t.equal(view.error().textContent, "Type at least two letters of the name or email.");
+    t.equal(view.error().textContent, "Type at least two letters of the name or email, or one Chinese character.");
   });
   const changed = adminTestService({ setAdmin: async () => { throw sessionTestError("changed"); } });
   await withAdmins({ service: changed }, async (view) => {

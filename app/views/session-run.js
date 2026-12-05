@@ -177,7 +177,8 @@ export function sessionCheckInView(mainEl, { service, people = null, context = {
     if (found === null) return null;
     if (found.length === 0) return html`<p data-walkin-none>No player has that name.</p>`;
     const taken = new Set(playing().map((row) => row.player_id));
-    return html`<ul class="app-sessions-found" data-walkin-results>${found.map((person) => html`<li>${runName(person)}
+    return html`<ul class="app-sessions-found" data-walkin-results>${found.map((person) => html`<li>${runName(person)}${
+      person.chinese_name ? html` <span class="app-admins-alias" lang="zh-Hans" translate="no" data-walkin-alias>${person.chinese_name}</span>` : null}
       ${taken.has(person.id) ? html`<span class="app-muted">already signed up</span>`
         : html`<button type="button" class="app-button" data-walkin-add="${person.id}">Add ${runName(person)}</button>`}</li>`)}</ul>`;
   }
@@ -192,7 +193,7 @@ export function sessionCheckInView(mainEl, { service, people = null, context = {
         ${teams().length ? html`<p><label>Team <select id="walkin-team">${teamOptions(null, "The team with the most room")}</select></label></p>` : null}
         <form data-walkin-search class="app-sessions-fields">
           <div class="app-sessions-field"><label for="walkin-q">Find a player by name</label>
-            <p id="walkin-q-help" class="app-muted">Results appear as you type.</p>
+            <p id="walkin-q-help" class="app-muted">The name on the lists, or the Chinese name. Results appear as you type.</p>
             <input id="walkin-q" name="q" type="search" autocomplete="off" maxlength="80" value="${wanted}"
               aria-describedby="walkin-q-help"></div>
           <button type="submit" class="app-button">Search</button>
@@ -451,7 +452,7 @@ export function sessionCheckInView(mainEl, { service, people = null, context = {
       }, (error) => {
         if (!view.current()) return;
         busy = false; controls();
-        view.say(error?.code === "invalid_session" ? "Type at least two letters of the name."
+        view.say(error?.code === "invalid_session" ? "Type at least two letters of the name, or one Chinese character."
           : sessionProblemText(error?.code, true), true, true);
       });
     } else if (form.matches("[data-walkin-guest]")) {

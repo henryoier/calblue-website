@@ -904,11 +904,16 @@ export function createSessionService({ client, isCurrent = () => true, device = 
   };
 }
 
+// One character is enough to search for when it is a Chinese, Japanese or Korean one: a family
+// name is often a single character. Of Latin letters, digits and signs it takes two.
+const SESSION_ONE_IS_ENOUGH = /^[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]$/;
+
 /** A name typed by an admin, as a LIKE pattern that matches it anywhere and nothing else. */
 export function sessionNamePattern(text) {
   if (typeof text !== "string") return null;
   const wanted = text.trim().replace(/\s+/g, " ");
-  if (wanted.length < 2 || wanted.length > 80 || /[\u0000-\u001f\u007f-\u009f]/.test(wanted)) return null;
+  if ((wanted.length < 2 && !SESSION_ONE_IS_ENOUGH.test(wanted)) || wanted.length > 80
+      || /[\u0000-\u001f\u007f-\u009f]/.test(wanted)) return null;
   return `%${wanted.replace(/[\\%_]/g, "\\$&")}%`;
 }
 
@@ -930,29 +935,40 @@ export function createSessionPeopleService({ client, isCurrent = () => true }) {
     if (!current) throw sessionError(sent ? "unconfirmed" : "stale_request");
   }
   const bound = (query, signal) => signal && typeof query?.abortSignal === "function" ? query.abortSignal(signal) : query;
+  // `chinese_name` is there when it was asked for: null where the player gave none.
   const person = (row) => {
     const id = sessionObject(row) ? sessionId(row.id) : null;
-    return id && typeof row.display_name === "string" && row.display_name.length <= 400
-      ? { id, display_name: row.display_name } : null;
+    if (!id || typeof row.display_name !== "string" || row.display_name.length > 400) return null;
+    if (row.chinese_name === undefined) return { id, display_name: row.display_name };
+    const chinese = row.chinese_name === null ? null : sessionChineseName(row.chinese_name);
+    if (row.chinese_name !== null && chinese === null) return null;
+    return { id, display_name: row.display_name, chinese_name: chinese };
   };
 
   return {
-    /** Up to twenty players whose name contains the text. */
+    /** Up to twenty players whose name, or whose Chinese name, contains the text. */
     async find(text, { signal } = {}) {
       const pattern = sessionNamePattern(text);
       if (!pattern) throw sessionError("invalid_session");
-      live(signal);
-      let response;
-      try {
-        response = await bound(client.from("players").select("id,display_name").ilike("display_name", pattern)
-          .order("display_name", { ascending: true }).order("id", { ascending: true }).limit(20), signal);
-      } catch { live(signal); throw sessionError("load_failed"); }
-      live(signal);
-      if (response?.error?.code === "42501") throw sessionError("access_denied");
-      if (!response || response.error || !Array.isArray(response.data) || response.data.length > 20) throw sessionError("load_failed");
-      const people = response.data.map(person);
-      if (people.includes(null)) throw sessionError("load_failed");
-      return people;
+      const search = async (column) => {
+        live(signal);
+        let response;
+        try {
+          response = await bound(client.from("players").select("id,display_name,chinese_name").ilike(column, pattern)
+            .order("display_name", { ascending: true }).order("id", { ascending: true }).limit(20), signal);
+        } catch { live(signal); throw sessionError("load_failed"); }
+        live(signal);
+        if (response?.error?.code === "42501") throw sessionError("access_denied");
+        if (!response || response.error || !Array.isArray(response.data) || response.data.length > 20) throw sessionError("load_failed");
+        const people = response.data.map(person);
+        if (people.includes(null)) throw sessionError("load_failed");
+        return people;
+      };
+      // Each player once, whichever of the two names matched; in the order of the names on the lists.
+      const found = new Map();
+      for (const one of [...await search("display_name"), ...await search("chinese_name")]) found.set(one.id, one);
+      return [...found.values()].sort((left, right) => left.display_name.localeCompare(right.display_name)
+        || (left.id < right.id ? -1 : 1)).slice(0, 20);
     },
 
     /** Record a guest who has no account. Not safe to repeat: a second call adds a second guest. */

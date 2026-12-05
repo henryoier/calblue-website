@@ -245,7 +245,7 @@ testAsync("[check-in] a search needs two letters, and a search that finds nobody
     view.main.querySelector("[data-walkin-search]").elements.namedItem("q").value = "x";
     submit(view.main.querySelector("[data-walkin-search]"));
     await sessionTestSettle();
-    t.equal(view.error().textContent, "Type at least two letters of the name.");
+    t.equal(view.error().textContent, "Type at least two letters of the name, or one Chinese character.");
     view.main.querySelector("[data-walkin-search]").elements.namedItem("q").value = "Nobody";
     submit(view.main.querySelector("[data-walkin-search]"));
     await sessionTestSettle();
@@ -266,7 +266,8 @@ testAsync("[check-in] typing a name finds players with no button pressed, and th
       input.dispatchEvent(new Event("input", { bubbles: true }));
       await sessionTestSettle();
     };
-    t.equal(view.main.querySelector(`#${field().getAttribute("aria-describedby")}`).textContent, "Results appear as you type.");
+    t.equal(view.main.querySelector(`#${field().getAttribute("aria-describedby")}`).textContent,
+      "The name on the lists, or the Chinese name. Results appear as you type.");
     const typedInto = field();
     await type("Ex");
     t.equal(people.calls.find.length, 1);
@@ -294,6 +295,37 @@ testAsync("[check-in] typing a name finds players with no button pressed, and th
     t.equal(view.status().textContent, "Pat Example is added to the list.");
     t.equal(field().value, "");
     t.equal(view.main.querySelector("[data-walkin-results]"), null);
+  });
+});
+
+testAsync("[check-in] a player is found by the Chinese name, from one character, and that name stands beside the name", async (t) => {
+  const everyone = [{ id: RUN_SAM, display_name: "Sam Example", chinese_name: null }, { id: RUN_PAT, display_name: "Pat Example", chinese_name: "帕特" }];
+  const people = sessionRunTestPeople({ find: async (text) => everyone.filter((person) =>
+    `${person.display_name} ${person.chinese_name || ""}`.toLowerCase().includes(text.trim().toLowerCase())) });
+  await withCheckIn({ service: sessionRunTestService({ admin: true }), people, searchDelay: 0 }, async (view) => {
+    const type = async (text) => {
+      const input = view.main.querySelector("#walkin-q");
+      input.focus();
+      input.value = text;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      await sessionTestSettle();
+    };
+    await type("帕");
+    t.equal(people.calls.find.length, 1, "one Chinese character is searched for");
+    t.equal(people.calls.find[0][0], "帕");
+    const row = view.main.querySelector("[data-walkin-results] li");
+    t.equal(row.textContent.replace(/\s+/g, " ").trim(), "Pat Example 帕特 Add Pat Example");
+    const alias = row.querySelector("[data-walkin-alias]");
+    t.equal(alias.textContent, "帕特");
+    t.equal(`${alias.getAttribute("lang")} ${alias.getAttribute("translate")}`, "zh-Hans no", "a name is in its own language and is never translated");
+    // One Latin letter is still too little: nothing is asked, and the results go.
+    await type("p");
+    t.equal(people.calls.find.length, 1);
+    t.equal(view.main.querySelector("[data-walkin-found]").children.length, 0);
+    // A player with no Chinese name shows none.
+    await type("Sam");
+    t.equal(view.main.querySelector("[data-walkin-results] li").textContent.replace(/\s+/g, " ").trim(), "Sam Example already signed up");
+    t.equal(view.main.querySelector("[data-walkin-alias]"), null);
   });
 });
 

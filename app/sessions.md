@@ -73,9 +73,15 @@ typed a name and waited for an answer that only the Search button gave.
   reader hears the results, whose place on the page is a polite live region.
 - A newer search takes the place of an older one: the older request is given up, and an answer
   that arrives late is dropped.
-- Admins and the roster search from two characters on, as before. With fewer, nothing is asked,
-  nothing is complained about, and the results for an earlier text go. Verify players has no
-  minimum; an emptied field shows the pending queue again.
+- Admins and the roster search from two characters on, or from one when it is a Chinese,
+  Japanese or Korean character: a family name is often a single one. With fewer, nothing is
+  asked, nothing is complained about, and the results for an earlier text go. Verify players has
+  no minimum; an emptied field shows the pending queue again.
+- Admins and the roster look in the name on the sign-up lists and in the player's Chinese name
+  (migration 0010), and show the Chinese name beside the name. Admins also looks in the account's
+  own name and in its email. Verify players looks in the name and the legal name: its search is
+  a database function (`list_player_verifications`), so looking in the Chinese name there takes
+  a migration.
 - Text an input method is still composing is searched for too. A phone's keyboard composes every
   word, so waiting for the composition to end would mean waiting for a space. For a name typed as
   pinyin this searches for the letters first and for the characters once they are chosen.

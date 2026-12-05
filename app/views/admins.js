@@ -10,7 +10,7 @@ function adminProblem(code) {
   switch (code) {
     case "stale_request": return "";
     case "access_denied": return "Only admins can see and change who is an admin.";
-    case "invalid_search": return "Type at least two letters of the name or email.";
+    case "invalid_search": return "Type at least two letters of the name or email, or one Chinese character.";
     case "own_role": return "You cannot change your own admin role. Ask another admin.";
     case "changed": return "This account changed since the list was loaded. The list is reloaded; check it and try again.";
     case "busy": return "A change is already in progress. Wait for its result.";
@@ -40,7 +40,7 @@ export function adminsView(mainEl, { service, context = {}, self = null, league 
       <section class="app-state" aria-labelledby="admins-add"><h2 id="admins-add">Make someone an admin</h2>
         <form data-admins-search class="app-sessions-fields">
           <div class="app-sessions-field"><label for="admins-q">Find an account by name or email</label>
-            <p id="admins-q-help" class="app-muted">The name is the one the person shows on the sign-up lists. Results appear as you type.</p>
+            <p id="admins-q-help" class="app-muted">The name is the one the person shows on the sign-up lists, or their Chinese name. Results appear as you type.</p>
             <input id="admins-q" name="q" type="search" autocomplete="off" maxlength="80" aria-describedby="admins-q-help"></div>
           <button type="submit" class="app-button">Search</button>
         </form>
@@ -71,7 +71,8 @@ export function adminsView(mainEl, { service, context = {}, self = null, league 
     list.setAttribute("aria-busy", busy ? "true" : "false");
   }
   const line = (account, action) => html`<li data-admin-account="${account.id}">
-    <span>${adminName(account)}${adminName(account) !== account.email ? html` <span class="app-muted">${account.email}</span>` : null}</span>
+    <span>${adminName(account)}${account.alias ? html` <span class="app-admins-alias" lang="zh-Hans" translate="no" data-admin-alias>${account.alias}</span>` : null}${
+      adminName(account) !== account.email ? html` <span class="app-muted">${account.email}</span>` : null}</span>
     ${action}</li>`;
   function renderFound() {
     mount(foundEl, found === null ? null : found.length === 0 ? html`<p data-admins-none>No account matches. They need to sign in to the app once first.</p>`
