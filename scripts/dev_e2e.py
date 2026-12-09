@@ -95,7 +95,10 @@ FEATURES = {
     "typed_search": _has("app/views/typed-search.js"),                           # the search fields search while the person types
     "cn_search": _has("app/js/sessions.js", "SESSION_ONE_IS_ENOUGH"),            # Admins and the roster look in the Chinese name too, from one character
     "slim_top": _has("app/js/layout.js", "app-header-tools"),                    # one top row, the list is the first page, the account is at the foot
+    "sessions_first": _has("app/views/sessions.js", "data-session-another"),     # the list has no introduction; a session's page starts with its button and its list
 }
+# The words of the list's link for someone with no name yet, in Chinese.
+GO_ZH = "报名" if FEATURES["sessions_first"] else "填上你的名字"
 if FEATURES["link_button"]:
     # The two templates as the club's project has them from December 2026 (app/sign-in.md, "The email's link"):
     # the code first, then a link that comes straight to the app with the hash of the email's key, once for each language.
@@ -1205,6 +1208,9 @@ def my_lines(b):
 def add_name(c, b, name, team=None, expect=None):
     """Type a name on a session's page and add it: into a team, onto the plain list, or onto the waitlist."""
     before = my_lines(b)
+    if b.exists("details[data-session-another]:not([open])"):
+        # This phone or account has a name here already: the form for another person is folded away.
+        b.click("details[data-session-another] > summary")
     b.type("#session-name", name)
     if team:
         key = teams_on_page(b).get(team)
@@ -1603,8 +1609,14 @@ def guests(c):
         one.get(APP + "?preview=sessions#/sessions")
         key = one.wait("const row = [...document.querySelectorAll('[data-session-row]')].find((x) => x.querySelector('h3')?.textContent.trim() === 'Thursday pickup');"
                        " return row ? row.dataset.sessionRow : '';", 30, "the pickup on the list")
-        link = one.js("return [...document.querySelectorAll(`[data-session-row=\"${arguments[0]}\"] a`)].find((a) => a.textContent.trim() === 'Add your name') || null", key)
-        r.check(link, "the list row has no “Add your name” link for a phone with no name yet")
+        if FEATURES["sessions_first"]:
+            link = one.js("return document.querySelector(`[data-session-row=\"${arguments[0]}\"] a[data-session-go]`)", key)
+            r.check(link and one.js("return arguments[0].textContent.trim()", link) == "Sign up", "the list row has no Sign up button for a phone with no name yet")
+            r.note("the top of the list: " + re.sub(r"\s+", " ", one.js("return document.querySelector('#app header')?.innerText || ''")).strip()
+                   + " · the list starts " + str(one.js("return Math.round(document.querySelector('[data-sessions-list]').getBoundingClientRect().top + window.scrollY)")) + " px down")
+        else:
+            link = one.js("return [...document.querySelectorAll(`[data-session-row=\"${arguments[0]}\"] a`)].find((a) => a.textContent.trim() === 'Add your name') || null", key)
+            r.check(link, "the list row has no “Add your name” link for a phone with no name yet")
         one.click(link or f'[data-session-row="{key}"] h3 a')
         one.find("#session-name")
         add_name(c, one, "Guest Alpha", "Black", "Guest Alpha is in")
@@ -2281,15 +2293,15 @@ def chinese(c):
 
     def add():
         key = b.wait("const row = [...document.querySelectorAll('[data-session-row]')].find((x) => x.querySelector('h3')?.textContent.trim().startsWith('Thursday pickup')"
-                     " && [...x.querySelectorAll('a')].some((a) => a.textContent.trim() === '填上你的名字'));"
+                     " && [...x.querySelectorAll('a')].some((a) => a.textContent.trim() === '" + GO_ZH + "'));"
                      " return row ? row.dataset.sessionRow : '';", 30, "a pickup that is open for names, with its link in Chinese")
-        b.click(b.js("return [...document.querySelectorAll(`[data-session-row=\"${arguments[0]}\"] a`)].find((a) => a.textContent.trim() === '填上你的名字')", key))
+        b.click(b.js("return [...document.querySelectorAll(`[data-session-row=\"${arguments[0]}\"] a`)].find((a) => a.textContent.trim() === '" + GO_ZH + "')", key))
         b.find("#session-name")
         b.wait("return !(document.querySelector('[data-session-body]')?.getAttribute('aria-busy') === 'true')", 20, "the session to load")
         head = b.js("return [...document.querySelectorAll('#app header p, #app [data-session-rule]')].map((x) => x.textContent.replace(/\\s+/g, ' ').trim())")
         for line in head:
             r.note("the page says: " + line)
-        r.check(any("开球" in line for line in head), "the day and times are not in Chinese")
+        r.check(any(("前到场" in line or "周" in line) if FEATURES["sessions_first"] else "开球" in line for line in head), "the day and times are not in Chinese")
         buttons = b.js("return [...document.querySelectorAll('[data-session-name-form] button')].map((x) => x.textContent.trim())")
         r.note("buttons for a name: " + ", ".join(buttons))
         r.check(buttons and all(text.startswith("加入 ") for text in buttons), "the buttons for a typed name are not in Chinese")
@@ -2455,10 +2467,17 @@ def newcomer(c):
         sign_in_with_code(c, b, NEWCOMER, APP_ON)
         nav(c, b, "#/sessions")
         b.wait("return document.querySelectorAll('[data-session-row]').length > 0", 30, "the list")
-        hint = b.js("return (document.querySelector('[data-sessions-first-time]')?.textContent || '').trim()")
-        r.note("the list says: " + hint)
-        r.check("asked once for the name" in hint, "the list does not tell a member with no profile that the name is asked once")
-    r.step("A new account signs in with the code; the list says the name is asked once", b, sign_in, full=True)
+        if FEATURES["sessions_first"]:
+            go = b.js("return [...document.querySelectorAll('[data-session-row] a[data-session-go]')].map((a) => a.textContent.trim())")
+            r.note("the rows' buttons for an account with no name yet: " + ", ".join(go))
+            r.check(go and all(text == "Sign up" for text in go), "the list's rows have no Sign up button for a member with no profile")
+            r.check(not (b.text("[data-sessions-hint]") or "").strip(), "the list still has a hint above it")
+        else:
+            hint = b.js("return (document.querySelector('[data-sessions-first-time]')?.textContent || '').trim()")
+            r.note("the list says: " + hint)
+            r.check("asked once for the name" in hint, "the list does not tell a member with no profile that the name is asked once")
+    r.step("A new account signs in with the code; " + ("each row of the list has a Sign up button" if FEATURES["sessions_first"]
+           else "the list says the name is asked once"), b, sign_in, full=True)
 
     def one_field():
         open_session(c, b, NEXT_PICKUP)
@@ -2483,7 +2502,10 @@ def newcomer(c):
         r.check(any("You're in" in line and "Cancel my place" in line for line in lines), "after the first sign-up the member has no line of their own with a cancel button")
         form = name_form(b)
         r.note("the form under it: " + json.dumps(form))
-        r.check(form and form["kind"] == "name" and form["label"] == "Add another name", "after the first sign-up the form is not the one for other names")
+        r.check(form and form["kind"] == "name" and form["label"] == ("Name" if FEATURES["sessions_first"] else "Add another name"),
+                "after the first sign-up the form is not the one for other names")
+        if FEATURES["sessions_first"]:
+            r.check(b.exists("details[data-session-another]:not([open]) [data-session-name-form]"), "the form for other names is not folded away")
         if FEATURES["avatars"]:
             photos_settled(b, people)
             faces = b.js(FACES_JS)
