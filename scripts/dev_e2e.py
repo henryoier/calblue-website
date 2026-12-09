@@ -1194,8 +1194,18 @@ def create_session(c, b, kind, title, day_offset, teams=(), field="Fair Oaks Par
             c.ids["form-noted"] = "yes"
             c.report.note("a new session's form shows: " + ", ".join(shown) + "; the rest is under “More options”")
             c.report.check(shown == ["game_type", "title", "field_label", "start_time", "capacity", "notes"], "a new session's form does not start with its five fields and the notes")
-        b.click("[data-pickup-options] > summary")
-        b.wait("return document.querySelector('[data-pickup-options]').open === true", 5, "More options to open")
+            closed = b.js("return Math.round(document.querySelector('[data-pickup-editor]').getBoundingClientRect().height)")
+            b.click("[data-pickup-options] > summary")
+            b.wait("return document.querySelector('[data-pickup-options]').open === true", 5, "More options to open")
+            opened = b.js("return Math.round(document.querySelector('[data-pickup-editor]').getBoundingClientRect().height)")
+            c.report.note(f"the form is {closed} px tall as it opens, and {opened} px with “More options” open (the screen is {b.js('return window.innerHeight')} px high)")
+        if not b.js("return document.querySelector('[data-pickup-options]').open"):
+            b.click("[data-pickup-options] > summary")
+            b.wait("return document.querySelector('[data-pickup-options]').open === true", 5, "More options to open")
+    elif not c.ids.get("form-noted"):
+        c.ids["form-noted"] = "yes"
+        c.report.note("a new session's form is " + str(b.js("return Math.round(document.querySelector('[data-pickup-editor]').getBoundingClientRect().height)"))
+                      + f" px tall (the screen is {b.js('return window.innerHeight')} px high)")
     if b.js("return document.querySelector('[data-pickup-form] [name=\"timezone\"]').value") != ZONE:
         b.type('[data-pickup-form] [name="timezone"]', ZONE)
     form = "[data-pickup-form] "
