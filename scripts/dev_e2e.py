@@ -97,6 +97,7 @@ FEATURES = {
     "slim_top": _has("app/js/layout.js", "app-header-tools"),                    # one top row, the list is the first page, the account is at the foot
     "sessions_first": _has("app/views/sessions.js", "data-session-another"),     # the list has no introduction; a session's page starts with its button and its list
     "manage_rows": _has("app/views/pickup.js", "data-pickup-more"),              # Manage sessions: cards by date, one first button each, the rest under More
+    "manage_one": _has("app/views/pickup.js", "data-manage-links"),              # Manage opens on the sessions; Attendance, Fees and Admins are links there
 }
 # The words of the list's link for someone with no name yet, in Chinese.
 GO_ZH = "报名" if FEATURES["sessions_first"] else "填上你的名字"
@@ -995,7 +996,16 @@ def admin_places(b, there=True, label="what only an admin is offered"):
     """Wait until this browser shows, or no longer shows, what only an admin is offered: the admin
     entries of the menu, or, where the menu is short, its Manage entry and the admin places on
     the Manage page."""
-    if FEATURES["manage_menu"]:
+    if FEATURES["manage_one"]:
+        entry = "document.querySelector('#app-nav a[href=\"#/manage\"]')"
+        if not there:
+            b.wait(f"return !{entry}", 25, label)
+            return
+        b.wait(f"return Boolean({entry})", 25, label + ": the menu's Manage entry")
+        if not b.exists("[data-manage-links]"):
+            b.click('#app-nav a[href="#/manage"]')
+        b.wait("return Boolean(document.querySelector('[data-manage-links] a[href=\"#/admin/fees\"]'))", 25, label + ": the links to the admin pages on Manage")
+    elif FEATURES["manage_menu"]:
         entry = "document.querySelector('#app-nav a[href=\"#/manage\"]')"
         if not there:
             b.wait(f"return !{entry}", 25, label)
@@ -1036,6 +1046,21 @@ def nav(c, b, href):
     elif FEATURES["slim_top"] and href in ("#/sessions", "#/"):
         # A visitor has one page and so no menu: the club's name leads to the list.
         b.click("#app-header .app-brand")
+    elif FEATURES["manage_one"]:
+        # Manage opens on the sessions themselves, and an admin has the other admin pages as links
+        # there. What this version links to from nowhere is opened by its address, as a bookmark is.
+        linked = ("#/admin/attendance", "#/admin/fees", "#/admin/admins")
+        if href in ("#/manage", "#/manage/pickup") or href in linked:
+            if b.exists('#app-nav a[href="#/manage"]'):
+                b.click('#app-nav a[href="#/manage"]')
+            else:
+                b.js("location.hash = '#/manage'")
+            b.wait("return Boolean(document.querySelector('.app-pickup-sessions'))", 20, "Manage sessions")
+            if href in linked:
+                b.click(f'[data-manage-links] a[href="{href}"]')
+        else:
+            c.report.note(f"{href} is linked from nowhere in this version; it was opened by its address")
+            b.js("location.hash = arguments[0]", href)
     elif FEATURES["manage_menu"]:
         # An admin has Manage in the menu. Anyone else who is signed in finds it on the home page,
         # or, where the app has no home page, opens it by its address.
@@ -1333,7 +1358,13 @@ def organiser(c):
         top = b.js(TOP_JS)
         r.note(f"an admin, after Refresh my access: the header is {top['header']} px tall, the menu {top['menu']} px, and the content starts {top['content']} px down")
         r.note("menu: " + " · ".join(b.js("return [...document.querySelectorAll('#app-nav .app-nav-list a')].map((a) => a.textContent.trim())")))
-        if FEATURES["manage_menu"]:
+        if FEATURES["manage_one"]:
+            places = b.js("return [...document.querySelectorAll('[data-manage-links] a')].map((a) => a.textContent.trim())")
+            r.note("Manage opens on: " + (b.text("#app h1") or "") + " · its links for an admin: " + " · ".join(places))
+            r.check((b.text("#app h1") or "").strip() == "Manage sessions" and places == ["Attendance", "Fees", "Admins"],
+                    "Manage does not open on the sessions with links to Attendance, Fees and Admins")
+            r.check(b.js("return document.querySelectorAll('#app-nav .app-nav-list a[href^=\"#/\"]').length") == 3, "the menu does not have 3 entries")
+        elif FEATURES["manage_menu"]:
             places = b.js("return [...document.querySelectorAll('[data-manage] .app-manage-list li')].map((li) => li.innerText.replace(/\\s+/g, ' ').trim())")
             r.note("the Manage page: " + " / ".join(places))
             r.check(len(places) == 6, "an admin's Manage page does not have its six places")
@@ -1919,6 +1950,17 @@ def admins(c):
 
     if FEATURES["manage_menu"]:
         def member_manage():
+            if FEATURES["manage_one"]:
+                menu = m.js(MENU_JS)
+                r.note("a member's menu: " + " · ".join(menu))
+                r.check(menu == MEMBER_MENU, "a member who is not an admin does not have exactly Sessions and My identity in the menu")
+                m.js("location.hash = '#/manage'")
+                said = m.wait("const e = document.querySelector('[data-pickup-error]'); return e && !e.hidden ? e.textContent.trim() : ''", 20,
+                              "the page to say that this account manages nothing")
+                r.note("Manage, opened by its address by a member who manages nothing, says: " + said)
+                r.check(not m.exists("[data-manage-links]"), "a member who is not an admin is shown the links to the admin pages")
+                r.check(not m.exists(".app-pickup-row"), "a member who manages nothing is shown sessions to manage")
+                return
             if FEATURES["slim_top"]:
                 menu = m.js(MENU_JS)
                 r.note("a member's menu: " + " · ".join(menu))
@@ -1937,7 +1979,8 @@ def admins(c):
             r.note("the member's Manage page: " + " · ".join(places) + " · " + (m.text("[data-manage-note]") or "(no note)"))
             r.check(places == ["Manage sessions", "Run sessions"], "a member who is not an admin does not have exactly the two places on Manage")
             r.check(m.exists("[data-manage-note]"), "the page does not say whom these places are for")
-        r.step("A member who is not an admin: two entries in the menu; Manage, opened by its address, has two places" if FEATURES["slim_top"]
+        r.step("A member who is not an admin: two entries in the menu; Manage, opened by its address, has nothing for them" if FEATURES["manage_one"]
+               else "A member who is not an admin: two entries in the menu; Manage, opened by its address, has two places" if FEATURES["slim_top"]
                else "A member who is not an admin: three entries in the menu; the home page leads to Manage, with two places", m, member_manage, full=True)
 
     def find():
@@ -1981,7 +2024,7 @@ def admins(c):
         admin_places(m, True, "the admin pages on the member's phone")
         if FEATURES["manage_menu"]:
             r.note("after refreshing, the menu: " + " · ".join(m.js("return [...document.querySelectorAll('#app-nav .app-nav-list a[href^=\"#/\"]')].map((a) => a.textContent.trim())"))
-                   + " · the Manage page: " + " · ".join(m.js("return [...document.querySelectorAll('[data-manage] .app-manage-list a')].map((a) => a.textContent.trim())")))
+                   + " · the Manage page: " + " · ".join(m.js("return [...document.querySelectorAll('[data-manage-links] a, [data-manage] .app-manage-list a')].map((a) => a.textContent.trim())")))
         nav(c, m, "#/admin/admins")
         m.wait("return document.querySelectorAll('[data-admins-list] li').length === 2", 20, "two admins on the list")
         r.note("the member sees: " + " / ".join(m.js("return [...document.querySelectorAll('[data-admins-list] li')].map((li) => li.innerText.replace(/\\s+/g, ' ').trim())")))
@@ -3064,10 +3107,17 @@ def league(c):
                 wanted = (["活动", "我的资料", "管理=true"] if FEATURES["slim_top"] else ["首页", "活动", "我的资料", "管理=true"])
                 r.check(menu == wanted, "the Chinese menu is not " + " · ".join(wanted) + ", with 管理 marked for the Admins page")
                 boss.click('#app-nav a[href="#/manage"]')
-                boss.wait("return Boolean(document.querySelector('[data-manage]'))", 20, "the Manage page")
-                places = boss.js("return [...document.querySelectorAll('[data-manage] .app-manage-list li')].map((li) => li.innerText.replace(/\\s+/g, ' ').trim())")
-                r.note("the Manage page in Chinese: " + (boss.text("#app h1") or "") + " · " + " / ".join(places))
-                r.check(len(places) == 6 and (boss.text("#app h1") or "") == "管理", "the Manage page in Chinese does not have its heading and six places")
+                if FEATURES["manage_one"]:
+                    boss.wait("return Boolean(document.querySelector('[data-manage-links]')) && document.querySelector('[data-pickup-list]')?.getAttribute('aria-busy') === 'false'",
+                              20, "Manage sessions, with its links and its list")
+                    places = boss.js("return [...document.querySelectorAll('[data-manage-links] a')].map((a) => a.textContent.trim())")
+                    r.note("Manage in Chinese: " + (boss.text("#app h1") or "") + " · " + " · ".join(places))
+                    r.check(places == ["出勤", "费用", "管理员"] and (boss.text("#app h1") or "") == "管理活动", "Manage in Chinese does not open on 管理活动 with 出勤 · 费用 · 管理员")
+                else:
+                    boss.wait("return Boolean(document.querySelector('[data-manage]'))", 20, "the Manage page")
+                    places = boss.js("return [...document.querySelectorAll('[data-manage] .app-manage-list li')].map((li) => li.innerText.replace(/\\s+/g, ' ').trim())")
+                    r.note("the Manage page in Chinese: " + (boss.text("#app h1") or "") + " · " + " / ".join(places))
+                    r.check(len(places) == 6 and (boss.text("#app h1") or "") == "管理", "the Manage page in Chinese does not have its heading and six places")
                 english = [place for place in places if not re.search(r"[\u3400-\u9fff]", place)]
                 r.check(not english, "a place on the Manage page is not in Chinese: " + " | ".join(english))
                 left = boss.js(LEFT_ENGLISH_JS)
