@@ -2574,7 +2574,18 @@ def chinese(c):
         head = b.js("return [...document.querySelectorAll('#app header p, #app [data-session-rule]')].map((x) => x.textContent.replace(/\\s+/g, ' ').trim())")
         for line in head:
             r.note("the page says: " + line)
-        r.check(any(("前到场" in line or "周" in line) if FEATURES["sessions_first"] else "开球" in line for line in head), "the day and times are not in Chinese")
+        if FEATURES["info_list"]:
+            # What there is to know is a list of names and values: read it as a person does.
+            facts = b.js(FACTS_JS)
+            r.note("what the page lists, in Chinese: " + " | ".join(facts["lines"]))
+            names = [line.split(": ", 1)[0] for line in facts["lines"]]
+            r.check(names[0] == "时间" and "场地" in names and "周" in facts["lines"][0],
+                    "the list of a session's facts is not in Chinese: " + " | ".join(facts["lines"]))
+            r.check(not any(word in names for word in ("When", "Be there", "Ends", "Where", "Address", "Kit", "Fee")),
+                    "a name of the list is still in English: " + ", ".join(names))
+            r.check(any(line.endswith("Fair Oaks Park Field 2") for line in facts["lines"]), "the place that was typed did not stay as written")
+        else:
+            r.check(any(("前到场" in line or "周" in line) if FEATURES["sessions_first"] else "开球" in line for line in head), "the day and times are not in Chinese")
         buttons = b.js("return [...document.querySelectorAll('[data-session-name-form] button')].map((x) => x.textContent.trim())")
         r.note("buttons for a name: " + ", ".join(buttons))
         r.check(buttons and all(text.startswith("加入 ") for text in buttons), "the buttons for a typed name are not in Chinese")
