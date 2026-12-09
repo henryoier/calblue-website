@@ -1241,6 +1241,16 @@ return null;
 """
 
 
+def open_player(b, player):
+    """On a roster where a player is one line, tap the line: what can be done with the player opens under it."""
+    summary = b.js("const d = document.querySelector(`[data-checkin-row=\"${arguments[0]}\"] details[data-checkin-manage]`);"
+                   " return d && !d.open ? d.querySelector('summary') : null", player)
+    if summary:
+        b.click(summary)
+        b.wait("return document.querySelector(`[data-checkin-row=\"${arguments[0]}\"] details[data-checkin-manage]`).open === true", 5,
+               "the player's line to open", args=(player,))
+
+
 # The folded parts a button stands in, the outermost first: "Past sessions", and a row's "More".
 FOLDED_JS = ("const out = []; for (let d = arguments[0].closest('details'); d; d = d.parentElement ? d.parentElement.closest('details') : null)"
              " { if (!d.open) out.unshift(d.querySelector(':scope > summary')); } return out;")
@@ -1802,7 +1812,7 @@ def guests(c):
     r.step("The first phone signs up for the weekend game: a plain list", one, game, full=True)
 
 
-CHECKIN_ID_JS = ("const row = [...document.querySelectorAll('[data-checkin-row]')].find((x) => x.querySelector('p').textContent.includes(arguments[0]));"
+CHECKIN_ID_JS = ("const row = [...document.querySelectorAll('[data-checkin-row]')].find((x) => x.querySelector('[data-checkin-line], p').textContent.includes(arguments[0]));"
                  " return row ? row.dataset.checkinRow : '';")
 
 
@@ -1815,13 +1825,14 @@ def run_session(c):
         open_session(c, b, "Thursday pickup")
         b.click("[data-session-check-in]")
         b.wait("return document.querySelectorAll('[data-checkin-row]').length", 25, "the roster")
-        r.note("roster: " + " / ".join(b.js("return [...document.querySelectorAll('[data-checkin-row]')].map((x) => x.querySelector('p').innerText.replace(/\\s+/g, ' ').trim()"
+        r.note("roster: " + " / ".join(b.js("return [...document.querySelectorAll('[data-checkin-row]')].map((x) => x.querySelector('[data-checkin-line], p').innerText.replace(/\\s+/g, ' ').trim()"
                                             " + ' [' + (x.querySelector('[data-checkin-team]')?.selectedOptions[0]?.textContent.trim() || '') + ']')")))
     r.step("Open the pickup's roster from its page", b, open_run, full=True)
 
     def move():
         mason = b.wait(CHECKIN_ID_JS, 10, "Mason on the roster", args=("Mason Member",))
         white = b.js("return [...document.querySelector(`[data-checkin-team=\"${arguments[0]}\"]`).options].find((o) => o.textContent.trim().startsWith('White'))?.value", mason)
+        open_player(b, mason)
         act(c, b, lambda: b.select(f'[data-checkin-team="{mason}"]', white), "Mason Member is in White")
     r.step("Move Mason from Black to White, although White is full", b, move)
 
@@ -1866,6 +1877,7 @@ def run_session(c):
 
     def remove():
         gamma = b.wait(CHECKIN_ID_JS, 10, "Guest Gamma on the roster", args=("Guest Gamma",))
+        open_player(b, gamma)
         act(c, b, lambda: b.click(f'[data-checkin-remove="{gamma}"]'), "Guest Gamma is off the list")
         two.reload()
         two.find("#session-name")
@@ -1886,7 +1898,7 @@ def run_session(c):
         r.check(not b.exists("[data-checkin-mark-as]") and not b.exists('[data-checkin-action="all-present"]'),
                 "the roster still has attendance buttons: the club does not take roll")
         r.check(not b.exists("[data-checkin-remove]"), "after kick-off a name can still be taken off the list")
-        r.note("roster: " + " / ".join(b.js("return [...document.querySelectorAll('[data-checkin-row]')].map((x) => x.querySelector('p').innerText.replace(/\\s+/g, ' ').trim())")))
+        r.note("roster: " + " / ".join(b.js("return [...document.querySelectorAll('[data-checkin-row]')].map((x) => x.querySelector('[data-checkin-line], p').innerText.replace(/\\s+/g, ' ').trim())")))
         counts = b.text("[data-checkin-counts]") or ""
         r.note("counts: " + counts)
         r.check(counts.strip() == "On the list 5 · Played 5", "after kick-off all five on the list should count as played: " + counts)
@@ -2000,7 +2012,7 @@ def run_session(c):
         r.note("its row says: " + re.sub(r"\s+", " ", b.text(f'[data-run-row="{game}"]') or ""))
         b.click(f'[data-run-row="{game}"] a')
         b.wait("return document.querySelectorAll('[data-checkin-row]').length", 25, "the game's roster")
-        marks = b.js("return [...document.querySelectorAll('[data-checkin-row]')].map((x) => x.querySelector('p').innerText.replace(/\\s+/g, ' ').trim())")
+        marks = b.js("return [...document.querySelectorAll('[data-checkin-row]')].map((x) => x.querySelector('[data-checkin-line], p').innerText.replace(/\\s+/g, ' ').trim())")
         r.note("on the list: " + ", ".join(marks) + " · " + (b.text("[data-checkin-counts]") or ""))
         r.check(bool(marks) and (b.text("[data-checkin-counts]") or "").strip() == f"On the list {len(marks)} · Played {len(marks)}",
                 "after kick-off everyone on the list should count as having played")
