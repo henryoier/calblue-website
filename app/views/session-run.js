@@ -87,12 +87,16 @@ export function sessionsRunView(mainEl, { service, context = {} } = {}) {
 /**
  * One session's roster for the people who run it, then finishing it.
  * `searchDelay` is how long after the last key a search is sent; the tests wait for none.
+ * `finish` false leaves finishing out: no Finish section and no link to the sessions to finish
+ * (the first version counts attendance by the quarter; app/config.js, SESSION_FINISH_ENABLED).
  */
-export function sessionCheckInView(mainEl, { service, people = null, context = {}, session: requested, searchDelay } = {}) {
+export function sessionCheckInView(mainEl, { service, people = null, context = {}, session: requested, searchDelay, finish: finishing = true } = {}) {
   const key = sessionId(requested);
+  const withFinish = finishing === true;
   mount(mainEl, html`
     <section class="app-sessions app-sessions-checkin" aria-labelledby="checkin-title">
-      <p><a href="#/sessions/run">Sessions to finish</a>${key ? html` · <a href="#/sessions/${key}">Session page</a>` : null}</p>
+      <p class="app-sessions-back">${withFinish ? html`<a href="#/sessions/run">Sessions to finish</a>` : html`<a href="#/manage">Manage sessions</a>`}${
+        key ? html` · <a href="#/sessions/${key}">Session page</a>` : null}</p>
       <div data-checkin-body aria-busy="true"><h1 id="checkin-title">Roster</h1></div>
       <p data-sessions-status role="status" aria-live="polite" tabindex="-1"></p>
       <div data-sessions-error class="app-error" role="alert" tabindex="-1" hidden></div>
@@ -101,7 +105,7 @@ export function sessionCheckInView(mainEl, { service, people = null, context = {
   const section = mainEl.querySelector(".app-sessions");
   const body = section.querySelector("[data-checkin-body]");
   const view = runScreen(mainEl, section, context);
-  const available = ["detail", "addPlayer", "preview", "finish"].every((name) => typeof service?.[name] === "function");
+  const available = ["detail", "addPlayer", ...(withFinish ? ["preview", "finish"] : [])].every((name) => typeof service?.[name] === "function");
   const canFind = typeof people?.find === "function" && typeof people?.addGuest === "function";
   const canMove = typeof service?.move === "function";
   const canRemove = typeof service?.cancel === "function";
@@ -136,38 +140,59 @@ export function sessionCheckInView(mainEl, { service, people = null, context = {
     body.setAttribute("aria-busy", busy ? "true" : "false");
   }
 
+  /**
+   * One player of the roster: a line with the name and, in a session with teams, the team.
+   * What can be done with the player (another team, off the list) opens under the line when it
+   * is tapped, so that a list of forty names is forty lines. A player nothing can be done with
+   * is the line alone.
+   */
+  function playerRow(row) {
+    const move = teams().length > 0 && open() && canMove;
+    const remove = open() && !data.session.started && data.viewer.isAdmin && canRemove && row.attendance === "unknown";
+    const line = html`<span class="app-checkin-name">${
+      row.jersey_number === null ? null : html`<span class="app-sessions-number">#${row.jersey_number}</span> `}${runName(row)}${
+      row.positions.length ? html` <span class="app-muted">${row.positions.join(", ")}</span>` : null}${
+      // No screen marks anyone; a mark made in the database is still shown.
+      ["absent", "excused"].includes(row.attendance)
+        ? html`: <strong data-checkin-mark>${sessionAttendanceLabel(row.attendance)}</strong>` : null}${
+      row.billable ? null : html` <span class="app-muted">no account</span>`}</span>${
+      // A team's name is what an organiser typed: it is never translated.
+      !teams().length ? null : teamName(row.team_id)
+        ? html` <span class="app-muted app-checkin-team" data-checkin-team-name translate="no">${teamName(row.team_id)}</span>`
+        : html` <span class="app-muted app-checkin-team" data-checkin-team-name>No team yet</span>`}`;
+    return html`
+      <li class="app-sessions-row app-checkin-row" data-checkin-row="${row.player_id}">
+        ${move || remove ? html`<details class="app-checkin-manage" data-checkin-manage>
+          <summary data-checkin-line>${line}</summary>
+          <div class="app-checkin-controls">
+            ${move ? html`<label>Team
+              <select data-checkin-team="${row.player_id}">${teamOptions(row.team_id, row.team_id ? null : "No team yet")}</select></label>` : null}
+            ${remove ? html`<button type="button" class="app-button" data-checkin-remove="${row.player_id}"
+              aria-label="Take ${runName(row)} off the list">Take off</button>` : null}
+          </div>
+        </details>` : html`<p class="app-checkin-line" data-checkin-line>${line}</p>`}
+      </li>`;
+  }
+
   function rosterSection() {
     const rows = playing();
     const waiting = data.roster.filter((row) => row.status === "waitlisted");
     return html`
       <section class="app-state" aria-labelledby="checkin-list-title">
         <h2 id="checkin-list-title">Signed up (${rows.length})</h2>
-        ${data.session.status === "cancelled" ? null : html`<p data-checkin-rule>${counted()
-          ? "The list was locked at kick-off: nobody can be taken off it now, and everyone on it counts as having played."
-          : "The list is the attendance. It is locked at kick-off: after that nobody can be taken off, and everyone on it counts as having played."}</p>`}
-        <div class="app-sessions-actions">
-          <button type="button" class="app-button" data-checkin-action="reload">Reload</button>
-        </div>
-        ${rows.length ? html`<ul class="app-sessions-rows">${rows.map((row) => html`
-          <li class="app-sessions-row" data-checkin-row="${row.player_id}">
-            <p>${row.jersey_number === null ? null : html`<span class="app-sessions-number">#${row.jersey_number}</span> `}${runName(row)}${
-              row.positions.length ? html` <span class="app-muted">${row.positions.join(", ")}</span>` : null}${
-              // No screen marks anyone; a mark made in the database is still shown.
-              ["absent", "excused"].includes(row.attendance)
-                ? html`: <strong data-checkin-mark>${sessionAttendanceLabel(row.attendance)}</strong>` : null}${
-              row.billable ? null : html` <span class="app-muted">no account</span>`}</p>
-            ${teams().length ? (open() && canMove ? html`<p><label>Team
-              <select data-checkin-team="${row.player_id}">${teamOptions(row.team_id, row.team_id ? null : "No team yet")}</select></label></p>`
-              : html`<p class="app-muted" data-checkin-team-name>Team: ${teamName(row.team_id) || "none"}</p>`) : null}
-            ${open() && !data.session.started && data.viewer.isAdmin && canRemove && row.attendance === "unknown"
-              ? html`<p><button type="button" class="app-button" data-checkin-remove="${row.player_id}">Take ${runName(row)} off the list</button></p>` : null}
-          </li>`)}</ul>` : html`<p>Nobody is signed up.</p>`}
+        ${rows.length ? html`<ul class="app-sessions-rows app-checkin-rows">${rows.map(playerRow)}</ul>` : html`<p>Nobody is signed up.</p>`}
         ${waiting.length ? html`<h3>Waiting (${waiting.length})</h3>
           <ol class="app-sessions-found" data-checkin-waiting>${waiting.map((row) => html`<li><span>${runName(row)}</span>${
             !open() || !(teams().length ? canMove : data.viewer.isAdmin) ? null : html`${
               teams().length ? html`<select data-waiting-team="${row.player_id}" aria-label="Team for ${runName(row)}">${teamOptions(null, null)}</select>` : null
             }<button type="button" class="app-button" data-checkin-seat="${row.player_id}">Give ${runName(row)} a place</button>`}</li>`)}</ol>
           ${open() ? html`<p class="app-muted">Giving a waiting player a place in a full session raises its limit by one.</p>` : null}` : null}
+        ${data.session.status === "cancelled" ? null : html`<p class="app-muted" data-checkin-rule>${counted()
+          ? "The list was locked at kick-off: nobody can be taken off it now, and everyone on it counts as having played."
+          : "The list is the attendance. It is locked at kick-off: after that nobody can be taken off, and everyone on it counts as having played."}</p>`}
+        <div class="app-sessions-actions">
+          <button type="button" class="app-button" data-checkin-action="reload">Reload</button>
+        </div>
       </section>`;
   }
 
@@ -253,13 +278,13 @@ export function sessionCheckInView(mainEl, { service, people = null, context = {
     if (!data) { mount(body, html`<h1 id="checkin-title">Roster</h1>`); return; }
     const { session } = data;
     mount(body, html`
-      <header class="app-state">
+      <header class="app-sessions-head">
         <p class="app-sessions-type">${sessionTypeLabel(session.game_type)}</p>
         <h1 id="checkin-title">Roster: ${runTitle(session)}</h1>
         <p>${sessionDayText(session)}, kick-off ${sessionClockText(session.start_time, session.timezone, true)}</p>
-        <p data-checkin-counts>${sessionCountsText(counts(), counted())}</p>
+        <p class="app-muted" data-checkin-counts>${sessionCountsText(counts(), counted())}</p>
       </header>
-      ${rosterSection()}${walkInSection()}${finishSection()}`);
+      ${rosterSection()}${walkInSection()}${withFinish ? finishSection() : null}`);
     controls();
   }
 
@@ -277,7 +302,8 @@ export function sessionCheckInView(mainEl, { service, people = null, context = {
         view.say("Only admins and this session's captains can open the roster.", true);
         return;
       }
-      const done = loaded.session.status === "locked";
+      // What was charged is read for a finished session, where finishing is part of the screen.
+      const done = withFinish && loaded.session.status === "locked";
       const charges = done ? await service.preview(key, { signal: signal() }) : null;
       if (ticket !== generation || !view.current()) return;
       data = loaded;

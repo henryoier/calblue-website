@@ -300,6 +300,23 @@ testAsync("[attendance] other dates take the fee in force on their last day; a f
   });
 });
 
+testAsync("[attendance] where sessions are not finished one by one, the page says nothing of finishing", async (t) => {
+  const saved = [];
+  await withAdmin(attendanceView, { service: reportTestService(), finishing: false, save: (name, text) => saved.push([name, text]) }, async (view) => {
+    t.equal(view.main.querySelector("[data-report-summary]").textContent, "Oct 1, 2026 to Dec 31, 2026: 3 sessions.");
+    const sessions = [...view.main.querySelectorAll("[data-report-sessions] tbody tr")].map((row) => (
+      [...row.children].map((cell) => cell.textContent.replace(/\s+/g, " ").trim()).join(",")));
+    // A session that has kicked off has been played; only one still to come is marked.
+    t.equal(sessions.join("|"), "Dec 5, 2026,Invented pickup (pickup),16,14,1,1|"
+      + "Dec 6, 2026,Invented training (training),9,8,1,0|Dec 12, 2026,Invented game (game, not started),5,0,0,0");
+    t.assert(!view.text().includes("finished"), view.text());
+    view.main.querySelector('[data-report-download="sessions"]').click();
+    t.assert(saved[0][1].includes("2026-12-05,Invented pickup,Pickup,Played,16,14,1,1,2"), saved[0][1]);
+    t.assert(saved[0][1].includes("2026-12-06,Invented training,Training,Played,9,8,1,0,0"), saved[0][1]);
+    t.assert(saved[0][1].includes("2026-12-12,Invented game,Game,Not started,5,0,0,0,0"), saved[0][1]);
+  });
+});
+
 testAsync("[attendance] empty dates, a bad range and a refusal are each explained", async (t) => {
   const empty = reportTestService({ report: async (from, to) => ({ from, to, sessions: [], players: [] }) });
   await withAdmin(attendanceView, { service: empty }, async (view) => {

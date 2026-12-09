@@ -152,8 +152,9 @@ function saveFile(name, text) {
  * shown) and can be typed over on the page, to see what another price comes to: nothing typed
  * here is saved. The amount is the column beside the name: on a phone it is on the screen without
  * scrolling the table sideways. The sessions of those dates are a second table, folded away.
+ * `finishing` false: sessions are not finished one by one, so the page says nothing of it.
  */
-export function attendanceView(mainEl, { service, fees = null, context = {}, today = sessionClubToday(), save = saveFile } = {}) {
+export function attendanceView(mainEl, { service, fees = null, finishing = true, context = {}, today = sessionClubToday(), save = saveFile } = {}) {
   const quarter = sessionQuarter(today) || { from: today, to: today };
   mount(mainEl, html`
     <section class="app-sessions app-sessions-admin" aria-labelledby="attendance-title">
@@ -221,7 +222,7 @@ export function attendanceView(mainEl, { service, fees = null, context = {}, tod
     const sum = (read) => report.players.reduce((total, player) => total + read(player), 0);
     mount(body, html`
       <p data-report-summary>${feeDateText(report.from)} to ${feeDateText(report.to)}: ${report.sessions.length} ${
-        report.sessions.length === 1 ? "session" : "sessions"}${open ? `, ${open} not finished yet` : ""}.</p>
+        report.sessions.length === 1 ? "session" : "sessions"}${open && finishing === true ? `, ${open} not finished yet` : ""}.</p>
       <form data-report-prices class="app-report-prices" autocomplete="off" novalidate>
         <fieldset><legend>Price for one session</legend>
           <div class="app-sessions-fields">${FEE_TYPES.map((type) => html`<div class="app-sessions-field">
@@ -258,7 +259,8 @@ export function attendanceView(mainEl, { service, fees = null, context = {}, tod
             ${marks ? html`<th scope="col">Absent</th><th scope="col">Excused</th>` : null}</tr></thead>
           <tbody>${report.sessions.map((session) => html`<tr><td>${feeDateText(session.game_date)}</td>
             <th scope="row">${session.title.trim() || "Untitled session"} (${sessionTypeLabel(session.game_type).toLowerCase()}${
-              session.status === "locked" ? "" : `, ${sessionReportState(session).toLowerCase()}`})</th>
+              // Where sessions are not finished one by one, only a session still to come is marked.
+              session.status === "locked" || (finishing !== true && session.started) ? "" : `, ${sessionReportState(session, finishing).toLowerCase()}`})</th>
             <td>${session.signed_up}</td><td>${session.played}</td>${
               marks ? html`<td>${session.absent}</td><td>${session.excused}</td>` : null}
             </tr>`)}</tbody></table></div>
@@ -323,7 +325,7 @@ export function attendanceView(mainEl, { service, fees = null, context = {}, tod
   body.addEventListener("click", (event) => {
     const table = event.target.closest("button")?.dataset.reportDownload;
     if (!table || !report || !view.current()) return;
-    save(`calblue-attendance-${table}-${report.from}-to-${report.to}.csv`, sessionReportCsv(report, table, table === "players" ? prices() : null));
+    save(`calblue-attendance-${table}-${report.from}-to-${report.to}.csv`, sessionReportCsv(report, table, table === "players" ? prices() : null, finishing === true));
     view.say(`The ${table} table was downloaded.`);
   });
 

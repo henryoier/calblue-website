@@ -464,19 +464,21 @@ export function sessionAmountText(amount) {
 }
 
 /** Where a session of the report stands. Its numbers are final only once it is finished. */
-export function sessionReportState(session) {
+export function sessionReportState(session, finishing = true) {
+  // Where sessions are not finished one by one, a session that has kicked off has been played.
+  if (finishing !== true) return session.status === "locked" || session.started ? "Played" : "Not started";
   return session.status === "locked" ? "Finished" : session.started ? "Not finished" : "Not started";
 }
 
 /** The report's two tables as CSV text: one row per player, or one row per session. */
-export function sessionReportCsv(report, table, prices = null) {
+export function sessionReportCsv(report, table, prices = null, finishing = true) {
   // With prices, the players' table ends with what each player owes: a plain number, or nothing
   // when a session they played has no price.
   const due = (player) => { const amount = sessionAmountDue(player, prices); return amount === null ? "" : amount.toFixed(2); };
   const rows = table === "sessions"
     ? [["Date", "Session", "Type", "State", "Signed up", "Played", "Absent", "Excused", "Late cancellations"],
       ...report.sessions.map((session) => [session.game_date, session.title, sessionTypeLabel(session.game_type),
-        sessionReportState(session), session.signed_up, session.played, session.absent, session.excused, session.late_cancels])]
+        sessionReportState(session, finishing), session.signed_up, session.played, session.absent, session.excused, session.late_cancels])]
     : [["Player", "Account", "Total played", "Pickup sessions", "Training sessions", "Games", "Absent", "Excused",
       "Late cancellations", ...(prices ? ["Amount due"] : [])],
       ...report.players.map((player) => [player.display_name, player.has_account ? "yes" : "no", sessionPlayedTotal(player),

@@ -46,7 +46,7 @@ function sessionAppFactory() {
 function sessionAppFixture({ hash = "#/sessions", session = sessionAppSession(), factory = sessionAppFactory(),
   client = {}, enabled = true, peopleFactory = null, feeFactory = null, pickupFactory = null, preview = null,
   adminFactory = null, loadFixtures = null, identityFactory = null, leagueFactory = null, leagueLink = false,
-  presetFactory = null, sessionPresets = false, shareTools = "shipped" } = {}) {
+  presetFactory = null, sessionPresets = false, shareTools = "shipped", sessionFinish = true } = {}) {
   const originalUrl = location.href; const originalTitle = document.title; const previousFocus = document.activeElement;
   history.replaceState(null, "", hash);
   const root = document.createElement("div");
@@ -73,6 +73,9 @@ function sessionAppFixture({ hash = "#/sessions", session = sessionAppSession(),
   if (leagueLink !== "shipped") options.leagueLink = leagueLink;
   if (presetFactory) options.createPresets = presetFactory;
   if (sessionPresets !== "shipped") options.sessionPresets = sessionPresets;
+  // Most of these tests run with finishing on, as it was built; "shipped" leaves the switch out,
+  // which proves what app/config.js does on its own.
+  if (sessionFinish !== "shipped") options.sessionFinish = sessionFinish;
   // The tests never fetch the public site's schedule files.
   options.loadFixtures = loadFixtures || (async () => ({ fixtures: [], failed: [] }));
   // The tests never touch this browser's real storage for names added without an account.
@@ -293,6 +296,48 @@ testAsync("[sessions app] check-in opens for the session in the address, and wal
       t.equal(view.main.querySelectorAll("[data-checkin-row]").length, 3);
     } finally { view.dispose(); }
   }
+});
+
+testAsync("[sessions app] as shipped, sessions are not finished one by one: no page of sessions to finish, no Finish section, nothing about finishing on Attendance", async (t) => {
+  const admin = () => sessionAppSession({ authenticated: true, roles: ["admin"] });
+  const roster = `#/sessions/${sessionTestId(1)}/check-in`;
+  const shipped = { sessionFinish: "shipped", session: admin() };
+  const toFinish = sessionAppFixture({ ...shipped, hash: "#/sessions/run", factory: () => sessionRunTestService({ admin: true }) });
+  try {
+    await toFinish.app.start(); await sessionTestSettle();
+    t.equal(toFinish.main.querySelector("h1").textContent, "Page not found");
+  } finally { toFinish.dispose(); }
+  const services = [];
+  const page = sessionAppFixture({ ...shipped, hash: roster,
+    factory: () => { const service = sessionRunTestService({ admin: true }); services.push(service); return service; },
+    peopleFactory: () => sessionRunTestPeople() });
+  try {
+    await page.app.start(); await sessionTestSettle();
+    t.equal(page.main.querySelector("h1").textContent, "Roster: Invented pickup 1");
+    t.equal(page.main.querySelectorAll("[data-checkin-row]").length, 3);
+    t.equal(page.main.querySelector('[data-checkin-action="preview"]'), null);
+    t.equal(page.main.querySelector("#finish-title"), null);
+    t.equal(page.main.querySelector('a[href="#/sessions/run"]'), null);
+    t.equal(page.main.querySelector('.app-sessions-checkin a[href="#/manage"]').textContent, "Manage sessions");
+    t.assert(page.main.querySelector("#walkin-title"), "an admin still adds people to the list");
+    t.equal(services[0].calls.preview.length, 0);
+  } finally { page.dispose(); }
+  const report = sessionAppFixture({ ...shipped, hash: "#/admin/attendance", factory: () => reportTestService() });
+  try {
+    await report.app.start(); await sessionTestSettle(); await sessionTestSettle();
+    t.assert(/: 3 sessions\.$/.test(report.main.querySelector("[data-report-summary]").textContent),
+      report.main.querySelector("[data-report-summary]").textContent);
+  } finally { report.dispose(); }
+  // Switched on, all of it is back.
+  const on = sessionAppFixture({ session: admin(), sessionFinish: true, hash: roster,
+    factory: () => sessionRunTestService({ admin: true }), peopleFactory: () => sessionRunTestPeople() });
+  try {
+    await on.app.start(); await sessionTestSettle();
+    t.equal(on.main.querySelector('[data-checkin-action="preview"]').textContent, "Finish session");
+    t.equal(on.main.querySelector('a[href="#/sessions/run"]').textContent, "Sessions to finish");
+    location.hash = "#/sessions/run"; await sessionTestSettle(); await sessionTestSettle();
+    t.equal(on.main.querySelector("h1").textContent, "Sessions to finish");
+  } finally { on.dispose(); }
 });
 
 testAsync("[sessions app] check-in still works when the walk-in helper cannot be built", async (t) => {

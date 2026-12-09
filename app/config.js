@@ -34,6 +34,13 @@ export const LEAGUE_SOURCE = "../data/nccsf-league.json";
 // migration 0008 (supabase/0008-session-presets.md). On since the try-out of December 2026: the
 // production project has 0008.
 export const SESSION_PRESETS_ENABLED = true;
+// Finishing a session one by one: the Finish section of a session's roster, which makes its
+// attendance final and writes a charge for each player who played, and the "Sessions to finish"
+// page. Off in the first version (the owner's request of 2026-12-08): the club counts a
+// quarter's attendance and works out what everyone owes on the Attendance page, at a price for
+// one session. Nothing is removed: the screens and the database's functions are kept, and
+// setting this to true brings them back.
+export const SESSION_FINISH_ENABLED = false;
 // Sign-in with a password, and creating an account with one. On since the try-out of December
 // 2026. The project must confirm new addresses ("Confirm email" on) and send its emails through
 // a mail service that delivers: app/sign-in.md, "Sign-in with a password".

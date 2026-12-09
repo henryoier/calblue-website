@@ -541,6 +541,21 @@ body {
 .app-sessions-head > div:empty { display: none; }
 .app-sessions-when { font-weight: 600; }
 .app-sessions-back { margin: 0; }
+/* A session's roster: a player is one line, the name and the team. What can be done with the
+   player opens under the line when it is tapped. */
+.app-checkin-rows { gap: 0.3rem; }
+.app-sessions-row.app-checkin-row { padding: 0; }
+.app-checkin-line, .app-checkin-manage > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.1rem 0.75rem;
+  margin: 0; padding: 0.6rem 0.75rem; min-height: 44px; box-sizing: border-box; }
+.app-checkin-manage > summary { cursor: pointer; list-style: none; }
+.app-checkin-manage > summary::-webkit-details-marker { display: none; }
+/* A small mark at the end of a line that opens. */
+.app-checkin-manage > summary::after { content: ""; align-self: center; width: 0.45rem; height: 0.45rem; margin-left: 0.25rem;
+  border-right: 2px solid var(--app-link); border-bottom: 2px solid var(--app-link); transform: rotate(-45deg); }
+.app-checkin-manage[open] > summary::after { transform: rotate(45deg); }
+.app-checkin-name { font-weight: 600; min-width: 0; margin-right: auto; }
+.app-checkin-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; padding: 0 0.75rem 0.7rem; }
+.app-checkin-controls label { display: inline-flex; align-items: center; gap: 0.35rem; margin: 0; font-weight: 400; color: var(--app-muted); }
 /* Signing up is the filled button; the same look for a link that leads to it. */
 .app-sessions-primary { background: var(--navy, #071b3f); color: #fff; border-color: var(--navy, #071b3f); }
 .app-main a.app-button { display: inline-flex; align-items: center; box-sizing: border-box; text-decoration: none; }
