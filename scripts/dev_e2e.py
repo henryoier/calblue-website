@@ -103,6 +103,7 @@ FEATURES = {
     "finish_off": _has("app/config.js", "export const SESSION_FINISH_ENABLED = false;"),   # sessions are not finished one by one: attendance is counted by the quarter
     "info_list": _has("app/views/sessions.js", "data-session-facts"),            # a session's page lists what there is to know, one thing on a line
     "same_name": _has("app/views/sessions.js", "data-session-same-name"),        # a typed name that is on the list already is asked about
+    "two_tabs": _has("app/views/sign-in.js", "data-sign-in-by-code"),            # the sign-in page has two tabs, Sign in and Register
 }
 # The words of the list's link for someone with no name yet, in Chinese.
 GO_ZH = "报名" if FEATURES["sessions_first"] else "填上你的名字"
@@ -1143,19 +1144,46 @@ def warm_up(c):
     print("warm-up: the Auth service never sent the template with the code")
 
 
+def sign_in_ready(b):
+    """The sign-in page is drawn: a tap on "Sign in" elsewhere takes a moment to get here."""
+    b.find('.app-sign-in input[type="email"]')
+
+
+def two_tabs(b):
+    """Whether this page is the one with two tabs, Sign in and Register: passwords, new accounts and the
+    emails' code all on. A copy of the site with passwords off shows the older page, on the same tree."""
+    return b.exists("[data-sign-in-by-code]")
+
+
 def way(b, name):
     """With tabs the sign-in page shows one way to sign in at a time: open the tab of the form about to be used.
-    On a tree without tabs, or on a page with one way only, there is nothing to open."""
-    b.find("#app-sign-in-email")   # the sign-in page is drawn: a tap on "Sign in" elsewhere takes a moment to get here
+    On a tree without tabs, or on a page with one way only, there is nothing to open.
+    On the page with two tabs a password is typed on Sign in, a new account is made on Register, and the
+    email's code is asked for and typed in the part folded under the password form."""
+    sign_in_ready(b)
+    if two_tabs(b):
+        tab = "register" if name == "register" else "signin"
+        b.js("const t = document.querySelector('[data-sign-in-tab=\"" + tab + "\"]');"
+             " if (t && t.getAttribute('aria-selected') !== 'true') t.click(); return true;")
+        if name in ("link", "code"):
+            if b.exists("[data-sign-in-by-code]:not([open])"):
+                b.click("[data-sign-in-by-code] > summary")
+            b.wait("return document.querySelector('[data-sign-in-by-code]').open === true", 5, "the part that signs in with a code by email")
+        return
     b.js("const t = document.querySelector('[data-sign-in-tab=\"" + name + "\"]');"
          " if (t && t.getAttribute('aria-selected') !== 'true') t.click(); return true;")
 
 
 def request_email(c, b, email):
     way(b, "link")
-    b.type("#app-sign-in-email", email)
-    b.click(".app-sign-in-submit")
-    answer = b.wait("const e = document.querySelector('.app-sign-in-error'); const s = document.querySelector('.app-sign-in-status');"
+    if two_tabs(b):
+        # No form asks for a link alone: the email is asked for where its code is typed.
+        field, button, said = "#app-sign-in-code-email", ".app-sign-in-code-send", ".app-sign-in-code-send-"
+    else:
+        field, button, said = "#app-sign-in-email", ".app-sign-in-submit", ".app-sign-in-"
+    b.type(field, email)
+    b.click(button)
+    answer = b.wait(f"const e = document.querySelector('{said}error'); const s = document.querySelector('{said}status');"
                     " if (e && !e.hidden && e.textContent.trim()) return 'E:' + e.textContent.trim();"
                     " return s && s.textContent.includes('arrive shortly') ? 'S:' + s.textContent.trim() : '';", 25, "the sign-in request to be answered")
     if answer.startswith("E:"):
@@ -2354,7 +2382,7 @@ def link_anywhere(c, x, y, holder):
         r.check(page["heading"] == "Finish signing in" and page["buttons"] == ["Sign in here", "Sign in another way"] and page["forms"] == 0,
                 "the page the link opens is not the one button")
         r.check("token_hash" not in page["address"] and page["address"].endswith("#/sign-in"), "the key stayed in the address")
-        r.check("go back to it and type the code from the same email on the Email code tab" in page["text"], "the page does not say where the code goes")
+        r.check("go back to it and type the code from the same email" in page["text"], "the page does not say where the code goes")
         r.check(not y.exists(".app-user"), "the other browser is signed in before the button was pressed")
     r.step("The mail app opens the link in another browser: one button, and nothing is used yet", y, opens, full=True)
 
@@ -2381,14 +2409,14 @@ def link_anywhere(c, x, y, holder):
                       " return e && e.textContent.trim() ? 'E:' + e.textContent.replace(/\\s+/g, ' ').trim() : '';", 30, "the button to be answered")
         r.note("the other browser, pressing the button after the code was used: " + (said[2:] if said.startswith("E:") else "SIGNED IN as " + said[3:]))
         r.check(said.startswith("E:That sign-in link has been used already or has expired."), "a link whose code was used was expected to be refused, with the reason")
-        r.check(y.exists('[data-sign-in-tab="code"]'), "after a refused link the ordinary sign-in page was expected")
+        r.check(y.exists('[data-sign-in-tab="code"], [data-sign-in-by-code]'), "after a refused link the ordinary sign-in page was expected")
         r.check(not y.exists(".app-user"), "the other browser is signed in by a link whose code was used")
     r.step("In the other browser, the button of that email now: its key was used by the code, and the ordinary page says so", y, spent, full=True)
 
     def other_signs_in():
         sign_out(c, x)
         x.get(APP + "?preview=sessions#/sign-in")
-        x.find("#app-sign-in-email")
+        sign_in_ready(x)
         holder["second"] = request_email(c, x, WENDY)
         r.check(holder["second"]["subject"] == TEMPLATES["magic_link"][0], f"a returning address was expected to get “{TEMPLATES['magic_link'][0]}”, got “{holder['second']['subject']}”")
         open_link(y, mail_link(holder["second"]))
@@ -2419,7 +2447,7 @@ def wrong_browser(c):
 
     def ask():
         x.get(APP + "?preview=sessions#/sign-in")
-        x.find("#app-sign-in-email")
+        sign_in_ready(x)
         holder["mail"] = request_email(c, x, WENDY)
     r.step("Inside the chat app's browser: ask for a sign-in email", x, ask, full=True)
 
@@ -2461,7 +2489,7 @@ def wrong_browser(c):
 
     def returning():
         z.get(APP + "?preview=sessions#/sign-in")
-        z.find("#app-sign-in-email")
+        sign_in_ready(z)
         message = request_email(c, z, ORGANISER)
         r.check(message["subject"] == TEMPLATES["magic_link"][0], f"a returning address was expected to get “{TEMPLATES['magic_link'][0]}”, got “{message['subject']}”")
         answer = type_code(c, z, ORGANISER, mail_code(message) or "")
@@ -2477,7 +2505,7 @@ def wrong_browser(c):
     def wrong():
         w = c.phone("fourth phone")
         w.get(APP + "?preview=sessions#/sign-in")
-        w.find("#app-sign-in-email")
+        sign_in_ready(w)
         request_email(c, w, MEMBER)
         answer = type_code(c, w, MEMBER, "000000")
         r.note("a wrong code: " + ("SIGNED IN" if answer.startswith("IN:") else "refused: " + answer[2:]))
@@ -2642,7 +2670,7 @@ return [...document.querySelectorAll('.app-league-faces li')].map((li) => {
 
 def sign_in_with_code(c, b, email, app=APP):
     b.get(app + ("?preview=sessions" if app == APP else "") + "#/sign-in")
-    b.find("#app-sign-in-email")
+    sign_in_ready(b)
     message = request_email(c, b, email)
     answer = type_code(c, b, email, mail_code(message) or "")
     if not answer.startswith("IN:"):
@@ -2746,7 +2774,7 @@ def newcomer(c):
 
     def sign_in():
         b.get(APP_ON + "#/sign-in")
-        b.find("#app-sign-in-email")
+        sign_in_ready(b)
         r.check(not b.exists(".app-sign-in-password"), "the sign-in page offers a password although that is switched off, as shipped")
         sign_in_with_code(c, b, NEWCOMER, APP_ON)
         nav(c, b, "#/sessions")
@@ -3435,6 +3463,18 @@ return said && !said.endsWith('...') ? 'S:' + said : '';
 def use_password(c, b, email, password, create=False):
     """Fill the password form and press its button. Returns what the page answers: IN:, S: or E:."""
     b.find("#app-sign-in-password")
+    if two_tabs(b):
+        # Sign in and Register are two tabs, each with its own form.
+        kind = "register" if create else "password"
+        way(b, kind)
+        b.type(f"#app-sign-in-{kind}-email", email)
+        b.type("#app-sign-in-register-password" if create else "#app-sign-in-password", password)
+        b.click(f".app-sign-in-{kind}-submit")
+        answer = b.wait(PASSWORD_ANSWER_JS.replace("app-sign-in-password-", f"app-sign-in-{kind}-"), 30, "the form to be answered")
+        left = b.js("return [...document.querySelectorAll('.app-sign-in input[type=\"password\"]')].map((f) => f.value).join('')")
+        if left:
+            c.report.problem("a password is still in its field after the answer")
+        return answer
     way(b, "password")
     making = b.js("return document.querySelector('.app-sign-in-password-submit').textContent.trim() === 'Create account'")
     if making != create:
@@ -3465,7 +3505,97 @@ def password(c):
     a, b, d, e = c.phone("password 1"), c.phone("password 2"), c.phone("password 3"), c.phone("password 4")
     holder = {}
 
-    if FEATURES["tabs"]:
+    CODE_SENT_JS = ("const e = document.querySelector('.app-sign-in-code-send-error'); const s = document.querySelector('.app-sign-in-code-send-status');"
+                    " if (e && !e.hidden && e.textContent.trim()) return 'E:' + e.textContent.trim();"
+                    " return s && s.textContent.includes('arrive shortly') ? 'S:' + s.textContent.trim() : '';")
+    CODE_CHECKED_JS = ("const e = document.querySelector(arguments[0]); const u = document.querySelector('.app-user');"
+                       " if (u) return 'IN:' + u.textContent.trim(); return e && !e.hidden && e.textContent.trim() ? 'E:' + e.textContent.trim() : '';")
+
+    if FEATURES["two_tabs"]:
+        t = c.phone("tabs")
+        tabs_js = ("return [...document.querySelectorAll('.app-sign-in [role=\"tab\"]')]"
+                   ".map((x) => x.textContent.trim() + (x.getAttribute('aria-selected') === 'true' ? '*' : ''))")
+        shown_js = ("return [...document.querySelectorAll('.app-sign-in [role=\"tabpanel\"]')]"
+                    ".filter((p) => !p.hidden && p.offsetParent !== null).map((p) => p.dataset.signInPanel).join(',')")
+        forms_js = "return [...document.querySelectorAll('.app-sign-in form')].filter((f) => f.offsetParent !== null).length"
+        height_js = "return document.documentElement.scrollHeight"
+        by_code = "[data-sign-in-by-code]"
+
+        def opens():
+            t.get(APP + "?preview=sessions#/sign-in")
+            t.find("#app-sign-in-password")
+            tabs = t.js(tabs_js)
+            r.note("the tabs: " + " / ".join(tabs))
+            r.check(tabs == ["Sign in*", "Register"], "the sign-in page does not open on Sign in, with Register beside it")
+            r.check(t.js(shown_js) == "signin" and t.js(forms_js) == 1, "the password form is not the one form on the screen")
+            r.check(not t.exists('[data-sign-in-tab="link"]') and not t.exists("#app-sign-in-email"),
+                    "the page still has a tab or a form that asks for a link alone")
+            r.note(f"the page is {t.js(height_js)} px high on a phone 844 px high")
+        r.step("The sign-in page opens on Sign in, with one form on the screen, and Register beside it", t, opens, full=True)
+
+        def register_tab():
+            t.click('[data-sign-in-tab="register"]')
+            r.check(t.js(shown_js) == "register" and t.js(forms_js) == 1, "pressing Register did not show its form alone")
+            said = re.sub(r"\s+", " ", t.text("[data-sign-in-guest]") or "")
+            r.note("the Register tab: " + (t.text("#app-sign-in-register-title") or "") + " · for people who need no account: " + said)
+            r.check("You do not need an account" in said, "the Register tab does not say who needs no account")
+            r.note(f"the page is {t.js(height_js)} px high")
+        r.step("The Register tab", t, register_tab, full=True)
+
+        def by_code_part():
+            t.click('[data-sign-in-tab="signin"]')
+            r.note("under the password form, folded: " + (t.text(by_code + " > summary") or ""))
+            r.check(t.js("return document.querySelector(arguments[0]).open", by_code) is False, "the code part is open before it is asked for")
+            t.click(by_code + " > summary")
+            t.wait("return document.querySelector(arguments[0]).open === true", 5, "the code part to open", args=(by_code,))
+            r.check(t.js(shown_js) == "signin" and t.js(forms_js) == 2, "the code's form did not open under the password form")
+            r.note(f"the page is {t.js(height_js)} px high")
+        r.step("Sign in with a code by email is folded under the password form, and opens there", t, by_code_part, full=True)
+
+        def send_code_here():
+            t.type("#app-sign-in-code-email", TABBY)
+            t.click(".app-sign-in-code-send")
+            said = t.wait(CODE_SENT_JS, 25, "the request for the code to be answered")
+            r.note("the page says: " + said[2:])
+            r.check(said.startswith("S:"), "asking for the code was refused")
+            r.check(t.js("return document.activeElement?.id") == "app-sign-in-code", "the code field did not take the keyboard")
+            r.check(t.js("return document.querySelector('.app-sign-in-code-send').textContent.trim()") == "Send the code again", "the button does not offer to send again")
+            message = c.mail.newest(TABBY)
+            r.note(f"email “{message['subject']}” arrived; code: {'yes' if mail_code(message) else 'NO'}")
+            t.type("#app-sign-in-code", mail_code(message) or "")
+            r.check(t.js(shown_js) == "signin", "the page left the Sign in tab")
+        r.step("Send me the code and the code's field are in one place: the email's code typed in", t, send_code_here, full=True)
+
+        def code_signs_in():
+            t.click(".app-sign-in-code-submit")
+            answer = t.wait(CODE_CHECKED_JS, 25, "the code to be checked", args=(".app-sign-in-code-error",))
+            if not answer.startswith("IN:"):
+                raise AssertionError("the code was refused: " + answer[2:])
+            r.note("signed in as: " + answer[3:] + ", without changing tabs")
+            sign_out(c, t)
+        r.step("That code signs in, without changing tabs", t, code_signs_in, full=True)
+
+        def zh_tabs():
+            t.get(APP + "?preview=sessions&lang=zh#/sign-in")
+            t.wait("return document.querySelector('[data-sign-in-tab=\"register\"]')?.textContent.trim() === '注册'", 30, "the tabs in Chinese")
+            names = t.js(tabs_js)
+            r.note("the tabs in Chinese: " + " / ".join(names))
+            r.check(names == ["登录*", "注册"], "the tabs are not in Chinese")
+            t.click(by_code + " > summary")
+            t.wait("return document.querySelector(arguments[0]).open === true", 5, "the code part to open", args=(by_code,))
+            left = t.js(LEFT_ENGLISH_JS)
+            r.check(not left, "English left on the Sign in tab: " + " | ".join(left[:6]))
+            words = t.js("const f = document.querySelector('.app-sign-in-code'); return [...f.querySelectorAll('button')].map((b) => b.textContent.trim())")
+            r.note("the code part's buttons in Chinese: " + " / ".join(words))
+            r.check(words == ["发送验证码", "用验证码登录"], "the code part's buttons are not in Chinese")
+            # Register comes last, so that the step's picture is of it.
+            t.click('[data-sign-in-tab="register"]')
+            left = t.js(LEFT_ENGLISH_JS)
+            r.check(not left, "English left on the Register tab: " + " | ".join(left[:6]))
+            r.note("the Register tab in Chinese: " + re.sub(r"\s+", " ", t.text('[data-sign-in-panel="register"]') or ""))
+        r.step("The two tabs in Chinese", t, zh_tabs, full=True)
+
+    elif FEATURES["tabs"]:
         t = c.phone("tabs")
         tabs_js = ("return [...document.querySelectorAll('.app-sign-in [role=\"tab\"]')]"
                    ".map((x) => x.textContent.trim() + (x.getAttribute('aria-selected') === 'true' ? '*' : ''))")
@@ -3591,12 +3721,25 @@ def password(c):
     def code():
         b.get(APP + "?preview=sessions#/sign-in")
         answer = use_password(c, b, QUINN, PASSWORD_TWO, create=True)
-        where = "type its code on the Email code tab" if FEATURES["tabs"] else "type its code below"
+        where = ("Type the code below" if FEATURES["two_tabs"] else "type its code on the Email code tab" if FEATURES["tabs"]
+                 else "type its code below")
+        r.note("the page says: " + answer[2:])
         r.check(answer.startswith("S:Almost done.") and where in answer, "with the code form on the page the new account should be told about the code")
         message = c.mail.newest(QUINN)
-        filled = b.js("return document.querySelector('#app-sign-in-code-email')?.value")
-        r.check(filled == QUINN, f"the code form was not filled with the new account's address; it holds “{filled}”")
-        result = type_code(c, b, QUINN, mail_code(message) or "")
+        if FEATURES["two_tabs"]:
+            # The code's field appeared under the form that made the account, and has the keyboard.
+            r.check(b.js("return document.querySelector('[data-sign-in-register-code]').hidden") is False
+                    and b.js("return document.activeElement?.id") == "app-sign-in-register-code",
+                    "the field for the new account's code did not appear with the keyboard in it")
+            b.js("document.querySelector('.app-sign-in-register-status').scrollIntoView({ block: 'start' })")
+            b.shot(c.report.out / "register-code.png")       # the Register tab, waiting for the email's code
+            b.type("#app-sign-in-register-code", mail_code(message) or "")
+            b.click(".app-sign-in-register-code-submit")
+            result = b.wait(CODE_CHECKED_JS, 25, "the code to be checked", args=(".app-sign-in-register-code-error",))
+        else:
+            filled = b.js("return document.querySelector('#app-sign-in-code-email')?.value")
+            r.check(filled == QUINN, f"the code form was not filled with the new account's address; it holds “{filled}”")
+            result = type_code(c, b, QUINN, mail_code(message) or "")
         if not result.startswith("IN:"):
             raise AssertionError("the code of the confirmation email was refused: " + result[2:])
         r.note("confirmed with the code and signed in as: " + result[3:])
@@ -3647,11 +3790,16 @@ def password(c):
         z = c.phone("password zh")
         z.get(APP + "?preview=sessions&lang=zh#/sign-in")
         z.wait("return document.querySelector('#app-sign-in-password-title')?.textContent.trim() === '用密码登录'", 30, "the password form in Chinese")
-        z.click(".app-sign-in-password-mode")
-        words = z.js("const f = document.querySelector('.app-sign-in-password'); return [f.querySelector('h2').textContent.trim(),"
-                     " ...[...f.querySelectorAll('label, button')].map((x) => x.textContent.trim()), f.querySelector('.app-sign-in-help').textContent.trim()]")
+        if FEATURES["two_tabs"]:
+            z.click('[data-sign-in-tab="register"]')
+            form, title = ".app-sign-in-register", "创建球员账号"
+        else:
+            z.click(".app-sign-in-password-mode")
+            form, title = ".app-sign-in-password", "创建账号"
+        words = z.js("const f = document.querySelector(arguments[0]); return [f.querySelector('h2').textContent.trim(),"
+                     " ...[...f.querySelectorAll('label, button')].map((x) => x.textContent.trim()), f.querySelector('.app-sign-in-help').textContent.trim()]", form)
         r.note("creating an account, in Chinese: " + " / ".join(words))
-        r.check(words[0] == "创建账号" and "密码" in words, "the form for a new account is not in Chinese")
+        r.check(words[0] == title and "密码" in words, "the form for a new account is not in Chinese")
         left = z.js(LEFT_ENGLISH_JS)
         r.check(not left, "English left on the sign-in page: " + " | ".join(left[:6]))
         a.get(APP + "?preview=sessions&lang=zh#/identity")
