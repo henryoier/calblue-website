@@ -1053,6 +1053,19 @@ return Date.now() - window.__e2eOldSince > 1500;
 """
 
 
+# The list is settled when the same list, with the same number of rows, has been on the page for a
+# moment. Right after signing in the app draws the list by itself, and a tap on the menu draws it
+# again: what is read must not be the first of the two, which is taken away under the reader.
+LIST_SETTLED_JS = r"""
+const list = document.querySelector('[data-sessions-list]');
+if (!list || list.getAttribute('aria-busy') !== 'false') { window.__e2eStable = null; return false; }
+const rows = list.querySelectorAll('[data-session-row]').length;
+const seen = window.__e2eStable;
+if (!seen || seen.list !== list || seen.rows !== rows) { window.__e2eStable = { list, rows, since: Date.now() }; return false; }
+return Date.now() - seen.since > 600;
+"""
+
+
 def nav(c, b, href):
     """Go somewhere through the menu, as a person does. Where the app opens on the list of sessions,
     a list may be on the page before the tap: what is read afterwards must be the list this tap drew."""
@@ -1062,6 +1075,8 @@ def nav(c, b, href):
     press_nav(c, b, href)
     if to_list:
         b.wait(LIST_DRAWN_JS, 30, "the list of sessions, drawn after the tap")
+        b.js("window.__e2eStable = null")
+        b.wait(LIST_SETTLED_JS, 30, "the list of sessions to stay as it is")
 
 
 def press_nav(c, b, href):
