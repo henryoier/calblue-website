@@ -94,6 +94,7 @@ FEATURES = {
     "link_button": _has("app/js/auth.js", "token_hash"),                         # the email's link opens a page with one button, in any browser
     "typed_search": _has("app/views/typed-search.js"),                           # the search fields search while the person types
     "cn_search": _has("app/js/sessions.js", "SESSION_ONE_IS_ENOUGH"),            # Admins and the roster look in the Chinese name too, from one character
+    "slim_top": _has("app/js/layout.js", "app-header-tools"),                    # one top row, the list is the first page, the account is at the foot
 }
 if FEATURES["link_button"]:
     # The two templates as the club's project has them from December 2026 (app/sign-in.md, "The email's link"):
@@ -1005,15 +1006,39 @@ def admin_places(b, there=True, label="what only an admin is offered"):
         b.wait("return " + (found if there else "!" + found), 25, label)
 
 
+def clear_bar(c, b):
+    """Tap a message bar away, as a person does before reaching for something that lies under it."""
+    shown = b.js(BAR_JS)
+    if not shown:
+        return
+    try:
+        b.click(".app-sessions [data-sessions-error]:not([hidden])" if shown.startswith("E:") else ".app-sessions [data-sessions-status]", timeout=3)
+        b.wait("return !(() => {" + BAR_JS + "})()", 4, "the message to go away after a tap")
+    except DriverError:
+        c.report.problem("tapping the message did not take it away")
+
+
+def refresh_access(c, b):
+    """Press Refresh my access. Where the top of the page is one row, the button is at the foot of the page."""
+    clear_bar(c, b)
+    b.click("[data-refresh-access]")
+
+
 def nav(c, b, href):
-    """Go somewhere through the menu, as a person does. Where the menu has four entries, what an
+    """Go somewhere through the menu, as a person does. Where the menu is short, what an
     organiser or an admin opens is one tap further: on the Manage page."""
     if b.exists(f'#app-nav a[href="{href}"]'):
         b.click(f'#app-nav a[href="{href}"]')
+    elif FEATURES["slim_top"] and href in ("#/sessions", "#/"):
+        # A visitor has one page and so no menu: the club's name leads to the list.
+        b.click("#app-header .app-brand")
     elif FEATURES["manage_menu"]:
-        # An admin has Manage in the menu. Anyone else who is signed in finds it on the home page.
+        # An admin has Manage in the menu. Anyone else who is signed in finds it on the home page,
+        # or, where the app has no home page, opens it by its address.
         if b.exists('#app-nav a[href="#/manage"]'):
             b.click('#app-nav a[href="#/manage"]')
+        elif FEATURES["slim_top"]:
+            b.js("location.hash = '#/manage'")
         else:
             b.click('#app-nav a[href="#/"]')
             b.find('.app-home-links a[href="#/manage"]')
@@ -1071,7 +1096,7 @@ def request_email(c, b, email):
 
 
 def signed_in(b, timeout=25):
-    return b.wait("const u = document.querySelector('.app-session .app-user'); return u ? u.textContent.trim() : '';", timeout, "the page to show who is signed in")
+    return b.wait("const u = document.querySelector('.app-user'); return u ? u.textContent.trim() : '';", timeout, "the page to show who is signed in")
 
 
 def type_code(c, b, email, code):
@@ -1082,7 +1107,7 @@ def type_code(c, b, email, code):
         b.type("#app-sign-in-code-email", email)
     b.type("#app-sign-in-code", code)
     b.click(".app-sign-in-code-submit")
-    return b.wait("const e = document.querySelector('.app-sign-in-code-error'); const u = document.querySelector('.app-session .app-user');"
+    return b.wait("const e = document.querySelector('.app-sign-in-code-error'); const u = document.querySelector('.app-user');"
                   " if (u) return 'IN:' + u.textContent.trim(); return e && !e.hidden && e.textContent.trim() ? 'E:' + e.textContent.trim() : '';",
                   25, "the code to be checked")
 
@@ -1201,6 +1226,12 @@ def add_name(c, b, name, team=None, expect=None):
 # ---------------------------------------------------------------------------------------------
 # The journeys.
 
+TOP_JS = ("const h = document.querySelector('#app-header').getBoundingClientRect(), n = document.querySelector('#app-nav').getBoundingClientRect();"
+          " return { header: Math.round(h.height), menu: Math.round(n.height),"
+          " content: Math.round(document.querySelector('#app').getBoundingClientRect().top + window.scrollY) }")
+FOOT_JS = "return (document.querySelector('#app-footer')?.innerText || '').replace(/\\s+/g, ' ').trim()"
+
+
 def organiser(c):
     r, b = c.report, c.phone("organiser")
 
@@ -1214,15 +1245,26 @@ def organiser(c):
             r.check(not b.exists("[data-preview-banner]"), "a preview banner shows although the screens are on for everyone")
         else:
             r.check(b.exists("[data-preview-banner]"), "no preview banner although the address asked for the preview")
-        r.check(b.exists('#app-nav a[href="#/sessions"]'), "the menu has no Sessions link")
-        r.note("home page heading: " + b.text("#app h1"))
+        if FEATURES["slim_top"]:
+            # The app opens on the list. A visitor has that one page, and so no menu.
+            r.check((b.text("#app h1") or "").strip() == "Sessions", "the app does not open on the list of sessions")
+            r.check(not b.exists("#app-nav .app-nav-list a"), "a visitor is shown a menu")
+            r.check(b.exists('#app-header a[href^="#/sign-in"]') and b.exists("#app-header [data-lang-switch]"),
+                    "the top row does not have Sign in and the language switch")
+            top = b.js(TOP_JS)
+            r.note(f"the top of the page: the row is {top['header']} px tall, the menu {top['menu']} px, and the page's own content starts {top['content']} px down")
+            r.check(top["content"] <= 110, "the page's content starts more than 110 px down")
+            r.check(not b.exists("#app-footer [data-account]"), "a visitor is shown an account at the foot of the page")
+        else:
+            r.check(b.exists('#app-nav a[href="#/sessions"]'), "the menu has no Sessions link")
+        r.note("first page heading: " + b.text("#app h1"))
         r.note("menu: " + " · ".join(b.js("return [...document.querySelectorAll('#app-nav .app-nav-list a')].map((a) => a.textContent.trim())")))
     r.step("Open the app" + (" (the screens are on for everyone; the old preview address is used)" if shipped_on else " with the preview address"), b, first_look, full=True)
 
     holder = {}
 
     def ask():
-        b.click('.app-session a[href^="#/sign-in"]')
+        b.click('#app-header a[href^="#/sign-in"]')
         holder["mail"] = request_email(c, b, ORGANISER)
     r.step("Ask for a sign-in email", b, ask)
 
@@ -1245,14 +1287,21 @@ def organiser(c):
     def admin():
         c.sql(f"update public.profiles set roles = array_append(roles, 'admin') where email = '{ORGANISER}' and not ('admin' = any(roles))")
         r.note("the owner's one-time step, done in SQL: this account was made the first admin")
-        b.click("[data-refresh-access]")
+        if FEATURES["slim_top"]:
+            top = b.js(TOP_JS)
+            r.note(f"signed in, the top of the page: the row is {top['header']} px tall, the menu {top['menu']} px, and the content starts {top['content']} px down")
+            r.check(top["content"] <= 110, "signed in, the page's content starts more than 110 px down")
+            r.check(not b.exists("#app-header a[href='#/sign-out']") and not b.exists("#app-nav button"), "Sign out or a button still stands at the top of the page")
+            r.note("the foot of the page: " + b.js(FOOT_JS))
+        refresh_access(c, b)
         admin_places(b, True, "the admin pages after Refresh my access")
         r.note("menu: " + " · ".join(b.js("return [...document.querySelectorAll('#app-nav .app-nav-list a')].map((a) => a.textContent.trim())")))
         if FEATURES["manage_menu"]:
             places = b.js("return [...document.querySelectorAll('[data-manage] .app-manage-list li')].map((li) => li.innerText.replace(/\\s+/g, ' ').trim())")
             r.note("the Manage page: " + " / ".join(places))
             r.check(len(places) == 6, "an admin's Manage page does not have its six places")
-            r.check(b.js("return document.querySelectorAll('#app-nav .app-nav-list a[href^=\"#/\"]').length") == 4, "the menu does not have four entries")
+            entries = 3 if FEATURES["slim_top"] else 4
+            r.check(b.js("return document.querySelectorAll('#app-nav .app-nav-list a[href^=\"#/\"]').length") == entries, f"the menu does not have {entries} entries")
     r.step("Become the first admin, then tap Refresh my access", b, admin, full=True)
 
     r.step("Create my player profile", b, lambda: create_identity(c, b, "Olive Organiser"))
@@ -1607,7 +1656,8 @@ def guests(c):
     r.step("The first phone takes “Guest Beta” off; the waiting player gets that place", one, beta_leaves, full=True)
 
     def game():
-        one.click('#app-nav a[href="#/sessions"]')
+        # A visitor has no menu where the top is one row: the session's page links back to the list.
+        one.click('#app-nav a[href="#/sessions"]' if one.exists('#app-nav a[href="#/sessions"]') else '#app a[href="#/sessions"]')
         open_session(c, one, c.ids["game"])
         lines = one.js("return [...document.querySelectorAll('[data-player-line]')].map((e) => e.innerText.replace(/\\n/g, ' ').trim())")
         r.note("this phone's names on the game's page: " + " / ".join(lines))
@@ -1814,22 +1864,30 @@ def admins(c):
 
     by_player = FEATURES["admin_by_player"]
     MENU_JS = "return [...document.querySelectorAll('#app-nav .app-nav-list a[href^=\"#/\"]')].map((a) => a.textContent.trim())"
+    MEMBER_MENU = ["Sessions", "My identity"] if FEATURES["slim_top"] else ["Home", "Sessions", "My identity"]
 
     if FEATURES["manage_menu"]:
         def member_manage():
-            m.click('#app-nav a[href="#/"]')
-            m.find('.app-home-links a[href="#/manage"]')
-            menu = m.js(MENU_JS)
-            r.note("a member's menu: " + " · ".join(menu))
-            r.check(menu == ["Home", "Sessions", "My identity"], "a member who is not an admin does not have exactly three entries in the menu")
-            r.note("the home page's line: " + re.sub(r"\s+", " ", m.js("return document.querySelector('.app-home-links a[href=\"#/manage\"]').closest('li').innerText")))
-            m.click('.app-home-links a[href="#/manage"]')
+            if FEATURES["slim_top"]:
+                menu = m.js(MENU_JS)
+                r.note("a member's menu: " + " · ".join(menu))
+                r.check(menu == MEMBER_MENU, "a member who is not an admin does not have exactly Sessions and My identity in the menu")
+                m.js("location.hash = '#/manage'")
+            else:
+                m.click('#app-nav a[href="#/"]')
+                m.find('.app-home-links a[href="#/manage"]')
+                menu = m.js(MENU_JS)
+                r.note("a member's menu: " + " · ".join(menu))
+                r.check(menu == MEMBER_MENU, "a member who is not an admin does not have exactly three entries in the menu")
+                r.note("the home page's line: " + re.sub(r"\s+", " ", m.js("return document.querySelector('.app-home-links a[href=\"#/manage\"]').closest('li').innerText")))
+                m.click('.app-home-links a[href="#/manage"]')
             m.wait("return Boolean(document.querySelector('[data-manage]'))", 20, "the Manage page")
             places = m.js("return [...document.querySelectorAll('[data-manage] .app-manage-list a')].map((a) => a.textContent.trim())")
             r.note("the member's Manage page: " + " · ".join(places) + " · " + (m.text("[data-manage-note]") or "(no note)"))
             r.check(places == ["Manage sessions", "Run sessions"], "a member who is not an admin does not have exactly the two places on Manage")
             r.check(m.exists("[data-manage-note]"), "the page does not say whom these places are for")
-        r.step("A member who is not an admin: three entries in the menu; the home page leads to Manage, with two places", m, member_manage, full=True)
+        r.step("A member who is not an admin: two entries in the menu; Manage, opened by its address, has two places" if FEATURES["slim_top"]
+               else "A member who is not an admin: three entries in the menu; the home page leads to Manage, with two places", m, member_manage, full=True)
 
     def find():
         nav(c, b, "#/admin/admins")
@@ -1867,8 +1925,8 @@ def admins(c):
         if FEATURES["manage_menu"]:
             menu = m.js("return [...document.querySelectorAll('#app-nav .app-nav-list a[href^=\"#/\"]')].map((a) => a.textContent.trim())")
             r.note("before refreshing, the member's menu: " + " · ".join(menu))
-            r.check(menu == ["Home", "Sessions", "My identity"], "a member who is not an admin does not have exactly three entries in the menu")
-        m.click("[data-refresh-access]")
+            r.check(menu == MEMBER_MENU, "a member who is not an admin does not have exactly the member's entries in the menu")
+        refresh_access(c, m)
         admin_places(m, True, "the admin pages on the member's phone")
         if FEATURES["manage_menu"]:
             r.note("after refreshing, the menu: " + " · ".join(m.js("return [...document.querySelectorAll('#app-nav .app-nav-list a[href^=\"#/\"]')].map((a) => a.textContent.trim())"))
@@ -1883,7 +1941,7 @@ def admins(c):
     def remove():
         act(c, b, lambda: b.click(f'[data-admin-remove="{holder["id"]}"]'))
         b.wait("return document.querySelectorAll('[data-admins-list] li').length === 1", 20, "one admin on the list")
-        m.click("[data-refresh-access]")
+        refresh_access(c, m)
         if FEATURES["manage_menu"]:
             # The member is on the Admins page: it is taken away, and Manage is back to its two places.
             m.wait("return (document.querySelector('#app h1')?.textContent || '').trim() === 'You do not have access'", 25, "the Admins page to be taken away")
@@ -2014,7 +2072,7 @@ def link_anywhere(c, x, y, holder):
                 "the page the link opens is not the one button")
         r.check("token_hash" not in page["address"] and page["address"].endswith("#/sign-in"), "the key stayed in the address")
         r.check("go back to it and type the code from the same email on the Email code tab" in page["text"], "the page does not say where the code goes")
-        r.check(not y.exists(".app-session .app-user"), "the other browser is signed in before the button was pressed")
+        r.check(not y.exists(".app-user"), "the other browser is signed in before the button was pressed")
     r.step("The mail app opens the link in another browser: one button, and nothing is used yet", y, opens, full=True)
 
     def chinese():
@@ -2035,13 +2093,13 @@ def link_anywhere(c, x, y, holder):
     def spent():
         open_link(y, mail_link(holder["mail"]))   # the English link again, and this time the button
         said = y.wait("if (document.querySelector('[data-sign-in-confirm]')) return '';"
-                      " const u = document.querySelector('.app-session .app-user'); if (u) return 'IN:' + u.textContent.trim();"
+                      " const u = document.querySelector('.app-user'); if (u) return 'IN:' + u.textContent.trim();"
                       " const e = document.querySelector('.app-sign-in [role=\"alert\"]:not([hidden])');"
                       " return e && e.textContent.trim() ? 'E:' + e.textContent.replace(/\\s+/g, ' ').trim() : '';", 30, "the button to be answered")
         r.note("the other browser, pressing the button after the code was used: " + (said[2:] if said.startswith("E:") else "SIGNED IN as " + said[3:]))
         r.check(said.startswith("E:That sign-in link has been used already or has expired."), "a link whose code was used was expected to be refused, with the reason")
         r.check(y.exists('[data-sign-in-tab="code"]'), "after a refused link the ordinary sign-in page was expected")
-        r.check(not y.exists(".app-session .app-user"), "the other browser is signed in by a link whose code was used")
+        r.check(not y.exists(".app-user"), "the other browser is signed in by a link whose code was used")
     r.step("In the other browser, the button of that email now: its key was used by the code, and the ordinary page says so", y, spent, full=True)
 
     def other_signs_in():
@@ -2087,7 +2145,7 @@ def wrong_browser(c):
 
     def other():
         y.get(mail_link(holder["mail"]))
-        said = y.wait("const e = document.querySelector('.app-sign-in .app-error'); const u = document.querySelector('.app-session .app-user');"
+        said = y.wait("const e = document.querySelector('.app-sign-in .app-error'); const u = document.querySelector('.app-user');"
                       " return u ? 'IN:' + u.textContent.trim() : e && e.textContent.trim() ? 'E:' + e.textContent.trim() : '';", 30, "the other browser to answer")
         r.note("the other browser says: " + said[2:] if said.startswith("E:") else "the other browser signed in: " + said)
         r.check(said.startswith("E:"), "a link opened in another browser was expected to be refused")
@@ -2152,14 +2210,17 @@ def switched_on(c):
         b.wait("return document.querySelector('#app h1')?.textContent.trim()", 30, "the app to open")
         r.check(not b.exists("[data-preview-banner]"), "the preview banner shows although the switch is on for everyone")
         r.note("menu: " + " · ".join(b.js("return [...document.querySelectorAll('#app-nav .app-nav-list a')].map((a) => a.textContent.trim())")))
-        r.note("home page: " + re.sub(r"\s+", " ", b.text("#app") or "")[:600])
+        r.note("first page: " + re.sub(r"\s+", " ", b.text("#app") or "")[:600])
         home = b.text("#app") or ""
         r.check("placeholder" not in home.lower(), "the home page still calls Games a placeholder although the session screens are on")
         r.check("still being built" not in home, "the home page still says registration and check-in are being built")
-    r.step("Switched on for everyone: the home page, without signing in", b, look, full=True)
+        if FEATURES["slim_top"]:
+            r.check((b.text("#app h1") or "").strip() == "Sessions", "the app does not open on the list of sessions")
+    r.step("Switched on for everyone: " + ("the app opens on the list, without signing in" if FEATURES["slim_top"] else "the home page, without signing in"), b, look, full=True)
 
     def listing():
-        b.click('#app-nav a[href="#/sessions"]')
+        if b.exists('#app-nav a[href="#/sessions"]'):
+            b.click('#app-nav a[href="#/sessions"]')
         b.wait("return document.querySelector('[data-sessions-list]')?.getAttribute('aria-busy') === 'false'"
                " && document.querySelector('[data-sessions-list]').textContent.trim().length > 0", 30, "the list")
         rows = b.js("return [...document.querySelectorAll('[data-session-row]')].map((x) => x.innerText.replace(/\\s+/g, ' ').trim())")
@@ -2169,7 +2230,7 @@ def switched_on(c):
             fielded = [row for row in rows if "Fair Oaks Park Field 2" in row]
             r.check(fielded and not any("to be confirmed" in row for row in fielded),
                     "a session with a field label does not show it as the place: " + " / ".join(rows))
-    r.step("Switched on for everyone: the list, from the menu", b, listing, full=True)
+    r.step("Switched on for everyone: the list" + ("" if FEATURES["slim_top"] else ", from the menu"), b, listing, full=True)
 
 
 # What a Chinese reader is shown: text on the page that still reads as an English sentence.
@@ -2190,7 +2251,7 @@ return out;
 def chinese(c):
     r, b = c.report, c.phone("phone zh")
     lang = lambda: b.js("return document.documentElement.lang")
-    switch = lambda: b.js("const a = document.querySelector('#app-nav [data-lang-switch]'); return a ? a.textContent.trim() : ''")
+    switch = lambda: b.js("const a = document.querySelector('#app-header [data-lang-switch], #app-nav [data-lang-switch]'); return a ? a.textContent.trim() : ''")
     menu = lambda: b.js("return [...document.querySelectorAll('#app-nav .app-nav-list a')].map((a) => a.textContent.trim())")
 
     def sign_in_page():
@@ -2254,7 +2315,7 @@ def chinese(c):
     r.step("The choice of language is remembered; the phone takes its name off again", b, remembered, full=True)
 
     def back():
-        b.click("#app-nav [data-lang-switch]")
+        b.click("#app-header [data-lang-switch], #app-nav [data-lang-switch]")
         b.wait("return document.querySelector('#app h1')?.textContent.trim() === 'Sessions'", 30, "the list in English after the link in the menu")
         r.note("page language: " + lang() + " · the menu's last item: " + switch() + " · address: " + b.js("return location.search + location.hash"))
         r.check(lang() == "en" and switch() == "中文", "after switching back the page should be in English with a link to Chinese")
@@ -2927,7 +2988,8 @@ def league(c):
                 menu = boss.js("return [...document.querySelectorAll('#app-nav .app-nav-list a[href^=\"#/\"]')].map((a) => a.textContent.trim()"
                                " + (a.getAttribute('aria-current') ? '=' + a.getAttribute('aria-current') : ''))")
                 r.note("on the Admins page the menu reads: " + " · ".join(menu))
-                r.check(menu == ["首页", "活动", "我的资料", "管理=true"], "the Chinese menu is not 首页 · 活动 · 我的资料 · 管理, with 管理 marked for the Admins page")
+                wanted = (["活动", "我的资料", "管理=true"] if FEATURES["slim_top"] else ["首页", "活动", "我的资料", "管理=true"])
+                r.check(menu == wanted, "the Chinese menu is not " + " · ".join(wanted) + ", with 管理 marked for the Admins page")
                 boss.click('#app-nav a[href="#/manage"]')
                 boss.wait("return Boolean(document.querySelector('[data-manage]'))", 20, "the Manage page")
                 places = boss.js("return [...document.querySelectorAll('[data-manage] .app-manage-list li')].map((li) => li.innerText.replace(/\\s+/g, ' ').trim())")
@@ -3035,7 +3097,7 @@ TABBY = "tabby@example.com"   # an invented address for the Email code tab's own
 
 PASSWORD_ANSWER_JS = r"""
 const e = document.querySelector('.app-sign-in-password-error'); const s = document.querySelector('.app-sign-in-password-status');
-const u = document.querySelector('.app-session .app-user');
+const u = document.querySelector('.app-user');
 if (u) return 'IN:' + u.textContent.trim();
 if (e && !e.hidden && e.textContent.trim()) return 'E:' + e.textContent.trim();
 const said = s ? s.textContent.trim() : '';
@@ -3061,7 +3123,12 @@ def use_password(c, b, email, password, create=False):
 
 
 def sign_out(c, b):
-    b.click('.app-session a[href="#/sign-out"]')
+    if FEATURES["slim_top"]:
+        # Sign out stands at the foot of the page, beside the account's name.
+        clear_bar(c, b)
+        b.click('#app-footer a[href="#/sign-out"]')
+    else:
+        b.click('.app-session a[href="#/sign-out"]')
     said = b.wait("const n = document.querySelector('.app-sign-in .app-success'); return n ? n.textContent.trim() : ''", 25, "the sign-in page after signing out")
     c.report.note("after signing out the page says: " + said)
 
@@ -3120,7 +3187,7 @@ def password(c):
 
             def code_signs_in():
                 t.click(".app-sign-in-code-submit")
-                answer = t.wait("const e = document.querySelector('.app-sign-in-code-error'); const u = document.querySelector('.app-session .app-user');"
+                answer = t.wait("const e = document.querySelector('.app-sign-in-code-error'); const u = document.querySelector('.app-user');"
                                 " if (u) return 'IN:' + u.textContent.trim(); return e && !e.hidden && e.textContent.trim() ? 'E:' + e.textContent.trim() : '';",
                                 25, "the code to be checked")
                 if not answer.startswith("IN:"):
@@ -3659,7 +3726,8 @@ def site(c):
 
     def visitor_home():
         p.get(APP + "?lang=en#/")
-        p.wait("return document.querySelector('#app h1')?.textContent.trim() === 'Members home'", 30, "the app's home page")
+        p.wait("return document.querySelector('#app h1')?.textContent.trim() === arguments[0]", 30, "the app's first page",
+               args=("Sessions" if FEATURES["slim_top"] else "Members home",))
         r.check(not p.exists("[data-preview-banner]"), "this browser has the preview on")
         home, menu = re.sub(r"\s+", " ", p.text("#app") or "").strip(), re.sub(r"\s+", " ", p.text("#app-nav") or "").strip()
         r.note("home page: " + home)
@@ -3677,9 +3745,13 @@ def site(c):
 
     def visitor_sessions():
         # As shipped: a visitor who never had an invite link gets the Sessions page from the menu.
-        r.check(b_has(p, '#app-nav a[href="#/sessions"]') and not b_has(p, '#app-nav a[href="#/games"]'), "the visitor's menu has no Sessions link")
-        r.check(b_has(p, "[data-home-sessions]"), "the home page does not send the visitor to the sessions")
-        p.click('#app-nav a[href="#/sessions"]')
+        if FEATURES["slim_top"]:
+            # The app opened on the list; a visitor has no menu.
+            r.check(not b_has(p, "#app-nav .app-nav-list a"), "a visitor is shown a menu")
+        else:
+            r.check(b_has(p, '#app-nav a[href="#/sessions"]') and not b_has(p, '#app-nav a[href="#/games"]'), "the visitor's menu has no Sessions link")
+            r.check(b_has(p, "[data-home-sessions]"), "the home page does not send the visitor to the sessions")
+            p.click('#app-nav a[href="#/sessions"]')
         p.wait("return document.querySelector('[data-sessions-list]')?.getAttribute('aria-busy') === 'false'"
                " && document.querySelector('[data-sessions-list]').textContent.trim().length > 0", 30, "the list of sessions")
         rows = p.js("return [...document.querySelectorAll('[data-session-row]')].map((x) => x.innerText.replace(/\\s+/g, ' ').trim())")
@@ -3701,7 +3773,13 @@ def site(c):
         r.note("home page: " + home)
         r.note("menu: " + menu)
         r.check(not re.search(UNFINISHED, home + " " + menu), "the page in Chinese describes something as unfinished")
-        r.check(not re.search(r"[A-Za-z]{4,} [a-z]{3,} [a-z]{3,}", home.replace("CalBlue", "")), "a sentence of the home page is not in Chinese: " + home)
+        if FEATURES["slim_top"]:
+            # The first page is the list: what an organiser typed stays as written, the page's own words are Chinese.
+            r.check((z.text("#app h1") or "").strip() == "活动", "the first page's heading is not 活动")
+            left = z.js(LEFT_ENGLISH_JS)
+            r.check(not left, "text of the page is still English for a Chinese reader: " + " / ".join(left[:6]))
+        else:
+            r.check(not re.search(r"[A-Za-z]{4,} [a-z]{3,} [a-z]{3,}", home.replace("CalBlue", "")), "a sentence of the home page is not in Chinese: " + home)
     r.step("The same home page in Chinese", c.phone("site phone zh"), visitor_home_chinese, full=True)
     for design, pill_from in ((("codex-pro", 380), ("musecode-pro", 601), ("floodlight", 601)) if FEATURES["designs"] else ()):
         address = f"index.html?design={design}&switcher=off&lang=en"
