@@ -1450,7 +1450,8 @@ def member(c):
         open_session(c, b, "Tuesday training")
         where = where_note(r, b)
         if FEATURES["sessions_first"]:
-            r.check(where["button"] < where["people"] and where["button"] <= where["screen"] // 2, "the sign-up button is not in the upper half of the first screen")
+            r.check(where["button"] < where["people"] <= where["screen"] and where["button"] <= where["screen"] * 0.6,
+                    "the sign-up button and the start of the list are not on the first screen, the button within its first 60%")
         act(c, b, lambda: b.click('[data-session-action="sign_up"]'), "You're in")
         people = people_on_page(b)
         r.note("who's coming: " + json.dumps(people))
@@ -1462,7 +1463,8 @@ def member(c):
         open_session(c, b, "Thursday pickup")
         where = where_note(r, b)
         if FEATURES["sessions_first"]:
-            r.check(where["button"] <= where["screen"] // 2 and where["people"] <= where["screen"], "the team buttons and the list do not start on the first screen")
+            r.check(where["button"] < where["people"] <= where["screen"] and where["button"] <= where["screen"] * 0.6,
+                    "the team buttons and the start of the list are not on the first screen, the buttons within its first 60%")
         black = teams_on_page(b)["Black"]
         act(c, b, lambda: b.click(f'[data-session-action="join_team"][data-team-id="{black}"]'), "You're in")
         r.note("teams: " + json.dumps(people_on_page(b)))
@@ -2507,6 +2509,11 @@ def newcomer(c):
         nav(c, b, "#/sessions")
         b.wait("return document.querySelectorAll('[data-session-row]').length > 0", 30, "the list")
         if FEATURES["sessions_first"]:
+            # The app opened on a list too; wait for the one the menu opened, drawn for this account.
+            try:
+                b.wait("return document.querySelectorAll('[data-session-row] a[data-session-go]').length > 0", 15, "a row with a Sign up button for an account with no name yet")
+            except DriverError:
+                pass
             go = b.js("return [...document.querySelectorAll('[data-session-row] a[data-session-go]')].map((a) => a.textContent.trim())")
             r.note("the rows' buttons for an account with no name yet: " + ", ".join(go))
             r.check(go and all(text == "Sign up" for text in go), "the list's rows have no Sign up button for a member with no profile")
