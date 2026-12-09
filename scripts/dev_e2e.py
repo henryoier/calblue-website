@@ -916,7 +916,8 @@ class Report:
         total = len(self.steps)
         failed = sum(1 for step in self.steps if step["status"] == "FAIL")
         problems = sum(len(step["problems"]) for step in self.steps)
-        print(f"VERDICT e2e TOTAL {'FAIL' if failed or self.unrun else 'PASS'}: {total} steps, {failed} failed, "
+        # No step at all means the journeys never started (the stack did not come up): that is not a pass.
+        print(f"VERDICT e2e TOTAL {'FAIL' if failed or self.unrun or not total else 'PASS'}: {total} steps, {failed} failed, "
               f"{len(self.unrun)} journeys not run to the end, {problems} problems noted")
 
 
@@ -1038,9 +1039,30 @@ def refresh_access(c, b):
     b.click("[data-refresh-access]")
 
 
+LIST_DRAWN_JS = r"""
+const list = document.querySelector('[data-sessions-list]');
+if (!list || list.getAttribute('aria-busy') !== 'false') return false;
+if (!list.hasAttribute('data-e2e-old')) return true;
+// The list that was on the page before the tap is still there. If nothing replaces it, the tap led
+// to the page that was already open.
+window.__e2eOldSince = window.__e2eOldSince || Date.now();
+return Date.now() - window.__e2eOldSince > 1500;
+"""
+
+
 def nav(c, b, href):
-    """Go somewhere through the menu, as a person does. Where the menu is short, what an
-    organiser or an admin opens is one tap further: on the Manage page."""
+    """Go somewhere through the menu, as a person does. Where the app opens on the list of sessions,
+    a list may be on the page before the tap: what is read afterwards must be the list this tap drew."""
+    to_list = FEATURES["slim_top"] and href in ("#/sessions", "#/")
+    if to_list:
+        b.js("window.__e2eOldSince = 0; const list = document.querySelector('[data-sessions-list]'); if (list) list.setAttribute('data-e2e-old', '1')")
+    press_nav(c, b, href)
+    if to_list:
+        b.wait(LIST_DRAWN_JS, 30, "the list of sessions, drawn after the tap")
+
+
+def press_nav(c, b, href):
+    """Where the menu is short, what an organiser or an admin opens is one tap further: on the Manage page."""
     if b.exists(f'#app-nav a[href="{href}"]'):
         b.click(f'#app-nav a[href="{href}"]')
     elif FEATURES["slim_top"] and href in ("#/sessions", "#/"):
