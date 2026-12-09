@@ -17,7 +17,7 @@ export const NAV_ITEMS = [
 
 // With the session screens on, the menu is short: Sessions for everyone, My identity for a
 // signed-in account, and Manage for an admin. Everything an admin does stands on one page,
-// Manage (views/manage.js). (The owner's request of 2026-12-03: an admin's menu had twelve
+// Manage (the sessions themselves, views/pickup.js, with links to the other admin pages). (The owner's request of 2026-12-03: an admin's menu had twelve
 // entries, one for each screen.) There is no Home entry: the list of sessions is the app's first
 // page, at "/" as well as at "/sessions". (The owner's request of 2026-12-08: the pages showed
 // too much, and what people come for was not in front.)

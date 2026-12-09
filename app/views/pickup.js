@@ -101,17 +101,22 @@ function pickupFieldError(name) {
 }
 
 /**
- * Manage sessions, with the session screens on. The page is its heading, the way to create a
- * session, and the sessions. The form for one session opens above the list and takes no room
+ * Manage sessions, with the session screens on: what the menu's Manage entry opens. The page is
+ * its heading, for an admin the links to the other admin pages (Attendance, Fees, Admins), the
+ * way to create a session, and the sessions. The form for one session opens above the list and takes no room
  * until it is opened. Reload stands after the list, with the page buttons. (The owner's request
  * of 2026-12-08: this page showed too much.)
  */
-function pickupSessionsPageTemplate() {
+function pickupSessionsPageTemplate(admin = false) {
   return html`
     <section class="app-pickup app-pickup-sessions" aria-labelledby="pickup-heading">
       <header class="app-sessions-head">
         <h1 id="pickup-heading">Manage sessions</h1>
-        <p class="app-muted">Training, pickup and games are managed here. Members sign up on the Sessions page once a session is published.</p>
+        ${admin ? html`<nav aria-label="More for admins" data-manage-links><ul class="app-manage-links">
+          <li><a href="#/admin/attendance">Attendance</a></li>
+          <li><a href="#/admin/fees">Fees</a></li>
+          <li><a href="#/admin/admins">Admins</a></li>
+        </ul></nav>` : null}
       </header>
       <div class="app-pickup-actions">
         <button type="button" class="app-button app-pickup-primary" data-pickup-action="new">Create a session</button>
@@ -135,26 +140,23 @@ function pickupSessionsPageTemplate() {
   `;
 }
 
-function pickupPageTemplate(sessions) {
-  if (sessions) return pickupSessionsPageTemplate();
+function pickupPageTemplate(sessions, admin = false) {
+  if (sessions) return pickupSessionsPageTemplate(admin);
   return html`
     <section class="app-pickup" aria-labelledby="pickup-heading">
       <header class="app-state">
-        <p class="app-eyebrow">Organize a game</p><h1 id="pickup-heading">${sessions ? "Manage sessions" : "Manage pickup games"}</h1>
+        <p class="app-eyebrow">Organize a game</p><h1 id="pickup-heading">Manage pickup games</h1>
         <p>Create a draft, review its local times, then publish it. Organizers manage only their assigned teams; fee overrides require an administrator.</p>
-        ${sessions ? html`<p class="app-muted">Training, pickup and games are managed here. Members sign up on the Sessions page once a session is published.</p>`
-          : html`<p class="app-muted">Member game browsing and registration are separate upcoming features. This screen manages pickup games only.</p>`}
+        <p class="app-muted">Member game browsing and registration are separate upcoming features. This screen manages pickup games only.</p>
       </header>
       <div class="app-pickup-actions">
-        <button type="button" class="app-button app-pickup-primary" data-pickup-action="new">${sessions ? "Create a session" : "Create pickup"}</button>
+        <button type="button" class="app-button app-pickup-primary" data-pickup-action="new">Create pickup</button>
         <button type="button" class="app-button" data-pickup-action="reload">Reload games</button>
-        ${sessions ? html`<a href="#/manage/drafts" data-pickup-drafts>Drafts from the schedule</a>` : null}
       </div>
-      ${sessions ? html`<div data-pickup-presets></div>` : null}
       <p data-pickup-status role="status" aria-live="polite" tabindex="-1"></p>
       <div data-pickup-error class="app-error" role="alert" tabindex="-1" hidden></div>
       <section class="app-state" aria-labelledby="pickup-list-title">
-        <h2 id="pickup-list-title">${sessions ? "Sessions" : "Pickup games"} — newest created first</h2>
+        <h2 id="pickup-list-title">Pickup games — newest created first</h2>
         <div data-pickup-list aria-busy="true"></div>
         <nav class="app-pickup-actions" aria-label="Pickup game pages">
           <button type="button" class="app-button" data-pickup-action="previous">Previous page</button>
@@ -323,7 +325,7 @@ function pickupConfirmTemplate(row, action) {
 // `presets` is the preset service (js/presets.js), given to an admin when sessions are on. With it
 // the screen lists the presets, starts a draft from one, and keeps a session under a name
 // (views/presets.js).
-export function pickupView(mainEl, { service, context = {}, sessions = false, presets = null } = {}) {
+export function pickupView(mainEl, { service, context = {}, sessions = false, presets = null, admin = false } = {}) {
   let disposed = false;
 
   // The list.
@@ -355,7 +357,7 @@ export function pickupView(mainEl, { service, context = {}, sessions = false, pr
     && (typeof context.isCurrent !== "function" || context.isCurrent());
   if (!routeCurrent()) return () => {};
 
-  mount(mainEl, pickupPageTemplate(sessions));
+  mount(mainEl, pickupPageTemplate(sessions, admin === true));
   const section = mainEl.querySelector(".app-pickup");
   const list = section.querySelector("[data-pickup-list]");
   const panel = section.querySelector("[data-pickup-editor]");

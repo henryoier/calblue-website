@@ -28,7 +28,7 @@ testAsync("[manage sessions] with sessions on, the screen names both types and s
     t.equal(view.button("new").textContent, "Create a session");
     t.equal([...view.main.querySelectorAll("[data-pickup-type]")].map((label) => label.textContent).join(), "Pickup,Training");
     t.equal(view.main.querySelectorAll('[data-pickup-action="copy"]').length, 2);
-    t.assert(view.main.textContent.includes("Training, pickup and games are managed here."));
+    t.equal(view.main.querySelector("[data-manage-links]"), null, "the links to the other admin pages are an admin's");
     t.equal(view.main.querySelector("[data-pickup-drafts]").getAttribute("href"), "#/manage/drafts");
     t.equal(view.main.querySelector("[data-pickup-drafts]").textContent, "Drafts from the schedule");
   });
@@ -102,6 +102,21 @@ testAsync("[manage sessions] the page is its heading, the way to create a sessio
     t.equal(panel.hidden, true);
     view.button("publish", sooner.id).click();
     t.equal(panel.hidden, false, "confirming a publication is shown there too");
+  });
+});
+
+testAsync("[manage sessions] for an admin the page links to Attendance, Fees and Admins, under its heading", async (t) => {
+  await withManage({ service: pickupTestService([typed(1, "pickup")]), sessions: true, admin: true }, async (view) => {
+    const links = view.main.querySelector("[data-manage-links]");
+    t.equal(links.getAttribute("aria-label"), "More for admins");
+    t.equal([...links.querySelectorAll("a")].map((link) => `${link.textContent} ${link.getAttribute("href")}`).join("|"),
+      "Attendance #/admin/attendance|Fees #/admin/fees|Admins #/admin/admins");
+    t.assert(view.main.querySelector("header").contains(links), "they stand with the heading");
+    t.equal(view.main.querySelector("header").textContent.replace(/\s+/g, " ").trim(), "Manage sessions Attendance Fees Admins");
+  });
+  // Without the session screens the page is the pickup page, whoever opens it.
+  await withManage({ service: pickupTestService([pickupTestRow(1)]), admin: true }, async (view) => {
+    t.equal(view.main.querySelector("[data-manage-links]"), null);
   });
 });
 

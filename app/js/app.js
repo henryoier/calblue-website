@@ -19,7 +19,6 @@ import * as defaultSession from "./session.js";
 import { createRouter, navigate, buildHash } from "./router.js";
 import { renderLayout, renderLoading, renderError, renderAccessDenied, renderConnectionStatus } from "./layout.js";
 import { homeView } from "../views/home.js";
-import { manageView } from "../views/manage.js";
 import { notFoundView } from "../views/not-found.js";
 import { signInView } from "../views/sign-in.js";
 import { identityView } from "../views/identity.js";
@@ -137,7 +136,7 @@ export function createApp({ root = document, session = defaultSession, loadClien
   }
 
   function pickupIsCurrent() {
-    return Boolean(activePickup && currentPath === "/manage/pickup" && activePickup.context.isCurrent());
+    return Boolean(activePickup && ["/manage", "/manage/pickup"].includes(currentPath) && activePickup.context.isCurrent());
   }
 
   function renderPickup(_params, _query, context) {
@@ -154,7 +153,8 @@ export function createApp({ root = document, session = defaultSession, loadClien
     if (presetsEnabled && pickupClient && session.getRoles().includes("admin")) {
       try { presets = createPresets({ client: pickupClient, isCurrent: pickupContext.isCurrent }); } catch { presets = null; }
     }
-    const cleanup = pickupView(mainEl, { service, context: pickupContext, sessions: sessionsEnabled === true, presets });
+    const cleanup = pickupView(mainEl, { service, context: pickupContext, sessions: sessionsEnabled === true, presets,
+      admin: session.getRoles().includes("admin") });
     activePickup = { context: pickupContext, refreshAccess: cleanup.refreshAccess };
     return cleanup;
   }
@@ -312,8 +312,9 @@ export function createApp({ root = document, session = defaultSession, loadClien
       { pattern: "/admin/fees", title: "Fees", auth: true, roles: ["admin"], view: renderFees },
       { pattern: "/admin/admins", title: "Admins", auth: true, roles: ["admin"], view: renderAdmins },
       { pattern: "/manage/drafts", title: "Drafts from the schedule", auth: true, view: renderDrafts },
-      // The menu's fourth entry: one page with everything an admin or a team's organiser opens.
-      { pattern: "/manage", title: "Manage", auth: true, view: () => manageView(mainEl, { roles: session.getRoles() }) },
+      // The menu's Manage entry opens the sessions themselves: creating and publishing them is what
+      // is done there most. For an admin the page links to Attendance, Fees and Admins.
+      { pattern: "/manage", title: "Manage sessions", auth: true, view: renderPickup },
       { pattern: "/games", title: "Sessions", view: renderSessions },
     ] : [
       // Anyone can reach this page from the menu: it says what is happening, in the home page's words.
@@ -363,7 +364,7 @@ export function createApp({ root = document, session = defaultSession, loadClien
       currentPath = path;
       if (path !== "/identity") activeIdentity = null;
       if (path !== "/admin/verify") activeVerification = null;
-      if (path !== "/manage/pickup") activePickup = null;
+      if (path !== "/manage/pickup" && path !== "/manage") activePickup = null;
       updateChrome();
     },
     onLoading: () => renderLoading(mainEl),
