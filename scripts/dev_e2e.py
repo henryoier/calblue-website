@@ -98,6 +98,7 @@ FEATURES = {
     "sessions_first": _has("app/views/sessions.js", "data-session-another"),     # the list has no introduction; a session's page starts with its button and its list
     "manage_rows": _has("app/views/pickup.js", "data-pickup-more"),              # Manage sessions: cards by date, one first button each, the rest under More
     "manage_one": _has("app/views/pickup.js", "data-manage-links"),              # Manage opens on the sessions; Attendance, Fees and Admins are links there
+    "attendance_due": _has("app/views/session-admin.js", "data-report-amount"),  # Attendance works out what each player owes
 }
 # The words of the list's link for someone with no name yet, in Chinese.
 GO_ZH = "报名" if FEATURES["sessions_first"] else "填上你的名字"
@@ -1907,8 +1908,30 @@ def run_session(c):
         r.check("Mason Member" in text and "Walker Zed" in text, "the report does not list the people who played")
         r.note("by player: " + " / ".join(b.js("const h = [...document.querySelectorAll('.app-sessions h2')].find((x) => x.textContent.trim() === 'By player');"
                                                " return [...h.parentElement.querySelectorAll('tbody tr')].map((tr) => [...tr.children].map((td) => td.textContent.trim()).join(' | '))")))
+        if FEATURES["attendance_due"]:
+            read = ("return { prices: Object.fromEntries([...document.querySelectorAll('[data-report-price]')].map((i) => [i.dataset.reportPrice, i.value])),"
+                    " total: (document.querySelector('[data-report-amount-total]')?.textContent || '').trim(),"
+                    " rows: [...document.querySelectorAll('[data-report-players] tbody tr')].map((tr) => tr.querySelector('th').textContent.trim() + ' ' + tr.lastElementChild.textContent.trim()) }")
+            seen = b.js(read)
+            r.note("the prices the page starts from: " + json.dumps(seen["prices"]) + " · amount due in total: " + seen["total"] + " · " + " / ".join(seen["rows"]))
+            r.check(seen["prices"].get("pickup") == "8.00" and seen["prices"].get("training") == "5.00", "the prices do not start from the fee list (pickup 8.00, training 5.00)")
+            r.check(seen["total"].startswith("$"), "the total of what is owed is not an amount")
+            owed = json.loads(c.sql("""select coalesce(jsonb_object_agg(t.who, t.n), '{}')::text from (select p.display_name as who, count(*) as n
+                from public.game_registrations g join public.games s on s.id = g.game_id join public.players p on p.id = g.player_id
+                where g.status = 'registered' and s.game_type = 'pickup' and s.status = 'locked' group by p.display_name) t"""))
+            r.note("pickups played, from the database: " + json.dumps(owed))
+            for who, played in owed.items():
+                line = next((row for row in seen["rows"] if row.startswith(who + " ")), "")
+                r.check(line.endswith("$" + format(played * 8, ".2f")), f"{who} played {played} finished pickup(s) at $8 and nothing else, but the page says: {line}")
+            b.type('[data-report-price="pickup"]', "10")
+            after = b.js(read)
+            r.note("with pickup at 10: amount due in total: " + after["total"] + " · " + " / ".join(after["rows"]))
+            r.check(after["total"] != seen["total"] and after["prices"].get("pickup") == "10", "typing another price did not change what is owed")
+            still = c.sql("select string_agg(game_type || ' ' || amount::text, ', ' order by game_type) from public.fee_schedules where effective_to is null")
+            r.note("the fee list in the database after typing: " + still)
+            r.check("pickup 8" in still, "a price typed on the Attendance page changed the fee list")
         act(c, b, lambda: b.click('[data-report-download="players"]'), "downloaded")
-    r.step("Read the attendance report and download it", b, attendance, full=True)
+    r.step("Read the attendance report" + (": what each player owes, at the fee list's prices and at a typed price" if FEATURES["attendance_due"] else "") + " and download it", b, attendance, full=True)
 
     def to_finish():
         nav(c, b, "#/sessions/run")
