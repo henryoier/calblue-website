@@ -96,6 +96,7 @@ FEATURES = {
     "cn_search": _has("app/js/sessions.js", "SESSION_ONE_IS_ENOUGH"),            # Admins and the roster look in the Chinese name too, from one character
     "slim_top": _has("app/js/layout.js", "app-header-tools"),                    # one top row, the list is the first page, the account is at the foot
     "sessions_first": _has("app/views/sessions.js", "data-session-another"),     # the list has no introduction; a session's page starts with its button and its list
+    "manage_rows": _has("app/views/pickup.js", "data-pickup-more"),              # Manage sessions: cards by date, one first button each, the rest under More
 }
 # The words of the list's link for someone with no name yet, in Chinese.
 GO_ZH = "报名" if FEATURES["sessions_first"] else "填上你的名字"
@@ -1168,8 +1169,23 @@ return null;
 """
 
 
+# The folded parts a button stands in, the outermost first: "Past sessions", and a row's "More".
+FOLDED_JS = ("const out = []; for (let d = arguments[0].closest('details'); d; d = d.parentElement ? d.parentElement.closest('details') : null)"
+             " { if (!d.open) out.unshift(d.querySelector(':scope > summary')); } return out;")
+
+
+def row_button(b, title, action, key=None, timeout=15, label=""):
+    """A row's button on Manage sessions, ready to be pressed: what is not the first thing to do with
+    a session is under "More", and past sessions are folded away, so those are opened first, as a
+    person opens them."""
+    button = b.wait(ROW_BUTTON_JS, timeout, label or f"“{title}” with its {action} button", args=(title, action, key))
+    for summary in b.js(FOLDED_JS, button):
+        b.click(summary)
+    return button
+
+
 def publish(c, b, title):
-    b.click(b.wait(ROW_BUTTON_JS, 15, f"“{title}” with a Review publication button", args=(title, "publish")))
+    b.click(row_button(b, title, "publish", label=f"“{title}” with a Review publication button"))
     b.click('[data-pickup-transition] button[type="submit"]')
     pickup_wait(c, b, "Game published")
 
@@ -2008,7 +2024,7 @@ def weekly(c):
 
     def copy():
         nav(c, b, "#/manage/pickup")
-        b.click(b.wait(ROW_BUTTON_JS, 20, "“Thursday pickup” with a Copy button", args=("Thursday pickup", "copy", c.ids["Thursday pickup"])))
+        b.click(row_button(b, "Thursday pickup", "copy", c.ids["Thursday pickup"], 20, "“Thursday pickup” with a Copy button"))
         b.find("[data-pickup-copy-note]")
         r.note("the page says: " + b.text("[data-pickup-copy-note]"))
         form = "[data-pickup-form] "
@@ -2043,7 +2059,7 @@ def weekly(c):
 
     def call_off():
         nav(c, b, "#/manage/pickup")
-        b.click(b.wait(ROW_BUTTON_JS, 20, "“Tuesday training” with a Cancel button", args=("Tuesday training", "cancel", c.ids["Tuesday training"])))
+        b.click(row_button(b, "Tuesday training", "cancel", c.ids["Tuesday training"], 20, "“Tuesday training” with a Cancel button"))
         b.type('[data-pickup-transition] [name="reason"]', "Field closed after the rain")
         b.click('[data-pickup-transition] button[type="submit"]')
         pickup_wait(c, b, "Game cancelled")
@@ -3424,7 +3440,7 @@ def presets_journey(c):
     r.step("An admin opens Manage sessions: the presets, none yet", b, empty, full=True)
 
     def ask_name():
-        b.click(b.wait(ROW_BUTTON_JS, 20, f"“{source}” with a Save as a preset button", args=(source, "preset")))
+        b.click(row_button(b, source, "preset", None, 20, f"“{source}” with a Save as a preset button"))
         b.find("#preset-name")
         offered = b.js("return document.querySelector('#preset-name').value")
         r.note("the form: " + re.sub(r"\s+", " ", b.text("[data-presets-save]") or "") + " · the name offered: " + offered)
@@ -3450,7 +3466,7 @@ def presets_journey(c):
     r.step("Keep next week's pickup under a name", b, save, full=True)
 
     def replace():
-        b.click(b.wait(ROW_BUTTON_JS, 20, f"“{source}” with a Save as a preset button", args=(source, "preset")))
+        b.click(row_button(b, source, "preset", None, 20, f"“{source}” with a Save as a preset button"))
         b.find("#preset-name")
         b.type("#preset-name", "thursday PICKUP")
         b.click('[data-presets-save] button[type="submit"]')
