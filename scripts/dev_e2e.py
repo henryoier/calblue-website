@@ -101,6 +101,8 @@ FEATURES = {
     "attendance_due": _has("app/views/session-admin.js", "data-report-amount"),  # Attendance works out what each player owes
     "short_form": _has("app/views/pickup.js", "data-pickup-options"),            # a session's form starts with five fields; the rest is under More options
     "finish_off": _has("app/config.js", "export const SESSION_FINISH_ENABLED = false;"),   # sessions are not finished one by one: attendance is counted by the quarter
+    "info_list": _has("app/views/sessions.js", "data-session-facts"),            # a session's page lists what there is to know, one thing on a line
+    "same_name": _has("app/views/sessions.js", "data-session-same-name"),        # a typed name that is on the list already is asked about
 }
 # The words of the list's link for someone with no name yet, in Chinese.
 GO_ZH = "报名" if FEATURES["sessions_first"] else "填上你的名字"
@@ -1350,6 +1352,28 @@ WHERE_JS = ("const y = (e) => (e ? Math.round(e.getBoundingClientRect().top + wi
             " people: y(document.querySelector('#session-people-title')), title: y(document.querySelector('#session-title')), screen: window.innerHeight }")
 
 
+FACTS_JS = ("const list = document.querySelector('[data-session-facts]'); if (!list) return null;"
+            " const names = [...list.querySelectorAll('dt')], values = [...list.querySelectorAll('dd')];"
+            " const box = list.getBoundingClientRect();"
+            " return { lines: names.map((name, i) => name.textContent.trim() + ': ' + values[i].textContent.replace(/\\s+/g, ' ').trim()),"
+            "   height: Math.round(box.height), right: Math.round(box.right), width: window.innerWidth,"
+            "   oneLineEach: names.every((name, i) => Math.abs(name.getBoundingClientRect().top - values[i].getBoundingClientRect().top) < 4) };")
+
+
+def facts_note(r, b):
+    """Where a session's page lists what there is to know, note the list and check that it is one."""
+    if not FEATURES["info_list"]:
+        return
+    facts = b.js(FACTS_JS)
+    if not r.check(facts is not None, "the session's page has no list of what there is to know"):
+        return
+    r.note(f"what the page lists ({facts['height']} px tall): " + " | ".join(facts["lines"]))
+    r.check(facts["oneLineEach"], "a name of the list and its value are not on one line")
+    r.check(facts["right"] <= facts["width"], "the list is wider than the screen")
+    r.check(facts["lines"][0].startswith("When: ") and any(line.startswith("Where: ") for line in facts["lines"]),
+            "the list does not start with When, or has no Where")
+
+
 def where_note(r, b):
     """How far down a session's page its button and its list of names start, before anything is pressed."""
     where = b.js(WHERE_JS)
@@ -1551,6 +1575,7 @@ def member(c):
     def training():
         nav(c, b, "#/sessions")
         open_session(c, b, "Tuesday training")
+        facts_note(r, b)
         where = where_note(r, b)
         if FEATURES["sessions_first"]:
             r.check(where["button"] < where["people"] <= where["screen"] and where["button"] <= where["screen"] * 0.6,
@@ -1780,6 +1805,23 @@ def guests(c):
     def gamma():
         two.get(APP + f"?preview=sessions#/sessions/{c.ids['Thursday pickup']}")
         two.find("#session-name")
+        facts_note(r, two)
+        if FEATURES["same_name"]:
+            before = c.sql(f"select count(*) from public.game_registrations where game_id = '{c.ids['Thursday pickup']}'")
+            two.type("#session-name", "  guest   ALPHA ")
+            white = teams_on_page(two).get("White")
+            two.click(f'[data-name-team="{white}"]')
+            asked = two.wait("return document.querySelector('[data-session-same-question]')?.textContent.trim() || ''", 15, "the question about a name that is on the list")
+            buttons = two.js("return [...document.querySelectorAll('[data-session-same-name] button')].map((x) => x.textContent.trim())")
+            r.note("typed “  guest   ALPHA ” and tapped Join White; the page asks: " + asked + " · buttons: " + " / ".join(buttons))
+            r.check(asked == "Guest Alpha is already on this list. Add another person with the same name?" and buttons == ["Add anyway", "Go back"],
+                    "the question about a name that is on the list is not as expected")
+            two.shot(c.report.out / "same-name.png")
+            two.click('[data-session-same="back"]')
+            two.wait("return document.querySelector('[data-session-same-name]').hidden === true", 10, "the question to close")
+            after = c.sql(f"select count(*) from public.game_registrations where game_id = '{c.ids['Thursday pickup']}'")
+            r.note(f"after “Go back”: sign-ups for the pickup in the database {before} → {after}")
+            r.check(before == after, "“Go back” added a sign-up")
         add_name(c, two, "Guest Gamma", "White", "Guest Gamma is in")
         r.note("teams: " + json.dumps(people_on_page(two)))
     r.step("A second phone opens the session's address and adds “Guest Gamma”: the session is now full", two, gamma, full=True)
