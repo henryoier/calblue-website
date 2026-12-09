@@ -3604,6 +3604,13 @@ return [...document.querySelectorAll('[data-preset]')].map((li) => ({ id: li.dat
   text: li.querySelector('.app-presets-about').innerText.replace(/\s+/g, ' ').trim(),
   buttons: [...li.querySelectorAll('button')].map((x) => x.textContent.trim()) }));
 """
+def open_presets(b):
+    """Where the presets are one line until they are opened, open them, as an admin does before using one."""
+    if b.exists("details[data-presets-fold]:not([open])"):
+        b.click("details[data-presets-fold] > summary")
+        b.wait("return document.querySelector('details[data-presets-fold]').open === true", 5, "the presets to open")
+
+
 PRESET_SAID_JS = "const s = document.querySelector('[data-presets-status]'); return s ? s.textContent.trim() : '';"
 
 
@@ -3624,6 +3631,12 @@ def presets_journey(c):
     def empty():
         b.get(APP + "?preview=sessions&lang=en#/manage/pickup")
         b.wait("return document.querySelector('.app-presets')?.getAttribute('aria-busy') === 'false'", 30, "the presets block")
+        if b.exists("details[data-presets-fold]"):
+            closed = b.js("return { open: document.querySelector('details[data-presets-fold]').open,"
+                          " height: Math.round(document.querySelector('.app-presets').getBoundingClientRect().height) }")
+            r.note(f"the presets as the page opens: one line, {closed['height']} px tall, reading: " + re.sub(r"\s+", " ", b.text("[data-pickup-presets]") or ""))
+            r.check(closed["open"] is False and closed["height"] <= 80, "the presets are not one closed line as the page opens")
+            open_presets(b)
         r.note("the block says: " + re.sub(r"\s+", " ", b.text("[data-pickup-presets]") or ""))
         r.check(b.exists("[data-presets-none]"), "with no preset the block should say that there is none yet")
         buttons = b.js("return document.querySelectorAll('[data-pickup-action=\"preset\"]').length")
@@ -3676,6 +3689,7 @@ def presets_journey(c):
 
     def start():
         holder["before"] = int(c.sql("select count(*) from public.games"))
+        open_presets(b)
         b.click(f'[data-presets="start"][data-preset-id="{holder["preset"]}"]')
         b.find("[data-pickup-preset-note]")
         r.note("the form's heading: " + (b.text("[data-pickup-editor] h2") or "") + " · " + (b.text("[data-pickup-preset-note]") or ""))
@@ -3714,6 +3728,7 @@ def presets_journey(c):
         b.get(APP + "?preview=sessions&lang=zh#/manage/pickup")
         b.wait("return document.querySelector('#presets-title')?.textContent.trim() === '预设'", 30, "the presets block in Chinese")
         b.wait("return document.querySelector('.app-presets')?.getAttribute('aria-busy') === 'false' && document.querySelectorAll('[data-preset]').length === 1", 30, "the preset")
+        open_presets(b)
         block = re.sub(r"\s+", " ", b.text("[data-pickup-presets]") or "")
         r.note("the block in Chinese: " + block)
         r.check("用这个预设新建草稿" in block and "删除预设" in block and "分队：" in block and "每周" in block, "the presets block is not in Chinese")
@@ -3733,6 +3748,7 @@ def presets_journey(c):
     def delete():
         b.get(APP + "?preview=sessions&lang=en#/manage/pickup")
         b.wait("return document.documentElement.lang === 'en' && document.querySelectorAll('[data-preset]').length === 1", 30, "the presets block in English")
+        open_presets(b)
         b.click(f'[data-presets="ask"][data-preset-id="{holder["preset"]}"]')
         asked = b.wait("return document.querySelector('[data-presets-ask]')?.textContent.trim() || ''", 15, "the question before deleting")
         buttons = b.js(PRESET_ROWS_JS)[0]["buttons"]
