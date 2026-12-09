@@ -492,6 +492,10 @@ body {
 .app-pickup [aria-invalid="true"] { border: 2px solid #991b1b; }
 .app-pickup-notes, .app-pickup-reason { white-space: pre-wrap; }
 @media (min-width: 640px) { .app-pickup-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* The session form: what is set once in a while is folded under "More options". */
+.app-pickup-options { margin-block: 0.5rem 1rem; }
+.app-pickup-options > summary { cursor: pointer; font-weight: 600; color: var(--app-link); padding-block: 0.65rem; }
+.app-pickup-options > .app-pickup-grid { margin-top: 0.5rem; }
 /* Manage sessions, with the session screens on: each session is a card. What is done most with it
    is its first button; the rest is under "More". Past sessions are folded away. */
 .app-pickup-sessions .app-pickup-rows { display: grid; gap: 0.6rem; }

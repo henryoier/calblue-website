@@ -44,6 +44,8 @@ const PICKUP_INPUTS = [
   ["registration_closes_at", "Registration closes (optional)", "datetime-local"],
   ["kit_color", "Kit color (optional)", "text", 100],
 ];
+// With the session screens on, the fields the form starts with; the others are under "More options".
+const PICKUP_FIRST_INPUTS = ["title", "field_label", "start_time", "capacity"];
 // The three changes of a game's state, with the words of each one's confirmation step.
 const PICKUP_STEPS = {
   publish: { heading: "Publish game", confirm: "publication", done: "Game published.",
@@ -245,6 +247,36 @@ function pickupFormHeading(row, copy, sessions, preset = null) {
  * holds, with its times already set for the day the draft is for.
  */
 function pickupFormTemplate(row, options, { sessions = false, copy = null, preset = null } = {}) {
+  const input = ([name, label, type, max]) => html`<div><label for="pickup-${name}">${label}</label>
+                <input id="pickup-${name}" name="${name}" type="${type}" maxlength="${max ? max * 2 : 100}" aria-describedby="pickup-${name}-error">${pickupFieldError(name)}</div>`;
+  const typeField = !sessions ? null : row ? html`<p data-pickup-type-fixed>Type: ${pickupTypeLabel(row.game_type)}. The type is fixed once a session is created.</p>`
+                : html`<div><label for="pickup-game_type">Session type</label><select id="pickup-game_type" name="game_type">
+                  ${PICKUP_SESSION_TYPES.map((type) => html`<option value="${type}">${pickupTypeLabel(type)}</option>`)}</select></div>`;
+  const teamField = html`<div><label for="pickup-team_id">Organizing team</label><select id="pickup-team_id" name="team_id" aria-describedby="pickup-team_id-error">
+                ${options.can_override_fee ? html`<option value="">No team (administrator only)</option>` : null}
+                ${options.teams.map((team) => html`<option value="${team.id}">${pickupOptionLabel(team, "team")}</option>`)}</select>${pickupFieldError("team_id")}</div>`;
+  const venueField = html`<div><label for="pickup-venue_id">Saved venue (optional)</label><select id="pickup-venue_id" name="venue_id" aria-describedby="pickup-venue_id-error">
+                <option value="">No saved venue — use the location label</option>${options.venues.map((venue) => html`<option value="${venue.id}">${pickupOptionLabel(venue, "venue")}</option>`)}</select>${pickupFieldError("venue_id")}</div>`;
+  const zoneField = html`<div><label for="pickup-timezone">IANA timezone</label><input id="pickup-timezone" name="timezone" type="text" maxlength="100" aria-describedby="pickup-timezone-help pickup-timezone-error">
+                <p id="pickup-timezone-help" class="app-muted">All times below use this timezone, not your browser's. A saved venue sets it automatically. Review the times if you change venue or timezone.</p>${pickupFieldError("timezone")}</div>`;
+  const feeField = options.can_override_fee ? html`<div><label for="pickup-fee_override">Game fee override (optional, administrator only)</label>
+                <input id="pickup-fee_override" name="fee_override" type="number" aria-describedby="pickup-fee-help pickup-fee_override-error">
+                <p id="pickup-fee-help" class="app-muted">Blank inherits the applicable fee schedule; 0 makes the game free.</p>${pickupFieldError("fee_override")}</div>`
+                : html`<p>Fee override: ${row?.fee_override == null ? "Inherited from the fee schedule" : row.fee_override}. Only an administrator can change fees.</p>`;
+  const teamsField = !sessions ? null : html`<fieldset class="app-pickup-teams" data-pickup-teams><legend>Teams (optional)</legend>
+              <p class="app-muted">Leave empty for one plain sign-up list. With teams, each player joins a team, and the session's limit is the sum of the team limits.</p>
+              <div data-pickup-team-rows></div>
+              <button type="button" class="app-button" data-pickup-action="team-add">Add a team</button>
+              ${pickupFieldError("teams")}</fieldset>`;
+  const notesField = html`<label for="pickup-notes">Operational notes (optional)</label><textarea id="pickup-notes" name="notes" rows="4" maxlength="8000" aria-describedby="pickup-notes-help pickup-notes-error"></textarea>
+            <p id="pickup-notes-help" class="app-muted">Published game notes may be visible to signed-in members. Do not include medical or personal contact details.</p>${pickupFieldError("notes")}`;
+  // With the session screens on, the form starts with what every session needs: its type, name,
+  // place, kick-off and limit, then its teams. What is set once in a while (the organising team,
+  // a saved venue and its time zone, when to be there, the end, when sign-up opens and closes,
+  // the kit, a fee of its own, the notes) is under "More options". (The owner's request of
+  // 2026-12-08: the form was sixteen fields in a row.)
+  const first = PICKUP_INPUTS.filter(([name]) => PICKUP_FIRST_INPUTS.includes(name));
+  const rest = PICKUP_INPUTS.filter(([name]) => !PICKUP_FIRST_INPUTS.includes(name));
   return html`<h2>${pickupFormHeading(row, copy, sessions, preset)}</h2>
         <p>${row ? "Saving details does not change this game's publication status." : "A new game is private until you separately confirm publication."}</p>
         ${preset ? html`<p data-pickup-preset-note>The details come from the preset "${preset.name}". Kick-off is set for ${
@@ -252,37 +284,45 @@ function pickupFormTemplate(row, options, { sessions = false, copy = null, prese
           (copy.teams || []).length ? " Each team keeps the limit it has now, including any place an organiser added: check the limits too." : ""}</p>` : null}
         <form data-pickup-form autocomplete="off" novalidate>
           <fieldset><legend>Game details</legend>
-            <div class="app-pickup-grid">
-              ${!sessions ? null : row ? html`<p data-pickup-type-fixed>Type: ${pickupTypeLabel(row.game_type)}. The type is fixed once a session is created.</p>`
-                : html`<div><label for="pickup-game_type">Session type</label><select id="pickup-game_type" name="game_type">
-                  ${PICKUP_SESSION_TYPES.map((type) => html`<option value="${type}">${pickupTypeLabel(type)}</option>`)}</select></div>`}
-              <div><label for="pickup-team_id">Organizing team</label><select id="pickup-team_id" name="team_id" aria-describedby="pickup-team_id-error">
-                ${options.can_override_fee ? html`<option value="">No team (administrator only)</option>` : null}
-                ${options.teams.map((team) => html`<option value="${team.id}">${pickupOptionLabel(team, "team")}</option>`)}</select>${pickupFieldError("team_id")}</div>
-              <div><label for="pickup-venue_id">Saved venue (optional)</label><select id="pickup-venue_id" name="venue_id" aria-describedby="pickup-venue_id-error">
-                <option value="">No saved venue — use the location label</option>${options.venues.map((venue) => html`<option value="${venue.id}">${pickupOptionLabel(venue, "venue")}</option>`)}</select>${pickupFieldError("venue_id")}</div>
-              <div><label for="pickup-timezone">IANA timezone</label><input id="pickup-timezone" name="timezone" type="text" maxlength="100" aria-describedby="pickup-timezone-help pickup-timezone-error">
-                <p id="pickup-timezone-help" class="app-muted">All times below use this timezone, not your browser's. A saved venue sets it automatically. Review the times if you change venue or timezone.</p>${pickupFieldError("timezone")}</div>
-              ${PICKUP_INPUTS.map(([name, label, type, max]) => html`<div><label for="pickup-${name}">${label}</label>
-                <input id="pickup-${name}" name="${name}" type="${type}" maxlength="${max ? max * 2 : 100}" aria-describedby="pickup-${name}-error">${pickupFieldError(name)}</div>`)}
-              ${options.can_override_fee ? html`<div><label for="pickup-fee_override">Game fee override (optional, administrator only)</label>
-                <input id="pickup-fee_override" name="fee_override" type="number" aria-describedby="pickup-fee-help pickup-fee_override-error">
-                <p id="pickup-fee-help" class="app-muted">Blank inherits the applicable fee schedule; 0 makes the game free.</p>${pickupFieldError("fee_override")}</div>`
-                : html`<p>Fee override: ${row?.fee_override == null ? "Inherited from the fee schedule" : row.fee_override}. Only an administrator can change fees.</p>`}
+            ${sessions ? html`<div class="app-pickup-grid">
+              ${typeField}
+              ${first.map(input)}
             </div>
-            ${!sessions ? null : html`<fieldset class="app-pickup-teams" data-pickup-teams><legend>Teams (optional)</legend>
-              <p class="app-muted">Leave empty for one plain sign-up list. With teams, each player joins a team, and the session's limit is the sum of the team limits.</p>
-              <div data-pickup-team-rows></div>
-              <button type="button" class="app-button" data-pickup-action="team-add">Add a team</button>
-              ${pickupFieldError("teams")}</fieldset>`}
-            <label for="pickup-notes">Operational notes (optional)</label><textarea id="pickup-notes" name="notes" rows="4" maxlength="8000" aria-describedby="pickup-notes-help pickup-notes-error"></textarea>
-            <p id="pickup-notes-help" class="app-muted">Published game notes may be visible to signed-in members. Do not include medical or personal contact details.</p>${pickupFieldError("notes")}
+            ${teamsField}
+            <details class="app-pickup-options" data-pickup-options>
+              <summary>More options</summary>
+              <div class="app-pickup-grid">
+                ${teamField}
+                ${venueField}
+                ${zoneField}
+                ${rest.map(input)}
+                ${feeField}
+              </div>
+              ${notesField}
+            </details>` : html`<div class="app-pickup-grid">
+              ${teamField}
+              ${venueField}
+              ${zoneField}
+              ${PICKUP_INPUTS.map(input)}
+              ${feeField}
+            </div>
+            ${notesField}`}
             <div class="app-pickup-actions"><button type="submit" class="app-button app-pickup-primary">${row ? "Save details" : "Save draft"}</button>
               <button type="button" class="app-button" data-pickup-action="discard">Discard unsaved changes</button></div>
           </fieldset>
           <div data-pickup-recovery class="app-error" hidden><p>Reloading discards this draft. Check the current game before retrying a change; a lost response does not undo it.</p>
             <button type="button" class="app-button" data-pickup-action="recover">Reload games to check</button></div>
         </form>`;
+}
+
+/**
+ * Whether a session has anything of what the form keeps under "More options". The part starts
+ * open for such a session, so that what is set is seen.
+ */
+function pickupHasOptions(source) {
+  return Boolean(source && (source.venue_id || source.gather_time || source.end_time || source.registration_opens_at
+    || source.registration_closes_at || source.kit_color || source.fee_override != null || source.notes
+    || (source.timezone && source.timezone !== "America/Los_Angeles")));
 }
 
 /** One team of the form: its name and its limit. `team.id` is set for a team the session already has. */
@@ -575,6 +615,8 @@ export function pickupView(mainEl, { service, context = {}, sessions = false, pr
       try {
         const form = panel.querySelector("form");
         fillForm(form, source);
+        const more = panel.querySelector("[data-pickup-options]");
+        if (more) more.open = pickupHasOptions(source);
         if (sessions) {
           // A copy takes the teams' names and limits, as new teams of the new draft.
           for (const team of source?.teams || []) addTeamRow(copy ? { ...team, id: null } : team);
@@ -626,7 +668,11 @@ export function pickupView(mainEl, { service, context = {}, sessions = false, pr
       input?.setAttribute("aria-invalid", String(Boolean(message)));
     }
     if (pickupText(errors._form)) announce(errors._form, true);
-    panel.querySelector('[aria-invalid="true"]')?.focus();
+    const wrong = panel.querySelector('[aria-invalid="true"]');
+    // A field under "More options" is shown before the keyboard is put in it.
+    const folded = wrong?.closest("details");
+    if (folded) folded.open = true;
+    wrong?.focus();
   }
 
   /** The details the form holds, checked, and with sessions its teams: { data, teams }; null after showing what is wrong. */
