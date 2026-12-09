@@ -514,6 +514,7 @@ window.CALBLUE_ZH = {
     "Nothing on this page is still to come.": "这一页没有还没开始的活动。",
     "More": "更多",
     "More options": "更多选项",
+    "Take off": "移出",
     "Session details": "活动详情",
     "No games are available. Use Reload games to try again.": "没有可显示的活动。请点“重新载入”再试。",
     "Draft": "草稿",

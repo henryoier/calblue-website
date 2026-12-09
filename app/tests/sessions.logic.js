@@ -415,6 +415,11 @@ export function sessionLogicTests(sessions, t) {
     t.equal(clean.players[0].training, 6);
     t.equal(sessions.sessionPlayedTotal(clean.players[0]), 17);
     t.equal(sessions.sessionReportState(clean.sessions[0]), "Finished");
+    // Where sessions are not finished one by one: played once it has kicked off, whatever its status.
+    t.equal(sessions.sessionReportState(clean.sessions[0], false), "Played");
+    t.equal(sessions.sessionReportState({ status: "published", started: true }, false), "Played");
+    t.equal(sessions.sessionReportState({ status: "published", started: false }, false), "Not started");
+    t.equal(sessions.sessionReportState({ status: "published", started: true }), "Not finished");
     // The list is the attendance: once a session has started the unmarked played; before, nobody has.
     const open = { ...reported().sessions[0], status: "published", present: 3, unmarked: 11 };
     t.equal(sessions.sessionReportState(sessions.sessionCleanReport(reported({ sessions: [{ ...open, played: 14 }] })).sessions[0]), "Not finished");

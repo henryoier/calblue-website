@@ -12,7 +12,7 @@ import { createAdminService } from "./admins.js";
 import { draftLoadFixtures } from "./drafts.js";
 import { createLeagueService } from "./league.js";
 import { FIXTURE_SOURCES, LEAGUE_LINK_ENABLED, LEAGUE_SOURCE, PASSWORD_SIGN_IN_ENABLED, SESSIONS_ENABLED,
-  SESSION_PRESETS_ENABLED, SIGN_IN_CODE_ENABLED } from "../config.js";
+  SESSION_FINISH_ENABLED, SESSION_PRESETS_ENABLED, SIGN_IN_CODE_ENABLED } from "../config.js";
 import { createPresetService } from "./presets.js";
 import { shareToolsFromPage } from "./share.js";
 import * as defaultSession from "./session.js";
@@ -41,7 +41,7 @@ export function createApp({ root = document, session = defaultSession, loadClien
   loadFixtures = ({ signal } = {}) => draftLoadFixtures((url, init) => fetch(url, init), FIXTURE_SOURCES, { signal }),
   signInCode = SIGN_IN_CODE_ENABLED, passwordSignIn = PASSWORD_SIGN_IN_ENABLED, leagueLink = LEAGUE_LINK_ENABLED,
   createLeague = (options) => createLeagueService({ fetcher: (url, init) => fetch(url, init), url: LEAGUE_SOURCE, ...options }),
-  sessionPresets = SESSION_PRESETS_ENABLED, createPresets = createPresetService,
+  sessionPresets = SESSION_PRESETS_ENABLED, createPresets = createPresetService, sessionFinish = SESSION_FINISH_ENABLED,
   shareTools = () => shareToolsFromPage(globalThis, { poster: sessionPoster }) } = {}) {
   // The session screens are shown when they are switched on for everyone, or when this browser
   // asked to preview them (js/preview.js). Either way the database decides what an account may do.
@@ -52,6 +52,9 @@ export function createApp({ root = document, session = defaultSession, loadClien
   const leagueEnabled = sessionsEnabled && (leagueLink === true || previewing);
   // Presets need migration 0008. They are shown when they are switched on, or in the preview.
   const presetsEnabled = sessionsEnabled && (sessionPresets === true || previewing);
+  // Finishing each session, with its charges, is a part of the session screens that the first
+  // version leaves switched off (app/config.js).
+  const finishEnabled = sessionsEnabled && sessionFinish === true;
   // Creating the flow captures and removes callback credentials BEFORE getClient.
   // auth-js 2.65.0 can auto-exchange PKCE even with detectSessionInUrl: false.
   const headerEl = root.querySelector("#app-header");
@@ -209,7 +212,7 @@ export function createApp({ root = document, session = defaultSession, loadClien
       // Without the helper the screen still checks in and finishes; it only offers no walk-ins.
       try { people = createSessionPeople({ client: sessionsClient, isCurrent: sessionsContext.isCurrent }); } catch { people = null; }
     }
-    return { session: params.session, people };
+    return { session: params.session, people, finish: finishEnabled };
   }, context);
 
   // Admin screens: bound to this account while it holds the admin role, like player verification.
@@ -232,7 +235,7 @@ export function createApp({ root = document, session = defaultSession, loadClien
     (adminClient, adminContext) => {
       let fees = null;
       if (adminClient) { try { fees = createFees({ client: adminClient, isCurrent: adminContext.isCurrent }); } catch { fees = null; } }
-      return { fees };
+      return { fees, finishing: finishEnabled };
     });
   const renderFees = (_params, _query, context) => sessionAdminScreen(feesView, createFees, context);
 
@@ -311,7 +314,10 @@ export function createApp({ root = document, session = defaultSession, loadClien
     // With sessions switched on, the old Games address shows the session list too.
     ...(sessionsEnabled === true ? [
       { pattern: "/sessions", title: "Sessions", view: renderSessions },
-      { pattern: "/sessions/run", title: "Sessions to finish", auth: true, view: renderSessionsRun },
+      // Where sessions are not finished one by one there is no such page. Its address must not
+      // fall through to "/sessions/:session", which would take "run" for a session's id.
+      finishEnabled ? { pattern: "/sessions/run", title: "Sessions to finish", auth: true, view: renderSessionsRun }
+        : { pattern: "/sessions/run", title: "Not found", view: () => notFoundView(mainEl) },
       { pattern: "/sessions/:session", title: "Session", view: renderSession },
       { pattern: "/sessions/:session/check-in", title: "Roster", auth: true, view: renderCheckIn },
       { pattern: "/admin/attendance", title: "Attendance", auth: true, roles: ["admin"], view: renderAttendance },

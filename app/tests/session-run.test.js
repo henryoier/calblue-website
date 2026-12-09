@@ -142,6 +142,79 @@ testAsync("[check-in] the roster shows who is signed up, their marks and who is 
     t.equal(view.action("preview").textContent, "Finish session");
     t.equal(view.service.calls.detail[0][0], sessionTestId(1));
     t.equal(view.main.querySelector('a[href="#/sessions/run"]').textContent, "Sessions to finish");
+    // The page starts with its heading, not with a card; the rule and Reload come after the names.
+    t.equal(view.main.querySelector("header").classList.contains("app-state"), false);
+    const last = view.row(RUN_KIM);
+    for (const part of [view.main.querySelector("[data-checkin-rule]"), view.action("reload")]) {
+      t.assert(Boolean(last.compareDocumentPosition(part) & Node.DOCUMENT_POSITION_FOLLOWING), "after the list");
+    }
+  });
+});
+
+testAsync("[check-in] a player is one line, the name and the team; what can be done opens under it when it is tapped", async (t) => {
+  const service = sessionRunTestService({ admin: true, roster: runTeamRoster(),
+    session: { started: false, capacity: 4, teams: runTeams() } });
+  await withCheckIn({ service, people: sessionRunTestPeople() }, async (view) => {
+    const row = view.row(RUN_SAM);
+    const manage = row.querySelector("[data-checkin-manage]");
+    t.equal(manage.open, false, "closed until the line is tapped");
+    t.equal(manage.querySelector("summary").textContent.replace(/\s+/g, " ").trim(), "Sam Example Black");
+    t.equal(row.querySelector(".app-checkin-name").textContent.trim(), "Sam Example");
+    t.equal(row.querySelector("[data-checkin-team-name]").textContent, "Black");
+    const controls = manage.querySelector(".app-checkin-controls");
+    t.assert(controls.contains(row.querySelector(`[data-checkin-team="${RUN_SAM}"]`)), "another team is chosen under the line");
+    const off = row.querySelector(`[data-checkin-remove="${RUN_SAM}"]`);
+    t.assert(controls.contains(off));
+    // The button is short; what it does to whom is its name for a screen reader.
+    t.equal(off.textContent, "Take off");
+    t.equal(off.getAttribute("aria-label"), "Take Sam Example off the list");
+    t.equal(view.row(RUN_KIM).querySelector("summary").textContent.replace(/\s+/g, " ").trim(), "Kim Example no account White");
+  });
+  // A player nothing can be done with is the line alone: a captain's roster of a session without teams.
+  await withCheckIn({}, async (view) => {
+    t.equal(view.row(RUN_SAM).querySelector("[data-checkin-manage]"), null);
+    t.equal(view.row(RUN_SAM).querySelector("p[data-checkin-line]").textContent.replace(/\s+/g, " ").trim(), "#7 Sam Example CM");
+  });
+  // After kick-off an admin still moves a player, and takes nobody off.
+  const started = sessionRunTestService({ admin: true, roster: runTeamRoster(), session: { capacity: 4, teams: runTeams() } });
+  await withCheckIn({ service: started, people: sessionRunTestPeople() }, async (view) => {
+    const manage = view.row(RUN_SAM).querySelector("[data-checkin-manage]");
+    t.assert(manage.querySelector(`[data-checkin-team="${RUN_SAM}"]`));
+    t.equal(manage.querySelector("[data-checkin-remove]"), null);
+  });
+});
+
+testAsync("[check-in] with finishing left out, the roster has no Finish section, asks for no preview, and leads back to Manage", async (t) => {
+  await withCheckIn({ finish: false }, async (view) => {
+    t.equal(view.main.querySelectorAll("[data-checkin-row]").length, 3);
+    t.equal(view.action("preview"), null);
+    t.equal(view.main.querySelector("#finish-title"), null);
+    t.assert(!view.text().includes("Finish"), view.text());
+    t.equal(view.main.querySelector('a[href="#/sessions/run"]'), null);
+    t.equal(view.main.querySelector('a[href="#/manage"]').textContent, "Manage sessions");
+    t.equal(view.main.querySelector(`a[href="#/sessions/${sessionTestId(1)}"]`).textContent, "Session page");
+    t.equal(view.service.calls.preview.length, 0);
+  });
+  // The screen needs nothing of finishing from its service.
+  const bare = sessionRunTestService({ admin: true });
+  delete bare.preview; delete bare.finish;
+  await withCheckIn({ service: bare, people: sessionRunTestPeople(), finish: false }, async (view) => {
+    t.equal(view.error().hidden, true);
+    t.equal(view.main.querySelectorAll("[data-checkin-row]").length, 3);
+    t.assert(view.main.querySelector("#walkin-title"), "an admin still adds people");
+  });
+  // A session that was finished earlier shows its list, and what was charged is not asked for.
+  const locked = sessionRunTestService({ session: { status: "locked" } });
+  await withCheckIn({ service: locked, finish: false }, async (view) => {
+    t.equal(view.main.querySelectorAll("[data-checkin-row]").length, 3);
+    t.equal(view.main.querySelector("[data-checkin-finished]"), null);
+    t.equal(locked.calls.preview.length, 0);
+  });
+  // With finishing, the same finished session shows what was charged, as before.
+  const shown = sessionRunTestService({ session: { status: "locked" } });
+  await withCheckIn({ service: shown }, async (view) => {
+    t.assert(view.main.querySelector("[data-checkin-finished]"));
+    t.equal(shown.calls.preview.length, 1);
   });
 });
 

@@ -167,6 +167,39 @@ newest created first: six sessions were 5000 pixels on a phone.
   Save as a preset are under **More** (`details[data-pickup-more]`).
 - Without the session screens (`sessions: false`) the page is the pickup page it was.
 
+## Sessions are not finished one by one (first version)
+
+`SESSION_FINISH_ENABLED` in `app/config.js` is **false**. Finishing a session made its attendance
+final and wrote a charge for each player who played; it was done session by session, on the
+session's roster, and a page listed the sessions still to finish. The club decided on 2026-12-01
+to count attendance by the quarter and to settle money then, at a price for one session, and the
+owner's request of 2026-12-08 asks for a first version without what it does not use. So, while
+the switch is off:
+
+- A session's roster (`#/sessions/<id>/check-in`) has **no Finish section**, reads no preview of
+  charges, and links back to Manage sessions.
+- `#/sessions/run`, the page of sessions to finish, answers "Page not found".
+- **Attendance** does not speak of finishing: a session that has kicked off has been played
+  (`sessionReportState(session, false)` is "Played" or "Not started").
+- Nothing else changes. The list is still locked at kick-off, and everyone on it still counts as
+  having played: that is the database's rule, with or without finishing
+  (`attendance_report`). No charge is written by anything.
+
+Nothing is removed. `finish_session`, `finish_session_preview` and `sessions_to_finish` stay in
+the database, the screens stay in `views/session-run.js`, and their tests run with the switch on.
+Setting the switch to true brings all of it back.
+
+## A session's roster: one line for each player
+
+On the roster a player was a card of three paragraphs: the name, the team, and a button "Take
+<name> off the list": about 175 pixels each on a phone, so a pickup with four teams of eleven was
+more than 7000 pixels. A player is now **one line**: the name and, in a session with teams, the
+team. Tapping the line opens what can be done with the player under it
+(`details[data-checkin-manage]`): another team, and before kick-off **Take off**, whose name for a
+screen reader is still "Take <name> off the list". A player nothing can be done with is the line
+alone. The page starts with its heading and the names; the rule about the list and Reload come
+after them.
+
 ## The session form: five fields first
 
 The form to create or change a session was sixteen fields in a row. With the session screens on
