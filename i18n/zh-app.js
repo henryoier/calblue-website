@@ -417,7 +417,11 @@ window.CALBLUE_ZH = {
     "The guest was recorded but could not be added to this session. Find them by name above and add them; do not record them again.": "客人已经登记，但没能加入这场活动。请在上面按名字找到并添加，不要重复登记。",
 
     // ---- Attendance and fees (app/views/session-admin.js, app/js/fees.js) ------------------------
-    "Who took part in training, pickup and games between two dates. The club does not take roll: a session's list is locked at kick-off, and everyone on it counts as having played. A player with no account was added by name.": "两个日期之间，谁参加了训练、野球和比赛。球队不点名：名单在开球时锁定，名单上的每个人都算参加。没有账号的球员是按名字加上的。",
+    "Who played between two dates, and what each player owes. The club does not take roll: everyone on a session's list at kick-off counts as having played.": "两个日期之间谁参加了、每个人应付多少。球队不点名：开球时在名单上的每个人都算参加。",
+    "Price for one session": "单次价格",
+    "Amount due is the sessions played times these prices. They start from the Fees page. A price typed here is for this page only: it is not saved.": "应收金额 = 参加次数 × 这里的单次价格。价格默认取“费用”页面里的设置；在这里改的价格只在这个页面上生效，不会保存。",
+    "Amount due": "应收金额",
+    "Total": "合计",
     "From": "从",
     "To": "到",
     "Show": "显示",
@@ -425,7 +429,6 @@ window.CALBLUE_ZH = {
     "Download players (CSV)": "下载球员表（CSV）",
     "Download sessions (CSV)": "下载活动表（CSV）",
     "By player": "按球员",
-    "By session": "按活动",
     "Player": "球员",
     "Total played": "参加总数",
     "Late cancels": "逾期取消",
@@ -894,6 +897,7 @@ window.CALBLUE_ZH = {
     { "match": "^(.+): absent$", "zh": "$1：缺席" },
     { "match": "^(.+): excused$", "zh": "$1：请假" },
     // Attendance and fees
+    { "match": "^By session \\((\\d+)\\)$", "zh": "按活动（$1）" },
     { "match": "^((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \\d{1,2}, \\d{4}) to ((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \\d{1,2}, \\d{4}): (\\d+) sessions?, (\\d+) not finished yet\\.$", "zh": "{t:$1} 至 {t:$2}：$3 场活动，其中 $4 场还没结束。" },
     { "match": "^((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \\d{1,2}, \\d{4}) to ((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \\d{1,2}, \\d{4}): (\\d+) sessions?\\.$", "zh": "{t:$1} 至 {t:$2}：$3 场活动。" },
     { "match": "^(.+) \\((pickup|training|game), (not finished|not started)\\)$", "zh": "$1（{t:$2}，{t:$3}）" },

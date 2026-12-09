@@ -227,7 +227,13 @@ export function createApp({ root = document, session = defaultSession, loadClien
   const renderAdmins = (_params, _query, context) => sessionAdminScreen(adminsView, createAdmins, context,
     (adminClient, adminContext) => ({ league: leagueEnabled && adminClient
       ? createLeague({ client: adminClient, isCurrent: adminContext.isCurrent }) : null }));
-  const renderAttendance = (_params, _query, context) => sessionAdminScreen(attendanceView, createSessions, context);
+  // Attendance works out what each player owes: the fee list gives it the prices to start from.
+  const renderAttendance = (_params, _query, context) => sessionAdminScreen(attendanceView, createSessions, context,
+    (adminClient, adminContext) => {
+      let fees = null;
+      if (adminClient) { try { fees = createFees({ client: adminClient, isCurrent: adminContext.isCurrent }); } catch { fees = null; } }
+      return { fees };
+    });
   const renderFees = (_params, _query, context) => sessionAdminScreen(feesView, createFees, context);
 
   const routes = [

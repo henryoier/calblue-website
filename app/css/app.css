@@ -649,6 +649,14 @@ body {
 .app-sessions-table th[scope="row"] { white-space: normal; min-width: 9rem; }
 .app-sessions-admin [data-report-body] h2 { margin-top: 1.25rem; }
 .app-sessions-table thead th { font-size: 0.85rem; }
+.app-sessions-table tfoot th, .app-sessions-table tfoot td { font-weight: 700; border-bottom: 0; border-top: 2px solid #94a3b8; }
+/* Attendance: the price of one session of each type, which the amounts due are worked out with. */
+.app-report-prices { display: grid; gap: 0.4rem; min-width: 0; }
+.app-report-prices fieldset { border: 0; min-width: 0; padding: 0; margin: 0; }
+.app-report-prices legend { font-weight: 700; padding: 0 0 0.4rem; }
+.app-report-prices input { width: 6.5rem; }
+.app-report-prices [aria-invalid="true"] { border: 2px solid #991b1b; }
+.app-report-prices > p { margin: 0; }
 
 .app-pickup-teams { margin-block: 1rem; padding: 0.75rem 1rem; border: 1px solid #cbd5e1; border-radius: 0.5rem; }
 .app-pickup-team { display: flex; flex-wrap: wrap; gap: 0.5rem 0.75rem; align-items: end; margin-block: 0.5rem; }

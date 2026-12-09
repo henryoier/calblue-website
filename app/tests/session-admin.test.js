@@ -167,11 +167,18 @@ testAsync("[attendance] the report opens on the club's current quarter with both
       "Oct 1, 2026 to Dec 31, 2026: 3 sessions, 2 not finished yet.");
     t.assert(view.main.querySelector("header").textContent.includes("The club does not take roll"));
     const heads = (table) => [...view.main.querySelectorAll(`[data-report-${table}] thead th`)].map((cell) => cell.textContent).join(",");
-    t.equal(heads("players"), "Player,Total played,Pickup,Training,Games,Absent,Excused,Late cancels");
+    t.equal(view.main.querySelector("header").classList.contains("app-state"), false, "the heading is not a card");
+    t.equal(heads("players"), "Player,Amount due,Total played,Pickup,Training,Games,Absent,Excused,Late cancels");
     t.equal(heads("sessions"), "Date,Session,Signed up,Played,Absent,Excused");
+    // The sessions of these dates are a second table, folded away until it is asked for.
+    const bySession = view.main.querySelector("[data-report-by-session]");
+    t.equal(bySession.open, false);
+    t.equal(bySession.querySelector("summary").textContent, "By session (3)");
+    t.assert(bySession.contains(view.main.querySelector("[data-report-sessions]")) && bySession.contains(view.main.querySelector('[data-report-download="sessions"]')));
     const players = [...view.main.querySelectorAll("[data-report-players] tbody tr")].map((row) => (
       [...row.children].map((cell) => cell.textContent.trim()).join(",")));
-    t.equal(players.join("|"), "Sam Example,18,9,6,3,1,0,0|Lee Example (no account),15,4,11,0,0,2,2");
+    // No fee list was given to the screen: the price fields are empty, so what is owed is not known yet.
+    t.equal(players.join("|"), "Sam Example,—,18,9,6,3,1,0,0|Lee Example (no account),—,15,4,11,0,0,2,2");
     t.equal(view.main.querySelectorAll("[data-report-no-account]").length, 1);
     const sessions = [...view.main.querySelectorAll("[data-report-sessions] tbody tr")].map((row) => (
       [...row.children].map((cell) => cell.textContent.replace(/\s+/g, " ").trim()).join(",")));
@@ -191,8 +198,8 @@ testAsync("[attendance] the club does not take roll: with no absence or excuse o
     const heads = (table) => [...view.main.querySelectorAll(`[data-report-${table}] thead th`)].map((cell) => cell.textContent).join(",");
     const rows = (table) => [...view.main.querySelectorAll(`[data-report-${table}] tbody tr`)].map((row) => (
       [...row.children].map((cell) => cell.textContent.replace(/\s+/g, " ").trim()).join(","))).join("|");
-    t.equal(heads("players"), "Player,Total played,Pickup,Training,Games,Late cancels");
-    t.equal(rows("players"), "Sam Example,1,1,0,0,1");
+    t.equal(heads("players"), "Player,Amount due,Total played,Pickup,Training,Games,Late cancels");
+    t.equal(rows("players"), "Sam Example,—,1,1,0,0,1");
     t.equal(heads("sessions"), "Date,Session,Signed up,Played");
     t.equal(rows("sessions"), "Dec 5, 2026,Invented pickup (pickup, not finished),12,12");
   });
@@ -212,11 +219,84 @@ testAsync("[attendance] other dates are read on Show, and both tables download a
     view.main.querySelector('[data-report-download="sessions"]').click();
     t.equal(saved.length, 2);
     t.equal(saved[0][0], "calblue-attendance-players-2026-07-01-to-2026-09-30.csv");
-    t.assert(saved[0][1].startsWith("Player,Account,Total played,Pickup sessions,Training sessions,Games,Absent,Excused,Late cancellations\r\nSam Example,yes,18,9,6,3,1,0,0\r\n"), saved[0][1]);
+    t.assert(saved[0][1].startsWith("Player,Account,Total played,Pickup sessions,Training sessions,Games,Absent,Excused,Late cancellations,Amount due\r\nSam Example,yes,18,9,6,3,1,0,0,\r\n"), saved[0][1]);
     t.equal(saved[1][0], "calblue-attendance-sessions-2026-07-01-to-2026-09-30.csv");
     t.assert(saved[1][1].includes("2026-12-05,Invented pickup,Pickup,Finished,16,14,1,1,2"), saved[1][1]);
     t.assert(saved[1][1].includes("2026-12-06,Invented training,Training,Not finished,9,8,1,0,0"), saved[1][1]);
     t.equal(view.status().textContent, "The sessions table was downloaded.");
+  });
+});
+
+testAsync("[attendance] what each player owes: the prices start from the fee list, and typing a price changes the amounts in place", async (t) => {
+  const fees = feeTestService([feeRow("pickup", 8, "2026-01-01"), feeRow("training", 5, "2026-01-01"), feeRow("pickup", 10, "2027-01-01")]);
+  const saved = [];
+  await withAdmin(attendanceView, { service: reportTestService(), fees, save: (name, text) => saved.push([name, text]) }, async (view) => {
+    const price = (type) => view.main.querySelector(`[data-report-price="${type}"]`);
+    const type = (field, value) => { field.value = value; field.dispatchEvent(new Event("input", { bubbles: true })); };
+    const amounts = () => [...view.main.querySelectorAll("[data-report-amount]")].map((cell) => cell.textContent).join("|");
+    const total = () => view.main.querySelector("[data-report-amount-total]").textContent;
+    t.equal(view.main.querySelector("[data-report-prices] legend").textContent, "Price for one session");
+    // The fee in force on the last day shown. A fee that starts later is not used, and games have none.
+    t.equal(["pickup", "training", "friendly"].map((name) => (
+      `${view.main.querySelector(`label[for="${price(name).id}"]`).textContent}=${price(name).value}`)).join("|"), "Pickup=8.00|Training=5.00|Game=");
+    t.equal(fees.calls.list.length, 1);
+    // Sam played 9 pickups, 6 trainings and 3 games; games have no price yet, so what Sam owes is not known.
+    // Lee played 4 pickups and 11 trainings: 4 x 8 + 11 x 5.
+    t.equal(amounts(), "—|$87.00");
+    t.equal([...view.main.querySelectorAll("[data-report-sum] > *")].map((cell) => cell.textContent.trim()).join(","), "Total,—,33,13,17,3,1,2,2");
+    // What is owed stands beside the name: on a phone it is on the screen without scrolling the table sideways.
+    t.equal(view.main.querySelector("[data-report-players] tbody tr").children[1], view.main.querySelector("[data-report-amount]"));
+    // A price for games: Sam owes 9 x 8 + 6 x 5 + 3 x 10. The field being typed in is not drawn again.
+    const game = price("friendly");
+    game.focus(); type(game, "10");
+    t.equal(amounts(), "$132.00|$87.00");
+    t.equal(total(), "$219.00");
+    t.equal(price("friendly"), game);
+    t.equal(document.activeElement, game);
+    t.equal(game.getAttribute("aria-invalid"), "false");
+    // Something that is not a price is marked, and counts as no price.
+    type(game, "ten");
+    t.equal(game.getAttribute("aria-invalid"), "true");
+    t.equal(amounts(), "—|$87.00");
+    t.equal(total(), "—");
+    type(game, "$10.5");
+    t.equal(game.getAttribute("aria-invalid"), "false");
+    t.equal(amounts(), "$133.50|$87.00");
+    // Pressing Enter in a price field does not leave the page.
+    const sent = new Event("submit", { bubbles: true, cancelable: true });
+    view.main.querySelector("[data-report-prices]").dispatchEvent(sent);
+    t.equal(sent.defaultPrevented, true);
+    t.equal(view.service.calls.report.length, 1, "and reads nothing again");
+    // The download has what each player owes.
+    view.main.querySelector('[data-report-download="players"]').click();
+    t.assert(saved[0][1].includes("Sam Example,yes,18,9,6,3,1,0,0,133.50\r\nLee Example,no,15,4,11,0,0,2,2,87.00\r\n"), saved[0][1]);
+    // Other dates: a price that was typed is kept, the others start from the fee list again, which is read once.
+    type(price("pickup"), "12");
+    const dates = view.main.querySelector("[data-report-form]");
+    dates.elements.namedItem("from").value = "2027-01-01"; dates.elements.namedItem("to").value = "2027-03-31";
+    submit(dates); await sessionTestSettle();
+    t.equal(["pickup", "training", "friendly"].map((name) => price(name).value).join("|"), "12|5.00|$10.5");
+    t.equal(fees.calls.list.length, 1);
+    t.equal(amounts(), "$169.50|$103.00");
+  });
+});
+
+testAsync("[attendance] other dates take the fee in force on their last day; a fee list that cannot be read leaves the prices empty", async (t) => {
+  const fees = feeTestService([feeRow("pickup", 8, "2026-01-01"), feeRow("pickup", 10, "2027-01-01"), feeRow("training", 0, "2026-01-01")]);
+  await withAdmin(attendanceView, { service: reportTestService(), fees }, async (view) => {
+    const values = () => ["pickup", "training", "friendly"].map((name) => view.main.querySelector(`[data-report-price="${name}"]`).value).join("|");
+    t.equal(values(), "8.00|0.00|", "a fee of nothing is a price: training is free");
+    const dates = view.main.querySelector("[data-report-form]");
+    dates.elements.namedItem("from").value = "2027-01-01"; dates.elements.namedItem("to").value = "2027-03-31";
+    submit(dates); await sessionTestSettle();
+    t.equal(values(), "10.00|0.00|");
+  });
+  const unreadable = feeTestService(undefined, { list: async () => { throw sessionTestError("load_failed"); } });
+  await withAdmin(attendanceView, { service: reportTestService(), fees: unreadable }, async (view) => {
+    t.equal(view.error().hidden, true, "the attendance is shown all the same");
+    t.equal(view.main.querySelectorAll("[data-report-players] tbody tr").length, 2);
+    t.equal([...view.main.querySelectorAll("[data-report-price]")].map((field) => field.value).join("|"), "||");
+    t.equal(view.main.querySelector("[data-report-amount-total]").textContent, "—");
   });
 });
 

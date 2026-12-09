@@ -366,11 +366,13 @@ testAsync("[sessions app] Fees and Attendance are admin screens, reached from Ma
   } finally { feeScreen.dispose(); }
   const reports = [];
   const reportScreen = sessionAppFixture({ hash: "#/admin/attendance", session: admin(),
-    factory: (scope) => { const service = reportTestService(); reports.push({ scope, service }); return service; } });
+    factory: (scope) => { const service = reportTestService(); reports.push({ scope, service }); return service; },
+    feeFactory: () => feeTestService() });
   try {
-    await reportScreen.app.start(); await sessionTestSettle();
+    await reportScreen.app.start(); await sessionTestSettle(); await sessionTestSettle();
     t.equal(reportScreen.main.querySelector("h1").textContent, "Attendance");
     t.equal(reports[0].service.calls.report.length, 1);
+    t.equal(reportScreen.main.querySelector('[data-report-price="pickup"]').value, "5.00", "the app gives the page the fee list for its prices");
     t.equal(reportScreen.root.querySelector('#app-nav a[href="#/admin/attendance"]'), null, "the page is reached from Manage, not from the menu");
     t.equal(reportScreen.root.querySelector('#app-nav a[href="#/manage"]').getAttribute("aria-current"), "true");
   } finally { reportScreen.dispose(); }

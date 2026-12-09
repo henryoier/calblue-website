@@ -95,7 +95,7 @@ function run(argv) {
   evaluate(source("app/tests/sessions.logic.js"));
   evaluate(source("app/tests/sessions.data.test.js"));
   evaluate(`
-    var sessions = { SESSION_LIMITS, createSessionPeopleService, createSessionService, sessionActionLabel,
+    var sessions = { SESSION_LIMITS, createSessionPeopleService, createSessionService, sessionActionLabel, sessionAmountDue, sessionAmountText,
       sessionAttendanceLabel, sessionAvatar, sessionChargeText, sessionChoice, sessionChineseName, sessionCleanDetail, sessionCleanList,
       sessionCleanPreview, sessionCleanReport, sessionCleanToFinish, sessionClockText, sessionClubToday,
       sessionCountsText, sessionDate, sessionDayText, sessionFeeText, sessionGuestName, sessionId, sessionListName,
