@@ -2575,7 +2575,10 @@ def chinese(c):
         r.check(switch() == "English", "the menu's last item should be the link back to English; it reads: " + switch())
         button = b.js("return [...document.querySelectorAll('#app button')].map((x) => x.textContent.trim())")
         r.note("buttons: " + ", ".join(button))
-        r.check("发送登录链接" in button, "the sign-in button is not in Chinese")
+        if two_tabs(b):
+            r.check(all(word in button for word in ("登录", "注册", "发送验证码", "创建账号")), "the sign-in page's buttons are not in Chinese")
+        else:
+            r.check("发送登录链接" in button, "the sign-in button is not in Chinese")
         left = b.js(LEFT_ENGLISH_JS)
         r.check(not left, "English left on the sign-in page: " + " | ".join(left[:6]))
     r.step("A phone asks for Chinese: the sign-in page", b, sign_in_page, full=True)
@@ -3517,7 +3520,8 @@ def password(c):
                    ".map((x) => x.textContent.trim() + (x.getAttribute('aria-selected') === 'true' ? '*' : ''))")
         shown_js = ("return [...document.querySelectorAll('.app-sign-in [role=\"tabpanel\"]')]"
                     ".filter((p) => !p.hidden && p.offsetParent !== null).map((p) => p.dataset.signInPanel).join(',')")
-        forms_js = "return [...document.querySelectorAll('.app-sign-in form')].filter((f) => f.offsetParent !== null).length"
+        forms_js = ("return [...document.querySelectorAll('.app-sign-in form')]"
+                    ".filter((f) => f.offsetParent !== null && !f.closest('details:not([open])')).length")
         height_js = "return document.documentElement.scrollHeight"
         by_code = "[data-sign-in-by-code]"
 
