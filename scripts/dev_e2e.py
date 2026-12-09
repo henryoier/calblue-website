@@ -1922,11 +1922,14 @@ def run_session(c):
         if FEATURES["attendance_due"]:
             read = ("return { prices: Object.fromEntries([...document.querySelectorAll('[data-report-price]')].map((i) => [i.dataset.reportPrice, i.value])),"
                     " total: (document.querySelector('[data-report-amount-total]')?.textContent || '').trim(),"
-                    " rows: [...document.querySelectorAll('[data-report-players] tbody tr')].map((tr) => tr.querySelector('th').textContent.trim() + ' ' + tr.lastElementChild.textContent.trim()) }")
+                    " rows: [...document.querySelectorAll('[data-report-players] tbody tr')].map((tr) => tr.querySelector('th').textContent.trim() + ' ' + tr.querySelector('[data-report-amount]').textContent.trim()),"
+                    " second: document.querySelector('[data-report-players] tbody tr')?.children[1]?.hasAttribute('data-report-amount') === true,"
+                    " fits: (() => { const cell = document.querySelector('[data-report-amount]'); return cell ? cell.getBoundingClientRect().right <= window.innerWidth : false; })() }")
             seen = b.js(read)
             r.note("the prices the page starts from: " + json.dumps(seen["prices"]) + " · amount due in total: " + seen["total"] + " · " + " / ".join(seen["rows"]))
             r.check(seen["prices"].get("pickup") == "8.00" and seen["prices"].get("training") == "5.00", "the prices do not start from the fee list (pickup 8.00, training 5.00)")
             r.check(seen["total"].startswith("$"), "the total of what is owed is not an amount")
+            r.check(seen["second"] and seen["fits"], "what is owed is not on the phone's screen beside the name: the table has to be scrolled sideways to see it")
             owed = json.loads(c.sql("""select coalesce(jsonb_object_agg(t.who, t.n), '{}')::text from (select p.display_name as who, count(*) as n
                 from public.game_registrations g join public.games s on s.id = g.game_id join public.players p on p.id = g.player_id
                 where g.status = 'registered' and s.game_type = 'pickup' and s.status = 'locked' group by p.display_name) t"""))
