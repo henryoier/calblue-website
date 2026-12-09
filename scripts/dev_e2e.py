@@ -2784,6 +2784,10 @@ def newcomer(c):
         def open_editor():
             b.click('[data-identity-action="open"]')
             b.find(birth_field)
+            # On the short page the date of birth is one of the fields under "More details".
+            if b.exists("details[data-identity-more]:not([open])"):
+                b.click("details[data-identity-more] > summary")
+                b.wait("return document.querySelector('details[data-identity-more]').open === true", 5, "More details to open")
             return b.js(f"return document.querySelector('{birth_field}').value")
 
         def set_birth(value):
