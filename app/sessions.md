@@ -144,10 +144,13 @@ list of sessions with a card that introduced it.
   **Sign up** (or where they stand, with **Cancel my place**). For a visitor, and for an account's
   first time, it is a **Sign up** link to the session's page, where the name is asked for. There
   is no introduction and no hint above the list; Reload stands after it, with Earlier and Later.
-- **A session's page** is in the order people use it: (1) what and when in a few lines: the day,
-  kick-off and the place on one line, then "Be there … · Ends … · Kit: … · Fee: …" on another, the
-  organiser's notes, and Share; (2) the sign-up; (3) who is coming, with the count and the rule
-  that the list is locked at kick-off.
+- **A session's page** is in the order people use it: (1) what it is, then a short list of what
+  there is to know, one thing on a line under its name: **When, Be there, Ends, Where, Address,
+  Kit, Fee** (a line is there only for what the session has; `dl[data-session-facts]`), then the
+  organiser's notes and Share; (2) the sign-up; (3) who is coming, with the count and the rule
+  that the list is locked at kick-off. Until 2026-12-09 the same facts ran together in two lines
+  ("Be there … · Ends … · Kit: … · Fee: …"); the admins asked for a list. What an organiser typed
+  (the place, the address, the kit) is marked as never translated.
 - **Signing up is the filled button** (`.app-sessions-primary`); leaving and changing team are
   quiet ones.
 - **Adding another person's name** is folded away (`details[data-session-another]`, "Add another

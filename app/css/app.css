@@ -544,6 +544,11 @@ body {
 .app-main .app-sessions-head h1 { font-size: clamp(1.5rem, 4vw, 2rem); }
 .app-sessions-head > div:empty { display: none; }
 .app-sessions-when { font-weight: 600; }
+/* A session's page: what there is to know, one thing on a line, the name of each in a first column. */
+.app-sessions-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.15rem 0.9rem; margin: 0.15rem 0; }
+.app-sessions-facts dt { color: var(--app-muted); }
+.app-sessions-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.app-sessions-facts [data-session-when] { font-weight: 600; }
 .app-sessions-back { margin: 0; }
 /* A session's roster: a player is one line, the name and the team. What can be done with the
    player opens under the line when it is tapped. */
