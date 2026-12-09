@@ -126,6 +126,13 @@ an admin when `SESSION_PRESETS_ENABLED` in `config.js` is `true` (it is, since D
 or in the sessions preview.
 The code is `js/presets.js` (the service and the draft) and `views/presets.js` (the block).
 
+On Manage sessions the presets are **one line until they are opened**: "Presets" and how many
+there are (`details[data-presets-fold]` in `views/presets.js`). The block opens by itself when it
+has something to ask or to say: a name for a new preset, the question before deleting, the result
+of a change, a list that could not be loaded. Opened or closed by the admin, it stays so while
+the page is on show. Before 2026-12-08 the card stood open, half a screen tall, between "Create a
+session" and the sessions.
+
 ## The list and a session's page: what people come for is first
 
 Second step of the owner's request of 2026-12-08. On a phone the sign-up button and the list of

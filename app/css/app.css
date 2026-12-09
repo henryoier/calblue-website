@@ -622,6 +622,11 @@ body {
 .app-presets-list .app-pickup-actions { margin-block: 0; }
 /* The question before deleting has a line of its own, so its two answers stay side by side. */
 .app-presets-list [data-presets-ask] { flex-basis: 100%; }
+/* The presets are one line until they are opened: the name and how many there are. */
+.app-presets-fold > summary { cursor: pointer; }
+.app-presets-fold > summary h2 { display: inline; margin: 0; font-size: 1.15rem; }
+.app-presets-fold[open] > summary { margin-bottom: 0.75rem; }
+.app-state.app-presets:has(> .app-presets-fold:not([open])) { padding-block: 0.65rem; }
 .app-presets [data-presets-save] { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid #cbd5e1; }
 .app-presets [data-presets-save] h3, .app-presets [data-presets-save] p { margin: 0; flex-basis: 100%; }
 /* The name's field takes the row, so a long name is read whole on a phone. */
