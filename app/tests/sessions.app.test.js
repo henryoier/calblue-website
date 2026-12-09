@@ -98,7 +98,8 @@ testAsync("[sessions app] as shipped, the session screens are on for everyone; s
   try {
     await shipped.app.start(); await sessionTestSettle();
     t.assert(shipped.factory.instances.length > 0, "the Sessions page asks for the sessions");
-    t.assert(shipped.nav().includes("Sessions") && !shipped.nav().includes("Games"), shipped.nav().join(","));
+    t.equal(shipped.nav().length, 0, "a visitor has one page, the list, so no menu");
+    t.equal(shipped.root.querySelector("#app-nav").hidden, true);
     t.assert(Boolean(shipped.main.querySelector(".app-sessions")), "the Sessions page is drawn");
     t.equal(shipped.main.querySelector("h1").textContent, "Sessions");
     t.equal(shipped.root.querySelector("[data-preview-banner]"), null, "on for everyone is not a preview");
@@ -129,8 +130,9 @@ testAsync("[sessions app] switched on, a signed-out visitor reads the list and i
   try {
     await view.app.start(); await sessionTestSettle();
     t.equal(view.factory.instances.length, 1);
-    t.assert(view.nav().includes("Sessions") && !view.nav().includes("Games"), view.nav().join(","));
-    t.equal(view.root.querySelector('#app-nav a[href="#/sessions"]').getAttribute("aria-current"), "page");
+    t.equal(view.root.querySelector("#app-nav").hidden, true, "a visitor has one page, so no menu");
+    t.equal(view.root.querySelector("#app-header .app-link-primary").textContent, "Sign in", "the way in is in the top row");
+    t.equal(view.root.querySelector("#app-footer [data-account]"), null);
     t.equal(view.main.querySelector("h1").textContent, "Sessions");
     t.equal(view.main.querySelectorAll("[data-session-row]").length, 1);
     t.equal(document.title.includes("Sessions"), true);
@@ -208,7 +210,7 @@ testAsync("[sessions app] the preview shows the screens in this browser while th
   try {
     await view.app.start(); await sessionTestSettle();
     t.equal(view.main.querySelector("h1").textContent, "Sessions");
-    t.assert(view.nav().includes("Sessions") && !view.nav().includes("Games"), view.nav().join(","));
+    t.assert(!view.nav().includes("Games"), view.nav().join(","));
     const banner = view.root.querySelector("[data-preview-banner]");
     t.assert(banner.textContent.includes("switched on in this browser only. Members do not see them yet."), banner.textContent);
     t.assert(!view.root.querySelector("#app-nav").textContent.includes("placeholder screens"));
@@ -225,15 +227,17 @@ testAsync("[sessions app] no preview, no banner; and the banner is not shown onc
     const view = sessionAppFixture({ enabled, preview });
     try {
       await view.app.start(); await sessionTestSettle();
-      t.equal(view.nav().includes("Sessions"), sessions, JSON.stringify([enabled, preview?.on]));
+      t.equal(view.main.querySelector("h1").textContent, sessions ? "Sessions" : "Page not found", JSON.stringify([enabled, preview?.on]));
+      t.equal(view.nav().includes("Games"), !sessions, JSON.stringify([enabled, preview?.on]));
       t.equal(Boolean(view.root.querySelector("[data-preview-banner]")), banner, JSON.stringify([enabled, preview?.on]));
     } finally { view.dispose(); }
   }
   const off = sessionAppFixture({ enabled: false });
   try {
     await off.app.start(); await sessionTestSettle();
-    const hint = off.root.querySelector("#app-nav .app-nav-hint").textContent.replace(/\s+/g, " ").trim();
-    t.equal(hint, "You are signed out. Sign in with an email link.", "the note under the menu calls nothing a placeholder");
+    t.equal(off.root.querySelector("#app-nav .app-nav-hint"), null, "no note stands under the menu");
+    t.equal(off.root.querySelector("#app-header .app-link-primary").textContent, "Sign in", "a visitor's way in is in the top row");
+    t.assert(!/placeholder/i.test(off.root.querySelector("#app-nav").textContent), "the menu calls nothing a placeholder");
   } finally { off.dispose(); }
 });
 
@@ -259,13 +263,13 @@ testAsync("[sessions app] running sessions needs a sign-in, and only admins get 
   const member = sessionAppFixture({ session: sessionAppSession({ authenticated: true }) });
   try {
     await member.app.start(); await sessionTestSettle();
-    t.equal(member.menu(), "Home|Sessions|My identity", "Manage is the admins' entry");
+    t.equal(member.menu(), "Sessions|My identity", "Manage is the admins' entry");
   } finally { member.dispose(); }
   const factory = () => sessionRunTestService();
   const admin = sessionAppFixture({ hash: "#/sessions/run", factory, session: sessionAppSession({ authenticated: true, roles: ["admin"] }) });
   try {
     await admin.app.start(); await sessionTestSettle();
-    t.equal(admin.menu(), "Home|Sessions|My identity|Manage", "the page is reached from Manage, not from the menu");
+    t.equal(admin.menu(), "Sessions|My identity|Manage", "the page is reached from Manage, not from the menu");
     t.equal(admin.root.querySelector('#app-nav a[href="#/manage"]').getAttribute("aria-current"), "true", "and belongs to Manage");
     t.equal(admin.main.querySelector("h1").textContent, "Sessions to finish");
     t.equal(admin.main.querySelectorAll("[data-run-row]").length, 1);
@@ -335,7 +339,7 @@ testAsync("[sessions app] Fees and Attendance are admin screens, reached from Ma
       await member.app.start(); await sessionTestSettle();
       t.equal(member.main.querySelector("h1").textContent, "You do not have access", hash);
       t.equal(member.factory.instances.length, 0, hash);
-      t.equal(member.menu(), "Home|Sessions|My identity", hash);
+      t.equal(member.menu(), "Sessions|My identity", hash);
     } finally { member.dispose(); }
     const off = sessionAppFixture({ hash, enabled: false, session: sessionAppSession({ authenticated: true, roles: ["admin"] }) });
     try {
@@ -353,7 +357,7 @@ testAsync("[sessions app] Fees and Attendance are admin screens, reached from Ma
     t.equal(feeScreen.main.querySelector("h1").textContent, "Fees");
     t.equal(fees.length, 1);
     t.equal(fees[0].scope.isCurrent(), true);
-    t.equal(feeScreen.menu(), "Home|Sessions|My identity|Manage");
+    t.equal(feeScreen.menu(), "Sessions|My identity|Manage");
     t.equal(feeScreen.root.querySelector('#app-nav a[href="#/manage"]').getAttribute("aria-current"), "true");
     feeScreen.session.set({ roles: [] });
     await sessionTestSettle();
@@ -393,14 +397,14 @@ testAsync("[sessions app] Manage is one page: an admin has six places on it and 
       t.equal(member.main.querySelector("h1").textContent, "Manage", JSON.stringify(roles));
       t.equal(places(member), "Manage sessions #/manage/pickup|Run sessions #/sessions/run", JSON.stringify(roles));
       t.assert(member.main.querySelector("[data-manage-note]").textContent.includes("for admins and team organisers"));
-      t.equal(member.menu(), "Home|Sessions|My identity", "the entry is the admins'; a team's organiser comes from the home page");
+      t.equal(member.menu(), "Sessions|My identity", "the entry is the admins'; a team's organiser opens the page by its address");
     } finally { member.dispose(); }
   }
   const visitor = sessionAppFixture({ hash: "#/manage" });
   try {
     await visitor.app.start(); await sessionTestSettle();
     t.equal(visitor.main.querySelector("h1").textContent, "Sign in required");
-    t.equal(visitor.menu(), "Home|Sessions");
+    t.equal(visitor.menu(), "", "a visitor has no menu");
   } finally { visitor.dispose(); }
   const off = sessionAppFixture({ hash: "#/manage", enabled: false, session: sessionAppSession({ authenticated: true, roles: ["admin"] }) });
   try {
@@ -489,7 +493,9 @@ testAsync("[sessions app] the Admins page is for admins only and knows which acc
   try {
     await member.app.start(); await sessionTestSettle();
     t.equal(member.main.querySelector("h1").textContent, "You do not have access");
-    t.equal(member.menu(), "Home|Sessions|My identity");
+    t.equal(member.menu(), "Sessions|My identity");
+    t.assert(member.main.querySelector("[data-access-hint]").textContent.includes('"Refresh my access" at the bottom of this page'));
+    t.assert(Boolean(member.root.querySelector("#app-footer [data-refresh-access]")), "and the button is there");
   } finally { member.dispose(); }
   const built = [];
   const admin = sessionAppFixture({ hash: "#/admin/admins", session: sessionAppSession({ authenticated: true, roles: ["admin"] }),
@@ -498,7 +504,7 @@ testAsync("[sessions app] the Admins page is for admins only and knows which acc
     await admin.app.start(); await sessionTestSettle();
     t.equal(admin.main.querySelector("h1").textContent, "Admins");
     t.equal(built.length, 1);
-    t.equal(admin.menu(), "Home|Sessions|My identity|Manage");
+    t.equal(admin.menu(), "Sessions|My identity|Manage");
     // The invented admin has the id of the fixture's signed-in account: the page must know it is them.
     t.equal(admin.main.querySelector("[data-admin-self]").textContent, "you");
     t.equal(admin.main.querySelectorAll("[data-admin-remove]").length, 0, "nobody removes their own admin role");
@@ -537,30 +543,39 @@ testAsync("[sessions app] drafts from the schedule need a sign-in, exist only wh
   } finally { view.dispose(); }
 });
 
-testAsync("[sessions app] the home page sends people to the sessions when they are on, and says sign-up is being tried out when they are off", async (t) => {
-  const on = sessionAppFixture({ hash: "#/" });
-  try {
-    await on.app.start(); await sessionTestSettle();
-    t.equal(on.main.querySelector("h1").textContent, "Members home");
-    t.equal(on.main.querySelector("[data-home-sessions]").getAttribute("href"), "#/sessions");
-    t.assert(!on.main.textContent.includes("placeholder"), "nothing is called a placeholder");
-    t.equal(on.factory.instances.length, 0, "the home page reads no sessions");
-  } finally { on.dispose(); }
-  const preview = sessionAppFixture({ hash: "#/", enabled: false, preview: { on: true, end() {} } });
-  try {
-    await preview.app.start(); await sessionTestSettle();
-    t.assert(Boolean(preview.main.querySelector("[data-home-sessions]")), "the preview shows the same home page");
-  } finally { preview.dispose(); }
-  const shipped = sessionAppFixture({ hash: "#/", enabled: "shipped" });
-  try {
-    await shipped.app.start(); await sessionTestSettle();
-    t.equal(shipped.main.querySelector("[data-home-sessions]").getAttribute("href"), "#/sessions", "as shipped the home page sends people to the sessions");
-    t.equal(shipped.main.querySelector("[data-home-trial]"), null);
-  } finally { shipped.dispose(); }
+testAsync("[sessions app] the app opens on the list of sessions when they are on, and on a page that says sign-up is being tried out when they are off", async (t) => {
+  for (const [options, label] of [[{}, "on"], [{ enabled: "shipped" }, "as shipped"],
+    [{ enabled: false, preview: { on: true, end() {} } }, "in a preview"]]) {
+    const on = sessionAppFixture({ hash: "#/", ...options });
+    try {
+      await on.app.start(); await sessionTestSettle();
+      t.equal(on.main.querySelector("h1").textContent, "Sessions", label);
+      t.equal(on.main.querySelectorAll("[data-session-row]").length, 1, label);
+      t.equal(on.factory.instances.length, 1, `${label}: the first page reads the sessions`);
+      t.equal(document.title.startsWith("Sessions"), true, `${label}: ${document.title}`);
+      t.equal(on.main.querySelector("[data-home-trial]"), null, label);
+      t.equal(on.root.querySelector("#app-header .app-brand").getAttribute("href"), "#/", label);
+      t.equal(on.root.querySelector("#app-footer").textContent.includes("Members home"), false, `${label}: no link to a home page`);
+    } finally { on.dispose(); }
+  }
+  // An account's menu marks Sessions as the open page there, as at the list's own address.
+  for (const hash of ["#/", "#/sessions"]) {
+    const member = sessionAppFixture({ hash, session: sessionAppSession({ authenticated: true }) });
+    try {
+      await member.app.start(); await sessionTestSettle();
+      t.equal(member.menu(), "Sessions|My identity", hash);
+      t.equal(member.root.querySelector('#app-nav a[href="#/sessions"]').getAttribute("aria-current"), "page", hash);
+      // What belongs to the account is at the foot of the page, not above the list.
+      t.equal(member.root.querySelector("#app-header").textContent.includes("Sign out"), false, hash);
+      t.equal(member.root.querySelector("#app-footer .app-user").textContent, "Invented member", hash);
+      t.equal(member.root.querySelector('#app-footer a[href="#/sign-out"]').textContent, "Sign out", hash);
+    } finally { member.dispose(); }
+  }
   const off = sessionAppFixture({ hash: "#/", enabled: false });
   try {
     await off.app.start(); await sessionTestSettle();
-    t.equal(off.main.querySelector("[data-home-sessions]"), null);
+    t.equal(off.main.querySelector("h1").textContent, "Members home");
+    t.equal(off.factory.instances.length, 0, "the home page reads no sessions");
     t.assert(Boolean(off.main.querySelector("[data-home-trial]")), "switched off, the page says sign-up is being tried out");
     t.assert(!/placeholder|still being built|issue #/i.test(off.main.textContent), off.main.textContent);
   } finally { off.dispose(); }

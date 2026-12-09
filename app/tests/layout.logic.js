@@ -47,17 +47,17 @@ export function layoutLogicTests(layout, t) {
     t.equal(paths({ authenticated: false, roles: ["admin"] }), "/,/games");
   });
 
-  t.test("with the session screens on, the menu is short: three entries for a member, and Manage as the fourth for an admin", () => {
-    t.equal(paths({ authenticated: false, roles: [], sessionsEnabled: true }), "/,/sessions");
-    t.equal(paths({ authenticated: false, roles: ["admin"], sessionsEnabled: true }), "/,/sessions", "a stale role shows nothing more");
+  t.test("with the session screens on, the menu is short and has no Home: two entries for a member, and Manage as the third for an admin", () => {
+    t.equal(paths({ authenticated: false, roles: [], sessionsEnabled: true }), "/sessions");
+    t.equal(paths({ authenticated: false, roles: ["admin"], sessionsEnabled: true }), "/sessions", "a stale role shows nothing more");
     for (const roles of [[], ["player"], ["treasurer"], ["developer"], null, "admin", ["ADMIN"], [" admin "], ["admin", 1], ["organiser"]]) {
-      t.equal(paths({ authenticated: true, roles, sessionsEnabled: true }), "/,/sessions,/identity", JSON.stringify(roles));
+      t.equal(paths({ authenticated: true, roles, sessionsEnabled: true }), "/sessions,/identity", JSON.stringify(roles));
     }
     for (const roles of [["admin"], ["admin", "treasurer"], ["player", "admin"]]) {
-      t.equal(paths({ authenticated: true, roles, sessionsEnabled: true }), "/,/sessions,/identity,/manage", JSON.stringify(roles));
+      t.equal(paths({ authenticated: true, roles, sessionsEnabled: true }), "/sessions,/identity,/manage", JSON.stringify(roles));
     }
     const labels = visibleNavItems({ authenticated: true, roles: ["admin"], sessionsEnabled: true }).map((item) => item.label).join("|");
-    t.equal(labels, "Home|Sessions|My identity|Manage");
+    t.equal(labels, "Sessions|My identity|Manage");
     // Only the switch itself turns the short menu on.
     for (const sessionsEnabled of [false, "true", 1, null, undefined]) {
       t.equal(paths({ authenticated: true, roles: ["admin"], sessionsEnabled }),
@@ -71,14 +71,15 @@ export function layoutLogicTests(layout, t) {
       "/admin/admins", "/admin/verify", "/admin/payments", "/sessions/c0340000-0000-4000-8000-000000000001/check-in"]) {
       t.equal(section(path), "/manage", path);
     }
-    for (const path of ["/sessions", "/games", "/sessions/c0340000-0000-4000-8000-000000000001"]) t.equal(section(path), "/sessions", path);
-    for (const path of ["/", "/identity", "/sign-in", "/sign-out", "/somewhere-else"]) t.equal(section(path), path, path);
+    // The first page is the list of sessions.
+    for (const path of ["/", "/sessions", "/games", "/sessions/c0340000-0000-4000-8000-000000000001"]) t.equal(section(path), "/sessions", path);
+    for (const path of ["/identity", "/sign-in", "/sign-out", "/somewhere-else"]) t.equal(section(path), path, path);
     // A page whose address only begins like another is not that page.
     t.equal(section("/sessions-old"), "/sessions-old");
     t.equal(section("/management"), "/management");
     t.equal(section("/sessions/run/extra"), "/sessions");
     // With the session screens off the menu holds its pages itself.
-    for (const path of ["/manage/pickup", "/admin/verify", "/games"]) t.equal(layout.navSection(path, false), path, path);
+    for (const path of ["/", "/manage/pickup", "/admin/verify", "/games"]) t.equal(layout.navSection(path, false), path, path);
     t.equal(layout.navSection(null, true), null);
   });
 }

@@ -15,17 +15,18 @@ export const NAV_ITEMS = [
   { href: "#/admin/clubs", path: "/admin/clubs", label: "Clubs & teams", roles: ["admin"] },
 ];
 
-// With the session screens on, the menu is short: Home and Sessions for everyone, My identity
-// for a signed-in account, and Manage for an admin. Everything an admin does stands on one page,
+// With the session screens on, the menu is short: Sessions for everyone, My identity for a
+// signed-in account, and Manage for an admin. Everything an admin does stands on one page,
 // Manage (views/manage.js). (The owner's request of 2026-12-03: an admin's menu had twelve
-// entries, one for each screen.)
+// entries, one for each screen.) There is no Home entry: the list of sessions is the app's first
+// page, at "/" as well as at "/sessions". (The owner's request of 2026-12-08: the pages showed
+// too much, and what people come for was not in front.)
 export const SESSIONS_NAV_ITEM = { href: "#/sessions", path: "/sessions", label: "Sessions" };
 // The entry is the admins'. A team's organisers, whose grants live in the database and not in the
-// roles array, reach the same page from the home page; the page shows an account what it may
-// open, and each screen behind it refuses whoever has no right to it.
+// roles array, reach the same page by its address; the page shows an account what it may open,
+// and each screen behind it refuses whoever has no right to it.
 export const MANAGE_NAV_ITEM = { href: "#/manage", path: "/manage", label: "Manage", roles: ["admin"] };
-const SESSIONS_MENU = [NAV_ITEMS.find((item) => item.path === "/"), SESSIONS_NAV_ITEM,
-  NAV_ITEMS.find((item) => item.path === "/identity"), MANAGE_NAV_ITEM];
+const SESSIONS_MENU = [SESSIONS_NAV_ITEM, NAV_ITEMS.find((item) => item.path === "/identity"), MANAGE_NAV_ITEM];
 
 export function visibleNavItems({ authenticated = false, roles = [], sessionsEnabled = false } = {}) {
   // Match the exact, typed JWT role array accepted by migration 0003.
@@ -38,15 +39,15 @@ export function visibleNavItems({ authenticated = false, roles = [], sessionsEna
 }
 
 /**
- * The menu entry a page belongs to, by its path. With the four-entry menu most pages are not in
- * the menu themselves: a session's page belongs to Sessions, and everything an organiser or an
- * admin opens from the Manage page belongs to Manage.
+ * The menu entry a page belongs to, by its path. With the short menu most pages are not in the
+ * menu themselves: the first page and a session's page belong to Sessions, and everything an
+ * organiser or an admin opens from the Manage page belongs to Manage.
  */
 export function navSection(path, sessionsEnabled = false) {
   if (sessionsEnabled !== true || typeof path !== "string") return path;
   if (path === "/manage" || path.startsWith("/manage/") || path.startsWith("/admin/")
     || path === "/sessions/run" || /^\/sessions\/[^/]+\/check-in$/.test(path)) return "/manage";
-  if (path === "/sessions" || path.startsWith("/sessions/") || path === "/games") return "/sessions";
+  if (path === "/" || path === "/sessions" || path.startsWith("/sessions/") || path === "/games") return "/sessions";
   return path;
 }
 
@@ -71,19 +72,23 @@ export function renderLayout({
 }) {
   const items = visibleNavItems({ authenticated, roles, sessionsEnabled });
   const section = navSection(currentPath, sessionsEnabled);
+  // With the session screens on, "/" is the list of sessions: the page the Sessions entry opens.
+  const here = sessionsEnabled === true && currentPath === "/" ? SESSIONS_NAV_ITEM.path : currentPath;
   const displayName = profile?.displayName
     || profile?.email
     || session?.user?.email
     || "Member";
 
+  // One row: the club's name, the language switch, and for a visitor the way in. The switch is
+  // put into the element the page names in data-lang-switch-in (i18n/lang.js), and put back each
+  // time this row is drawn. What belongs to the account, signing out and refreshing access, is
+  // at the foot of the page: it is needed rarely, and the top of every page is for the page.
   mount(headerEl, html`
     <div class="app-header-inner">
       <a class="app-brand" href="#/">CAL<span>BLUE</span> <small>members</small></a>
-      <div class="app-session">
-        ${authenticated
-          ? html`<span class="app-user" title="${displayName}">${displayName}</span>
-                 <a class="app-link app-link-action" href="#/sign-out">Sign out</a>`
-          : html`<a class="app-link app-link-primary" href="${signInHref}">Sign in</a>`}
+      <div class="app-header-tools">
+        <span class="app-header-lang"></span>
+        ${authenticated ? null : html`<a class="app-link app-link-primary" href="${signInHref}">Sign in</a>`}
       </div>
     </div>
     ${!supabaseConfigured
@@ -102,37 +107,40 @@ export function renderLayout({
   const endPreview = headerEl.querySelector("[data-preview-end]");
   if (endPreview && onEndPreview) endPreview.addEventListener("click", onEndPreview);
 
-  mount(navEl, html`
+  // A menu of one entry is no menu: a visitor's only page is the list, which the club's name opens.
+  const menu = items.length > 1;
+  navEl.hidden = !menu;
+  mount(navEl, !menu ? null : html`
     <ul class="app-nav-list">
       ${items.map((item) => html`
         <li>
-          <a href="${item.href}"${item.path === currentPath ? raw(' aria-current="page"')
+          <a href="${item.href}"${item.path === here ? raw(' aria-current="page"')
             : item.path === section ? raw(' aria-current="true"') : null}>
             ${item.label}
           </a>
         </li>
       `)}
     </ul>
-    ${!authenticated
-      ? html`<p class="app-nav-hint">
-          You are signed out. <a href="${signInHref}">Sign in with an email link</a>.
-        </p>`
-      : html`<div class="app-nav-hint">
-          <p>Role changes take effect when your access token refreshes. If an administrator changed your roles, refresh here.</p>
-          <button class="app-button" type="button" data-refresh-access>Refresh my access</button>
-          <p data-access-status role="${refreshFailed ? "alert" : "status"}" aria-live="polite">${refreshMessage}</p>
-        </div>`}
   `);
-  const refreshButton = navEl.querySelector("[data-refresh-access]");
+
+  // The account's own things. "Refresh my access" is for someone an admin has just given a role:
+  // the role is in the account's token, which is otherwise renewed within the hour.
+  mount(footerEl, html`
+    ${authenticated ? html`<div class="app-account" data-account>
+        <p>Signed in as <span class="app-user" translate="no" title="${displayName}">${displayName}</span>
+          · <a class="app-account-action" href="#/sign-out">Sign out</a></p>
+        <p>Access changed by an admin?
+          <button class="app-account-action" type="button" data-refresh-access>Refresh my access</button></p>
+        <p data-access-status role="${refreshFailed ? "alert" : "status"}" aria-live="polite">${refreshMessage}</p>
+      </div>` : null}
+    <p>© CalBlue Soccer Club · <a href="../">Public site</a></p>
+  `);
+  const refreshButton = footerEl.querySelector("[data-refresh-access]");
   if (refreshButton) {
     refreshButton.disabled = refreshing;
     refreshButton.textContent = refreshing ? "Refreshing access…" : "Refresh my access";
     if (onRefreshAccess) refreshButton.addEventListener("click", onRefreshAccess);
   }
-
-  mount(footerEl, html`
-    <p>© CalBlue Soccer Club · <a href="../">Public site</a> · <a href="#/">Members home</a></p>
-  `);
 }
 
 export function renderLoading(mainEl, message = "Loading…") {
@@ -178,6 +186,7 @@ export function renderAccessDenied(mainEl, { authenticated, signInHref = "#/sign
           ? "Your current role does not permit this screen."
           : "Sign in to open this members-only screen."}
       </p>
+      ${authenticated ? html`<p class="app-muted" data-access-hint>If an admin has just given you access, press "Refresh my access" at the bottom of this page.</p>` : null}
       <p>
         <a class="app-link app-link-primary" href="${authenticated ? "#/" : signInHref}">
           ${authenticated ? "Back to members home" : "Go to sign in"}

@@ -1,5 +1,6 @@
-// The members home page. With the session screens off it says what is here and that sign-up is
-// being tried out; with them on it sends people to the sessions. Neither calls anything unfinished.
+// The members home page, which the app has while the session screens are off: it says what is
+// here and that sign-up is being tried out, and calls nothing unfinished. With the screens on the
+// app opens on the list of sessions instead (sessions.app.test.js).
 import { homeView } from "../views/home.js";
 import { test, assert, equal } from "./runner.js";
 
@@ -40,41 +41,12 @@ test("[home] with the session screens off, a member sees their name and their pa
   assert(unnamed.text.includes("It does not have a display name yet"));
 });
 
-test("[home] with the session screens on, a visitor is sent to the sessions and nothing is called unfinished", () => {
-  const { main, text, links } = home({ sessionsEnabled: true });
-  equal(main.querySelector("h1").textContent, "Members home");
-  assert(!/placeholder|still being built|issue #/i.test(text), text);
-  equal(main.querySelector("[data-home-sessions]").getAttribute("href"), "#/sessions");
-  equal(main.querySelector("[data-home-sessions]").textContent, "See the sessions");
-  assert(main.querySelector("[data-home-sign-in]").textContent.includes("add your name to a session without an account"));
-  equal(JSON.stringify(links), JSON.stringify(["#/sessions", "#/sign-in", "#/sessions"]));
-  equal(main.querySelector("[data-home-account]"), null);
-});
-
-test("[home] with the session screens on, a member sees their name and their pages, and no empty role line", () => {
-  const { main, text, links } = home({ sessionsEnabled: true, authenticated: true, roles: [],
-    profile: { displayName: "Invented Member" } });
-  equal(main.querySelector("[data-home-account]").textContent, "Signed in as Invented Member.");
-  assert(!text.includes("none assigned") && !text.includes("Roles:"), text);
-  equal(JSON.stringify(links), JSON.stringify(["#/sessions", "#/sessions", "#/identity", "#/manage"]));
-  assert(text.includes("Manage: create and run sessions, for administrators and team organisers"), text);
-  equal(main.querySelector("[data-home-sign-in]"), null);
-});
-
-test("[home] with the session screens on, an admin has the same three pages, and Manage says what is behind it", () => {
-  const { main, text, links } = home({ sessionsEnabled: true, authenticated: true, roles: ["admin"],
-    profile: { displayName: "Invented Admin" } });
-  equal(main.querySelector("[data-home-account]").textContent, "Signed in as Invented Admin. Roles: admin.");
-  equal(JSON.stringify(links), JSON.stringify(["#/sessions", "#/sessions", "#/identity", "#/manage"]));
-  assert(text.includes("Manage: sessions, attendance, fees, admins and player verification"), text);
-});
-
 test("[home] a name is text, never markup, and an account without a name is told what the page shows instead", () => {
   const name = '<img src=x onerror="alert(1)">';
-  const { main } = home({ sessionsEnabled: true, authenticated: true, roles: [], profile: { displayName: name } });
+  const { main } = home({ authenticated: true, roles: [], profile: { displayName: name } });
   equal(main.querySelector("[data-home-account] strong").textContent, name);
   equal(main.querySelector("img"), null);
-  const empty = home({ sessionsEnabled: true, authenticated: true, roles: [],
+  const empty = home({ authenticated: true, roles: [],
     profile: { email: "member@example.invalid", isEmpty: true } });
   equal(empty.main.querySelector("[data-home-account] strong").textContent, "member@example.invalid");
   assert(empty.text.includes("It does not have a display name yet"));

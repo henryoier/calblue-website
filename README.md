@@ -42,7 +42,7 @@ Two limits: link previews in chat apps read a page's title and description from 
 
 ### The members app in Chinese
 
-The members app (`app/`) uses the same switch with its own dictionary, `i18n/zh-app.js`. The link to the other language is the last item of the app's menu, and a choice made on the public site carries over. Nothing in the app's screens is written twice: `i18n/lang.js` swaps what they draw.
+The members app (`app/`) uses the same switch with its own dictionary, `i18n/zh-app.js`. The link to the other language stands in the app's top row, beside the club's name, and a choice made on the public site carries over. Nothing in the app's screens is written twice: `i18n/lang.js` swaps what they draw.
 
 The app draws most of its text with a name, a number or a date in it, so most of that dictionary is patterns: `"^Cancel (.+)'s place$"` becomes `"取消 $1 的报名"`. Names of people, teams and fields, and what an organiser typed, stay as written.
 
