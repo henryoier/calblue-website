@@ -677,6 +677,23 @@ export function sessionAvatar(name) {
   return { text: shown, tone: sum % SESSION_AVATAR_TONES };
 }
 
+/**
+ * Whether a sign-up list already carries this name: the name as the list shows it, or null.
+ * Names are compared as a person reads them: capitals, and the spaces around and between the
+ * words, make no difference. An entry's Chinese name counts as its name too.
+ */
+export function sessionNameOnList(name, people) {
+  const tidy = (text) => (typeof text === "string" ? text.replace(/\s+/g, " ").trim() : "");
+  const fold = (text) => tidy(text).normalize("NFKC").toLowerCase();
+  const wanted = fold(name);
+  if (!wanted || !Array.isArray(people)) return null;
+  for (const entry of people) {
+    if (fold(entry?.display_name) === wanted) return tidy(entry.display_name);
+    if (fold(entry?.chinese_name) === wanted) return tidy(entry.chinese_name);
+  }
+  return null;
+}
+
 /** A name as it will be stored: one line, 1 to 40 characters. null when it cannot be used. */
 export function sessionListName(text) {
   if (typeof text !== "string") return null;

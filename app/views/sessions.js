@@ -9,7 +9,7 @@ import { leaguePicker } from "./league-picker.js";
 import { sessionShare } from "./session-share.js";
 import { shareHost, shareText, shareTitle } from "../js/share.js";
 import { SESSION_LIMITS, sessionId, sessionActionLabel, sessionChoice, sessionClockText, sessionDayText,
-  sessionFeeText, sessionListName, sessionPlacesText, sessionProblemText, sessionResultText, sessionStateText,
+  sessionFeeText, sessionListName, sessionNameOnList, sessionPlacesText, sessionProblemText, sessionResultText, sessionStateText,
   sessionTypeLabel } from "../js/sessions.js";
 
 const sessionTitle = (session) => session.title.trim() || "Untitled session";
@@ -299,6 +299,9 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
   let picker = null;
   let leaguePick = null;
   let leagueNote = "";
+  // A name typed for someone without an account that is on this list already: the page asks
+  // before it adds a second one. What was asked about is kept here until it is answered.
+  let sameName = null;
   // The Share part keeps what it shows, too.
   let shareRoot = null;
   let sharePart = null;
@@ -440,6 +443,7 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
         : open.length ? open.map((team) => html`<button type="button" class="app-button${filled}"
           data-name-team="${team.id}">Join ${team.name}</button>`)
         : html`<button type="submit" class="app-button${filled}">${member ? "Sign up" : first ? "Add my name" : "Add this name"}</button>`}
+      <div class="app-sessions-ask" data-session-same-name role="group" aria-label="The same name" hidden></div>
       ${member
         ? html`<p class="app-muted" data-session-first-time>You are asked this once. The name is saved with your account, and from then on one tap signs you up. You can change it in <a href="#/identity">My identity</a>.</p>
           ${leagueOn ? html`<div data-session-league></div>` : null}`
@@ -449,11 +453,39 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
       : html`<details class="app-sessions-more" data-session-another><summary>Add another name</summary>${form}</details>`;
   }
 
-  async function addName(name, team) {
+  // The question before a second entry of one name. It stands in the form, under its buttons.
+  function askSame(listed, name, team) {
+    const slot = body.querySelector("[data-session-same-name]");
+    if (!slot) return false;
+    sameName = { name, team };
+    mount(slot, html`<p data-session-same-question tabindex="-1">${`${listed} is already on this list. Add another person with the same name?`}</p>
+      <div class="app-sessions-ask-buttons">
+        <button type="button" class="app-button" data-session-same="add">Add anyway</button>
+        <button type="button" class="app-button" data-session-same="back">Go back</button>
+      </div>`);
+    slot.hidden = false;
+    view.say("");
+    slot.querySelector("[data-session-same-question]").focus();
+    return true;
+  }
+
+  function closeSame() {
+    sameName = null;
+    const slot = body.querySelector("[data-session-same-name]");
+    if (slot) { mount(slot, html``); slot.hidden = true; }
+  }
+
+  async function addName(name, team, sure = false) {
     if (busy || !data) return;
     const shown = sessionListName(name);
-    if (!shown) { view.say(sessionProblemText("invalid_name"), true, true); return; }
+    if (!shown) { closeSame(); view.say(sessionProblemText("invalid_name"), true, true); return; }
     const member = firstTime();
+    // Two entries of one name are told apart by nobody, and at the end of the season their
+    // attendance is counted as two people's. So a typed name that is on the list already is asked
+    // about once. (The admins' feedback of 2026-12-08: "why are there two of him on the list?")
+    const listed = member || sure ? null : sessionNameOnList(shown, [...data.attendees, ...data.waitlist]);
+    if (listed && askSame(listed, name, team)) return;
+    closeSame();
     busy = true; controls();
     const controller = new AbortController();
     controllers.write = controller;
@@ -492,6 +524,7 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
   }
 
   function render() {
+    sameName = null;   // the page is drawn again: a question that was open is gone with its form
     if (!data) { mount(body, html`<h1 id="session-title">Session</h1>`); return; }
     const { session, players, signUps, viewer } = data;
     // The page in the order people use it: what, then when and where as a short list, then the
@@ -565,7 +598,12 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
     const button = event.target.closest("button");
     if (!button || button.disabled || !section.contains(button) || !view.current()) return;
     if (button.dataset.sessionsAction === "reload") void load();
-    else if (button.dataset.nameTeam && data) {
+    else if (button.dataset.sessionSame === "add" && sameName && data) {
+      void addName(sameName.name, sameName.team, true);
+    } else if (button.dataset.sessionSame === "back") {
+      closeSame();
+      section.querySelector("#session-name")?.focus();
+    } else if (button.dataset.nameTeam && data) {
       void addName(section.querySelector("#session-name")?.value || "", sessionId(button.dataset.nameTeam));
     } else if (button.dataset.sessionAction && data) {
       busy = true; controls();

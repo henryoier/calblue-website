@@ -266,6 +266,16 @@ export function sessionLogicTests(sessions, t) {
     for (const [label, value] of Object.entries(bad)) t.equal(sessions.sessionCleanDetail(value), null, label);
     t.equal(sessions.sessionListName("  Guest   One "), "Guest One");
     for (const unusable of ["", "   ", "n".repeat(41), "Bad\u0007name", null, 7]) t.equal(sessions.sessionListName(unusable), null);
+    // A name that is on a list already, as the list shows it: capitals and spaces make no difference,
+    // and a Chinese name counts as the entry's name.
+    const listed = [{ display_name: " Sam   Example ", chinese_name: "山姆" }, { display_name: "Lee Example" }, { display_name: "Ｋｉｍ" }];
+    t.equal(sessions.sessionNameOnList("sam example", listed), "Sam Example");
+    t.equal(sessions.sessionNameOnList("  LEE  example ", listed), "Lee Example");
+    t.equal(sessions.sessionNameOnList("山姆", listed), "山姆");
+    t.equal(sessions.sessionNameOnList("kim", listed), "Ｋｉｍ", "full-width letters are the same letters");
+    for (const absent of ["Sam", "Sam Example Jr", "", "   ", null]) t.equal(sessions.sessionNameOnList(absent, listed), null, String(absent));
+    t.equal(sessions.sessionNameOnList("Sam Example", null), null);
+    t.equal(sessions.sessionNameOnList("Sam Example", []), null);
     t.equal(sessions.sessionProblemText("team_full"), "That team is full. Pick another team.");
     t.assert(sessions.sessionProblemText("names_busy").startsWith("Too many names were added"));
   });
