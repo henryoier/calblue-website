@@ -167,6 +167,27 @@ newest created first: six sessions were 5000 pixels on a phone.
   Save as a preset are under **More** (`details[data-pickup-more]`).
 - Without the session screens (`sessions: false`) the page is the pickup page it was.
 
+## My identity: the short page
+
+With the session screens on, My identity (`views/identity.js`, option `simple`) is the short page
+of the first version (the owner's request of 2026-12-08):
+
+- The page starts with its heading. The card of three paragraphs about identities, verification
+  and the public roster is gone.
+- The person's own identity is its picture and its names, with the league block under it. The
+  verification state, the positions, the number and the public-roster state are not shown.
+- **Children you manage** is shown only to an account that has a child's identity (the first
+  version treats everyone who signs up as an adult; the owner, 2026-12-01).
+- The form starts with the name, the Chinese name, the picture, the WeChat ID and the phone
+  number. The legal name, the date of birth, the positions, the number, the jersey size, the
+  emergency contact, the medical notes and the public-roster choice are under **More details**,
+  with the sentence about who can see them. A problem in a folded field opens the part.
+- The empty "Private details" panel takes no room until an identity is opened.
+- "Reload identities" is on show only when the list could not be read, after everything else.
+
+Nothing is removed and nothing about saving changed: the fields are all in the form, folded or
+not. Without the session screens the page is the long one, as it was.
+
 ## Sessions are not finished one by one (first version)
 
 `SESSION_FINISH_ENABLED` in `app/config.js` is **false**. Finishing a session made its attendance

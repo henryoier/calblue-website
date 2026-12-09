@@ -84,7 +84,12 @@ function field(name, type = "text", hint = "") {
 // account's address. With it, the page has a block to set one (views/password.js).
 // `makePicture(file)` turns a chosen photo into the small picture an identity keeps (views/picture.js).
 export function identityView(mainEl, { service, context = {}, sessions = false, league = null, setPassword = null,
-  email = "", makePicture = pictureFromFile } = {}) {
+  email = "", makePicture = pictureFromFile, simple = false } = {}) {
+  // `simple` is the page of the first version (the owner's request of 2026-12-08): the heading, the
+  // person's own identity with its picture and names, and a short form: the name, the Chinese
+  // name, the picture, the WeChat ID and the phone number. Everything else the form has is under
+  // "More details". Children are shown only where the account has any.
+  const short = simple === true;
   let disposed = false;
   let listGeneration = 0;
   let detailGeneration = 0;
@@ -99,8 +104,10 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
     (typeof context?.isCurrent !== "function" || context.isCurrent());
   if (!routeCurrent()) return () => {};
 
-  mount(mainEl, html`
-    <section class="app-identity" aria-labelledby="identity-title">
+  // The long page starts with a card of explanations and a button to read the list again; the
+  // short one with its heading, and that button stands after everything else, on show only
+  // when the list could not be read.
+  const head = short ? html`<header class="app-sessions-head"><h1 id="identity-title">My identity</h1></header>` : html`
       <header class="app-state">
         <p class="app-eyebrow">Member profile</p><h1 id="identity-title">My identity</h1>
         <p>Your account can have one player identity of its own. Children have separate identities managed by their guardian.</p>
@@ -108,16 +115,22 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
         <p class="app-muted">Official-league participation requires a verified identity and competition approval. Players with their own account also need the player role. Pickup and training do not require identity verification. ${sessions === true
           ? html`<span data-identity-sessions>Sign up on the <a href="#/sessions">Sessions page</a>.</span>`
           : "Registration and scheduling are separate, upcoming features."}</p>
-      </header>
+      </header>`;
+  const toolbar = html`
       <div class="app-identity-toolbar">
         <button type="button" class="app-button" data-identity-action="reload">Reload identities</button>
         <p class="app-muted" data-identity-switch-help hidden>Finish or cancel this editor before opening another identity.</p>
-      </div>
+      </div>`;
+  mount(mainEl, html`
+    <section class="app-identity${short ? " app-identity-short" : ""}" aria-labelledby="identity-title">
+      ${head}
+      ${short ? null : toolbar}
       <p data-identity-status role="status" aria-live="polite" aria-atomic="true" tabindex="-1"></p>
       <div class="app-error" data-identity-error role="alert" tabindex="-1" hidden></div>
       <div data-identity-list aria-busy="true"><p role="status">Loading your identities...</p></div>
-      <div data-identity-password></div>
+      ${short ? null : html`<div data-identity-password></div>`}
       <section class="app-state app-identity-detail" data-identity-detail aria-label="Private identity details" tabindex="-1"></section>
+      ${short ? html`<div data-identity-password></div>${toolbar}` : null}
     </section>
   `);
   const section = mainEl.querySelector(".app-identity");
@@ -129,6 +142,7 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
   const failure = section.querySelector("[data-identity-error]");
   const reload = section.querySelector('[data-identity-action="reload"]');
   const switchHelp = section.querySelector("[data-identity-switch-help]");
+  const toolbarEl = section.querySelector(".app-identity-toolbar");
   // The league block is drawn once and kept. It waits after the list, empty, and each time the
   // list is drawn it is moved inside "Your player identity".
   const leagueRoot = document.createElement("div");
@@ -162,6 +176,8 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
   function syncControls() {
     reload.disabled = !available || listBusy || leagueBusy || Boolean(editor);
     switchHelp.hidden = !editor;
+    // The short page offers to read the list again only when it could not be read.
+    if (short) toolbarEl.hidden = listBusy || Boolean(rows);
     // The league block keeps its own buttons (views/identity-league.js).
     for (const button of list.querySelectorAll("button")) {
       if (!leagueRoot.contains(button)) button.disabled = listBusy || leagueBusy || Boolean(editor);
@@ -203,6 +219,7 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
   function emptyDetail() {
     mount(detail, html`<h2>Private details</h2><p>Choose <strong>Open / edit</strong> to load one identity's private details. No private detail form is loaded until you choose an identity.</p>`);
     detail.setAttribute("aria-busy", "false");
+    detail.hidden = short;
   }
 
   function closeEditor() {
@@ -225,9 +242,9 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
           <h3>${row.display_name}</h3>
           ${row.chinese_name ? html`<p class="app-identity-alias" lang="zh-Hans" translate="no" data-identity-alias>${row.chinese_name}</p>` : null}
         </div></div>
-        <p class="app-identity-badge">${statusLabel(row.verification_status)}</p>
+        ${short ? null : html`<p class="app-identity-badge">${statusLabel(row.verification_status)}</p>
         <p>Positions: ${row.default_positions.join(", ") || "Not set"} · Number: ${row.preferred_number ?? "Not set"}</p>
-        <p class="app-muted">${rosterStatus(row)}</p>
+        <p class="app-muted">${rosterStatus(row)}</p>`}
         <button type="button" class="app-button" data-identity-action="open" data-identity-id="${row.id}" aria-label="Open or edit ${row.display_name}">Open / edit</button>
       </li>
     `;
@@ -242,11 +259,11 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
           <div data-identity-league-slot></div>
           <button type="button" class="app-button" data-identity-action="create-self">Create my identity</button>`}
       </section>
-      <section class="app-state" aria-labelledby="identity-children-title">
+      ${short && !rows.children.length ? null : html`<section class="app-state" aria-labelledby="identity-children-title">
         <h2 id="identity-children-title">Children you manage</h2>
         ${rows.children.length ? html`<ul class="app-identity-cards">${rows.children.map(card)}</ul>` : html`<p>No child identities are linked to your account.</p>`}
         <button type="button" class="app-button" data-identity-action="create-child">Add child</button>
-      </section>
+      </section>`}
     `);
     list.querySelector("[data-identity-league-slot]").replaceWith(leagueRoot);
     syncControls();
@@ -301,19 +318,12 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
       name: text(row?.display_name), choosing: 0 };
     failedSelection = null;
     const heading = row ? `Edit ${kind === "self" ? "your identity" : "child identity"}` : kind === "self" ? "Create my identity" : "Add child";
-    mount(detail, html`
-      <h2>${heading}</h2>
+    // The form's parts. The long form has them in the order they were built in; the short one starts
+    // with the names, the picture and the contact, and keeps the rest under "More details".
+    const about = html`
       <p class="app-muted">Private details are available to the person, their guardian where applicable, and administrators. Authorized match staff can access emergency contacts and medical information for their match duties.</p>
-      <p><strong>Verification:</strong> <span data-identity-verification>${statusLabel(row?.verification_status || "pending")}</span>. Verification is managed by administrators, not by this form.</p>
-      ${row?.verification_note ? html`<div data-identity-verification-note>
-        <p><strong>${row.verification_status === "rejected" ? "Reason not approved" : "Verification note"}:</strong></p>
-        <p>${text(row.verification_note)}</p>
-        <p class="app-muted">Contact a club administrator if you have questions about this decision. Editing your details does not automatically request another review.</p>
-      </div>` : ""}
-      <form data-identity-form novalidate autocomplete="off" aria-label="${heading}" aria-busy="false">
-        <fieldset>
-          <legend>Player details</legend>
-          <div class="app-identity-fields">
+      <p><strong>Verification:</strong> <span data-identity-verification>${statusLabel(row?.verification_status || "pending")}</span>. Verification is managed by administrators, not by this form.</p>`;
+    const first = html`
             ${field("display_name", "text", "The name used on schedules and, if you opt in and are verified, the public roster.")}
             ${field("chinese_name", "text", "Shown under the name on sign-up lists.")}
             <div class="app-identity-field app-identity-field-wide app-identity-picture" data-identity-picture>
@@ -329,15 +339,18 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
               <p id="identity-avatar-help" class="app-muted app-identity-help">Shown beside the name on sign-up lists, in place of the league's photo. It is cut to a square and made small in this browser; the photo you choose is not uploaded.</p>
               <p data-identity-picture-status role="status" class="app-muted"></p>
               <p id="identity-avatar-error" class="app-identity-field-error" data-field-error="avatar" hidden></p>
-            </div>
+            </div>`;
+    const official = html`
             ${field("legal_name", "text", "Kept out of the public roster.")}
             ${field("date_of_birth", "date", row ? "Correct it here if it is wrong or missing. A known minor needs a guardian-managed identity."
               : "You can correct it later. A known minor needs a guardian-managed identity.")}
             ${field("default_positions", "text", "Separate positions with commas, for example CM, CF.")}
             ${field("preferred_number", "number", "A whole number from 0 to 99.")}
-            ${field("jersey_size")}
+            ${field("jersey_size")}`;
+    const contact = html`
             ${field("wechat_id", "text", CONTACT_HINT)}
-            ${field("phone", "tel", CONTACT_HINT)}
+            ${field("phone", "tel", CONTACT_HINT)}`;
+    const safety = html`
             ${field("emergency_contact_name")}
             ${field("emergency_contact_phone", "tel")}
             <div class="app-identity-field app-identity-field-wide">
@@ -345,15 +358,35 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
               <textarea id="identity-medical_notes" name="medical_notes" rows="4" aria-describedby="identity-medical_notes-help identity-medical_notes-error"></textarea>
               <p id="identity-medical_notes-help" class="app-muted app-identity-help">Only include information relevant to safe participation. These notes do not appear on the public roster.</p>
               <p id="identity-medical_notes-error" class="app-identity-field-error" data-field-error="medical_notes" hidden></p>
-            </div>
-          </div>
+            </div>`;
+    const privacy = html`
           <div class="app-identity-privacy">
             <label class="app-identity-checkbox" for="identity-is_public"><input id="identity-is_public" name="is_public" type="checkbox" aria-describedby="identity-is_public-help identity-is_public-error">Opt in to the public roster</label>
             <p id="identity-is_public-help">Once verified, the public roster data view makes this player's ID, display name, preferred number, positions, and photo if present publicly available. Legal name, date of birth, emergency contacts, and medical notes are not part of that public view.</p>
             <p>Display on the public website is a separate integration. This form does not update the website's current player directory.</p>
             <p data-identity-public-state>Saved preference: ${rosterStatus(row)}</p>
             <p id="identity-is_public-error" class="app-identity-field-error" data-field-error="is_public" hidden></p>
-          </div>
+          </div>`;
+    detail.hidden = false;
+    mount(detail, html`
+      <h2>${heading}</h2>
+      ${short ? null : about}
+      ${row?.verification_note ? html`<div data-identity-verification-note>
+        <p><strong>${row.verification_status === "rejected" ? "Reason not approved" : "Verification note"}:</strong></p>
+        <p>${text(row.verification_note)}</p>
+        <p class="app-muted">Contact a club administrator if you have questions about this decision. Editing your details does not automatically request another review.</p>
+      </div>` : ""}
+      <form data-identity-form novalidate autocomplete="off" aria-label="${heading}" aria-busy="false">
+        <fieldset>
+          <legend>Player details</legend>
+          ${short ? html`<div class="app-identity-fields">${first}${contact}</div>
+          <details class="app-identity-more" data-identity-more>
+            <summary>More details</summary>
+            ${about}
+            <div class="app-identity-fields">${official}${safety}</div>
+            ${privacy}
+          </details>` : html`<div class="app-identity-fields">${first}${official}${contact}${safety}</div>
+          ${privacy}`}
           <div class="app-identity-actions">
             <button type="submit" class="app-button app-identity-primary" data-identity-action="save">${row ? "Save changes" : "Create identity"}</button>
             <button type="button" class="app-button" data-identity-action="cancel">Cancel and discard changes</button>
@@ -435,6 +468,7 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
     detailController = controller;
     clearValues(detail);
     announce("");
+    detail.hidden = false;
     mount(detail, html`<h2>Private details</h2><p role="status">Loading this identity's private details...</p>`);
     detail.setAttribute("aria-busy", "true");
     const active = () => isCurrent() && generation === detailGeneration && !controller.signal.aborted;
@@ -446,6 +480,7 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
     } catch (error) {
       if (!active()) return;
       failedSelection = id;
+      detail.hidden = false;
       mount(detail, html`<h2>Private details</h2><p>This private detail form could not be opened.</p><button type="button" class="app-button" data-identity-action="retry-detail">Try opening again</button>`);
       announce(errorText(error), true, true);
     } finally { if (active()) detail.setAttribute("aria-busy", "false"); }
@@ -478,6 +513,8 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
       // The picture's own field is not shown: the button that opens it takes the focus.
       if (invalid && !first) first = name === "avatar" ? form.querySelector('[data-identity-action="choose-picture"]') : input;
     }
+    const folded = first?.closest("details");
+    if (folded) folded.open = true;
     if (first) first.focus();
   }
 
@@ -487,6 +524,10 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
     event.preventDefault();
     if (!isCurrent() || !editor || editor.busy || editor.uncertain) return;
     fieldErrors(form, {});
+    // A field the browser itself finds wrong (a number out of range, say) must be on show for the
+    // browser to point at it: one that is folded under "More details" is brought out first.
+    const folded = form.querySelector("input:invalid, textarea:invalid, select:invalid")?.closest("details");
+    if (folded) folded.open = true;
     if (!form.reportValidity()) return;
     const state = editor;
     const values = valuesFrom(form);

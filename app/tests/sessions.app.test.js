@@ -663,15 +663,15 @@ testAsync("[sessions app] the app opens on the list of sessions when they are on
   } finally { off.dispose(); }
 });
 
-testAsync("[sessions app] My identity points to the Sessions page when they are on, and calls sign-up a future feature only when they are off", async (t) => {
+testAsync("[sessions app] My identity is the short page when the session screens are on, and the long one, which calls sign-up a future feature, when they are off", async (t) => {
   for (const [enabled, on] of [[true, true], ["shipped", true], [false, false]]) {
     const identityFactory = () => ({ list: async () => ({ own: null, children: [] }) });
     const view = sessionAppFixture({ hash: "#/identity", enabled, identityFactory, session: sessionAppSession({ authenticated: true }) });
     try {
       await view.app.start(); await sessionTestSettle();
       t.equal(view.main.querySelector("h1").textContent, "My identity");
-      const link = view.main.querySelector("[data-identity-sessions] a");
-      t.equal(link ? link.getAttribute("href") : null, on ? "#/sessions" : null, String(enabled));
+      t.equal(Boolean(view.main.querySelector(".app-identity-short")), on, String(enabled));
+      t.equal(view.main.querySelector("header").classList.contains("app-state"), !on, String(enabled));
       t.equal(view.main.textContent.includes("separate, upcoming features"), !on, String(enabled));
     } finally { view.dispose(); }
   }
