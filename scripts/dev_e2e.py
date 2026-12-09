@@ -1833,6 +1833,9 @@ def run_session(c):
         mason = b.wait(CHECKIN_ID_JS, 10, "Mason on the roster", args=("Mason Member",))
         white = b.js("return [...document.querySelector(`[data-checkin-team=\"${arguments[0]}\"]`).options].find((o) => o.textContent.trim().startsWith('White'))?.value", mason)
         open_player(b, mason)
+        if b.exists("details[data-checkin-manage][open]"):
+            b.js("document.querySelector('#checkin-list-title').scrollIntoView({ block: 'start' })")
+            b.shot(c.report.out / "roster-open.png")              # a player's line, opened
         act(c, b, lambda: b.select(f'[data-checkin-team="{mason}"]', white), "Mason Member is in White")
     r.step("Move Mason from Black to White, although White is full", b, move)
 
