@@ -1232,6 +1232,19 @@ def add_name(c, b, name, team=None, expect=None):
 # ---------------------------------------------------------------------------------------------
 # The journeys.
 
+WHERE_JS = ("const y = (e) => (e ? Math.round(e.getBoundingClientRect().top + window.scrollY) : null);"
+            " return { button: y(document.querySelector('[data-player-line] button, [data-session-name-form] button')),"
+            " people: y(document.querySelector('#session-people-title')), title: y(document.querySelector('#session-title')), screen: window.innerHeight }")
+
+
+def where_note(r, b):
+    """How far down a session's page its button and its list of names start, before anything is pressed."""
+    where = b.js(WHERE_JS)
+    r.note(f"on this page the session's name starts {where['title']} px down, the sign-up button {where['button']} px and “Who's coming” "
+           f"{where['people']} px; the screen is {where['screen']} px high")
+    return where
+
+
 TOP_JS = ("const h = document.querySelector('#app-header').getBoundingClientRect(), n = document.querySelector('#app-nav').getBoundingClientRect();"
           " return { header: Math.round(h.height), menu: Math.round(n.height),"
           " content: Math.round(document.querySelector('#app').getBoundingClientRect().top + window.scrollY) }")
@@ -1257,12 +1270,12 @@ def organiser(c):
             r.check(not b.exists("#app-nav .app-nav-list a"), "a visitor is shown a menu")
             r.check(b.exists('#app-header a[href^="#/sign-in"]') and b.exists("#app-header [data-lang-switch]"),
                     "the top row does not have Sign in and the language switch")
-            top = b.js(TOP_JS)
-            r.note(f"the top of the page: the row is {top['header']} px tall, the menu {top['menu']} px, and the page's own content starts {top['content']} px down")
-            r.check(top["content"] <= 110, "the page's content starts more than 110 px down")
+            r.check(b.js(TOP_JS)["content"] <= 110, "the page's content starts more than 110 px down")
             r.check(not b.exists("#app-footer [data-account]"), "a visitor is shown an account at the foot of the page")
         else:
             r.check(b.exists('#app-nav a[href="#/sessions"]'), "the menu has no Sessions link")
+        top = b.js(TOP_JS)
+        r.note(f"the top of the page: the header is {top['header']} px tall, the menu {top['menu']} px, and the page's own content starts {top['content']} px down")
         r.note("first page heading: " + b.text("#app h1"))
         r.note("menu: " + " · ".join(b.js("return [...document.querySelectorAll('#app-nav .app-nav-list a')].map((a) => a.textContent.trim())")))
     r.step("Open the app" + (" (the screens are on for everyone; the old preview address is used)" if shipped_on else " with the preview address"), b, first_look, full=True)
@@ -1293,14 +1306,16 @@ def organiser(c):
     def admin():
         c.sql(f"update public.profiles set roles = array_append(roles, 'admin') where email = '{ORGANISER}' and not ('admin' = any(roles))")
         r.note("the owner's one-time step, done in SQL: this account was made the first admin")
+        top = b.js(TOP_JS)
+        r.note(f"signed in, the top of the page: the header is {top['header']} px tall, the menu {top['menu']} px, and the content starts {top['content']} px down")
         if FEATURES["slim_top"]:
-            top = b.js(TOP_JS)
-            r.note(f"signed in, the top of the page: the row is {top['header']} px tall, the menu {top['menu']} px, and the content starts {top['content']} px down")
             r.check(top["content"] <= 110, "signed in, the page's content starts more than 110 px down")
             r.check(not b.exists("#app-header a[href='#/sign-out']") and not b.exists("#app-nav button"), "Sign out or a button still stands at the top of the page")
             r.note("the foot of the page: " + b.js(FOOT_JS))
         refresh_access(c, b)
         admin_places(b, True, "the admin pages after Refresh my access")
+        top = b.js(TOP_JS)
+        r.note(f"an admin, after Refresh my access: the header is {top['header']} px tall, the menu {top['menu']} px, and the content starts {top['content']} px down")
         r.note("menu: " + " · ".join(b.js("return [...document.querySelectorAll('#app-nav .app-nav-list a')].map((a) => a.textContent.trim())")))
         if FEATURES["manage_menu"]:
             places = b.js("return [...document.querySelectorAll('[data-manage] .app-manage-list li')].map((li) => li.innerText.replace(/\\s+/g, ' ').trim())")
@@ -1417,6 +1432,9 @@ def member(c):
     def training():
         nav(c, b, "#/sessions")
         open_session(c, b, "Tuesday training")
+        where = where_note(r, b)
+        if FEATURES["sessions_first"]:
+            r.check(where["button"] < where["people"] and where["button"] <= where["screen"] // 2, "the sign-up button is not in the upper half of the first screen")
         act(c, b, lambda: b.click('[data-session-action="sign_up"]'), "You're in")
         people = people_on_page(b)
         r.note("who's coming: " + json.dumps(people))
@@ -1426,6 +1444,9 @@ def member(c):
     def join():
         nav(c, b, "#/sessions")
         open_session(c, b, "Thursday pickup")
+        where = where_note(r, b)
+        if FEATURES["sessions_first"]:
+            r.check(where["button"] <= where["screen"] // 2 and where["people"] <= where["screen"], "the team buttons and the list do not start on the first screen")
         black = teams_on_page(b)["Black"]
         act(c, b, lambda: b.click(f'[data-session-action="join_team"][data-team-id="{black}"]'), "You're in")
         r.note("teams: " + json.dumps(people_on_page(b)))
@@ -2237,6 +2258,8 @@ def switched_on(c):
                " && document.querySelector('[data-sessions-list]').textContent.trim().length > 0", 30, "the list")
         rows = b.js("return [...document.querySelectorAll('[data-session-row]')].map((x) => x.innerText.replace(/\\s+/g, ' ').trim())")
         r.note("on the list: " + (" / ".join(rows) or b.text("[data-sessions-list]")))
+        r.note("the first session of the list starts " + str(b.js("const e = document.querySelector('[data-session-row]');"
+               " return e ? Math.round(e.getBoundingClientRect().top + window.scrollY) : null")) + " px down")
         if "sessions" in c.done:
             r.check(len(rows) >= 2, "sessions are published but the list does not show them")
             fielded = [row for row in rows if "Fair Oaks Park Field 2" in row]
