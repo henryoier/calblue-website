@@ -25,6 +25,7 @@ import { html, mount } from "../js/dom.js";
 import { presetsBlock } from "./presets.js";
 import { PICKUP_LIMITS, PICKUP_SESSION_TYPES, PICKUP_TEAM_LIMITS, validatePickupDetails, pickupLocalInput, pickupShiftLocal,
   pickupTeams } from "../js/pickup.js";
+import { sessionClockText, sessionDayText } from "../js/sessions.js";
 
 // ---------------------------------------------------------------------------------------------
 // Words
@@ -99,7 +100,43 @@ function pickupFieldError(name) {
   return html`<p id="pickup-${name}-error" class="app-pickup-field-error" data-pickup-field-error="${name}" hidden></p>`;
 }
 
+/**
+ * Manage sessions, with the session screens on. The page is its heading, the way to create a
+ * session, and the sessions. The form for one session opens above the list and takes no room
+ * until it is opened. Reload stands after the list, with the page buttons. (The owner's request
+ * of 2026-12-08: this page showed too much.)
+ */
+function pickupSessionsPageTemplate() {
+  return html`
+    <section class="app-pickup app-pickup-sessions" aria-labelledby="pickup-heading">
+      <header class="app-sessions-head">
+        <h1 id="pickup-heading">Manage sessions</h1>
+        <p class="app-muted">Training, pickup and games are managed here. Members sign up on the Sessions page once a session is published.</p>
+      </header>
+      <div class="app-pickup-actions">
+        <button type="button" class="app-button app-pickup-primary" data-pickup-action="new">Create a session</button>
+        <a href="#/manage/drafts" data-pickup-drafts>Drafts from the schedule</a>
+      </div>
+      <div data-pickup-presets></div>
+      <p data-pickup-status role="status" aria-live="polite" tabindex="-1"></p>
+      <div data-pickup-error class="app-error" role="alert" tabindex="-1" hidden></div>
+      <section class="app-state" data-pickup-editor tabindex="-1" aria-label="Session details" hidden></section>
+      <section class="app-pickup-listing" aria-labelledby="pickup-list-title">
+        <h2 id="pickup-list-title">Sessions</h2>
+        <div data-pickup-list aria-busy="true"></div>
+        <nav class="app-pickup-actions" aria-label="Session pages">
+          <button type="button" class="app-button" data-pickup-action="previous">Previous page</button>
+          <p data-pickup-page></p>
+          <button type="button" class="app-button" data-pickup-action="next">Next page</button>
+          <button type="button" class="app-button" data-pickup-action="reload">Reload games</button>
+        </nav>
+      </section>
+    </section>
+  `;
+}
+
 function pickupPageTemplate(sessions) {
+  if (sessions) return pickupSessionsPageTemplate();
   return html`
     <section class="app-pickup" aria-labelledby="pickup-heading">
       <header class="app-state">
@@ -130,12 +167,47 @@ function pickupPageTemplate(sessions) {
   `;
 }
 
-/** One game of the list, with the buttons its state allows. With sessions: its type, a copy button and its teams. */
+/**
+ * One session of Manage sessions, with the session screens on: a card. What it is and when, in
+ * three lines; then the one thing most often done with it in its state (a draft is published, a
+ * published session's list is opened), Edit, and the rest under "More".
+ */
+function pickupSessionRowTemplate(row, venues, presets = false) {
+  const venue = row.venue_id ? venues.find((item) => item.id === row.venue_id) : null;
+  const place = [venue ? pickupOptionLabel(venue, "venue") : null, row.field_label || null].filter(Boolean).join(" · ") || "Place to be confirmed";
+  const act = (action, label, filled = false) => html`<button type="button" class="app-button${filled ? " app-pickup-primary" : ""}"
+    data-pickup-action="${action}" data-pickup-id="${row.id}">${label}</button>`;
+  return html`
+      <li class="app-pickup-row" data-pickup-row="${row.id}">
+        <p class="app-pickup-row-top"><span class="app-sessions-type" data-pickup-type>${pickupTypeLabel(row.game_type)}</span>
+          <strong data-pickup-state>${pickupStatus(row.status)}</strong></p>
+        <h3>${pickupTitle(row)}</h3>
+        <p data-pickup-when>${sessionDayText(row)} · ${sessionClockText(row.start_time, row.timezone, true)} · ${place}</p>
+        ${row.teams?.length ? html`<p data-pickup-teams-line>Teams: ${row.teams.map((team) => `${team.name} ${team.taken}/${team.capacity}`).join(" · ")}</p>` : null}
+        ${row.status === "cancelled" ? html`<p class="app-pickup-reason">Cancellation reason: ${row.cancellation_reason || "Not recorded"}</p>` : null}
+        <div class="app-pickup-actions">
+          ${row.status === "draft" ? act("publish", "Review publication", true) : null}
+          ${["published", "reg_closed"].includes(row.status)
+            ? html`<a class="app-button app-sessions-primary" href="#/sessions/${row.id}" data-pickup-session-page>Open the list</a>` : null}
+          ${act("open", pickupEditable(row) ? "Edit details" : "View details")}
+          <details class="app-pickup-more" data-pickup-more><summary>More</summary>
+            <div class="app-pickup-actions">
+              ${row.status === "published" ? act("close", "Close registration") : null}
+              ${pickupEditable(row) ? act("cancel", "Cancel game") : null}
+              ${act("copy", "Copy to a new date")}
+              ${presets ? act("preset", "Save as a preset") : null}
+            </div>
+          </details>
+        </div>
+      </li>`;
+}
+
+/** One game of the list, with the buttons its state allows. With the session screens on, a row is drawn by pickupSessionRowTemplate. */
 function pickupRowTemplate(row, venues, sessions, presets = false) {
+  if (sessions) return pickupSessionRowTemplate(row, venues, presets);
   const venue = row.venue_id ? venues.find((item) => item.id === row.venue_id) : null;
   return html`
       <li class="app-pickup-row">
-        ${sessions ? html`<p class="app-sessions-type" data-pickup-type>${pickupTypeLabel(row.game_type)}</p>` : null}
         <h3>${pickupTitle(row)}</h3><p><strong>${pickupStatus(row.status)}</strong></p>
         <p>Gather: ${pickupClockText(row.gather_time, row.timezone)}<br>Kick-off: ${pickupClockText(row.start_time, row.timezone)}</p>
         <p>${venue ? pickupOptionLabel(venue, "venue") : "No saved venue"}${row.field_label ? ` · ${row.field_label}` : ""}</p>
@@ -145,12 +217,7 @@ function pickupRowTemplate(row, venues, sessions, presets = false) {
           ${row.status === "draft" ? html`<button type="button" class="app-button" data-pickup-action="publish" data-pickup-id="${row.id}">Review publication</button>` : null}
           ${row.status === "published" ? html`<button type="button" class="app-button" data-pickup-action="close" data-pickup-id="${row.id}">Close registration</button>` : null}
           ${pickupEditable(row) ? html`<button type="button" class="app-button" data-pickup-action="cancel" data-pickup-id="${row.id}">Cancel game</button>` : null}
-          ${sessions ? html`<button type="button" class="app-button" data-pickup-action="copy" data-pickup-id="${row.id}">Copy to a new date</button>` : null}
-          ${sessions && presets ? html`<button type="button" class="app-button" data-pickup-action="preset" data-pickup-id="${row.id}">Save as a preset</button>` : null}
         </div>
-        ${sessions && row.teams?.length ? html`<p data-pickup-teams-line>Teams: ${row.teams.map((team) => `${team.name} ${team.taken}/${team.capacity}`).join(" · ")}</p>` : null}
-        ${sessions && ["published", "reg_closed"].includes(row.status)
-          ? html`<p><a href="#/sessions/${row.id}" data-pickup-session-page>Open its page: who is coming, and Share</a></p>` : null}
       </li>`;
 }
 
@@ -323,6 +390,8 @@ export function pickupView(mainEl, { service, context = {}, sessions = false, pr
     clearInputs(panel); editor = null;
     mount(panel, html`<h2>Game details</h2><p>Create a draft or open a game above. Unsaved details stay only on this page; leaving it or signing out discards them.</p>`);
     panel.setAttribute("aria-busy", "false");
+    // With the session screens on the form stands above the list, and is not there until it is opened.
+    panel.hidden = sessions === true;
   }
 
   /** Switches every button on or off for the state the screen is in. Called after each change of state. */
@@ -344,8 +413,21 @@ export function pickupView(mainEl, { service, context = {}, sessions = false, pr
 
   function renderRows() {
     page.textContent = `Page ${Math.floor(offset / PICKUP_LIMITS.page) + 1} · ${rows.length} shown`;
-    mount(list, rows.length ? html`<ul class="app-pickup-rows">${rows.map((row) => pickupRowTemplate(row, options.venues, sessions, Boolean(presetsPart)))}</ul>`
-      : html`<p>No pickup games on this page. Create a draft to start.</p>`);
+    const items = (group) => html`<ul class="app-pickup-rows">${group.map((row) => pickupRowTemplate(row, options.venues, sessions, Boolean(presetsPart)))}</ul>`;
+    if (!sessions) {
+      mount(list, rows.length ? items(rows) : html`<p>No pickup games on this page. Create a draft to start.</p>`);
+      return;
+    }
+    // The database hands over a page of sessions, the newest created first. On the page, what is
+    // still to come stands first, the soonest at the top; what has kicked off is folded away,
+    // the latest first.
+    const kickoff = (row) => Date.parse(pickupText(row.start_time).replace(/\.\d+/, "")) || 0;
+    const coming = rows.filter((row) => !pickupHasStarted(row)).sort((one, other) => kickoff(one) - kickoff(other));
+    const past = rows.filter((row) => pickupHasStarted(row)).sort((one, other) => kickoff(other) - kickoff(one));
+    mount(list, !rows.length ? html`<p>No sessions on this page. Create a draft to start.</p>` : html`
+      ${coming.length ? html`<h3 class="app-pickup-group" data-pickup-coming>Coming up</h3>${items(coming)}`
+        : html`<p class="app-muted" data-pickup-none-coming>Nothing on this page is still to come.</p>`}
+      ${past.length ? html`<details class="app-pickup-past" data-pickup-past><summary>Past sessions (${past.length})</summary>${items(past)}</details>` : null}`);
   }
 
   function checkedOptions(value) {
@@ -510,6 +592,7 @@ export function pickupView(mainEl, { service, context = {}, sessions = false, pr
       }
       catch { emptyEditor(); announce("The game details could not be opened safely. Reload games and try again.", true, true); }
     }
+    if (editor) panel.hidden = false;
     controls(); panel.focus();
   }
 
@@ -526,6 +609,7 @@ export function pickupView(mainEl, { service, context = {}, sessions = false, pr
     }
     editor = { kind: "transition", row: { ...row }, action, busy: false, uncertain: false };
     mount(panel, pickupConfirmTemplate(row, action));
+    panel.hidden = false;
     announce(""); controls(); panel.focus();
   }
 
