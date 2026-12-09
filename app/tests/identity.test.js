@@ -65,6 +65,93 @@ function submitIdentity(form) {
   return event;
 }
 
+testAsync("[identity] the short page: the heading, the person's own identity, and a form of names, picture and contact; the rest is under More details", async (t) => {
+  const service = identityService({ list: async () => ({ own: identityRow(), children: [] }) });
+  await withIdentity({ service, simple: true }, async (view) => {
+    // The page starts with its heading: no card of explanations.
+    const header = view.main.querySelector("header");
+    t.equal(header.textContent.replace(/\s+/g, " ").trim(), "My identity");
+    t.equal(header.classList.contains("app-state"), false);
+    t.equal(view.main.querySelector(".app-eyebrow"), null);
+    // The identity is its picture and its name: no verification state, positions, number or roster state.
+    const card = view.main.querySelector(".app-identity-card");
+    t.equal(card.querySelector("h3").textContent, "Demo Member");
+    t.equal(card.querySelector(".app-identity-badge"), null);
+    t.assert(!card.textContent.includes("Positions:") && !card.textContent.includes("roster"), card.textContent);
+    // An account with no child is not shown a section for children.
+    t.equal(view.main.querySelector("#identity-children-title"), null);
+    t.equal(view.button("create-child"), null);
+    // The panel for the form takes no room until an identity is opened.
+    const panel = view.main.querySelector("[data-identity-detail]");
+    t.equal(panel.hidden, true);
+    // Reading the list again is not offered while the list is there; its button stands after everything else.
+    const list = view.main.querySelector("[data-identity-list]");
+    const toolbar = view.main.querySelector(".app-identity-toolbar");
+    t.equal(toolbar.hidden, true);
+    t.assert(toolbar.contains(view.button("reload")));
+    t.assert(Boolean(list.compareDocumentPosition(toolbar) & Node.DOCUMENT_POSITION_FOLLOWING), "after the list");
+
+    view.button("open").click();
+    await settleIdentity();
+    t.equal(panel.hidden, false);
+    const more = view.form().querySelector("[data-identity-more]");
+    const names = (root) => [...root.querySelectorAll("input[name], textarea[name]")].map((field) => field.name).join(",");
+    t.equal(more.open, false);
+    t.equal(more.querySelector("summary").textContent, "More details");
+    t.equal(names(more), "legal_name,date_of_birth,default_positions,preferred_number,jersey_size,"
+      + "emergency_contact_name,emergency_contact_phone,medical_notes,is_public");
+    t.equal(names(view.form()).split(",").filter((name) => !names(more).split(",").includes(name)).join(","),
+      "display_name,chinese_name,wechat_id,phone");
+    t.equal(view.form().querySelector("[data-identity-picture]").closest("details"), null, "the picture is not folded away");
+    // Who sees the private details is said where those details are.
+    t.assert(more.textContent.includes("Private details are available to the person"), more.textContent.slice(0, 200));
+    t.equal(view.input("legal_name").value, "PRIVATE LEGAL NAME", "what is folded away is still filled in");
+    // A number the browser itself refuses, in a folded field: the part opens, so that the browser
+    // can point at the field. Nothing is sent.
+    view.input("preferred_number").value = "500";
+    submitIdentity(view.form());
+    await settleIdentity();
+    t.equal(more.open, true);
+    t.equal(service.calls.update.length, 0);
+    // A problem the app finds in a folded field opens the part too, and puts the keyboard in the field.
+    more.open = false;
+    view.input("preferred_number").value = "7";
+    view.input("default_positions").value = "x".repeat(400);
+    submitIdentity(view.form());
+    await settleIdentity();
+    t.equal(service.calls.update.length, 0);
+    t.equal(more.open, true);
+    t.equal(document.activeElement, view.input("default_positions"));
+  });
+  // A list that cannot be read: the short page says so and offers to read it again.
+  const failing = identityService({ list: async () => { throw new Error("offline"); } });
+  await withIdentity({ service: failing, simple: true }, async (view) => {
+    t.equal(view.main.querySelector(".app-identity-toolbar").hidden, false);
+    t.equal(view.button("reload").disabled, false);
+    t.assert(view.main.querySelector("[data-identity-list]").textContent.includes("Reload identities"));
+  });
+  // An account that manages a child still has the child's identity on the short page.
+  const parent = identityService({ list: async () => ({ own: identityRow(), children: [identityRow(CHILD_ID)] }) });
+  await withIdentity({ service: parent, simple: true }, async (view) => {
+    t.equal(view.main.querySelector("#identity-children-title").textContent, "Children you manage");
+    t.equal(view.main.querySelectorAll(".app-identity-card").length, 2);
+  });
+  // Without `simple` the page is the long one, as it was.
+  await withIdentity({ service: identityService({ list: async () => ({ own: identityRow(), children: [] }) }) }, async (view) => {
+    t.equal(view.main.querySelector("header").classList.contains("app-state"), true);
+    t.equal(view.main.querySelector("#identity-children-title").textContent, "Children you manage");
+    t.equal(view.main.querySelector("[data-identity-detail]").hidden, false);
+    t.equal(view.main.querySelector(".app-identity-toolbar").hidden, false);
+    t.assert(view.main.querySelector(".app-identity-card").textContent.includes("Positions:"));
+    view.button("open").click();
+    await settleIdentity();
+    t.equal(view.form().querySelector("[data-identity-more]"), null);
+    t.equal([...view.form().querySelectorAll("input[name], textarea[name]")].map((field) => field.name).join(","),
+      "display_name,chinese_name,legal_name,date_of_birth,default_positions,preferred_number,jersey_size,wechat_id,phone,"
+      + "emergency_contact_name,emergency_contact_phone,medical_notes,is_public");
+  });
+});
+
 testAsync("[identity view] member and guardian decision notes are private, escaped and read-only", async (t) => {
   const reason = '<img src=x onerror="alert(1)"> Please confirm your name.';
   for (const id of [SELF_ID, CHILD_ID]) {

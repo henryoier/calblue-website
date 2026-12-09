@@ -116,7 +116,8 @@ export function createApp({ root = document, session = defaultSession, loadClien
     // A password for this account, where passwords are on. The password goes straight to the Auth service.
     const setPassword = passwordSignIn === true && identityClient && typeof authFlow.setPassword === "function"
       ? (password) => authFlow.setPassword(identityClient, password) : null;
-    return identityView(mainEl, { service, context, sessions: sessionsEnabled === true, league, setPassword,
+    // With the session screens on, the page is the short one of the first version.
+    return identityView(mainEl, { service, context, sessions: sessionsEnabled === true, simple: sessionsEnabled === true, league, setPassword,
       email: session.getSession()?.user?.email || "" });
   }
 

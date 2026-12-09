@@ -390,6 +390,10 @@ body {
 .app-identity-picture-row .app-avatar { width: 4rem; height: 4rem; font-size: 1.25rem; flex: none; }
 .app-identity-picture p { margin: 0.35rem 0 0; }
 .app-identity-detail { min-width: 0; }
+/* The short page: what is rarely set is folded under "More details". */
+.app-identity-more { margin-block: 0.5rem 1rem; }
+.app-identity-more > summary { cursor: pointer; font-weight: 600; color: var(--app-link); padding-block: 0.65rem; }
+.app-identity-more > .app-identity-fields { margin-top: 0.5rem; }
 .app-identity fieldset { padding: 0; margin: 1rem 0; border: 0; min-width: 0; }
 .app-identity legend { font-weight: 700; padding: 0 0 1rem; }
 .app-identity-fields { display: grid; gap: 1.15rem; min-width: 0; }
