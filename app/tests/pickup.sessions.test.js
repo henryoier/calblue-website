@@ -1,6 +1,6 @@
 import { pickupView } from "../views/pickup.js";
 import { testAsync } from "./runner.js";
-import { pickupTestRow, pickupTestService, pickupTestSettle, pickupTestSubmit } from "./pickup.test.js";
+import { pickupTestFill, pickupTestRow, pickupTestService, pickupTestSettle, pickupTestSubmit } from "./pickup.test.js";
 
 // Native DOM tests for the management screen with sessions switched on. Invented service doubles;
 // no Auth, RPC, database or network call.
@@ -141,6 +141,58 @@ testAsync("[manage sessions] without the switch the screen is the pickup screen,
     t.equal(view.main.querySelector("[data-pickup-drafts]"), null);
     view.button("new").click();
     t.equal(view.field("game_type"), null);
+  });
+});
+
+testAsync("[manage sessions] the form starts with what every session needs; the rest is under More options, open when the session has any of it", async (t) => {
+  const bare = typed(1, "pickup", { title: "Invented bare pickup", gather_time: null, end_time: null, kit_color: null });
+  const full = typed(2, "training", { title: "Invented full training" });   // it has a gather time, an end and a kit
+  const noted = typed(3, "pickup", { title: "Invented noted pickup", gather_time: null, end_time: null, kit_color: null, notes: "Bring both shirts" });
+  await withManage({ service: pickupTestService([bare, full, noted]), sessions: true }, async (view) => {
+    const names = (root) => [...root.querySelectorAll("input[name], select[name], textarea[name]")].map((field) => field.name).join(",");
+    const more = () => view.main.querySelector("[data-pickup-options]");
+    // A new draft: five fields and the teams. The other ten are folded away.
+    view.button("new").click();
+    t.equal(more().open, false);
+    t.equal(more().querySelector("summary").textContent, "More options");
+    t.equal(names(more()), "team_id,venue_id,timezone,gather_time,end_time,registration_opens_at,registration_closes_at,kit_color,fee_override,notes");
+    t.equal(names(view.form()).split(",").filter((name) => !names(more()).split(",").includes(name)).join(","),
+      "game_type,title,field_label,start_time,capacity");
+    t.assert(Boolean(view.form().querySelector("[data-pickup-teams]").compareDocumentPosition(more()) & Node.DOCUMENT_POSITION_FOLLOWING),
+      "the teams come before what is folded away");
+    for (const field of view.form().querySelectorAll("input[name], select[name], textarea[name]")) {
+      t.assert(view.form().querySelector(`label[for="${field.id}"]`), `${field.name} has its label`);
+    }
+    // A problem in a folded field opens the part and puts the keyboard in the field.
+    pickupTestFill(view.form(), { end_time: "2030-06-15T12:00" });
+    pickupTestSubmit(view.form());
+    await pickupTestSettle();
+    t.equal(more().open, true);
+    t.equal(document.activeElement, view.field("end_time"));
+    t.equal(view.main.querySelector('[data-pickup-field-error="end_time"]').textContent, "End time must be after the start.");
+    view.button("discard").click();
+    // A session with none of it: folded. A session with a gather time, an end and a kit: open. One with notes: open.
+    view.button("open", bare.id).click();
+    t.equal(more().open, false);
+    view.button("discard").click();
+    view.button("open", noted.id).click();
+    t.equal(more().open, true);
+    t.equal(view.field("notes").value, "Bring both shirts");
+    view.button("discard").click();
+    view.button("open", full.id).click();
+    t.equal(more().open, true);
+    t.equal(view.field("kit_color").value, "Blue");
+    view.button("discard").click();
+    // A copy starts as the session it is copied from.
+    view.button("copy", full.id).click();
+    t.equal(more().open, true);
+  });
+  // Without the session screens the form is as it was: every field in one list.
+  await withManage({ service: pickupTestService([pickupTestRow(1)]) }, async (view) => {
+    view.button("new").click();
+    t.equal(view.main.querySelector("[data-pickup-options]"), null);
+    t.equal([...view.form().querySelectorAll("input[name], select[name], textarea[name]")].map((field) => field.name).join(","),
+      "team_id,venue_id,timezone,title,field_label,gather_time,start_time,end_time,capacity,registration_opens_at,registration_closes_at,kit_color,fee_override,notes");
   });
 });
 

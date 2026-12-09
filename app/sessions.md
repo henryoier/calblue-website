@@ -167,6 +167,20 @@ newest created first: six sessions were 5000 pixels on a phone.
   Save as a preset are under **More** (`details[data-pickup-more]`).
 - Without the session screens (`sessions: false`) the page is the pickup page it was.
 
+## The session form: five fields first
+
+The form to create or change a session was sixteen fields in a row. With the session screens on
+it starts with what every session needs: the type, the name, the place, the kick-off and the
+limit; then the teams. The other ten (the organising team, a saved venue, the time zone, when to
+be there, the end, when sign-up opens and closes, the kit, a fee of its own, the notes) are under
+**More options** (`details[data-pickup-options]` in `views/pickup.js`).
+
+- The part starts **open** for a session that has any of what it holds (`pickupHasOptions`), so
+  that what is set is seen; for a new draft it starts closed. A copy and a draft from a preset
+  start as the session they come from.
+- A problem in a folded field opens the part before the keyboard is put in the field.
+- Nothing about saving changed: the same fields are sent, whether they were looked at or not.
+
 ## Attendance: what each player owes
 
 The owner's request of 2026-12-08 names the third thing the app is for: the season's attendance,
