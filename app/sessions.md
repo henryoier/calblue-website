@@ -25,21 +25,39 @@ the try-out.
 | `#/admin/admins` | Admins | `views/admins.js` |
 | `#/manage` | Every signed-in account | `views/manage.js`: the one page that links to the six above it and to Verify players |
 
-## The menu
+## The top of every page, and the menu
 
-With the session screens on, the menu is short: **Home** and **Sessions** for everyone,
-**My identity** for a signed-in account, and **Manage** for an admin. The owner asked for this on
-2026-12-03: an admin's menu had twelve entries, one for each screen.
+The owner's request of 2026-12-08: the pages showed too much, and what people come for (signing
+up, running sessions, the season's attendance) was not in front. On a phone the signed-in top of
+every page was 320 to 420 pixels: a two-row header, the menu, and a note with a button about
+refreshing access. It is now two short rows, about 100 pixels:
+
+- **One row** with the club's name, the language switch, and for a visitor **Sign in**
+  (`renderLayout` in `js/layout.js`). The switch is put into `.app-header-lang`, the element
+  `app/index.html` names in `data-lang-switch-in`.
+- **The menu**, for an account. A visitor has one page, the list, so no menu is drawn.
+- **The account is at the foot of the page:** who is signed in, **Sign out**, and **Refresh my
+  access** with what it answers. Refreshing access is for someone an admin has just given a role;
+  the role is in the account's token, which is otherwise renewed within the hour. A page the
+  account may not open ("You do not have access") says where the button is.
+
+**The app opens on the list of sessions.** With the session screens on there is no Home page:
+`#/` draws the list, as `#/sessions` does, and the club's name leads there. The Home page
+(`views/home.js`) exists only while the screens are off.
+
+With the session screens on, the menu is short: **Sessions** for everyone, **My identity** for a
+signed-in account, and **Manage** for an admin. The owner asked for the short menu on 2026-12-03:
+an admin's menu had twelve entries, one for each screen.
 
 Manage is one page. It shows an admin six places: Manage sessions, Run sessions, Attendance, Fees,
-Admins and Verify players. Anyone else who is signed in reaches the page from the home page and is
+Admins and Verify players. Anyone else who is signed in reaches the page by its address and is
 shown the first two, which a team's organisers also use; their grants live in the database, so
 the page cannot know who they are and says so in one line. Each screen still refuses whoever has
 no right to it. The Payments, Audit log and Clubs & teams pages, which hold no screen yet, are no
 longer linked from anywhere; their addresses still answer.
 
-The menu marks the entry the open page belongs to (`navSection` in `js/layout.js`): a session's
-page belongs to Sessions, and everything opened from Manage belongs to Manage.
+The menu marks the entry the open page belongs to (`navSection` in `js/layout.js`): the first
+page and a session's page belong to Sessions, and everything opened from Manage belongs to Manage.
 
 With the session screens off, the menu is as it was before them: one entry for each screen.
 

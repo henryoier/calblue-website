@@ -17,10 +17,11 @@ check-in and billing remain placeholders.
   restores the login and reloads the signed-in account's own profile.
 - Blank `display_name` is valid: the app uses the account email and explains that editing comes later.
   The existing database trigger creates the profile; the browser does not insert rows or assign roles.
-- **Refresh my access**, visible while signed in, refreshes the JWT and reevaluates navigation and
-  the current route. Role changes are not immediate until token refresh. RLS remains authoritative;
-  hiding a navigation item is not authorization.
-- **Sign out** clears this device's session and cached account/profile state after confirmation.
+- **Refresh my access**, at the foot of every page while signed in, refreshes the JWT and
+  reevaluates navigation and the current route. Role changes are not immediate until token
+  refresh. RLS remains authoritative; hiding a navigation item is not authorization.
+- **Sign out**, at the foot of every page beside the account's name, clears this device's session
+  and cached account/profile state after confirmation.
   It does not revoke other devices' sessions. A failed sign-out never claims success.
 
 ## Important behavior

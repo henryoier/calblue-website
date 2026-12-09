@@ -46,9 +46,8 @@ window.CALBLUE_ZH = {
     "Payments": "缴费",
     "Audit log": "审计日志",
     "Clubs & teams": "俱乐部与球队",
-    "You are signed out.": "你还没有登录。",
     "Sign in with an email link": "用邮件链接登录",
-    "Role changes take effect when your access token refreshes. If an administrator changed your roles, refresh here.": "角色变更要等访问令牌刷新后才生效。如果管理员改了你的角色，请在这里刷新。",
+    "Access changed by an admin?": "管理员改了你的权限？",
     "Refresh my access": "刷新我的权限",
     "© CalBlue Soccer Club ·": "© CalBlue 足球俱乐部 · ",
     "Public site": "公开网站",
@@ -62,8 +61,6 @@ window.CALBLUE_ZH = {
 
     // ---- Home (app/views/home.js) ----------------------------------------------------------------
     "CalBlue members": "CalBlue 成员",
-    "Sign up for training, pickup and games, and see who is coming.": "报名参加训练、野球和比赛，看看都有谁来。",
-    "See the sessions": "查看活动",
     "Signed in as": "当前登录：",
     "admin": "管理员",
     "player": "球员",
@@ -349,6 +346,7 @@ window.CALBLUE_ZH = {
     "Go to sign in": "去登录",
     "You do not have access": "你没有权限",
     "Your current role does not permit this screen.": "你当前的角色不能打开这个页面。",
+    "If an admin has just given you access, press \"Refresh my access\" at the bottom of this page.": "如果管理员刚给了你权限，请点页面底部的“刷新我的权限”。",
     "Back to members home": "返回成员首页",
     "Page not found": "找不到页面",
     "Not found": "找不到页面",
@@ -481,7 +479,7 @@ window.CALBLUE_ZH = {
     "you": "你",
     "Remove admin": "取消管理员",
     "Make someone an admin": "任命管理员",
-    "Someone has to sign in to the app once before they can be made an admin. After the change they use \"Refresh my access\", or sign out and in again, to get the admin screens.": "对方需要先登录过一次应用，才能被任命为管理员。任命之后，对方点“刷新我的权限”，或者退出后重新登录，就能看到管理员页面。",
+    "Someone has to sign in to the app once before they can be made an admin. After the change they press \"Refresh my access\" at the bottom of any page, or sign out and in again, to get the admin screens.": "对方需要先登录过一次应用，才能被任命为管理员。任命之后，对方点任意页面底部的“刷新我的权限”，或者退出后重新登录，就能看到管理员页面。",
     "Find an account by name or email": "按名字或邮箱找账号",
     "The name is the one the person shows on the sign-up lists, or their Chinese name. Results appear as you type.": "名字指的是对方在报名名单上显示的名字，也可以是中文名。边输入边显示结果。",
     "Type at least two letters of the name or email, or one Chinese character.": "请至少输入名字或邮箱的两个字母，或一个汉字。",
@@ -814,7 +812,6 @@ window.CALBLUE_ZH = {
   },
 
   "blocks": [
-    { "en": ["You are signed out.", "Sign in with an email link", "."], "zh": ["你还没有登录。", "用邮件链接登录", "。"] },
     { "en": ["Sign up on the", "Sessions page", "."], "zh": ["请到", "活动列表", "报名。"] },
     { "en": ["To sign up with your account, first add your player profile in", "My identity", "."], "zh": ["要用账号报名，请先到", "我的资料", "添加球员资料。"] },
     { "en": ["You are asked this once. The name is saved with your account, and from then on one tap signs you up. You can change it in", "My identity", "."], "zh": ["只问这一次。名字会保存到你的账号里，以后一键就能报名。可以在", "我的资料", "里修改。"] },

@@ -231,10 +231,12 @@ export function createApp({ root = document, session = defaultSession, loadClien
   const renderFees = (_params, _query, context) => sessionAdminScreen(feesView, createFees, context);
 
   const routes = [
-    { pattern: "/", title: "Home", view: () => homeView(mainEl, {
-      profile: session.getProfile(), roles: session.getRoles(),
-      authenticated: session.isAuthenticated(), session: session.getSession(), sessionsEnabled,
-    }) },
+    // With the session screens on, the app opens on the list of sessions: there is no page before it.
+    sessionsEnabled === true ? { pattern: "/", title: "Sessions", view: renderSessions }
+      : { pattern: "/", title: "Home", view: () => homeView(mainEl, {
+        profile: session.getProfile(), roles: session.getRoles(),
+        authenticated: session.isAuthenticated(), session: session.getSession(),
+      }) },
     { pattern: "/sign-in", title: "Sign in", view: (_params, query, context) => signInView(mainEl, {
       authenticated: session.isAuthenticated(), signedOut: didSignOut && query.signedOut === "1",
       returnTo: safeReturnTo(query.returnTo), callbackError, context,

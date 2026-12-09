@@ -49,10 +49,12 @@ body {
   cursor: pointer;
 }
 
+/* The top of every page is one row: the club's name, the language switch, and for a visitor
+   "Sign in". The page's own content starts right under it (and under the menu, for an account). */
 .app-header {
   background: var(--navy, #071b3f);
   color: #fff;
-  padding: 0.75rem 1rem;
+  padding: 0.25rem 1rem;
 }
 .app-header-inner {
   max-width: var(--app-max);
@@ -60,9 +62,9 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 1rem;
+  gap: 0.75rem;
   min-width: 0;
+  min-height: 44px;
 }
 .app-brand {
   color: #fff;
@@ -74,33 +76,27 @@ body {
 .app-brand span { color: var(--cyan, #ffc51b); }
 .app-brand small { font-weight: 400; opacity: 0.7; margin-left: 0.4em; }
 
-.app-session {
+.app-header-tools {
   display: flex;
   gap: 0.5rem;
   align-items: center;
   justify-content: flex-end;
   min-width: 0;
-  max-width: 100%;
   margin-left: auto;
   font-size: 0.9rem;
 }
-.app-user {
-  min-width: 0;
-  max-width: min(18rem, 45vw);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.app-link { color: inherit; }
-.app-link-action {
+/* The language switch (i18n/lang.js puts it here). */
+.app-header-lang .lang-switch {
   display: inline-flex;
   min-height: 44px;
   align-items: center;
-  padding: 0.35rem 0.25rem;
-  white-space: nowrap;
-  text-decoration: underline;
-  text-underline-offset: 0.18em;
+  padding: 0 0.5rem;
+  color: #fff;
+  font-weight: 600;
+  text-decoration: none;
 }
+.app-header .app-link-primary { min-height: 36px; padding-block: 0.25rem; }
+.app-link { color: inherit; }
 .app-link-primary {
   background: var(--cyan, #ffc51b);
   color: var(--navy, #071b3f);
@@ -127,8 +123,10 @@ body {
 .app-nav {
   background: #fff;
   border-bottom: 1px solid #e5e7eb;
-  padding: 0.5rem 1rem;
+  padding: 0 1rem;
 }
+/* A visitor has one page, so no menu. */
+.app-nav[hidden] { display: none; }
 .app-nav-list {
   max-width: var(--app-max);
   margin: 0 auto;
@@ -175,13 +173,6 @@ body {
 .app-manage-list li { display: grid; gap: 0.15rem; padding: 0.75rem 0; border-top: 1px solid #e2e8f0; }
 .app-manage-list a { font-weight: 700; font-size: 1.05rem; min-height: 44px; display: inline-flex; align-items: center; justify-self: start; }
 .app-manage-list span { color: #475569; }
-.app-nav-hint {
-  max-width: var(--app-max);
-  margin: 0.25rem auto 0;
-  font-size: 0.85rem;
-  color: var(--app-muted);
-}
-
 .app-main {
   max-width: var(--app-max);
   margin: 0 auto;
@@ -191,7 +182,6 @@ body {
   overflow-wrap: anywhere;
 }
 .app-main a:not(.app-link-primary),
-.app-nav-hint a,
 .app-footer a {
   color: var(--app-link);
   text-decoration: underline;
@@ -260,6 +250,24 @@ body {
   background: #fff;
 }
 .app-footer a { color: var(--blue, #1268e8); }
+.app-footer p { margin: 0; }
+/* The account, at the foot of every page: who is signed in, signing out, and refreshing access. */
+.app-account { display: grid; gap: 0.1rem; justify-items: center; margin-bottom: 0.75rem; overflow-wrap: anywhere; }
+.app-account-action {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  padding: 0 0.25rem;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--blue, #1268e8);
+  text-decoration: underline;
+  text-underline-offset: 0.16em;
+  cursor: pointer;
+}
+.app-account-action:disabled { color: var(--app-muted); cursor: default; }
+.app-account [data-access-status]:empty { display: none; }
 
 .app-home-links { line-height: 1.8; }
 
@@ -411,13 +419,8 @@ body {
 
 /* 360px mobile-first is default; widen at 640px */
 @media (max-width: 400px) {
-  .app-header { padding: 0.65rem 0.75rem; }
+  .app-header { padding-inline: 0.75rem; }
   .app-header-inner { gap: 0.35rem; }
-  .app-session {
-    width: 100%;
-    justify-content: space-between;
-  }
-  .app-user { max-width: calc(100% - 5.5rem); }
   .app-nav { padding-inline: 0.75rem; }
   .app-main { padding-inline: 0.75rem; }
 }

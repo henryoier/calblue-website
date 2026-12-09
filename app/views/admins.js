@@ -31,7 +31,7 @@ export function adminsView(mainEl, { service, context = {}, self = null, league 
         <p class="app-eyebrow">Club</p><h1 id="admins-title">Admins</h1>
         <p>Admins create and publish sessions, run check-in, move and add players, set fees and make other admins.</p>
         <p class="app-muted">Someone has to sign in to the app once before they can be made an admin. After the change
-          they use "Refresh my access", or sign out and in again, to get the admin screens.</p>
+          they press "Refresh my access" at the bottom of any page, or sign out and in again, to get the admin screens.</p>
       </header>
       <p data-sessions-status role="status" aria-live="polite" tabindex="-1"></p>
       <div data-sessions-error class="app-error" role="alert" tabindex="-1" hidden></div>
