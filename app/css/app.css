@@ -493,6 +493,20 @@ body {
 .app-pickup [aria-invalid="true"] { border: 2px solid #991b1b; }
 .app-pickup-notes, .app-pickup-reason { white-space: pre-wrap; }
 @media (min-width: 640px) { .app-pickup-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* Manage sessions, with the session screens on: each session is a card. What is done most with it
+   is its first button; the rest is under "More". Past sessions are folded away. */
+.app-pickup-sessions .app-pickup-rows { display: grid; gap: 0.6rem; }
+.app-pickup-sessions .app-pickup-row { padding: 0.9rem 1rem; border: 1px solid #e5e7eb; border-radius: 0.5rem; background: #fff; }
+.app-pickup-sessions .app-pickup-row h3 { margin: 0.15rem 0 0.25rem; }
+.app-pickup-sessions .app-pickup-row > p { margin-block: 0.3rem; }
+.app-pickup-sessions .app-pickup-row .app-pickup-actions { margin-block: 0.5rem 0; }
+.app-pickup-row-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0.25rem 0.75rem; }
+.app-pickup-more > summary, .app-pickup-past > summary { cursor: pointer; font-weight: 600; color: var(--app-link); padding-block: 0.65rem; }
+.app-pickup-more[open] { flex-basis: 100%; }
+.app-main .app-pickup-group { margin: 0 0 0.5rem; font-size: 1rem; letter-spacing: 0; color: var(--app-muted); }
+.app-pickup-past { margin-top: 0.75rem; }
+.app-pickup-listing > h2 { margin-bottom: 0.5rem; }
+.app-main .app-pickup-listing > h2 { font-size: 1.15rem; }
 
 /* Sessions: the member list and one session. */
 /* One column that never grows past the screen: a wide table scrolls inside it instead. */

@@ -142,6 +142,26 @@ list of sessions with a card that introduced it.
   name") once the phone or the account has a name on the page. For whoever has none, the form is
   the way in and stands open.
 
+## Manage sessions: cards by date, one first button each
+
+Third step of the owner's request of 2026-12-08. The page listed every session with five or six
+buttons under each other, its times as stored ("2026-12-12 19:40 (America/Los_Angeles)"), the
+newest created first: six sessions were 5000 pixels on a phone.
+
+- The page is its heading, **Create a session**, the link to the drafts from the schedule, the
+  presets, and the sessions. The form for one session opens **above** the list and takes no room
+  until it is opened (`[data-pickup-editor]` is hidden while empty). Reload stands after the
+  list, with the page buttons.
+- **Coming up** first, the soonest at the top; **Past sessions** folded away, the latest first.
+  The database still hands over a page of twenty, the newest created first
+  (`list_managed_sessions`): the order is made on the page, within that page.
+- **A session is a card**: its type and state, its name, and "Sat, Dec 12 · 1:30 PM PST · Fair
+  Oaks Park Field 3". Its first button is what is done most in its state: **Review publication**
+  for a draft, **Open the list** (the session's own page, with who is coming and Share) for one
+  members can see. Then **Edit details**. Close registration, Cancel game, Copy to a new date and
+  Save as a preset are under **More** (`details[data-pickup-more]`).
+- Without the session screens (`sessions: false`) the page is the pickup page it was.
+
 ## The list of who is coming
 
 The names are in sign-up order and numbered, grouped by team in a session with teams. Each name

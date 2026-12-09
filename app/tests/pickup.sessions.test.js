@@ -41,10 +41,79 @@ testAsync("[manage sessions] a session members can see links to its own page, wh
     const links = [...view.main.querySelectorAll("[data-pickup-session-page]")];
     t.equal(links.map((link) => link.getAttribute("href")).join(),
       `#/sessions/${typed(2, "pickup").id},#/sessions/${typed(3, "training").id}`);
-    t.equal(links[0].textContent, "Open its page: who is coming, and Share");
+    t.equal(links[0].textContent, "Open the list");
+    t.assert(links[0].classList.contains("app-sessions-primary"), "for a session members can see, its list is the first thing to open");
   });
   await withManage({ service: pickupTestService([pickupTestRow(2, { status: "published" })]) }, async (view) => {
     t.equal(view.main.querySelector("[data-pickup-session-page]"), null, "the pickup screen without sessions has no such page");
+  });
+});
+
+testAsync("[manage sessions] the page is its heading, the way to create a session, and the sessions: coming up by date, past ones folded away", async (t) => {
+  const later = typed(1, "pickup", { title: "Invented later pickup", start_time: "2030-06-22T20:00:00Z", status: "published" });
+  const sooner = typed(2, "training", { title: "Invented sooner training", start_time: "2030-06-15T20:00:00Z" });
+  const old = typed(3, "pickup", { title: "Invented old pickup", start_time: "2020-06-15T20:00:00Z", status: "locked" });
+  const older = typed(4, "friendly", { title: "Invented older game", start_time: "2019-06-15T20:00:00Z", status: "cancelled", cancellation_reason: "Rain" });
+  await withManage({ service: pickupTestService([older, later, old, sooner]), sessions: true }, async (view) => {
+    // No card of introduction, and the form takes no room until it is opened.
+    t.equal(view.main.querySelector(".app-eyebrow"), null);
+    t.equal(view.main.querySelector("header.app-state"), null);
+    const panel = view.main.querySelector("[data-pickup-editor]");
+    t.equal(panel.hidden, true);
+    const list = view.main.querySelector("[data-pickup-list]");
+    t.assert(Boolean(panel.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING), "the form stands above the list");
+    // What is still to come, the soonest first; then what is past, folded away, the latest first.
+    t.equal(view.main.querySelector("[data-pickup-coming]").textContent, "Coming up");
+    const titles = (root) => [...root.querySelectorAll(".app-pickup-row h3")].map((heading) => heading.textContent).join("|");
+    t.equal(titles(list), "Invented sooner training|Invented later pickup|Invented old pickup|Invented older game");
+    const past = view.main.querySelector("[data-pickup-past]");
+    t.equal(past.open, false);
+    t.equal(past.querySelector("summary").textContent, "Past sessions (2)");
+    t.equal(titles(past), "Invented old pickup|Invented older game");
+    // A row: its type and state, its name, and when and where in words a person reads.
+    const row = (record) => view.main.querySelector(`[data-pickup-row="${record.id}"]`);
+    t.equal(row(sooner).querySelector("[data-pickup-state]").textContent, "Draft");
+    const when = row(sooner).querySelector("[data-pickup-when]").textContent;
+    t.assert(/^Sat, Jun 15, 2030 · 1:00 PM (PDT|GMT-7) · Practice field$/.test(when), when);
+    t.assert(!row(sooner).textContent.includes("America/Los_Angeles") && !row(sooner).textContent.includes("No saved venue"), row(sooner).textContent);
+    t.assert(row(older).textContent.includes("Cancellation reason: Rain"));
+    // A draft's first button publishes it; a published session's opens its list. The rest is under More.
+    const first = (record) => [...row(record).querySelectorAll(":scope > .app-pickup-actions > .app-button")]
+      .map((control) => control.textContent.trim()).join("|");
+    const more = (record) => [...row(record).querySelectorAll("[data-pickup-more] button")].map((control) => control.textContent.trim()).join("|");
+    t.equal(first(sooner), "Review publication|Edit details");
+    t.assert(view.button("publish", sooner.id).classList.contains("app-pickup-primary"));
+    t.equal(row(sooner).querySelector("[data-pickup-more]").open, false);
+    t.equal(row(sooner).querySelector("[data-pickup-more] summary").textContent, "More");
+    t.equal(more(sooner), "Cancel game|Copy to a new date");
+    t.equal(first(later), "Open the list|Edit details");
+    t.equal(row(later).querySelector("[data-pickup-session-page]").getAttribute("href"), `#/sessions/${later.id}`);
+    t.equal(more(later), "Close registration|Cancel game|Copy to a new date");
+    t.equal(first(old), "View details");
+    t.equal(more(old), "Copy to a new date");
+    // Reload stands after the list, with the page buttons.
+    t.equal([...view.main.querySelectorAll('nav[aria-label="Session pages"] button')].map((control) => control.textContent).join("|"),
+      "Previous page|Next page|Reload games");
+    // Opening a session's details shows the form; closing it takes it away again.
+    view.button("open", sooner.id).click();
+    t.equal(panel.hidden, false);
+    t.equal(document.activeElement, panel);
+    view.button("discard").click();
+    t.equal(panel.hidden, true);
+    view.button("publish", sooner.id).click();
+    t.equal(panel.hidden, false, "confirming a publication is shown there too");
+  });
+});
+
+testAsync("[manage sessions] a page with nothing still to come says so, and an empty page says how to start", async (t) => {
+  const old = typed(3, "pickup", { title: "Invented old pickup", start_time: "2020-06-15T20:00:00Z", status: "locked" });
+  await withManage({ service: pickupTestService([old]), sessions: true }, async (view) => {
+    t.equal(view.main.querySelector("[data-pickup-coming]"), null);
+    t.equal(view.main.querySelector("[data-pickup-none-coming]").textContent, "Nothing on this page is still to come.");
+    t.equal(view.main.querySelector("[data-pickup-past] summary").textContent, "Past sessions (1)");
+  });
+  await withManage({ service: pickupTestService([]), sessions: true }, async (view) => {
+    t.equal(view.main.querySelector("[data-pickup-list]").textContent.trim(), "No sessions on this page. Create a draft to start.");
   });
 });
 
