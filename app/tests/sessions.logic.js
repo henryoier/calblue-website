@@ -452,6 +452,31 @@ export function sessionLogicTests(sessions, t) {
       "Date,Session,Type,State,Signed up,Played,Absent,Excused,Late cancellations",
       "2026-12-05,Saturday pickup,Pickup,Finished,16,14,1,1,2", ""].join("\r\n"));
     t.equal(sessions.sessionProblemText("invalid_range"), "Choose a start date and an end date, at most a year apart.");
+    // With prices, the players' table ends with what each owes; the sessions' table is the same.
+    t.equal(sessions.sessionReportCsv(report, "players", { pickup: 8, training: 5, friendly: null }), [
+      "Player,Account,Total played,Pickup sessions,Training sessions,Games,Absent,Excused,Late cancellations,Amount due",
+      '"Sam ""Sammy"" Example, Jr",yes,18,9,6,3,1,0,0,', "'=HYPERLINK(1),no,1,1,0,0,0,0,1,8.00", "'-Dash,yes,2,0,2,0,0,1,0,10.00", ""].join("\r\n"));
+    t.equal(sessions.sessionReportCsv(report, "sessions", { pickup: 8, training: 5, friendly: null }), sessions.sessionReportCsv(report, "sessions"));
+  });
+
+  t.test("what a player owes is the sessions played times the price of one; it is not known while a price is missing", () => {
+    const player = { pickup: 9, training: 6, games: 3 };
+    t.equal(sessions.sessionAmountDue(player, { pickup: 8, training: 5, friendly: 0 }), 102);
+    t.equal(sessions.sessionAmountDue(player, { pickup: 8.5, training: 5.25, friendly: 10 }), 138);
+    t.equal(sessions.sessionAmountDue(player, { pickup: 8, training: 5, friendly: null }), null, "games were played and have no price");
+    t.equal(sessions.sessionAmountDue({ pickup: 2, training: 0, games: 0 }, { pickup: 8, training: null, friendly: null }), 16,
+      "a price is needed only for what was played");
+    t.equal(sessions.sessionAmountDue({ pickup: 0, training: 0, games: 0 }, null), 0);
+    for (const bad of [-1, NaN, Infinity, "8", undefined]) {
+      t.equal(sessions.sessionAmountDue({ pickup: 1, training: 0, games: 0 }, { pickup: bad }), null, String(bad));
+    }
+    // Cents are added as whole numbers: three sessions at ten cents are thirty cents exactly.
+    t.equal(sessions.sessionAmountDue({ pickup: 3, training: 0, games: 0 }, { pickup: 0.1 }), 0.3);
+    t.equal(sessions.sessionAmountText(102), "$102.00");
+    t.equal(sessions.sessionAmountText(1234.5), "$1,234.50");
+    t.equal(sessions.sessionAmountText(0), "$0.00");
+    t.equal(sessions.sessionAmountText(null), "—");
+    t.equal(sessions.sessionAmountText(-1), "—");
   });
 
   t.test("a typed name becomes a pattern that matches that text and nothing wider", () => {

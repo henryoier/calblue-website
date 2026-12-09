@@ -2,9 +2,9 @@
 // All wording here is new copy.
 import { html, mount } from "../js/dom.js";
 import { createNotice } from "../js/notice.js";
-import { FEE_TYPES, feeDate, feeDateText, feeInForce, feeText, feeUpcoming } from "../js/fees.js";
-import { sessionClubToday, sessionDate, sessionPlayedTotal, sessionProblemText, sessionQuarter, sessionReportCsv,
-  sessionReportState, sessionTypeLabel } from "../js/sessions.js";
+import { FEE_TYPES, feeAmount, feeDate, feeDateText, feeInForce, feeText, feeUpcoming } from "../js/fees.js";
+import { sessionAmountDue, sessionAmountText, sessionClubToday, sessionDate, sessionPlayedTotal, sessionProblemText,
+  sessionQuarter, sessionReportCsv, sessionReportState, sessionTypeLabel } from "../js/sessions.js";
 
 function adminScreen(mainEl, section, context) {
   let disposed = false;
@@ -146,16 +146,21 @@ function saveFile(name, text) {
   setTimeout(() => URL.revokeObjectURL(address), 0);
 }
 
-/** Attendance between two dates: one table by player, one by session, both downloadable. */
-export function attendanceView(mainEl, { service, context = {}, today = sessionClubToday(), save = saveFile } = {}) {
+/**
+ * Attendance between two dates: how often each player played, and what each owes at a price for
+ * one session of each type. The prices start from the fee list (the fee in force on the last day
+ * shown) and can be typed over on the page, to see what another price comes to: nothing typed
+ * here is saved. The amount is the column beside the name: on a phone it is on the screen without
+ * scrolling the table sideways. The sessions of those dates are a second table, folded away.
+ */
+export function attendanceView(mainEl, { service, fees = null, context = {}, today = sessionClubToday(), save = saveFile } = {}) {
   const quarter = sessionQuarter(today) || { from: today, to: today };
   mount(mainEl, html`
     <section class="app-sessions app-sessions-admin" aria-labelledby="attendance-title">
-      <header class="app-state">
-        <p class="app-eyebrow">Sessions</p><h1 id="attendance-title">Attendance</h1>
-        <p>Who took part in training, pickup and games between two dates. The club does not take roll: a
-          session's list is locked at kick-off, and everyone on it counts as having played.
-          A player with no account was added by name.</p>
+      <header class="app-sessions-head">
+        <h1 id="attendance-title">Attendance</h1>
+        <p class="app-muted">Who played between two dates, and what each player owes. The club does not take roll:
+          everyone on a session's list at kick-off counts as having played.</p>
       </header>
       <form data-report-form class="app-sessions-fields">
         <div class="app-sessions-field"><label for="report-from">From</label>
@@ -177,39 +182,91 @@ export function attendanceView(mainEl, { service, context = {}, today = sessionC
   let controller = null;
   let report = null;
   let generation = 0;
+  // What stands in each price field. A price the admin typed is kept when other dates are shown;
+  // the others start from the fee list, which is read once.
+  const typed = Object.fromEntries(FEE_TYPES.map((type) => [type, ""]));
+  const touched = new Set();
+  let feeRows = null;
+
+  /** The prices as numbers of dollars; null for a field that is empty or does not hold a price. */
+  const prices = () => Object.fromEntries(FEE_TYPES.map((type) => [type, typed[type].trim() === "" ? null : feeAmount(typed[type])]));
+
+  /**
+   * Writes what each player owes into the cells that are on the page. Typing a price changes
+   * the numbers without drawing the table, or the field being typed in, again.
+   */
+  function amounts() {
+    if (!report) return;
+    const now = prices();
+    let cents = 0; let known = true;
+    for (const player of report.players) {
+      const amount = sessionAmountDue(player, now);
+      const cell = body.querySelector(`[data-report-amount="${player.player_id}"]`);
+      if (cell) cell.textContent = sessionAmountText(amount);
+      if (amount === null) known = false; else cents += Math.round(amount * 100);
+    }
+    const sum = body.querySelector("[data-report-amount-total]");
+    if (sum) sum.textContent = sessionAmountText(known ? cents / 100 : null);
+    for (const type of FEE_TYPES) {
+      const input = body.querySelector(`[data-report-price="${type}"]`);
+      if (input) input.setAttribute("aria-invalid", typed[type].trim() !== "" && now[type] === null ? "true" : "false");
+    }
+  }
 
   function render() {
     if (!report) { mount(body, null); return; }
     const open = report.sessions.filter((session) => session.status !== "locked").length;
     // The club does not take roll. An absence or an excuse recorded in the database is shown when there is one.
     const marks = [...report.sessions, ...report.players].some((row) => row.absent > 0 || row.excused > 0);
+    const sum = (read) => report.players.reduce((total, player) => total + read(player), 0);
     mount(body, html`
       <p data-report-summary>${feeDateText(report.from)} to ${feeDateText(report.to)}: ${report.sessions.length} ${
         report.sessions.length === 1 ? "session" : "sessions"}${open ? `, ${open} not finished yet` : ""}.</p>
-      <div class="app-sessions-actions">
-        <button type="button" class="app-button" data-report-download="players">Download players (CSV)</button>
-        <button type="button" class="app-button" data-report-download="sessions">Download sessions (CSV)</button>
-      </div>
+      <form data-report-prices class="app-report-prices" autocomplete="off" novalidate>
+        <fieldset><legend>Price for one session</legend>
+          <div class="app-sessions-fields">${FEE_TYPES.map((type) => html`<div class="app-sessions-field">
+            <label for="report-price-${type}">${sessionTypeLabel(type)}</label>
+            <input id="report-price-${type}" name="${type}" type="text" inputmode="decimal" maxlength="8" placeholder="$"
+              data-report-price="${type}" value="${typed[type]}"></div>`)}</div>
+        </fieldset>
+        <p class="app-muted" data-report-prices-note>Amount due is the sessions played times these prices. They start from the Fees page. A price typed here is for this page only: it is not saved.</p>
+      </form>
       <h2>By player</h2>
       ${report.players.length ? html`<div class="app-sessions-scroll"><table class="app-sessions-table" data-report-players>
-        <thead><tr><th scope="col">Player</th><th scope="col">Total played</th><th scope="col">Pickup</th><th scope="col">Training</th>
-          <th scope="col">Games</th>${marks ? html`<th scope="col">Absent</th><th scope="col">Excused</th>` : null}<th scope="col">Late cancels</th></tr></thead>
+        <thead><tr><th scope="col">Player</th><th scope="col">Amount due</th><th scope="col">Total played</th><th scope="col">Pickup</th>
+          <th scope="col">Training</th><th scope="col">Games</th>${marks ? html`<th scope="col">Absent</th><th scope="col">Excused</th>` : null}
+          <th scope="col">Late cancels</th></tr></thead>
         <tbody>${report.players.map((player) => html`<tr><th scope="row">${player.display_name.trim() || "Unnamed player"}${
           player.has_account ? null : html` <span class="app-muted" data-report-no-account>(no account)</span>`}</th>
+          <td data-report-amount="${player.player_id}"></td>
           <td data-report-total>${sessionPlayedTotal(player)}</td>
           <td>${player.pickup}</td><td>${player.training}</td><td>${player.games}</td>${
             marks ? html`<td>${player.absent}</td><td>${player.excused}</td>` : null}
-          <td>${player.late_cancels}</td></tr>`)}</tbody></table></div>` : html`<p>Nobody attended or missed a session in these dates.</p>`}
-      <h2>By session</h2>
-      ${report.sessions.length ? html`<div class="app-sessions-scroll"><table class="app-sessions-table" data-report-sessions>
-        <thead><tr><th scope="col">Date</th><th scope="col">Session</th><th scope="col">Signed up</th><th scope="col">Played</th>
-          ${marks ? html`<th scope="col">Absent</th><th scope="col">Excused</th>` : null}</tr></thead>
-        <tbody>${report.sessions.map((session) => html`<tr><td>${feeDateText(session.game_date)}</td>
-          <th scope="row">${session.title.trim() || "Untitled session"} (${sessionTypeLabel(session.game_type).toLowerCase()}${
-            session.status === "locked" ? "" : `, ${sessionReportState(session).toLowerCase()}`})</th>
-          <td>${session.signed_up}</td><td>${session.played}</td>${
-            marks ? html`<td>${session.absent}</td><td>${session.excused}</td>` : null}
-          </tr>`)}</tbody></table></div>` : html`<p>No sessions in these dates.</p>`}`);
+          <td>${player.late_cancels}</td></tr>`)}</tbody>
+        <tfoot><tr data-report-sum><th scope="row">Total</th><td data-report-amount-total></td><td>${sum(sessionPlayedTotal)}</td>
+          <td>${sum((player) => player.pickup)}</td><td>${sum((player) => player.training)}</td><td>${sum((player) => player.games)}</td>${
+            marks ? html`<td>${sum((player) => player.absent)}</td><td>${sum((player) => player.excused)}</td>` : null}
+          <td>${sum((player) => player.late_cancels)}</td></tr></tfoot>
+        </table></div>
+        <div class="app-sessions-actions">
+          <button type="button" class="app-button" data-report-download="players">Download players (CSV)</button>
+        </div>` : html`<p>Nobody attended or missed a session in these dates.</p>`}
+      <details class="app-sessions-more" data-report-by-session>
+        <summary>By session (${report.sessions.length})</summary>
+        ${report.sessions.length ? html`<div class="app-sessions-scroll"><table class="app-sessions-table" data-report-sessions>
+          <thead><tr><th scope="col">Date</th><th scope="col">Session</th><th scope="col">Signed up</th><th scope="col">Played</th>
+            ${marks ? html`<th scope="col">Absent</th><th scope="col">Excused</th>` : null}</tr></thead>
+          <tbody>${report.sessions.map((session) => html`<tr><td>${feeDateText(session.game_date)}</td>
+            <th scope="row">${session.title.trim() || "Untitled session"} (${sessionTypeLabel(session.game_type).toLowerCase()}${
+              session.status === "locked" ? "" : `, ${sessionReportState(session).toLowerCase()}`})</th>
+            <td>${session.signed_up}</td><td>${session.played}</td>${
+              marks ? html`<td>${session.absent}</td><td>${session.excused}</td>` : null}
+            </tr>`)}</tbody></table></div>
+          <div class="app-sessions-actions">
+            <button type="button" class="app-button" data-report-download="sessions">Download sessions (CSV)</button>
+          </div>` : html`<p>No sessions in these dates.</p>`}
+      </details>`);
+    amounts();
   }
 
   async function load() {
@@ -226,7 +283,20 @@ export function attendanceView(mainEl, { service, context = {}, today = sessionC
     try {
       const loaded = await service.report(from, to, { signal: controller.signal });
       if (ticket !== generation || !view.current()) return;
-      report = loaded; render();
+      // The fee list gives the prices to start from. Without it the fields start empty: the
+      // attendance is shown all the same.
+      if (feeRows === null) {
+        try { feeRows = typeof fees?.list === "function" ? await fees.list({ signal: controller.signal }) : []; }
+        catch { feeRows = []; }
+        if (ticket !== generation || !view.current()) return;
+      }
+      report = loaded;
+      for (const type of FEE_TYPES) {
+        if (touched.has(type)) continue;
+        const fee = Array.isArray(feeRows) ? feeInForce(feeRows, type, report.to) : null;
+        typed[type] = fee && Number.isFinite(fee.amount) ? fee.amount.toFixed(2) : "";
+      }
+      render();
       view.say("");
     } catch (error) {
       if (ticket !== generation || !view.current()) return;
@@ -242,10 +312,18 @@ export function attendanceView(mainEl, { service, context = {}, today = sessionC
   }
 
   form.addEventListener("submit", (event) => { event.preventDefault(); if (view.current()) void load(); });
+  // The price fields are a form so that a phone shows its number keys; pressing Enter in one must not leave the page.
+  body.addEventListener("submit", (event) => { event.preventDefault(); });
+  body.addEventListener("input", (event) => {
+    const type = event.target.dataset?.reportPrice;
+    if (!type || !FEE_TYPES.includes(type) || !report || !view.current()) return;
+    typed[type] = event.target.value; touched.add(type);
+    amounts();
+  });
   body.addEventListener("click", (event) => {
     const table = event.target.closest("button")?.dataset.reportDownload;
     if (!table || !report || !view.current()) return;
-    save(`calblue-attendance-${table}-${report.from}-to-${report.to}.csv`, sessionReportCsv(report, table));
+    save(`calblue-attendance-${table}-${report.from}-to-${report.to}.csv`, sessionReportCsv(report, table, table === "players" ? prices() : null));
     view.say(`The ${table} table was downloaded.`);
   });
 

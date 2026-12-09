@@ -167,6 +167,30 @@ newest created first: six sessions were 5000 pixels on a phone.
   Save as a preset are under **More** (`details[data-pickup-more]`).
 - Without the session screens (`sessions: false`) the page is the pickup page it was.
 
+## Attendance: what each player owes
+
+The owner's request of 2026-12-08 names the third thing the app is for: the season's attendance,
+to work out what everyone pays. The club decided on 2026-12-01 that money is settled at the end
+of a quarter, at a price for one session, and not session by session.
+
+`#/admin/attendance` (`attendanceView` in `views/session-admin.js`) shows, for two dates, how often
+each player played each type of session, and beside the name the **amount due**: the sessions
+played times the price of one session of that type (`sessionAmountDue` in `js/sessions.js`; cents
+are added as whole numbers). Under the table is the total. The amount is the second column, so
+that on a phone it is on the screen without scrolling the table sideways; the counts follow it.
+
+- **The prices** are three fields above the table: Pickup, Training, Game. They start from the
+  fee list (`#/admin/fees`): the fee in force on the last day shown. A price can be typed over,
+  to see what another price comes to; **nothing typed there is saved**, and a typed price is kept
+  when other dates are shown. Setting a price for good is done on the Fees page.
+- **A price that is missing** makes the amount of whoever played that type unknown, shown as a
+  dash, and the total too: an empty field is not read as "free". A fee of 0 on the Fees page is
+  a price: that type is free.
+- **The download** of the players' table ends with the amount due, as a plain number.
+- The sessions of those dates are a second table, folded away ("By session (n)").
+- Nothing is written to the database and no charge is made: this page reads the attendance
+  (`attendance_report`) and the fee list, and multiplies.
+
 ## The list of who is coming
 
 The names are in sign-up order and numbered, grouped by team in a session with teams. Each name

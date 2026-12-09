@@ -440,21 +440,48 @@ function sessionCsvCell(value) {
 /** How many sessions a player of the report took part in. */
 export function sessionPlayedTotal(player) { return player.pickup + player.training + player.games; }
 
+/**
+ * What a player of the report owes, in dollars: the sessions they played of each type, times the
+ * price of one session of that type. `prices` is { pickup, training, friendly }, each a number of
+ * dollars or null for "no price yet". null when the player played a type that has no price.
+ */
+export function sessionAmountDue(player, prices) {
+  let cents = 0;
+  for (const [count, type] of [[player.pickup, "pickup"], [player.training, "training"], [player.games, "friendly"]]) {
+    if (!count) continue;
+    const price = prices ? prices[type] : null;
+    if (typeof price !== "number" || !Number.isFinite(price) || price < 0) return null;
+    cents += count * Math.round(price * 100);
+  }
+  return cents / 100;
+}
+
+/** "$96.00" for an amount due, "$0.00" for nothing due, and a dash when it is not known. */
+export function sessionAmountText(amount) {
+  if (typeof amount !== "number" || !Number.isFinite(amount) || amount < 0) return "—";
+  const cents = Math.round(amount * 100);
+  return `$${String(Math.floor(cents / 100)).replace(/\B(?=(\d{3})+(?!\d))/g, ",")}.${String(cents % 100).padStart(2, "0")}`;
+}
+
 /** Where a session of the report stands. Its numbers are final only once it is finished. */
 export function sessionReportState(session) {
   return session.status === "locked" ? "Finished" : session.started ? "Not finished" : "Not started";
 }
 
 /** The report's two tables as CSV text: one row per player, or one row per session. */
-export function sessionReportCsv(report, table) {
+export function sessionReportCsv(report, table, prices = null) {
+  // With prices, the players' table ends with what each player owes: a plain number, or nothing
+  // when a session they played has no price.
+  const due = (player) => { const amount = sessionAmountDue(player, prices); return amount === null ? "" : amount.toFixed(2); };
   const rows = table === "sessions"
     ? [["Date", "Session", "Type", "State", "Signed up", "Played", "Absent", "Excused", "Late cancellations"],
       ...report.sessions.map((session) => [session.game_date, session.title, sessionTypeLabel(session.game_type),
         sessionReportState(session), session.signed_up, session.played, session.absent, session.excused, session.late_cancels])]
     : [["Player", "Account", "Total played", "Pickup sessions", "Training sessions", "Games", "Absent", "Excused",
-      "Late cancellations"],
+      "Late cancellations", ...(prices ? ["Amount due"] : [])],
       ...report.players.map((player) => [player.display_name, player.has_account ? "yes" : "no", sessionPlayedTotal(player),
-        player.pickup, player.training, player.games, player.absent, player.excused, player.late_cancels])];
+        player.pickup, player.training, player.games, player.absent, player.excused, player.late_cancels,
+        ...(prices ? [due(player)] : [])])];
   return rows.map((row) => row.map(sessionCsvCell).join(",")).join("\r\n") + "\r\n";
 }
 

@@ -73,7 +73,7 @@ pickupLogicTests(pickup, { test, assert, equal });
 pickupDataTests(pickup, { testAsync });
 pickupSessionDataTests(pickup, { testAsync });
 draftLogicTests({ DRAFT_LIMITS, DRAFT_CLUB_ZONE, draftCleanFixtures, draftLoadFixtures, draftSuggestions }, { test, assert, equal, testAsync });
-const sessions = { SESSION_LIMITS, createSessionPeopleService, createSessionService, sessionActionLabel,
+const sessions = { SESSION_LIMITS, createSessionPeopleService, createSessionService, sessionActionLabel, sessionAmountDue, sessionAmountText,
   sessionAttendanceLabel, sessionAvatar, sessionChargeText, sessionChoice, sessionChineseName, sessionCleanDetail, sessionCleanList,
   sessionCleanPreview, sessionCleanReport, sessionCleanToFinish, sessionClockText, sessionClubToday,
   sessionCountsText, sessionDate, sessionDayText, sessionFeeText, sessionGuestName, sessionId, sessionListName,
