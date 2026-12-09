@@ -99,6 +99,7 @@ FEATURES = {
     "manage_rows": _has("app/views/pickup.js", "data-pickup-more"),              # Manage sessions: cards by date, one first button each, the rest under More
     "manage_one": _has("app/views/pickup.js", "data-manage-links"),              # Manage opens on the sessions; Attendance, Fees and Admins are links there
     "attendance_due": _has("app/views/session-admin.js", "data-report-amount"),  # Attendance works out what each player owes
+    "short_form": _has("app/views/pickup.js", "data-pickup-options"),            # a session's form starts with five fields; the rest is under More options
 }
 # The words of the list's link for someone with no name yet, in Chinese.
 GO_ZH = "报名" if FEATURES["sessions_first"] else "填上你的名字"
@@ -1185,6 +1186,16 @@ def create_session(c, b, kind, title, day_offset, teams=(), field="Fair Oaks Par
     b.click('[data-pickup-action="new"]')
     b.find("[data-pickup-form]")
     b.select('[data-pickup-form] [name="game_type"]', kind)
+    if FEATURES["short_form"]:
+        # The form starts with five fields. When to be there, the end and the kit are under "More options".
+        shown = b.js("return [...document.querySelectorAll('[data-pickup-form] input[name], [data-pickup-form] select[name], [data-pickup-form] textarea[name]')]"
+                     ".filter((e) => e.getClientRects().length > 0).map((e) => e.name)")
+        if not c.ids.get("form-noted"):
+            c.ids["form-noted"] = "yes"
+            c.report.note("a new session's form shows: " + ", ".join(shown) + "; the rest is under “More options”")
+            c.report.check(shown == ["game_type", "title", "field_label", "start_time", "capacity", "notes"], "a new session's form does not start with its five fields and the notes")
+        b.click("[data-pickup-options] > summary")
+        b.wait("return document.querySelector('[data-pickup-options]').open === true", 5, "More options to open")
     if b.js("return document.querySelector('[data-pickup-form] [name=\"timezone\"]').value") != ZONE:
         b.type('[data-pickup-form] [name="timezone"]', ZONE)
     form = "[data-pickup-form] "
