@@ -376,27 +376,36 @@ testAsync("[sessions app] Fees and Attendance are admin screens, reached from Ma
   } finally { reportScreen.dispose(); }
 });
 
-testAsync("[sessions app] Manage is one page: an admin has six places on it and the menu's entry; anyone else signed in has two places and no entry", async (t) => {
-  const places = (view) => [...view.main.querySelectorAll("[data-manage] .app-manage-list a")].map((link) =>
+testAsync("[sessions app] Manage opens on the sessions: an admin has the links to Attendance, Fees and Admins there and the menu's entry; anyone else signed in has neither", async (t) => {
+  const places = (view) => [...view.main.querySelectorAll("[data-manage-links] a")].map((link) =>
     `${link.textContent.trim()} ${link.getAttribute("href")}`).join("|");
-  const admin = sessionAppFixture({ hash: "#/manage", session: sessionAppSession({ authenticated: true, roles: ["admin"] }) });
+  const admin = sessionAppFixture({ hash: "#/manage", session: sessionAppSession({ authenticated: true, roles: ["admin"] }),
+    pickupFactory: () => pickupTestService([]) });
   try {
-    await admin.app.start(); await sessionTestSettle();
-    t.equal(admin.main.querySelector("h1").textContent, "Manage");
-    t.equal(document.title.startsWith("Manage"), true, document.title);
-    t.equal(places(admin), "Manage sessions #/manage/pickup|Run sessions #/sessions/run|Attendance #/admin/attendance|"
-      + "Fees #/admin/fees|Admins #/admin/admins|Verify players #/admin/verify");
-    t.equal(admin.main.querySelector("[data-manage-note]"), null);
+    await admin.app.start(); await sessionTestSettle(); await sessionTestSettle();
+    t.equal(admin.main.querySelector("h1").textContent, "Manage sessions");
+    t.equal(document.title.startsWith("Manage sessions"), true, document.title);
+    t.equal(places(admin), "Attendance #/admin/attendance|Fees #/admin/fees|Admins #/admin/admins");
+    t.equal(admin.main.querySelector("[data-manage]"), null, "the page of links is gone");
+    t.assert(Boolean(admin.main.querySelector('[data-pickup-action="new"]')), "creating a session is on the page the menu opens");
     t.equal(admin.root.querySelector('#app-nav a[href="#/manage"]').getAttribute("aria-current"), "page");
-    t.equal(admin.factory.instances.length, 0, "the page asks the database nothing");
   } finally { admin.dispose(); }
+  // The same page under its older address, with Manage marked in the menu.
+  const older = sessionAppFixture({ hash: "#/manage/pickup", session: sessionAppSession({ authenticated: true, roles: ["admin"] }),
+    pickupFactory: () => pickupTestService([]) });
+  try {
+    await older.app.start(); await sessionTestSettle(); await sessionTestSettle();
+    t.equal(older.main.querySelector("h1").textContent, "Manage sessions");
+    t.equal(places(older), "Attendance #/admin/attendance|Fees #/admin/fees|Admins #/admin/admins");
+    t.equal(older.root.querySelector('#app-nav a[href="#/manage"]').getAttribute("aria-current"), "true");
+  } finally { older.dispose(); }
   for (const roles of [[], ["player"], ["treasurer"]]) {
-    const member = sessionAppFixture({ hash: "#/manage", session: sessionAppSession({ authenticated: true, roles }) });
+    const member = sessionAppFixture({ hash: "#/manage", session: sessionAppSession({ authenticated: true, roles }),
+      pickupFactory: () => pickupTestService([]) });
     try {
-      await member.app.start(); await sessionTestSettle();
-      t.equal(member.main.querySelector("h1").textContent, "Manage", JSON.stringify(roles));
-      t.equal(places(member), "Manage sessions #/manage/pickup|Run sessions #/sessions/run", JSON.stringify(roles));
-      t.assert(member.main.querySelector("[data-manage-note]").textContent.includes("for admins and team organisers"));
+      await member.app.start(); await sessionTestSettle(); await sessionTestSettle();
+      t.equal(member.main.querySelector("h1").textContent, "Manage sessions", JSON.stringify(roles));
+      t.equal(member.main.querySelector("[data-manage-links]"), null, JSON.stringify(roles));
       t.equal(member.menu(), "Sessions|My identity", "the entry is the admins'; a team's organiser opens the page by its address");
     } finally { member.dispose(); }
   }
@@ -414,21 +423,47 @@ testAsync("[sessions app] Manage is one page: an admin has six places on it and 
   } finally { off.dispose(); }
 });
 
-testAsync("[sessions app] every place on Manage opens its page, and the menu keeps Manage marked", async (t) => {
+testAsync("[sessions app] each link on Manage opens its page, and the menu keeps Manage marked and leads back", async (t) => {
   const session = () => sessionAppSession({ authenticated: true, roles: ["admin"] });
   const view = sessionAppFixture({ hash: "#/manage", session: session(), factory: () => sessionRunTestService(),
     pickupFactory: () => pickupTestService([]), adminFactory: () => adminTestService(), feeFactory: () => feeTestService() });
   try {
     await view.app.start(); await sessionTestSettle();
-    for (const [href, heading] of [["#/manage/pickup", "Manage sessions"], ["#/sessions/run", "Sessions to finish"],
-      ["#/admin/fees", "Fees"], ["#/admin/admins", "Admins"]]) {
-      location.hash = "#/manage"; await sessionTestSettle(); await sessionTestSettle();
-      t.equal(view.main.querySelector("h1").textContent, "Manage", href);
-      view.main.querySelector(`[data-manage] a[href="${href}"]`).click();
+    for (const [href, heading] of [["#/admin/fees", "Fees"], ["#/admin/admins", "Admins"]]) {
+      view.root.querySelector('#app-nav a[href="#/manage"]').click();
+      await sessionTestSettle(); await sessionTestSettle();
+      t.equal(view.main.querySelector("h1").textContent, "Manage sessions", href);
+      view.main.querySelector(`[data-manage-links] a[href="${href}"]`).click();
       await sessionTestSettle(); await sessionTestSettle();
       t.equal(view.main.querySelector("h1").textContent, heading, href);
       t.equal(view.root.querySelector('#app-nav a[href="#/manage"]').getAttribute("aria-current"), "true", href);
     }
+    // What v1 does not link to is still at its address: the sessions to finish.
+    location.hash = "#/sessions/run"; await sessionTestSettle(); await sessionTestSettle();
+    t.equal(view.main.querySelector("h1").textContent, "Sessions to finish");
+  } finally { view.dispose(); }
+});
+
+testAsync("[sessions app] an unsaved draft on Manage is kept through Refresh my access, at the address the menu opens", async (t) => {
+  const session = sessionAppSession({ authenticated: true, roles: ["admin"] });
+  let refreshes = 0;
+  session.refreshAccess = async () => { refreshes += 1; };
+  const services = [];
+  const view = sessionAppFixture({ hash: "#/manage", session,
+    pickupFactory: () => { const service = pickupTestService([]); services.push(service); return service; } });
+  try {
+    await view.app.start(); await sessionTestSettle(); await sessionTestSettle();
+    view.main.querySelector('[data-pickup-action="new"]').click();
+    const form = view.main.querySelector("[data-pickup-form]");
+    const notes = form.elements.namedItem("notes"); notes.value = "Invented unsaved note";
+    view.root.querySelector("[data-refresh-access]").click();
+    await sessionTestSettle(); await sessionTestSettle();
+    t.equal(refreshes, 1);
+    t.equal(services.length, 1, "the page was not drawn again");
+    t.equal(view.main.querySelector("[data-pickup-form]"), form);
+    t.equal(notes.value, "Invented unsaved note");
+    t.equal(services[0].calls.options.length, 2, "the page asked again what this account may manage");
+    t.equal(services[0].calls.save.length, 0);
   } finally { view.dispose(); }
 });
 

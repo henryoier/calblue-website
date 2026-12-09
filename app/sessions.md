@@ -23,7 +23,7 @@ the try-out.
 | `#/admin/fees` | Admins | `views/session-admin.js` |
 | `#/admin/attendance` | Admins | `views/session-admin.js` |
 | `#/admin/admins` | Admins | `views/admins.js` |
-| `#/manage` | Every signed-in account | `views/manage.js`: the one page that links to the six above it and to Verify players |
+| `#/manage` | Admins and team organisers | `views/pickup.js`: the same page as `#/manage/pickup`; it is what the menu's Manage entry opens |
 
 ## The top of every page, and the menu
 
@@ -49,12 +49,17 @@ With the session screens on, the menu is short: **Sessions** for everyone, **My 
 signed-in account, and **Manage** for an admin. The owner asked for the short menu on 2026-12-03:
 an admin's menu had twelve entries, one for each screen.
 
-Manage is one page. It shows an admin six places: Manage sessions, Run sessions, Attendance, Fees,
-Admins and Verify players. Anyone else who is signed in reaches the page by its address and is
-shown the first two, which a team's organisers also use; their grants live in the database, so
-the page cannot know who they are and says so in one line. Each screen still refuses whoever has
-no right to it. The Payments, Audit log and Clubs & teams pages, which hold no screen yet, are no
-longer linked from anywhere; their addresses still answer.
+**Manage opens on the sessions themselves** (`views/pickup.js`, at `#/manage` and at its older
+address `#/manage/pickup`): creating and publishing sessions is what is done there most. Until
+2026-12-08 the entry opened a page of six links, one tap and one screen of reading before anything
+could be done. For an admin the page has, under its heading, links to the three other admin
+pages: **Attendance**, **Fees** and **Admins**; the menu's Manage entry leads back from them. A
+team's organiser who is not an admin opens the page by its address and has no such links; their
+grants live in the database, and each screen still refuses whoever has no right to it.
+
+Not linked from anywhere in this first version, though their addresses still answer: the sessions
+to finish (`#/sessions/run`), Verify players (`#/admin/verify`), and the Payments, Audit log and
+Clubs & teams pages, which hold no screen yet.
 
 The menu marks the entry the open page belongs to (`navSection` in `js/layout.js`): the first
 page and a session's page belong to Sessions, and everything opened from Manage belongs to Manage.
