@@ -121,6 +121,27 @@ an admin when `SESSION_PRESETS_ENABLED` in `config.js` is `true` (it is, since D
 or in the sessions preview.
 The code is `js/presets.js` (the service and the draft) and `views/presets.js` (the block).
 
+## The list and a session's page: what people come for is first
+
+Second step of the owner's request of 2026-12-08. On a phone the sign-up button and the list of
+who is coming were a screen down: the page began with a card of the session's details, and the
+list of sessions with a card that introduced it.
+
+- **The list** is its heading and the sessions. Each session is a card with its type, name, time,
+  place, how full it is, and one button. For an account with a player profile that is the one-tap
+  **Sign up** (or where they stand, with **Cancel my place**). For a visitor, and for an account's
+  first time, it is a **Sign up** link to the session's page, where the name is asked for. There
+  is no introduction and no hint above the list; Reload stands after it, with Earlier and Later.
+- **A session's page** is in the order people use it: (1) what and when in a few lines: the day,
+  kick-off and the place on one line, then "Be there … · Ends … · Kit: … · Fee: …" on another, the
+  organiser's notes, and Share; (2) the sign-up; (3) who is coming, with the count and the rule
+  that the list is locked at kick-off.
+- **Signing up is the filled button** (`.app-sessions-primary`); leaving and changing team are
+  quiet ones.
+- **Adding another person's name** is folded away (`details[data-session-another]`, "Add another
+  name") once the phone or the account has a name on the page. For whoever has none, the form is
+  the way in and stands open.
+
 ## The list of who is coming
 
 The names are in sign-up order and numbered, grouped by team in a session with teams. Each name

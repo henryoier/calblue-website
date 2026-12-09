@@ -195,8 +195,6 @@ window.CALBLUE_ZH = {
     "The password could not be saved. Check your connection and try again.": "密码没能保存。请检查网络后再试。",
 
     // ---- Sessions: the list and a session's page (app/views/sessions.js, app/js/sessions.js) -----
-    "Play": "踢球",
-    "Training, pickup and games you can sign up for. Times are shown in each session's local time.": "可以报名的训练、野球和比赛。时间按每场活动所在地的时间显示。",
     "Loading sessions…": "正在载入活动…",
     "Loading session…": "正在载入活动…",
     "Reload": "重新载入",
@@ -241,12 +239,9 @@ window.CALBLUE_ZH = {
     "Time unavailable": "时间不详",
     "Unnamed player": "未填名字的球员",
     "map": "地图",
-    "Open a session to add your name.": "打开一场活动就可以填上名字。",
-    "to sign up with your account.": "后可以用账号报名。",
     "Have an account?": "已有账号？",
     "to sign up with it.": "后就能用账号报名。",
     "Choose who to sign up": "选择给谁报名",
-    "Add your name": "填上你的名字",
     "All sessions": "全部活动",
     "Sign-up": "报名",
     "Sign up": "报名",
@@ -285,8 +280,8 @@ window.CALBLUE_ZH = {
     "Add my name": "填上我的名字",
     "Add this name": "添加这个名字",
     "Add another name": "再添加一个名字",
+    "Name": "名字",
     "Your name on the list": "名单上显示的名字",
-    "Open a session to sign up. The first time, you are asked once for the name to show on the list.": "打开一场活动就可以报名。第一次报名时，会问一次名单上显示的名字。",
     "Your account already has a player profile. Use the button above.": "你的账号已经有球员资料了，请用上面的按钮报名。",
     "Your name could not be saved. Reload and try again.": "名字没能保存。请重新载入后再试。",
     "Your name could not be saved. Check your connection and try again.": "名字没能保存。请检查网络后再试。",
@@ -830,10 +825,6 @@ window.CALBLUE_ZH = {
     { "match": "^\\. Roles: (.+)\\.$", "zh": "。角色：{t:$1}。" },
     { "match": "^(admin|player|coach|treasurer|developer), (.+)$", "zh": "{t:$1}、{t:$2}" },
     // A session's day and times
-    { "match": "^((?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \\d{1,2}(?:, \\d{4})?): be there (\\d{1,2}:\\d{2} (?:AM|PM)(?: P[SD]T)?), kick-off (\\d{1,2}:\\d{2} (?:AM|PM)(?: P[SD]T)?), ends (\\d{1,2}:\\d{2} (?:AM|PM)(?: P[SD]T)?)\\.$", "zh": "{t:$1}：{t:$2} 前到场，{t:$3} 开球，{t:$4} 结束。" },
-    { "match": "^((?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \\d{1,2}(?:, \\d{4})?): be there (\\d{1,2}:\\d{2} (?:AM|PM)(?: P[SD]T)?), kick-off (\\d{1,2}:\\d{2} (?:AM|PM)(?: P[SD]T)?)\\.$", "zh": "{t:$1}：{t:$2} 前到场，{t:$3} 开球。" },
-    { "match": "^((?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \\d{1,2}(?:, \\d{4})?): kick-off (\\d{1,2}:\\d{2} (?:AM|PM)(?: P[SD]T)?), ends (\\d{1,2}:\\d{2} (?:AM|PM)(?: P[SD]T)?)\\.$", "zh": "{t:$1}：{t:$2} 开球，{t:$3} 结束。" },
-    { "match": "^((?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \\d{1,2}(?:, \\d{4})?): kick-off (\\d{1,2}:\\d{2} (?:AM|PM)(?: P[SD]T)?)\\.$", "zh": "{t:$1}：{t:$2} 开球。" },
     { "match": "^Sign-up opens ((?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \\d{1,2}(?:, \\d{4})?) at (\\d{1,2}:\\d{2} (?:AM|PM)(?: P[SD]T)?)\\.$", "zh": "报名于 {t:$1} {t:$2} 开始。" },
     // How full a session is, its fee, its kit
     { "match": "^(\\d+) of (\\d+) places taken$", "zh": "已报 $1/$2 人" },
@@ -842,8 +833,11 @@ window.CALBLUE_ZH = {
     { "match": "^(\\d+) signed up, (\\d+) waiting$", "zh": "$1 人已报名，$2 人候补" },
     { "match": "^Full, (\\d+) waiting$", "zh": "已满，$1 人候补" },
     { "match": "^Cancelled: (.+)$", "zh": "已取消：$1" },
-    { "match": "^Fee: (\\$\\d[\\d,]*(?:\\.\\d{2})?), charged after the session to those who played\\.$", "zh": "费用：$1，活动结束后向参加的人收取。" },
+    { "match": "^Fee: (\\$\\d[\\d,]*(?:\\.\\d{2})?)$", "zh": "费用：$1" },
     { "match": "^Kit: (.+)$", "zh": "球衣：$1" },
+    // A session's page: when to be there and when it ends, as short pieces of one line
+    { "match": "^Be there (\\d{1,2}:\\d{2} (?:AM|PM)(?: P[SD]T)?)$", "zh": "{t:$1} 前到场" },
+    { "match": "^Ends (\\d{1,2}:\\d{2} (?:AM|PM)(?: P[SD]T)?)$", "zh": "{t:$1} 结束" },
     { "match": "^(\\d+) sessions? (?:is|are) waiting to be finished$", "zh": "有 $1 场活动等待结束" },
     // Where a person stands, and what was just done. A sentence that ends another comes first
     { "match": "^(.+) The list is locked\\.$", "zh": "{t:$1}名单已锁定。" },

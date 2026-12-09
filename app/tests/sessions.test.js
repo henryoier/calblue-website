@@ -158,15 +158,36 @@ testAsync("[sessions list] sessions are grouped by day with time, place, places 
   });
 });
 
-testAsync("[sessions list] a signed-out visitor sees sessions and a sign-in link, and no buttons", async (t) => {
+testAsync("[sessions list] the page is its heading and the list: a visitor's row has a Sign up button that opens the session", async (t) => {
   const service = sessionTestService({ players: [], signedIn: false });
   await withList({ service, signInHref: "#/sign-in?returnTo=%23%2Fsessions" }, async (view) => {
     t.equal(view.rows().length, 1);
-    t.assert(view.text().includes("Open a session to add your name. Sign in to sign up with your account."), view.text());
-    t.equal(view.main.querySelector("[data-sessions-hint] a").getAttribute("href"), "#/sign-in?returnTo=%23%2Fsessions");
+    // No card of introduction above the list, and no hint: each row says what can be done.
+    t.equal(view.main.querySelector(".app-eyebrow"), null);
+    t.equal(view.main.querySelector("header.app-state"), null);
+    t.equal(view.main.querySelector("header").textContent.replace(/\s+/g, " ").trim(), "Sessions");
     t.equal(view.main.querySelectorAll("[data-session-action]").length, 0);
-    const add = [...view.rows()[0].querySelectorAll("a")].find((anchor) => anchor.textContent === "Add your name");
-    t.equal(add.getAttribute("href"), `#/sessions/${sessionTestId(1)}`);
+    const go = view.rows()[0].querySelector("[data-session-go]");
+    t.equal(go.textContent, "Sign up");
+    t.equal(go.getAttribute("href"), `#/sessions/${sessionTestId(1)}`);
+    t.assert(go.classList.contains("app-button") && go.classList.contains("app-sessions-primary"), "the way to sign up is the filled button");
+    // Reload stands after the list, with the buttons for earlier and later sessions.
+    const pages = view.main.querySelector('nav[aria-label="Session pages"]');
+    t.equal([...pages.querySelectorAll("button")].map((button) => button.textContent).join("|"), "Earlier sessions|Later sessions|Reload");
+    t.assert(Boolean(view.main.querySelector("[data-sessions-list]").compareDocumentPosition(pages) & Node.DOCUMENT_POSITION_FOLLOWING),
+      "the page buttons come after the list");
+  });
+});
+
+testAsync("[sessions list] a member's one-tap button is the filled one, and leaving is a quiet one", async (t) => {
+  await withList({}, async (view) => {
+    const join = view.rows()[0].querySelector('[data-session-action="sign_up"]');
+    t.equal(join.textContent, "Sign up");
+    t.assert(join.classList.contains("app-sessions-primary"));
+    join.click(); await sessionTestSettle();
+    const leave = view.rows()[0].querySelector('[data-session-action="cancel"]');
+    t.equal(leave.textContent, "Cancel my place");
+    t.assert(!leave.classList.contains("app-sessions-primary"));
   });
 });
 
@@ -358,10 +379,21 @@ testAsync("[session page] the session's details, times, map link and fee are sho
     t.equal(view.main.querySelector("h1").textContent, "Invented pickup 1");
     t.equal(view.service.calls.detail[0][0], sessionTestId(1));
     const text = view.text();
-    t.assert(/Sat, Jun 15, 2030: be there 6:45 PM, kick-off 7:00 PM (PDT|GMT-7), ends 9:00 PM\./.test(text), text);
-    t.assert(text.includes("Invented Park, Field 2 (map)") && text.includes("1 Invented Road"), text);
-    t.assert(text.includes("Kit: White and dark") && text.includes("Bring both shirts"), text);
-    t.assert(text.includes("Fee: $5.00, charged after the session to those who played."), text);
+    // What and when, in a few lines: the day, kick-off and the place; then the rest as short pieces.
+    t.assert(/^Sat, Jun 15, 2030 · 7:00 PM (PDT|GMT-7) · Invented Park, Field 2 \(map\)$/
+      .test(view.main.querySelector("[data-session-when]").textContent.replace(/\s+/g, " ").trim()), text);
+    t.equal(view.main.querySelector("[data-session-address]").textContent, "1 Invented Road");
+    t.equal(view.main.querySelector("[data-session-more]").textContent, "Be there 6:45 PM · Ends 9:00 PM · Kit: White and dark · Fee: $5.00");
+    t.assert(text.includes("Bring both shirts"), text);
+    // Then the sign-up, then who is coming: the count and the rule stand with the list.
+    const head = view.main.querySelector("[data-session-head]");
+    const act = view.main.querySelector('[aria-labelledby="session-sign-up-title"]');
+    const people = view.main.querySelector('[aria-labelledby="session-people-title"]');
+    t.assert(Boolean(head.compareDocumentPosition(act) & Node.DOCUMENT_POSITION_FOLLOWING)
+      && Boolean(act.compareDocumentPosition(people) & Node.DOCUMENT_POSITION_FOLLOWING), "what and when, the sign-up, who is coming");
+    t.equal(head.classList.contains("app-state"), false, "the heading is not a card");
+    t.assert(people.contains(view.main.querySelector("[data-session-rule]")) && people.contains(view.main.querySelector("[data-session-places]")));
+    t.equal(act.querySelector('[data-session-action="sign_up"]').classList.contains("app-sessions-primary"), true, "Sign up is the filled button");
     t.equal(view.main.querySelector("[data-session-rule]").textContent,
       "The list is locked at kick-off: after that nobody can be taken off, and everyone on it counts as having played.");
     t.equal(view.main.querySelector("[data-session-places]").textContent, "12 of 16 places taken");
@@ -377,9 +409,10 @@ testAsync("[session page] a free session with no venue says so plainly", async (
     gather_time: null, end_time: null, kit_color: null, notes: null, capacity: null })] });
   await withDetail({ service }, async (view) => {
     const text = view.text();
-    t.assert(/Sat, Jun 15, 2030: kick-off 7:00 PM (PDT|GMT-7)\./.test(text), text);
+    t.assert(/Sat, Jun 15, 2030 · 7:00 PM (PDT|GMT-7) · Place to be confirmed/.test(text), text);
     t.assert(text.includes("Place to be confirmed") && !text.includes("No fee") && !text.includes("Fee:"), text);
-    t.equal(view.main.querySelector("[data-session-fee]"), null, "with no fee set the page names no fee");
+    t.equal(view.main.querySelector("[data-session-more]"), null, "with nothing more to say there is no such line, and no fee is named");
+    t.equal(view.main.querySelector("[data-session-address]"), null);
     t.assert(!text.includes("Kit:") && !text.includes("(map)"), text);
     t.equal(view.main.querySelector("[data-session-places]").textContent, "12 signed up");
   });
@@ -483,7 +516,11 @@ testAsync("[session page] a visitor adds a name without an account, and can take
     t.equal(view.main.querySelector("[data-sessions-status]").textContent, "Guest One is in.");
     const guest = service.players[0].id;
     t.assert(sessionLine(view, guest).startsWith("Guest One is in."), sessionLine(view, guest));
-    t.equal(form().querySelector("label").textContent, "Add another name");
+    // The phone has its name now: the form is for another person, and folded away until asked for.
+    t.equal(form().querySelector("label").textContent, "Name");
+    t.equal(form().closest("details").querySelector("summary").textContent, "Add another name");
+    t.equal(form().closest("details").open, false);
+    t.equal(form().querySelector('button[type="submit"]').classList.contains("app-sessions-primary"), false);
     t.equal(form().elements.namedItem("name").value, "", "the field is empty again");
     const cancel = view.main.querySelector('[data-session-action="cancel"]');
     t.equal(cancel.textContent, "Cancel Guest One's place");
@@ -694,7 +731,8 @@ testAsync("[session page] a member with no player profile is asked for a name on
     // From here on the account has its player: one tap, and the form is for other names.
     t.equal(sessionLine(view, sessionTestId(977)), "You're in. Cancel my place");
     t.equal(sessionNameForm(view).dataset.sessionNameForm, "name");
-    t.equal(sessionNameForm(view).querySelector("label").textContent, "Add another name");
+    t.equal(sessionNameForm(view).querySelector("label").textContent, "Name");
+    t.equal(sessionNameForm(view).closest("[data-session-another]").querySelector("summary").textContent, "Add another name");
     t.equal(view.main.querySelector("[data-session-first-time]"), null);
   });
 });
@@ -784,13 +822,16 @@ testAsync("[session page] an account that has its player, a visitor, and an app 
   await withDetail({ service: member, createProfile: sessionTestProfiles(member) }, async (view) => {
     t.equal(view.action("sign_up", SESSION_TEST_ME.id).textContent, "Sign up");
     t.equal(sessionNameForm(view).dataset.sessionNameForm, "name");
-    t.equal(sessionNameForm(view).querySelector("label").textContent, "Add another name");
+    t.equal(sessionNameForm(view).querySelector("label").textContent, "Name");
+    t.assert(Boolean(sessionNameForm(view).closest("details[data-session-another]")), "the form for other names is folded away");
   });
   // A visitor: a name without an account, and the sign-in link.
   const visitor = sessionTestService({ players: [], signedIn: false });
   await withDetail({ service: visitor, createProfile: sessionTestProfiles(visitor) }, async (view) => {
     t.equal(sessionNameForm(view).dataset.sessionNameForm, "name");
     t.equal(sessionNameForm(view).querySelector("label").textContent, "Your name");
+    t.equal(sessionNameForm(view).closest("details"), null, "a visitor's own name is asked for in the open");
+    t.equal(sessionNameForm(view).querySelector('button[type="submit"]').classList.contains("app-sessions-primary"), true);
     t.assert(view.text().includes("No account needed."), view.text());
     t.assert(view.main.querySelector("[data-session-sign-in]"), "the sign-in link");
   });
@@ -801,13 +842,13 @@ testAsync("[session page] an account that has its player, a visitor, and an app 
   });
 });
 
-testAsync("[sessions list] a member with no player profile is told that the first sign-up asks for a name", async (t) => {
+testAsync("[sessions list] a member with no player profile has a Sign up button that opens the session, where the name is asked for", async (t) => {
   await withList({ service: sessionTestService({ players: [] }), createProfile: async () => sessionTestId(977) }, async (view) => {
-    t.equal(view.main.querySelector("[data-sessions-first-time]").textContent,
-      "Open a session to sign up. The first time, you are asked once for the name to show on the list.");
+    t.equal(view.main.querySelector("[data-sessions-hint]").textContent.trim(), "", "nothing to read first");
     t.equal(view.main.querySelector("[data-sessions-hint] a"), null, "no detour through My identity");
-    const add = [...view.rows()[0].querySelectorAll("a")].find((anchor) => anchor.textContent === "Add your name");
-    t.equal(add.getAttribute("href"), `#/sessions/${sessionTestId(1)}`);
+    const go = view.rows()[0].querySelector("[data-session-go]");
+    t.equal(go.textContent, "Sign up");
+    t.equal(go.getAttribute("href"), `#/sessions/${sessionTestId(1)}`);
   });
 });
 

@@ -38,7 +38,10 @@ function playerLines(session, players, signUps, { buttons, teams = false }) {
     const pick = teamsOf(session).length > 0 && choice.action === "sign_up";
     const others = buttons && teams && choice.state === "in" && choice.action && session.sign_up_open
       ? teamsOf(session).filter((other) => other.id !== mine.team_id && roomIn(other)) : [];
-    const button = (action, label, teamId = "") => html`<button type="button" class="app-button"
+    // Signing up is what these pages are for: its button is the filled one. Leaving, and changing
+    // to another team, are quiet ones.
+    const button = (action, label, teamId = "", main = !["cancel", "leave_waitlist"].includes(action)) => html`<button type="button"
+      class="app-button${main ? " app-sessions-primary" : ""}"
       data-session-action="${action}" data-session-id="${session.id}" data-player-id="${player.id}"
       data-team-id="${teamId}">${label}</button>`;
     return html`<div class="app-sessions-player" data-player-line="${player.id}">
@@ -47,8 +50,8 @@ function playerLines(session, players, signUps, { buttons, teams = false }) {
         : !pick ? button(choice.action, sessionActionLabel(choice.action, player))
         : teams ? teamsOf(session).filter(roomIn).map((open) => button("join_team",
           player.is_self ? `Join ${open.name}` : `Add ${name} to ${open.name}`, open.id))
-        : html`<a href="${sessionHref(session)}">Choose a team</a>`}
-      ${others.map((other) => button("join_team", `Move to ${other.name}`, other.id))}
+        : html`<a class="app-button app-sessions-primary" href="${sessionHref(session)}">Choose a team</a>`}
+      ${others.map((other) => button("join_team", `Move to ${other.name}`, other.id, false))}
     </div>`;
   });
 }
@@ -105,21 +108,18 @@ async function change(service, button, players, reload, view, controllers) {
 export function sessionsView(mainEl, { service, context = {}, signInHref = "#/sign-in", createProfile = null } = {}) {
   mount(mainEl, html`
     <section class="app-sessions" aria-labelledby="sessions-title">
-      <header class="app-state">
-        <p class="app-eyebrow">Play</p><h1 id="sessions-title">Sessions</h1>
-        <p>Training, pickup and games you can sign up for. Times are shown in each session's local time.</p>
+      <header class="app-sessions-head">
+        <h1 id="sessions-title">Sessions</h1>
         <div data-sessions-hint></div>
         <div data-sessions-due></div>
       </header>
-      <div class="app-sessions-actions">
-        <button type="button" class="app-button" data-sessions-action="reload">Reload</button>
-      </div>
       <p data-sessions-status role="status" aria-live="polite" tabindex="-1"></p>
       <div data-sessions-error class="app-error" role="alert" tabindex="-1" hidden></div>
       <div data-sessions-list aria-busy="true"></div>
       <nav class="app-sessions-actions" aria-label="Session pages">
         <button type="button" class="app-button" data-sessions-action="previous">Earlier sessions</button>
         <button type="button" class="app-button" data-sessions-action="next">Later sessions</button>
+        <button type="button" class="app-button" data-sessions-action="reload">Reload</button>
       </nav>
     </section>
   `);
@@ -145,12 +145,11 @@ export function sessionsView(mainEl, { service, context = {}, signInHref = "#/si
   }
 
   function render() {
-    mount(hint, !data ? null
-      : data.players.length > 0 ? null
-      : !data.signedIn ? html`<p>Open a session to add your name. <a href="${signInHref}">Sign in</a> to sign up with your account.</p>`
-      : typeof createProfile === "function"
-        ? html`<p data-sessions-first-time>Open a session to sign up. The first time, you are asked once for the name to show on the list.</p>`
-        : html`<p>To sign up with your account, first add your player profile in <a href="#/identity">My identity</a>. Or open a session and add your name.</p>`);
+    // The list needs no introduction: each row that can be signed up for has its button. Only an
+    // account that can neither sign up with one tap nor make its profile here is told where to go.
+    mount(hint, data && data.players.length === 0 && data.signedIn && typeof createProfile !== "function"
+      ? html`<p>To sign up with your account, first add your player profile in <a href="#/identity">My identity</a>. Or open a session and add your name.</p>`
+      : null);
     if (!data) { mount(list, null); return; }
     if (data.sessions.length === 0) {
       mount(list, html`<p>${offset === 0 ? "No sessions are open for sign-up right now." : "No more sessions."}</p>`);
@@ -177,8 +176,12 @@ export function sessionsView(mainEl, { service, context = {}, signInHref = "#/si
           ${playerLines(session, single ? data.players
             : data.players.filter((player) => session.my_sign_ups.some((signUp) => signUp.player_id === player.id)),
             session.my_sign_ups, { buttons: single })}
-          ${data.players.length > 1 && session.status !== "cancelled" ? html`<p><a href="${sessionHref(session)}">Choose who to sign up</a></p>`
-            : data.players.length === 0 && session.sign_up_open ? html`<p><a href="${sessionHref(session)}">Add your name</a></p>` : null}
+          ${data.players.length > 1 && session.status !== "cancelled"
+            ? html`<p><a class="app-button" href="${sessionHref(session)}">Choose who to sign up</a></p>`
+            // Nobody to sign up with one tap yet (a visitor, or an account's first time): the
+            // session's page asks for the name.
+            : data.players.length === 0 && session.sign_up_open
+              ? html`<p><a class="app-button app-sessions-primary" href="${sessionHref(session)}" data-session-go>Sign up</a></p>` : null}
         </li>`)}</ul>`));
   }
 
@@ -271,7 +274,7 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
   createProfile = null, league = null, share = null } = {}) {
   mount(mainEl, html`
     <section class="app-sessions app-sessions-detail" aria-labelledby="session-title">
-      <p><a href="#/sessions">All sessions</a></p>
+      <p class="app-sessions-back"><a href="#/sessions">All sessions</a></p>
       <div data-session-body aria-busy="true"><h1 id="session-title">Session</h1></div>
       <p data-sessions-status role="status" aria-live="polite" tabindex="-1"></p>
       <div data-sessions-error class="app-error" role="alert" tabindex="-1" hidden></div>
@@ -356,13 +359,16 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
     slot.append(leagueRoot);
   }
 
-  function times(session) {
+  // What else there is to know about a session, as short pieces for one line: when to be there,
+  // when it ends, the kit and the fee.
+  function extras(session) {
     const zone = session.timezone;
     return [
-      session.gather_time ? `be there ${sessionClockText(session.gather_time, zone)}` : null,
-      `kick-off ${sessionClockText(session.start_time, zone, true)}`,
-      session.end_time ? `ends ${sessionClockText(session.end_time, zone)}` : null,
-    ].filter(Boolean).join(", ");
+      session.gather_time ? `Be there ${sessionClockText(session.gather_time, zone)}` : null,
+      session.end_time ? `Ends ${sessionClockText(session.end_time, zone)}` : null,
+      session.kit_color ? `Kit: ${session.kit_color}` : null,
+      session.fee > 0 ? `Fee: ${sessionFeeText(session.fee)}` : null,
+    ].filter(Boolean);
   }
 
   // The list is in sign-up order and numbered, as the club's group-chat lists are. Each name has a
@@ -415,18 +421,24 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
     const known = member && leaguePick ? leaguePick.name.slice(0, 40)
       : member && players.length === 1 && !signUps.some((signUp) => signUp.player_id === players[0].id)
         ? players[0].display_name.trim() : "";
-    return html`<form data-session-name-form="${member ? "member" : "name"}" class="app-sessions-fields" autocomplete="off" novalidate>
-      <div class="app-sessions-field"><label for="session-name">${member ? "Your name on the list" : first ? "Your name" : "Add another name"}</label>
+    // For whoever has no name on this page yet, this form is the way in: its buttons are the filled
+    // ones. For someone who has, it adds another person, and is folded away until it is asked for.
+    const own = member || first;
+    const filled = own ? " app-sessions-primary" : "";
+    const form = html`<form data-session-name-form="${member ? "member" : "name"}" class="app-sessions-fields" autocomplete="off" novalidate>
+      <div class="app-sessions-field"><label for="session-name">${member ? "Your name on the list" : first ? "Your name" : "Name"}</label>
         <input id="session-name" name="name" type="text" maxlength="40" value="${known}"></div>
-      ${full ? html`<button type="submit" class="app-button">Join the waitlist</button>`
-        : open.length ? open.map((team) => html`<button type="button" class="app-button"
+      ${full ? html`<button type="submit" class="app-button${filled}">Join the waitlist</button>`
+        : open.length ? open.map((team) => html`<button type="button" class="app-button${filled}"
           data-name-team="${team.id}">Join ${team.name}</button>`)
-        : html`<button type="submit" class="app-button">${member ? "Sign up" : first ? "Add my name" : "Add this name"}</button>`}
+        : html`<button type="submit" class="app-button${filled}">${member ? "Sign up" : first ? "Add my name" : "Add this name"}</button>`}
       ${member
         ? html`<p class="app-muted" data-session-first-time>You are asked this once. The name is saved with your account, and from then on one tap signs you up. You can change it in <a href="#/identity">My identity</a>.</p>
           ${leagueOn ? html`<div data-session-league></div>` : null}`
         : html`<p class="app-muted">No account needed. This phone remembers the name, so only this phone and the organisers can take it off the list.</p>`}
     </form>`;
+    return own ? form
+      : html`<details class="app-sessions-more" data-session-another><summary>Add another name</summary>${form}</details>`;
   }
 
   async function addName(name, team) {
@@ -474,27 +486,25 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
   function render() {
     if (!data) { mount(body, html`<h1 id="session-title">Session</h1>`); return; }
     const { session, players, signUps, viewer } = data;
-    const fee = sessionFeeText(session.fee);
+    const more = extras(session);
+    // The page in the order people use it: what and when in a few lines, then the button, then
+    // who is coming. (The owner's request of 2026-12-08: the button and the list were a screen down.)
     mount(body, html`
-      <header class="app-state">
+      <header class="app-sessions-head" data-session-head>
         <p class="app-sessions-type">${sessionTypeLabel(session.game_type)}</p>
         <h1 id="session-title">${sessionTitle(session)}</h1>
         ${session.status === "cancelled" ? html`<p class="app-error" data-session-cancelled>This session is cancelled.${
           session.cancellation_reason ? ` Reason: ${session.cancellation_reason}` : ""}</p>` : null}
-        <p>${sessionDayText(session)}: ${times(session)}.</p>
-        <p>${sessionPlace(session)}${session.venue?.map_url ? html` (<a href="${session.venue.map_url}" rel="noopener noreferrer">map</a>)` : null}${
-          session.venue?.address ? html`<br>${session.venue.address}` : null}</p>
-        ${session.kit_color ? html`<p>Kit: ${session.kit_color}</p>` : null}
+        <p class="app-sessions-when" data-session-when>${sessionDayText(session)} · ${sessionClockText(session.start_time, session.timezone, true)} · ${
+          sessionPlace(session)}${session.venue?.map_url ? html` (<a href="${session.venue.map_url}" rel="noopener noreferrer">map</a>)` : null}</p>
+        ${session.venue?.address ? html`<p class="app-muted" data-session-address>${session.venue.address}</p>` : null}
+        ${more.length ? html`<p class="app-muted" data-session-more>${more.join(" · ")}</p>` : null}
         ${session.notes ? html`<p class="app-sessions-notes">${session.notes}</p>` : null}
-        ${session.fee > 0 ? html`<p data-session-fee>Fee: ${fee}, charged after the session to those who played.</p>` : null}
         ${viewer.canCheckIn ? html`<p><a href="#/sessions/${session.id}/check-in" data-session-check-in>Run this session: the roster and teams</a></p>` : null}
         ${share && session.status !== "cancelled" && shareWords() ? html`<div data-session-share></div>` : null}
       </header>
-      <section class="app-state" aria-labelledby="session-sign-up-title">
+      <section class="app-state app-sessions-act" aria-labelledby="session-sign-up-title">
         <h2 id="session-sign-up-title">Sign-up</h2>
-        <p data-session-places>${sessionPlacesText(session)}</p>
-        ${["published", "reg_closed"].includes(session.status) && !session.started
-          ? html`<p class="app-muted" data-session-rule>The list is locked at kick-off: after that nobody can be taken off, and everyone on it counts as having played.</p>` : null}
         ${playerLines(session, players, signUps, { buttons: true, teams: true })}
         ${viewer.signedIn && !firstTime() && !players.some((player) => !player.by_name)
           ? html`<p>To sign up with your account, first add your player profile in <a href="#/identity">My identity</a>.</p>` : null}
@@ -504,7 +514,10 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
       </section>
       <section class="app-state" aria-labelledby="session-people-title">
         <h2 id="session-people-title">Who's coming (${session.places_taken})</h2>
+        <p class="app-muted" data-session-places>${sessionPlacesText(session)}</p>
         ${people()}
+        ${["published", "reg_closed"].includes(session.status) && !session.started
+          ? html`<p class="app-muted" data-session-rule>The list is locked at kick-off: after that nobody can be taken off, and everyone on it counts as having played.</p>` : null}
       </section>`);
     placePicker();
     placeShare();
