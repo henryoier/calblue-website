@@ -2496,7 +2496,12 @@ def newcomer(c):
             r.check(go and all(text == "Sign up" for text in go), "the list's rows have no Sign up button for a member with no profile")
             r.check(not (b.text("[data-sessions-hint]") or "").strip(), "the list still has a hint above it")
         else:
-            hint = b.js("return (document.querySelector('[data-sessions-first-time]')?.textContent || '').trim()")
+            # The list is also the page the app opened on after signing in: wait for the one the menu
+            # opened, drawn for the account, before reading what it says.
+            try:
+                hint = b.wait("return (document.querySelector('[data-sessions-first-time]')?.textContent || '').trim()", 15, "the list's note for an account's first time")
+            except DriverError:
+                hint = ""
             r.note("the list says: " + hint)
             r.check("asked once for the name" in hint, "the list does not tell a member with no profile that the name is asked once")
     r.step("A new account signs in with the code; " + ("each row of the list has a Sign up button" if FEATURES["sessions_first"]
