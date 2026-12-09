@@ -1190,11 +1190,11 @@ def create_session(c, b, kind, title, day_offset, teams=(), field="Fair Oaks Par
     if FEATURES["short_form"]:
         # The form starts with five fields. When to be there, the end and the kit are under "More options".
         shown = b.js("return [...document.querySelectorAll('[data-pickup-form] input[name], [data-pickup-form] select[name], [data-pickup-form] textarea[name]')]"
-                     ".filter((e) => e.getClientRects().length > 0).map((e) => e.name)")
+                     ".filter((e) => !e.closest('details:not([open])')).map((e) => e.name)")
         if not c.ids.get("form-noted"):
             c.ids["form-noted"] = "yes"
             c.report.note("a new session's form shows: " + ", ".join(shown) + "; the rest is under “More options”")
-            c.report.check(shown == ["game_type", "title", "field_label", "start_time", "capacity", "notes"], "a new session's form does not start with its five fields and the notes")
+            c.report.check(shown == ["game_type", "title", "field_label", "start_time", "capacity"], "a new session's form does not start with its five fields")
             closed = b.js("return Math.round(document.querySelector('[data-pickup-editor]').getBoundingClientRect().height)")
             b.click("[data-pickup-options] > summary")
             b.wait("return document.querySelector('[data-pickup-options]').open === true", 5, "More options to open")
