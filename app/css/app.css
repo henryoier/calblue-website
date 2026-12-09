@@ -310,6 +310,18 @@ body {
 .app-sign-in-code-send-status { margin: 0; }
 .app-sign-in-code-send-status:empty { display: none; }
 #app-sign-in-link-title { margin: 1.5rem 0 0; }
+/* The page with two tabs, Sign in and Register. The way in without a password is folded under the
+   password form; a new account's code field appears under the form that made the account. */
+.app-sign-in-by-code { margin-block: 0 1.5rem; }
+.app-sign-in-by-code > summary { cursor: pointer; font-weight: 700; color: var(--app-link); padding-block: 0.65rem;
+  min-height: 44px; box-sizing: border-box; }
+.app-sign-in-by-code .app-sign-in-form { margin-block: 0.5rem 0; }
+.app-sign-in-by-code .app-sign-in-form > p, .app-sign-in-register > p { margin: 0; }
+.app-sign-in-register h2 { margin: 0; }
+.app-sign-in-register-code { margin-top: -0.5rem; }
+.app-sign-in-register-status:empty, .app-sign-in-register-code-status:empty, .app-sign-in-code-status:empty { display: none; }
+.app-sign-in-register-submit, .app-sign-in-register-code-submit {
+  background: var(--navy, #071b3f); color: #fff; border-color: var(--navy, #071b3f); }
 /* My identity: the block that sets a password. */
 .app-password form { display: grid; gap: 0.6rem; justify-items: start; min-width: 0; }
 .app-password form p { margin: 0; }

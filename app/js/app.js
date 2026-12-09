@@ -250,6 +250,8 @@ export function createApp({ root = document, session = defaultSession, loadClien
     { pattern: "/sign-in", title: "Sign in", view: (_params, query, context) => signInView(mainEl, {
       authenticated: session.isAuthenticated(), signedOut: didSignOut && query.signedOut === "1",
       returnTo: safeReturnTo(query.returnTo), callbackError, context,
+      // "#/sign-in?tab=register" opens the page on Register.
+      firstTab: query.tab === "register" ? "register" : "",
       available: Boolean(client) && !busy,
       requestLink: async (email) => {
         const result = await authFlow.requestLink(client, email, safeReturnTo(query.returnTo));

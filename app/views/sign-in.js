@@ -140,6 +140,7 @@ export function signInView(mainEl, {
   linkWaiting = false,
   confirmLink = null,
   dismissLink = null,
+  firstTab = "",
   context = {},
 } = {}) {
   let disposed = false;
@@ -150,6 +151,10 @@ export function signInView(mainEl, {
   const canRequest = available === true && typeof requestLink === "function";
   // Offered only when the app is told the emails carry a code (SIGN_IN_CODE_ENABLED).
   const canVerify = available === true && typeof verifyCode === "function";
+  // With passwords, new accounts and codes all on, which is how the app ships, the ordinary page
+  // has two tabs, Sign in and Register (accountPage, below). Every other combination keeps the
+  // page it had.
+  const twoTabs = canRequest && canVerify && typeof signInWithPassword === "function" && typeof createAccount === "function";
 
   // A sign-in email's link was opened here (js/auth.js, completeLink). One button finishes the
   // sign-in, and nothing is used up until it is pressed: the page shows that button and no form.
@@ -173,9 +178,11 @@ export function signInView(mainEl, {
         </div>
         <div class="app-sign-in-guidance">
           <h2>Asked for the email in WeChat or another app?</h2>
-          ${canVerify
-            ? html`<p>The button signs in this browser, not that app. To be signed in there, go back to it and type the code from the same email on the Email code tab.</p>`
-            : html`<p>The button signs in this browser, not that app.</p>`}
+          ${twoTabs
+            ? html`<p>The button signs in this browser, not that app. To be signed in there, go back to it and type the code from the same email on its sign-in page.</p>`
+            : canVerify
+              ? html`<p>The button signs in this browser, not that app. To be signed in there, go back to it and type the code from the same email on the Email code tab.</p>`
+              : html`<p>The button signs in this browser, not that app.</p>`}
           <p>The link and the code in an email are one key: once one of them is used, the other stops working.</p>
         </div>
       </section>
@@ -245,6 +252,10 @@ export function signInView(mainEl, {
   // Offered only when the app is told passwords are on (PASSWORD_SIGN_IN_ENABLED).
   const canPassword = available === true && typeof signInWithPassword === "function";
   const canCreate = canPassword && typeof createAccount === "function";
+  if (!authenticated && twoTabs) {
+    return accountPage(mainEl, { signedOut, callbackError, firstTab, requestLink, verifyCode, signInWithPassword, createAccount,
+      routeIsCurrent, context, dispose: () => { disposed = true; } });
+  }
   // One tab for each way to sign in, so the page shows one form at a time. With the email link
   // alone there is nothing to choose, and the page has no tabs.
   const ways = [canPassword ? "password" : "", "link", canVerify ? "code" : ""].filter(Boolean);
@@ -584,11 +595,9 @@ export function signInView(mainEl, {
         // The app shows the signed-in page next; this line is for the moment in between.
         parts.status.textContent = "Signed in.";
       } else {
-        // The code form is for the same address.
-        if (codeEmail && !codeEmail.value) codeEmail.value = parts.email.value;
-        parts.status.textContent = canVerify
-          ? "Almost done. If this address can have a new account, an email is on its way to it. Open its link, or type its code on the Email code tab, to finish. If you already have an account, sign in instead."
-          : "Almost done. If this address can have a new account, an email is on its way to it. Open its link to finish. If you already have an account, sign in instead.";
+        // (Where the emails carry a code, this page is the one with two tabs, and the code is
+        // typed under the form that made the account: accountPage, below.)
+        parts.status.textContent = "Almost done. If this address can have a new account, an email is on its way to it. Open its link to finish. If you already have an account, sign in instead.";
         parts.status.classList.add("app-success");
         parts.status.focus();
       }
@@ -664,5 +673,400 @@ export function signInView(mainEl, {
   }
   retryButton.addEventListener("click", retry);
   context?.signal?.addEventListener("abort", cleanup, { once: true });
+  return cleanup;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The page with two tabs, Sign in and Register (the admins' feedback of 2026-12-08: asking for
+// the code and typing it were on two tabs, and a password could only be set after signing in).
+//
+// Sign in: the email and the password. Under them, folded away, the way in without a password:
+// ask for an email, type its code.
+// Register: the email and a password. The email that confirms the address carries a code; its
+// field appears on this tab, and typing it finishes the registration and signs in.
+//
+// The rules of the page it replaces hold here too: a password is read once and cleared whatever
+// the answer; only an error's code chooses a message; nothing is done for a page that was left.
+// ---------------------------------------------------------------------------------------------
+const ACCOUNT_TABS = { signin: "Sign in", register: "Register" };
+const REGISTER_SENT = "Almost done. If this address can have a new account, an email with a code is on its way to it. Type the code below to finish. If you already have an account, sign in instead.";
+
+function accountErrorMessage(error, creating) {
+  switch (error?.code) {
+    case "password_failed":
+      return "The email or password is not right. If this account has no password yet, sign in with a code by email, below, then set one in My identity.";
+    case "email_not_confirmed":
+      return "This email address is not confirmed yet. Ask for a code by email, below, and type it to finish.";
+    default:
+      return passwordErrorMessage(error, creating, true);
+  }
+}
+
+function accountPage(mainEl, { signedOut, callbackError, firstTab, requestLink, verifyCode, signInWithPassword, createAccount,
+  routeIsCurrent, context, dispose }) {
+  const emailField = (id, autocomplete) => html`<input id="${id}" name="email" type="email" autocomplete="${autocomplete}"
+    inputmode="email" autocapitalize="none" spellcheck="false" maxlength="254">`;
+  const codeField = (id) => html`<input id="${id}" name="code" type="text" inputmode="numeric" autocomplete="one-time-code"
+    maxlength="12" spellcheck="false">`;
+  mount(mainEl, html`
+    <section class="app-state app-sign-in app-sign-in-account" aria-labelledby="app-sign-in-title">
+      <p class="app-eyebrow">Account access</p>
+      <h1 id="app-sign-in-title">Sign in</h1>
+      ${signedOut ? html`<p class="app-success" role="status">You have been signed out on this device.</p>` : null}
+      ${callbackError ? html`<div class="app-error" role="alert"><p>${callbackErrorMessage(callbackError, false)}</p></div>` : null}
+      <div class="app-sign-in-tabs" role="tablist" aria-label="Sign in or register">
+        ${Object.keys(ACCOUNT_TABS).map((way) => html`<button class="app-sign-in-tab" type="button" role="tab" id="app-sign-in-tab-${way}"
+          data-sign-in-tab="${way}" aria-controls="app-sign-in-panel-${way}" aria-selected="false" tabindex="-1">${ACCOUNT_TABS[way]}</button>`)}
+      </div>
+      <div class="app-sign-in-panel" role="tabpanel" id="app-sign-in-panel-signin" data-sign-in-panel="signin" aria-labelledby="app-sign-in-tab-signin">
+        <form class="app-sign-in-form app-sign-in-password" aria-labelledby="app-sign-in-password-title" aria-busy="false" novalidate>
+          <h2 id="app-sign-in-password-title">Sign in with your password</h2>
+          <label for="app-sign-in-password-email">Email address</label>
+          ${emailField("app-sign-in-password-email", "username")}
+          <label for="app-sign-in-password">Password</label>
+          <input id="app-sign-in-password" name="password" type="password" autocomplete="current-password"
+            autocapitalize="none" spellcheck="false" maxlength="200">
+          <div class="app-sign-in-actions">
+            <button class="app-button app-sign-in-password-submit" type="submit">Sign in</button>
+          </div>
+          <p class="app-sign-in-password-status" role="status" aria-live="polite" aria-atomic="true" tabindex="-1"></p>
+          <p class="app-error app-sign-in-password-error" role="alert" tabindex="-1" hidden></p>
+        </form>
+        <details class="app-sign-in-by-code" data-sign-in-by-code>
+          <summary>Forgot your password, or never set one? Sign in with a code by email</summary>
+          <form class="app-sign-in-form app-sign-in-code" aria-label="Sign in with a code by email" aria-busy="false" novalidate>
+            <p>Press Send me the code, then type the code from the email here. The email also has a link, which signs in the browser it opens in: inside WeChat, type the code. Once signed in, you can set a password in My identity.</p>
+            <label for="app-sign-in-code-email">Email address</label>
+            ${emailField("app-sign-in-code-email", "email")}
+            <div class="app-sign-in-actions">
+              <button class="app-button app-sign-in-code-send" type="button">Send me the code</button>
+            </div>
+            <p class="app-sign-in-code-send-status" role="status" aria-live="polite" aria-atomic="true"></p>
+            <p class="app-error app-sign-in-code-send-error" role="alert" tabindex="-1" hidden></p>
+            <label for="app-sign-in-code">Code from the email</label>
+            ${codeField("app-sign-in-code")}
+            <div class="app-sign-in-actions">
+              <button class="app-button app-sign-in-code-submit" type="submit">Sign in with the code</button>
+            </div>
+            <p class="app-sign-in-code-status" role="status" aria-live="polite" aria-atomic="true" tabindex="-1"></p>
+            <p class="app-error app-sign-in-code-error" role="alert" tabindex="-1" hidden></p>
+          </form>
+        </details>
+      </div>
+      <div class="app-sign-in-panel" role="tabpanel" id="app-sign-in-panel-register" data-sign-in-panel="register" aria-labelledby="app-sign-in-tab-register">
+        <form class="app-sign-in-form app-sign-in-register" aria-labelledby="app-sign-in-register-title" aria-busy="false" novalidate>
+          <h2 id="app-sign-in-register-title">Create a player account</h2>
+          <p>With an account you sign up with one tap, and your attendance is counted under your name.</p>
+          <label for="app-sign-in-register-email">Email address</label>
+          ${emailField("app-sign-in-register-email", "username")}
+          <label for="app-sign-in-register-password">Password</label>
+          <input id="app-sign-in-register-password" name="password" type="password" autocomplete="new-password"
+            autocapitalize="none" spellcheck="false" maxlength="200" aria-describedby="app-sign-in-register-help">
+          <p id="app-sign-in-register-help" class="app-muted app-sign-in-help">Use 8 characters or more.</p>
+          <div class="app-sign-in-actions">
+            <button class="app-button app-sign-in-register-submit" type="submit">Create account</button>
+          </div>
+          <p class="app-sign-in-register-status" role="status" aria-live="polite" aria-atomic="true" tabindex="-1"></p>
+          <p class="app-error app-sign-in-register-error" role="alert" tabindex="-1" hidden></p>
+        </form>
+        <form class="app-sign-in-form app-sign-in-register-code" data-sign-in-register-code aria-label="Confirm your email address"
+          aria-busy="false" novalidate hidden>
+          <label for="app-sign-in-register-code">Code from the email</label>
+          ${codeField("app-sign-in-register-code")}
+          <div class="app-sign-in-actions">
+            <button class="app-button app-sign-in-register-code-submit" type="submit">Finish and sign in</button>
+            <button class="app-button app-sign-in-register-resend" type="button">Send the code again</button>
+          </div>
+          <p class="app-sign-in-register-code-status" role="status" aria-live="polite" aria-atomic="true" tabindex="-1"></p>
+          <p class="app-error app-sign-in-register-code-error" role="alert" tabindex="-1" hidden></p>
+        </form>
+        <p class="app-muted" data-sign-in-guest>Playing for another team at pickup? You do not need an account: open the session and add your name. <a href="#/sessions">All sessions</a></p>
+      </div>
+    </section>
+  `);
+
+  const section = mainEl.querySelector(".app-sign-in");
+  let left = false;
+  const isCurrent = () => !left && routeIsCurrent() && mainEl.contains(section);
+  const pick = (root, selector) => root.querySelector(selector);
+  const tabList = pick(section, ".app-sign-in-tabs");
+  const tabs = [...tabList.querySelectorAll('[role="tab"]')];
+
+  function showWay(way, focus = false) {
+    for (const tab of tabs) {
+      const chosen = tab.dataset.signInTab === way;
+      tab.setAttribute("aria-selected", String(chosen));
+      tab.tabIndex = chosen ? 0 : -1;
+      pick(section, `[data-sign-in-panel="${tab.dataset.signInTab}"]`).hidden = !chosen;
+      if (chosen && focus) tab.focus();
+    }
+  }
+  function chooseTab(event) {
+    const tab = event.target.closest?.('[role="tab"]');
+    if (tab && isCurrent()) showWay(tab.dataset.signInTab);
+  }
+  // Left and right move along the tabs and wrap around; Home and End go to the first and the last.
+  function moveTab(event) {
+    const at = tabs.indexOf(event.target.closest?.('[role="tab"]'));
+    if (at < 0 || !isCurrent()) return;
+    const to = { ArrowRight: (at + 1) % tabs.length, ArrowLeft: (at + tabs.length - 1) % tabs.length,
+      Home: 0, End: tabs.length - 1 }[event.key];
+    if (to === undefined) return;
+    event.preventDefault();
+    showWay(tabs[to].dataset.signInTab, true);
+  }
+
+  // Shows what happened in a form: a line of status, or a problem that takes the keyboard.
+  const say = (status, error, text, { failed = false, good = false, focus = false } = {}) => {
+    status.classList.toggle("app-success", good);
+    status.textContent = failed ? "" : text;
+    error.textContent = failed ? text : "";
+    error.hidden = !failed;
+    if (focus) (failed ? error : status).focus();
+  };
+
+  // ---- Sign in with a password
+  const passwordForm = pick(section, ".app-sign-in-password");
+  const sign = { email: pick(passwordForm, 'input[name="email"]'), password: pick(passwordForm, 'input[name="password"]'),
+    submit: pick(passwordForm, ".app-sign-in-password-submit"), status: pick(passwordForm, ".app-sign-in-password-status"),
+    error: pick(passwordForm, ".app-sign-in-password-error") };
+  let signing = false;
+
+  async function submitPassword(event) {
+    event.preventDefault();
+    if (!isCurrent() || signing) return;
+    sign.email.value = sign.email.value.trim();
+    say(sign.status, sign.error, "Signing in...");
+    signing = true;
+    passwordForm.setAttribute("aria-busy", "true");
+    sign.submit.disabled = true;
+    // The password is read once and handed on. It is cleared from the page whatever the answer.
+    const typed = sign.password.value;
+    try {
+      const result = await signInWithPassword(sign.email.value, typed);
+      if (!isCurrent()) return;
+      if (result?.error) throw result.error;
+      sign.password.value = "";
+      // The app shows the signed-in page next; this line is for the moment in between.
+      say(sign.status, sign.error, "Signed in.");
+    } catch (error) {
+      if (!isCurrent()) return;
+      sign.password.value = "";
+      // Both answers that point to the code open the part that asks for it, for the same address.
+      if (["password_failed", "email_not_confirmed"].includes(error?.code)) openByCode(sign.email.value);
+      say(sign.status, sign.error, accountErrorMessage(error, false), { failed: true, focus: true });
+    } finally {
+      signing = false;
+      if (isCurrent()) { passwordForm.setAttribute("aria-busy", "false"); sign.submit.disabled = false; }
+    }
+  }
+
+  // ---- Sign in with a code by email, folded under the password form
+  const byCode = pick(section, "[data-sign-in-by-code]");
+  const codeForm = pick(section, ".app-sign-in-code");
+  const code = { email: pick(codeForm, 'input[name="email"]'), input: pick(codeForm, 'input[name="code"]'),
+    send: pick(codeForm, ".app-sign-in-code-send"), sendStatus: pick(codeForm, ".app-sign-in-code-send-status"),
+    sendError: pick(codeForm, ".app-sign-in-code-send-error"), submit: pick(codeForm, ".app-sign-in-code-submit"),
+    status: pick(codeForm, ".app-sign-in-code-status"), error: pick(codeForm, ".app-sign-in-code-error") };
+  let sendingCode = false;
+  let verifying = false;
+
+  // Opens the part, with the address that was typed for the password if it has none of its own.
+  function openByCode(email = "") {
+    byCode.open = true;
+    if (!code.email.value && email) code.email.value = email;
+  }
+  function byCodeToggled() {
+    if (byCode.open && isCurrent()) openByCode(sign.email.value.trim());
+  }
+
+  async function sendCode() {
+    if (!isCurrent() || sendingCode) return;
+    code.email.value = code.email.value.trim();
+    if (!code.email.value) {
+      say(code.sendStatus, code.sendError, codeSendErrorMessage({ code: "invalid_email" }), { failed: true });
+      code.email.focus();
+      return;
+    }
+    say(code.sendStatus, code.sendError, "Sending the email...");
+    sendingCode = true;
+    code.send.disabled = true;
+    try {
+      const result = await requestLink(code.email.value);
+      if (!isCurrent()) return;
+      if (result?.error) throw result.error;
+      say(code.sendStatus, code.sendError, CODE_REQUESTED, { good: true });
+      code.send.textContent = "Send the code again";
+      code.input.focus();   // the code is what is typed next
+    } catch (error) {
+      if (!isCurrent()) return;
+      say(code.sendStatus, code.sendError, codeSendErrorMessage(error), { failed: true, focus: true });
+    } finally {
+      sendingCode = false;
+      if (isCurrent()) code.send.disabled = false;
+    }
+  }
+  // Enter in the email field asks for the email; with a code typed, Enter is left to sign in.
+  function sendCodeOnEnter(event) {
+    if (event.key !== "Enter" || code.send.disabled || code.input.value.trim()) return;
+    event.preventDefault();
+    sendCode();
+  }
+
+  async function submitCode(event) {
+    event.preventDefault();
+    if (!isCurrent() || verifying) return;
+    code.email.value = code.email.value.trim();
+    say(code.status, code.error, "Checking the code...");
+    verifying = true;
+    codeForm.setAttribute("aria-busy", "true");
+    code.submit.disabled = true;
+    try {
+      const result = await verifyCode(code.email.value, code.input.value);
+      if (!isCurrent()) return;
+      if (result?.error) throw result.error;
+      say(code.status, code.error, "Signed in.");
+      code.input.value = "";
+    } catch (error) {
+      if (!isCurrent()) return;
+      say(code.status, code.error, codeErrorMessage(error), { failed: true, focus: true });
+    } finally {
+      verifying = false;
+      if (isCurrent()) { codeForm.setAttribute("aria-busy", "false"); code.submit.disabled = false; }
+    }
+  }
+
+  // ---- Register: a new account, then the code that confirms its address
+  const registerForm = pick(section, ".app-sign-in-register");
+  const reg = { email: pick(registerForm, 'input[name="email"]'), password: pick(registerForm, 'input[name="password"]'),
+    submit: pick(registerForm, ".app-sign-in-register-submit"), status: pick(registerForm, ".app-sign-in-register-status"),
+    error: pick(registerForm, ".app-sign-in-register-error") };
+  const confirmForm = pick(section, "[data-sign-in-register-code]");
+  const conf = { input: pick(confirmForm, 'input[name="code"]'), submit: pick(confirmForm, ".app-sign-in-register-code-submit"),
+    resend: pick(confirmForm, ".app-sign-in-register-resend"), status: pick(confirmForm, ".app-sign-in-register-code-status"),
+    error: pick(confirmForm, ".app-sign-in-register-code-error") };
+  let registering = false;
+  let confirming = false;
+  let resending = false;
+  // The address the account was made for: the code that arrives belongs to it, whatever is typed
+  // into the email field afterwards.
+  let registered = "";
+
+  async function submitRegister(event) {
+    event.preventDefault();
+    if (!isCurrent() || registering) return;
+    reg.email.value = reg.email.value.trim();
+    say(reg.status, reg.error, "Creating your account...");
+    registering = true;
+    registerForm.setAttribute("aria-busy", "true");
+    reg.submit.disabled = true;
+    const typed = reg.password.value;
+    try {
+      const result = await createAccount(reg.email.value, typed);
+      if (!isCurrent()) return;
+      if (result?.error) throw result.error;
+      reg.password.value = "";
+      if (result?.signedIn) {
+        say(reg.status, reg.error, "Signed in.");
+      } else {
+        // The address must be confirmed: the field for the email's code appears, and takes the keyboard.
+        registered = reg.email.value;
+        say(reg.status, reg.error, REGISTER_SENT, { good: true });
+        confirmForm.hidden = false;
+        say(conf.status, conf.error, "");
+        conf.input.value = "";
+        conf.input.focus();
+      }
+    } catch (error) {
+      if (!isCurrent()) return;
+      reg.password.value = "";
+      say(reg.status, reg.error, accountErrorMessage(error, true), { failed: true, focus: true });
+    } finally {
+      registering = false;
+      if (isCurrent()) { registerForm.setAttribute("aria-busy", "false"); reg.submit.disabled = false; }
+    }
+  }
+
+  async function submitConfirm(event) {
+    event.preventDefault();
+    if (!isCurrent() || confirming || !registered) return;
+    say(conf.status, conf.error, "Checking the code...");
+    confirming = true;
+    confirmForm.setAttribute("aria-busy", "true");
+    conf.submit.disabled = true;
+    try {
+      const result = await verifyCode(registered, conf.input.value);
+      if (!isCurrent()) return;
+      if (result?.error) throw result.error;
+      say(conf.status, conf.error, "Signed in.");
+      conf.input.value = "";
+    } catch (error) {
+      if (!isCurrent()) return;
+      say(conf.status, conf.error, codeErrorMessage(error), { failed: true, focus: true });
+    } finally {
+      confirming = false;
+      if (isCurrent()) { confirmForm.setAttribute("aria-busy", "false"); conf.submit.disabled = false; }
+    }
+  }
+
+  // Another email for the same address: the same request as "Send me the code".
+  async function resendCode() {
+    if (!isCurrent() || resending || !registered) return;
+    say(conf.status, conf.error, "Sending the email...");
+    resending = true;
+    conf.resend.disabled = true;
+    try {
+      const result = await requestLink(registered);
+      if (!isCurrent()) return;
+      if (result?.error) throw result.error;
+      say(conf.status, conf.error, CODE_REQUESTED, { good: true });
+      conf.input.focus();
+    } catch (error) {
+      if (!isCurrent()) return;
+      say(conf.status, conf.error, codeSendErrorMessage(error), { failed: true, focus: true });
+    } finally {
+      resending = false;
+      if (isCurrent()) conf.resend.disabled = false;
+    }
+  }
+
+  const controls = [...section.querySelectorAll("input, button")];
+  function cleanup() {
+    if (left) return;
+    left = true;
+    dispose();
+    tabList.removeEventListener("click", chooseTab);
+    tabList.removeEventListener("keydown", moveTab);
+    passwordForm.removeEventListener("submit", submitPassword);
+    byCode.removeEventListener("toggle", byCodeToggled);
+    codeForm.removeEventListener("submit", submitCode);
+    code.send.removeEventListener("click", sendCode);
+    code.email.removeEventListener("keydown", sendCodeOnEnter);
+    registerForm.removeEventListener("submit", submitRegister);
+    confirmForm.removeEventListener("submit", submitConfirm);
+    conf.resend.removeEventListener("click", resendCode);
+    context?.signal?.removeEventListener("abort", cleanup);
+    // No password stays on a page that was left, and with their listeners gone the forms must not
+    // fall back to a native submit that would carry an address.
+    sign.password.value = "";
+    reg.password.value = "";
+    for (const control of controls) control.disabled = true;
+  }
+
+  tabList.addEventListener("click", chooseTab);
+  tabList.addEventListener("keydown", moveTab);
+  passwordForm.addEventListener("submit", submitPassword);
+  byCode.addEventListener("toggle", byCodeToggled);
+  codeForm.addEventListener("submit", submitCode);
+  code.send.addEventListener("click", sendCode);
+  code.email.addEventListener("keydown", sendCodeOnEnter);
+  registerForm.addEventListener("submit", submitRegister);
+  confirmForm.addEventListener("submit", submitConfirm);
+  conf.resend.addEventListener("click", resendCode);
+  context?.signal?.addEventListener("abort", cleanup, { once: true });
+
+  showWay(firstTab === "register" ? "register" : "signin");
+  // A link that could not be used is answered where a new email is asked for.
+  if (callbackError) openByCode();
   return cleanup;
 }

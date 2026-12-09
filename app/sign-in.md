@@ -109,6 +109,35 @@ and carry the link second. Each has these two lines; the words around them are t
 The app has to be live before the templates change: an app from before this change does not
 know the new link. The other way round is safe, because the app still finishes an older link.
 
+## Sign in and Register: the page as the app ships
+
+With passwords, new accounts and the emails' code all on (`PASSWORD_SIGN_IN_ENABLED` and
+`SIGN_IN_CODE_ENABLED`, both true in `app/config.js`), the sign-in page has **two tabs**
+(`accountPage` in `views/sign-in.js`; since 2026-12-09, from the admins' feedback: asking for the
+code and typing it were on two tabs, and a password could only be set after signing in):
+
+- **Sign in** (open first): the email and the password. Under them, folded away, **"Forgot your
+  password, or never set one? Sign in with a code by email"**: an email field, Send me the code,
+  the code's field and Sign in with the code, in one place. A password that is refused, or an
+  address that is not confirmed yet, opens this part with the address that was typed.
+- **Register**: "Create a player account", the email and a password. Where the project confirms
+  new addresses (the club's does), the answer says an email with a code is on its way, and the
+  **code's field appears under the form**, with "Finish and sign in" and "Send the code again".
+  The code is checked for the address the account was made for. Under it, one sentence for
+  people who need no account, with a link to the sessions.
+- There is **no "Email link" tab** and no form that only asks for a link. Every sign-in email
+  still carries a link, and the page that link opens (one button, below) is unchanged.
+- `#/sign-in?tab=register` opens the page on Register.
+- A link that could not be used shows its reason above the tabs and opens the code part, where a
+  new email is asked for.
+
+Nothing about the service changed: the page calls the same `requestLink`, `verifyCode`,
+`signInWithPassword` and `createAccount` of `js/auth.js`. The rules of the older page hold: a
+password is read once and cleared whatever the answer; only an error's code chooses a sentence;
+nothing is done for a page that was left.
+
+With any of the three switched off, the page is the older one, described next.
+
 ## One way at a time
 
 With more than one way to sign in switched on, the sign-in page has a tab for each: **Password**,
