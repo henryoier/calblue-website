@@ -68,6 +68,24 @@ testAsync("[presets view] each preset shows its name and what it holds: type, we
   presetTestRow(3, { name: "Saturday game", game_type: "friendly", weekday: 6, start_clock: "12:30", teams: [], capacity: null })] });
   await withBlock({ presets }, async (view) => {
     t.equal(view.root.querySelector("h2").textContent, "Presets");
+    // The block is one line until it is opened: its name and how many presets there are.
+    const fold = () => view.root.querySelector("[data-presets-fold]");
+    t.equal(fold().open, false);
+    t.assert(fold().querySelector("summary").contains(view.root.querySelector("h2")));
+    t.equal(view.root.querySelector("[data-presets-count]").textContent, String(view.root.querySelectorAll("[data-preset]").length));
+    // Opened by the admin, it stays open when it is drawn again; closed, it stays closed.
+    fold().querySelector("summary").click();
+    fold().open = true;   // what the browser does after the click
+    view.root.querySelector('[data-presets="ask"]').click();
+    t.equal(fold().open, true, "the question is shown");
+    view.root.querySelector('[data-presets="keep"]').click();
+    t.equal(fold().open, true, "still open: the admin opened it");
+    fold().querySelector("summary").click();
+    fold().open = false;
+    view.root.querySelector('[data-presets="ask"]').click();
+    t.equal(fold().open, true, "it opens by itself when it has something to ask");
+    view.root.querySelector('[data-presets="keep"]').click();
+    t.equal(fold().open, false, "and closes again, as the admin left it");
     t.assert(view.text().includes("Start a draft from one, and only the date is left to check."), view.text());
     const lines = view.rows().map((row) => row.querySelector(".app-presets-about").textContent.replace(/\s+/g, " ").trim());
     t.equal(lines.join(" | "), "Thursday pickup Pickup Every Thursday 7:05 PM Fair Oaks Park Field 2 Teams: Black 11, White 11"
@@ -165,7 +183,10 @@ testAsync("[presets view] deleting asks first; Keep changes nothing; Yes, delete
 
 testAsync("[presets view] keeping a session under a name: the title is offered, the name is sent, the list is read again", async (t) => {
   await withBlock({ presets: presetTestService({ presets: [] }) }, async (view) => {
+    const fold = () => view.root.querySelector("[data-presets-fold]");
+    t.equal(fold().open, false, "one line until something asks");
     t.equal(view.block.saveFrom(pickupTestRow(7, { title: "  Invented pickup 7  " })), true);
+    t.equal(fold().open, true, "the line opens by itself to ask for the name");
     t.equal(view.form().querySelector("h3").textContent.replace(/\s+/g, " "), "Save as a preset: Invented pickup 7");
     t.equal(view.root.querySelector('label[for="preset-name"]').textContent, "Preset name");
     t.equal(view.name().value, "Invented pickup 7");
@@ -179,6 +200,7 @@ testAsync("[presets view] keeping a session under a name: the title is offered, 
     t.equal(JSON.stringify(view.presets.calls.saveFrom), JSON.stringify([[pickupTestRow(7).id, "Friday pickup", { replace: false }]]));
     t.equal(view.form(), null, "the form closes");
     t.equal(view.status().textContent, 'Preset "Friday pickup" saved.');
+    t.equal(fold().open, true, "and stays open to say so");
     t.equal(view.rows().length, 1);
     t.equal(view.presets.calls.list.length, 2);
   });

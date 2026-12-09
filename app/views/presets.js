@@ -1,6 +1,6 @@
 // Manage sessions: the presets. What an admin types again every week is kept under a name; a new
 // draft starts from it with only the date left to check. All wording here is new copy.
-import { html, mount } from "../js/dom.js";
+import { html, mount, raw } from "../js/dom.js";
 import { PRESET_LIMITS, presetClockText, presetDraft, presetName, presetWeekday } from "../js/presets.js";
 
 const TYPE_LABELS = { pickup: "Pickup", training: "Training", friendly: "Game" };
@@ -33,6 +33,7 @@ export function presetsBlock(root, { presets, onStart, isCurrent = () => true, n
   let controller = null;
   let message = "";
   let problem = false;
+  let unfolded = false;    // the admin opened the block
   const current = () => !disposed && isCurrent();
 
   function teamsLine(preset) {
@@ -61,8 +62,13 @@ export function presetsBlock(root, { presets, onStart, isCurrent = () => true, n
   }
 
   function draw() {
+    // The block is one line until it is opened: its name and how many presets there are. It opens by
+    // itself when it has something to ask or to say. (The owner's request of 2026-12-08: the card
+    // stood, half a screen tall, between "Create a session" and the sessions.)
+    const shown = unfolded || Boolean(saving) || Boolean(asking) || Boolean(message) || state === "failed";
     mount(root, html`<section class="app-state app-presets" aria-labelledby="presets-title" aria-busy="${busy || state === "loading" ? "true" : "false"}">
-      <h2 id="presets-title">Presets</h2>
+      <details class="app-presets-fold" data-presets-fold${shown ? raw(" open") : null}>
+      <summary><h2 id="presets-title">Presets</h2>${state === "ready" ? html` <span class="app-muted" data-presets-count>${list.length}</span>` : null}</summary>
       <p class="app-muted">A preset keeps what you type again every week: the type, the place, the clock times, the limit, the kit, the notes and the teams. Start a draft from one, and only the date is left to check.</p>
       ${state === "loading" ? html`<p role="status">Loading the presets…</p>`
         : state === "denied" ? html`<p data-presets-none>Only admins can use presets.</p>`
@@ -79,6 +85,7 @@ export function presetsBlock(root, { presets, onStart, isCurrent = () => true, n
         <p class="app-muted">The preset keeps this session's type, place, clock times, limit, kit, notes and teams, each team with the limit it has now. It keeps no date and no fee.</p>
       </form>` : null}
       <p data-presets-status role="${problem ? "alert" : "status"}" class="${problem ? "app-error" : ""}" tabindex="-1">${message}</p>
+      </details>
     </section>`);
     controls();
   }
@@ -175,6 +182,13 @@ export function presetsBlock(root, { presets, onStart, isCurrent = () => true, n
   }
 
   function click(event) {
+    // Opening or closing the block is remembered while the page is on show: drawing it again
+    // (after a save, say) leaves it as the admin left it.
+    const summary = event.target.closest("summary");
+    if (summary && root.contains(summary) && summary.parentElement.matches("[data-presets-fold]")) {
+      unfolded = !summary.parentElement.open;
+      return;
+    }
     const button = event.target.closest("button[data-presets]");
     if (!button || button.disabled || !root.contains(button) || !current()) return;
     const action = button.dataset.presets;
