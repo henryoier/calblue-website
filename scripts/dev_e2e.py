@@ -100,6 +100,7 @@ FEATURES = {
     "manage_one": _has("app/views/pickup.js", "data-manage-links"),              # Manage opens on the sessions; Attendance, Fees and Admins are links there
     "attendance_due": _has("app/views/session-admin.js", "data-report-amount"),  # Attendance works out what each player owes
     "short_form": _has("app/views/pickup.js", "data-pickup-options"),            # a session's form starts with five fields; the rest is under More options
+    "finish_off": _has("app/config.js", "export const SESSION_FINISH_ENABLED = false;"),   # sessions are not finished one by one: attendance is counted by the quarter
 }
 # The words of the list's link for someone with no name yet, in Chinese.
 GO_ZH = "报名" if FEATURES["sessions_first"] else "填上你的名字"
@@ -1919,7 +1920,25 @@ def run_session(c):
             from public.game_registrations where game_id = '{pickup}' and status = 'registered' group by attendance) t""")
         r.note("attendance in the database: " + marks)
         r.check(marks == "present 5", "finishing should record everyone on the list as present")
-    r.step("Finish the session: see who played and who is charged, then write it", b, finish, full=True)
+    def nothing_to_finish():
+        r.check(not b.exists('[data-checkin-action="preview"]') and not b.exists("#finish-title"),
+                "the roster has a Finish section although finishing is switched off")
+        r.check(not b.exists('a[href="#/sessions/run"]'), "the roster links to the sessions to finish although finishing is switched off")
+        r.note("the roster's links: " + " · ".join(b.js("return [...document.querySelectorAll('.app-sessions-checkin .app-sessions-back a')].map((a) => a.textContent.trim())")))
+        r.note("the roster's sections: " + " · ".join(b.js("return [...document.querySelectorAll('.app-sessions-checkin h2')].map((h) => h.textContent.trim())")))
+        facts = c.sql(f"select status || ' | charges ' || (select count(*) from public.charges where game_id = '{pickup}') from public.games where id = '{pickup}'")
+        r.note("in the database: " + facts)
+        r.check(facts.endswith("| charges 0") and not facts.startswith("locked"), "the pickup should be neither finished nor charged for: " + facts)
+        here = b.js("return location.hash")
+        b.js("location.hash = '#/sessions/run'")
+        b.wait("return (document.querySelector('#app h1')?.textContent || '').trim() === 'Page not found'", 15, "the page of sessions to finish to be gone")
+        r.note("the address of the sessions to finish now shows: " + (b.text("#app h1") or ""))
+        b.js("location.hash = arguments[0]", here)
+        b.wait("return document.querySelectorAll('[data-checkin-row]').length > 0", 20, "the roster again")
+    if FEATURES["finish_off"]:
+        r.step("After kick-off there is nothing to finish: no Finish section, no page of sessions to finish, no charge", b, nothing_to_finish, full=True)
+    else:
+        r.step("Finish the session: see who played and who is charged, then write it", b, finish, full=True)
 
     def attendance():
         nav(c, b, "#/admin/attendance")
@@ -1942,7 +1961,7 @@ def run_session(c):
             r.check(seen["second"] and seen["fits"], "what is owed is not on the phone's screen beside the name: the table has to be scrolled sideways to see it")
             owed = json.loads(c.sql("""select coalesce(jsonb_object_agg(t.who, t.n), '{}')::text from (select p.display_name as who, count(*) as n
                 from public.game_registrations g join public.games s on s.id = g.game_id join public.players p on p.id = g.player_id
-                where g.status = 'registered' and s.game_type = 'pickup' and s.status = 'locked' group by p.display_name) t"""))
+                where g.status = 'registered' and s.game_type = 'pickup' and s.start_time <= now() and s.status <> 'cancelled' group by p.display_name) t"""))
             r.note("pickups played, from the database: " + json.dumps(owed))
             for who, played in owed.items():
                 line = next((row for row in seen["rows"] if row.startswith(who + " ")), "")
@@ -1962,7 +1981,8 @@ def run_session(c):
         b.wait("return document.querySelector('[data-sessions-list], .app-sessions-rows, .app-sessions p') && !document.querySelector('[aria-busy=\"true\"]')", 20, "the list of sessions to finish")
         r.note("sessions to finish: " + (b.js("return [...document.querySelectorAll('[data-run-row] h2')].map((h) => h.textContent.trim()).join(' / ')") or "none"))
         r.check(not b.exists(f'[data-run-row="{pickup}"]'), "the finished pickup is still listed as waiting to be finished")
-    r.step("Run sessions: the finished pickup is no longer waiting", b, to_finish, full=True)
+    if not FEATURES["finish_off"]:
+        r.step("Run sessions: the finished pickup is no longer waiting", b, to_finish, full=True)
 
     def finish_game():
         game = c.ids[c.ids["game"]]
@@ -2003,10 +2023,36 @@ def run_session(c):
         b.click('[data-report-form] button[type="submit"]')
         b.wait("return Boolean(document.querySelector('[data-report-sessions] tbody tr'))", 25, "the attendance tables")
         heads = b.js("return [...document.querySelectorAll('[data-report-players] thead th')].map((x) => x.textContent.trim())")
-        r.check(heads[:2] == ["Player", "Total played"], "the report by player should start with the player and the total played: " + ", ".join(heads))
+        wanted = ["Player", "Amount due", "Total played"] if FEATURES["attendance_due"] else ["Player", "Total played"]
+        r.check(heads[:len(wanted)] == wanted, "the report by player should start with " + ", ".join(wanted) + ": " + ", ".join(heads))
         r.note("by player: " + " / ".join(b.js("return [...document.querySelectorAll('[data-report-players] tbody tr')].map((tr) => [...tr.children].map((td) => td.textContent.replace(/\\s+/g, ' ').trim()).join(' | '))")))
         r.note("by session: " + " / ".join(b.js("return [...document.querySelectorAll('[data-report-sessions] tbody tr')].map((tr) => [...tr.children].map((td) => td.textContent.replace(/\\s+/g, ' ').trim()).join(' | '))")))
-    r.step("A game with no fee set: the list is the attendance, finishing writes no charge, the report counts it", b, finish_game, full=True)
+    def game_counts():
+        game = c.ids[c.ids["game"]]
+        title = c.ids["game"]
+        c.sql(f"""update public.games g set gather_time = g.gather_time - d.shift, start_time = g.start_time - d.shift, end_time = g.end_time - d.shift,
+                    registration_opens_at = g.registration_opens_at - d.shift, registration_closes_at = g.registration_closes_at - d.shift
+                  from (select id, (start_time - now()) + interval '50 minutes' as shift from public.games where id = '{game}') d where g.id = d.id""")
+        r.note("time was moved in SQL: the game's kick-off is now 50 minutes ago; nobody finishes it")
+        nav(c, b, "#/admin/attendance")
+        b.click('[data-report-form] button[type="submit"]')
+        b.wait("return Boolean(document.querySelector('[data-report-sessions] tbody tr')) && document.querySelector('[data-report-body]').getAttribute('aria-busy') === 'false'",
+               25, "the attendance tables")
+        summary = (b.text("[data-report-summary]") or "").strip()
+        r.note("the page says: " + summary)
+        r.check("finished" not in summary, "the Attendance page still speaks of finishing: " + summary)
+        rows = b.js("return [...document.querySelectorAll('[data-report-sessions] tbody tr')].map((tr) => [...tr.children].map((td) => td.textContent.replace(/\\s+/g, ' ').trim()))")
+        r.note("by session: " + " / ".join(" | ".join(row) for row in rows))
+        mine = next((row for row in rows if row[1].startswith(title)), None)
+        r.check(mine is not None and int(mine[2]) > 0 and mine[2] == mine[3] and ", not " not in mine[1],
+                "the game that kicked off should count everyone on its list as having played, and not be called unfinished: " + str(mine))
+        facts = c.sql(f"select status || ' | charges ' || (select count(*) from public.charges where game_id = '{game}') from public.games where id = '{game}'")
+        r.note("in the database: " + facts)
+        r.check(facts.endswith("| charges 0") and not facts.startswith("locked"), "the game should be neither finished nor charged for: " + facts)
+    if FEATURES["finish_off"]:
+        r.step("A game with no fee set: the list is the attendance, nobody finishes it, the report counts it", b, game_counts, full=True)
+    else:
+        r.step("A game with no fee set: the list is the attendance, finishing writes no charge, the report counts it", b, finish_game, full=True)
 
 
 def admins(c):
