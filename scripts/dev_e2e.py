@@ -86,7 +86,7 @@ FEATURES = {
     "league_shipped": _has("app/config.js", "export const LEAGUE_LINK_ENABLED = true;"),       # ... and so does finding yourself in the league
     "identity_from_league": _has("app/views/identity-league.js", "createIdentity"),            # My identity creates an identity from the league's record
     "birth_editable": _has("supabase/migrations/0009_date_of_birth.sql"),                      # whoever manages an identity may correct its date of birth
-    "manage_menu": _has("app/views/manage.js"),                                                # the menu has four entries, and Manage is one page
+    "manage_menu": _has("app/views/manage.js") or _has("app/views/pickup.js", "data-manage-links"),                                                # the menu has four entries, and Manage is one page
     "share": _has("app/views/session-share.js"),                                               # a session's page has Share: the text for a chat
     "share_picture": _has("app/views/session-poster.js"),                                      # Share makes a picture with a code to scan
     "identity_details": _has("supabase/migrations/0010_player_details.sql"),                   # an identity has its own picture, a Chinese name and contact
