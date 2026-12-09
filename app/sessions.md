@@ -293,6 +293,13 @@ those two kinds (`sessionPhoto`).
   makes a random secret and keeps it (`calblue.sessions.device` in its storage). The database
   stores only a hash of it. From then on that browser gets its names back, signs them up with one
   tap, and is the only one, besides the admins, that can take them off a list.
+  **A name that is on the list already is asked about once** ("Sam Example is already on this
+  list. Add another person with the same name?", with **Add anyway** and **Go back**): two
+  entries of one name cannot be told apart, and their attendance is counted as two people's.
+  Capitals and spaces make no difference, a Chinese name counts, and the waiting list counts
+  (`sessionNameOnList` in `js/sessions.js`). A member's own first sign-up is not asked: their
+  entry belongs to their account. The check is the page's, for the list it has loaded; the
+  database accepts two entries of one name, as it must for two people who share one.
 
 Clearing the browser's storage loses the secret: the names stay on their lists, and only an
 admin can take them off. A name added this way has no account, so its fee reaches nobody's bill.

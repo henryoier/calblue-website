@@ -543,6 +543,73 @@ testAsync("[session page] a visitor adds a name without an account, and can take
   });
 });
 
+testAsync("[session page] a typed name that is on the list already is asked about once before a second entry is made", async (t) => {
+  const listed = [{ display_name: "Sam Example", jersey_number: 7, participation: "player", team_id: null, chinese_name: "山姆" }];
+  const service = sessionTestService({ players: [], signedIn: false, attendees: listed, waitlist: [{ display_name: "Lee Example" }] });
+  await withDetail({ service }, async (view) => {
+    const form = () => view.main.querySelector("[data-session-name-form]");
+    const ask = () => view.main.querySelector("[data-session-same-name]");
+    const submit = async (name) => {
+      form().elements.namedItem("name").value = name;
+      form().dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      await sessionTestSettle();
+    };
+    t.equal(ask().hidden, true, "nothing is asked until a name is typed");
+    // Capitals and spaces make no difference: this is the name the list shows.
+    await submit("  sam   EXAMPLE ");
+    t.equal(service.calls.signUpByName.length, 0, "nothing is sent yet");
+    t.equal(ask().hidden, false);
+    t.equal(ask().querySelector("[data-session-same-question]").textContent, "Sam Example is already on this list. Add another person with the same name?");
+    t.equal([...ask().querySelectorAll("button")].map((button) => button.textContent).join(" | "), "Add anyway | Go back");
+    t.equal(document.activeElement, ask().querySelector("[data-session-same-question]"), "the question is read out");
+    // Go back: nothing is added, the name is still in the field, and the keyboard is back in it.
+    await sessionAct(view, '[data-session-same="back"]');
+    t.equal(service.calls.signUpByName.length, 0);
+    t.equal(ask().hidden, true);
+    t.equal(ask().textContent, "");
+    t.equal(form().elements.namedItem("name").value, "  sam   EXAMPLE ");
+    t.equal(document.activeElement, form().elements.namedItem("name"));
+    // Another name while the question is open: the question goes, and the name is added.
+    await submit("sam example");
+    t.equal(ask().hidden, false);
+    await submit("Guest One");
+    t.equal(service.calls.signUpByName.length, 1);
+    t.equal(service.calls.signUpByName[0][1].name, "Guest One");
+    t.equal(ask().hidden, true);
+  });
+  // A name on the waitlist, and a Chinese name, are asked about too. "Add anyway" adds it, once.
+  const second = sessionTestService({ players: [], signedIn: false, attendees: listed, waitlist: [{ display_name: "Lee Example" }] });
+  await withDetail({ service: second }, async (view) => {
+    const form = () => view.main.querySelector("[data-session-name-form]");
+    const question = () => view.main.querySelector("[data-session-same-question]")?.textContent || "";
+    const submit = async (name) => {
+      form().elements.namedItem("name").value = name;
+      form().dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      await sessionTestSettle();
+    };
+    await submit("lee example");
+    t.equal(question(), "Lee Example is already on this list. Add another person with the same name?");
+    await submit("山姆");
+    t.equal(question(), "山姆 is already on this list. Add another person with the same name?");
+    t.equal(second.calls.signUpByName.length, 0);
+    await sessionAct(view, '[data-session-same="add"]');
+    t.equal(second.calls.signUpByName.length, 1, "added once");
+    t.equal(second.calls.signUpByName[0][1].name, "山姆");
+    t.equal(view.main.querySelector("[data-sessions-status]").textContent, "山姆 is in.");
+    t.equal(view.main.querySelector("[data-session-same-name]").hidden, true, "the page was drawn again without the question");
+  });
+  // In a session with teams the team that was tapped is kept through the question.
+  const teams = sessionTestService({ sessions: [withTeams(9, 11)], players: [], signedIn: false,
+    attendees: [{ display_name: "Sam Example", jersey_number: null, participation: "player", team_id: TEAM_BLACK }] });
+  await withDetail({ service: teams }, async (view) => {
+    view.main.querySelector("#session-name").value = "Sam Example";
+    await sessionAct(view, `[data-name-team="${TEAM_BLACK}"]`);
+    t.equal(teams.calls.signUpByName.length, 0);
+    await sessionAct(view, '[data-session-same="add"]');
+    t.equal(teams.calls.signUpByName[0][1].team, TEAM_BLACK);
+  });
+});
+
 testAsync("[session page] in a session with teams a name joins the team that was tapped", async (t) => {
   const service = sessionTestService({ sessions: [withTeams(9, 11)], players: [], signedIn: false });
   await withDetail({ service }, async (view) => {

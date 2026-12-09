@@ -277,6 +277,8 @@ window.CALBLUE_ZH = {
     "Your name": "你的名字",
     "Add my name": "填上我的名字",
     "Add this name": "添加这个名字",
+    "Add anyway": "仍然添加",
+    "The same name": "重名",
     "Add another name": "再添加一个名字",
     "Name": "名字",
     "Your name on the list": "名单上显示的名字",
@@ -837,6 +839,8 @@ window.CALBLUE_ZH = {
     { "match": "^(admin|player|coach|treasurer|developer), (.+)$", "zh": "{t:$1}、{t:$2}" },
     // A session's day and times
     { "match": "^Sign-up opens ((?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \\d{1,2}(?:, \\d{4})?) at (\\d{1,2}:\\d{2} (?:AM|PM)(?: P[SD]T)?)\\.$", "zh": "报名于 {t:$1} {t:$2} 开始。" },
+    // A typed name that is on the list already
+    { "match": "^(.+) is already on this list\\. Add another person with the same name\\?$", "zh": "$1 已经在这份名单上了。要再添加一个同名的人吗？" },
     // How full a session is, its fee, its kit
     { "match": "^(\\d+) of (\\d+) places taken$", "zh": "已报 $1/$2 人" },
     { "match": "^(\\d+) of (\\d+) places taken, (\\d+) waiting$", "zh": "已报 $1/$2 人，$3 人候补" },

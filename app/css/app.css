@@ -571,6 +571,10 @@ body {
 .app-main a.app-button.app-sessions-primary { color: #fff; }
 .app-sessions-act > h2 { font-size: 1.15rem; }
 /* Adding another person's name is folded away until it is asked for. */
+/* The question before a second entry of one name. */
+.app-sessions-ask { flex: 1 1 100%; padding: 0.75rem; border: 1px solid #cbd5e1; border-left: 4px solid var(--cyan, #ffc51b); border-radius: 0.5rem; background: #fff; }
+.app-sessions-ask p { margin: 0 0 0.6rem; font-weight: 600; }
+.app-sessions-ask-buttons { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .app-sessions-more { margin-top: 0.75rem; }
 .app-sessions-more > summary { cursor: pointer; font-weight: 600; padding-block: 0.65rem; color: var(--app-link); }
 .app-sessions-more > form { margin-top: 0.5rem; }
