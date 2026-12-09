@@ -374,16 +374,24 @@ testAsync("[sessions list] a missing service is reported instead of a blank scre
   });
 });
 
-testAsync("[session page] the session's details, times, map link and fee are shown", async (t) => {
+testAsync("[session page] what there is to know is a list, one thing on a line under its name: when, be there, ends, where, address, kit, fee", async (t) => {
   await withDetail({}, async (view) => {
     t.equal(view.main.querySelector("h1").textContent, "Invented pickup 1");
     t.equal(view.service.calls.detail[0][0], sessionTestId(1));
     const text = view.text();
-    // What and when, in a few lines: the day, kick-off and the place; then the rest as short pieces.
-    t.assert(/^Sat, Jun 15, 2030 · 7:00 PM (PDT|GMT-7) · Invented Park, Field 2 \(map\)$/
-      .test(view.main.querySelector("[data-session-when]").textContent.replace(/\s+/g, " ").trim()), text);
-    t.equal(view.main.querySelector("[data-session-address]").textContent, "1 Invented Road");
-    t.equal(view.main.querySelector("[data-session-more]").textContent, "Be there 6:45 PM · Ends 9:00 PM · Kit: White and dark · Fee: $5.00");
+    const facts = view.main.querySelector("[data-session-facts]");
+    t.equal(facts.tagName, "DL");
+    t.equal([...facts.children].map((part) => part.tagName).join(""), "DTDD".repeat(7), "a name, then its value, seven times");
+    t.equal([...facts.querySelectorAll("dt")].map((name) => name.textContent).join(" | "), "When | Be there | Ends | Where | Address | Kit | Fee");
+    const values = [...facts.querySelectorAll("dd")].map((value) => value.textContent.replace(/\s+/g, " ").trim());
+    t.assert(/^Sat, Jun 15, 2030 · 7:00 PM (PDT|GMT-7)$/.test(values[0]), values[0]);
+    t.equal(values.slice(1).join(" | "), "6:45 PM | 9:00 PM | Invented Park, Field 2 (map) | 1 Invented Road | White and dark | $5.00");
+    t.equal(view.main.querySelector("[data-session-when]").textContent, values[0]);
+    // What an organiser typed is never translated: the place, the address and the kit.
+    t.equal(facts.querySelector('[data-session-place] [translate="no"]').textContent, "Invented Park, Field 2");
+    t.equal(facts.querySelector("[data-session-address]").getAttribute("translate"), "no");
+    t.equal(facts.querySelector("[data-session-kit]").getAttribute("translate"), "no");
+    t.equal(view.main.querySelector("[data-session-more]"), null, "the pieces no longer run together in one line");
     t.assert(text.includes("Bring both shirts"), text);
     // Then the sign-up, then who is coming: the count and the rule stand with the list.
     const head = view.main.querySelector("[data-session-head]");
@@ -409,11 +417,15 @@ testAsync("[session page] a free session with no venue says so plainly", async (
     gather_time: null, end_time: null, kit_color: null, notes: null, capacity: null })] });
   await withDetail({ service }, async (view) => {
     const text = view.text();
-    t.assert(/Sat, Jun 15, 2030 · 7:00 PM (PDT|GMT-7) · Place to be confirmed/.test(text), text);
-    t.assert(text.includes("Place to be confirmed") && !text.includes("No fee") && !text.includes("Fee:"), text);
-    t.equal(view.main.querySelector("[data-session-more]"), null, "with nothing more to say there is no such line, and no fee is named");
+    // The list has a line only for what the session has: here, when and where.
+    const facts = view.main.querySelector("[data-session-facts]");
+    t.equal([...facts.querySelectorAll("dt")].map((name) => name.textContent).join(" | "), "When | Where");
+    t.assert(/^Sat, Jun 15, 2030 · 7:00 PM (PDT|GMT-7)$/.test(facts.querySelector("[data-session-when]").textContent), text);
+    // "Place to be confirmed" is the app's own sentence: it is translated, unlike a place that was typed.
+    t.equal(facts.querySelector("[data-session-place]").textContent, "Place to be confirmed");
+    t.equal(facts.querySelector('[data-session-place] [translate="no"]'), null);
+    t.assert(!text.includes("No fee") && !text.includes("Fee") && !text.includes("Kit") && !text.includes("(map)"), text);
     t.equal(view.main.querySelector("[data-session-address]"), null);
-    t.assert(!text.includes("Kit:") && !text.includes("(map)"), text);
     t.equal(view.main.querySelector("[data-session-places]").textContent, "12 signed up");
   });
 });

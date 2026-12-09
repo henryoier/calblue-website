@@ -359,16 +359,24 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
     slot.append(leagueRoot);
   }
 
-  // What else there is to know about a session, as short pieces for one line: when to be there,
-  // when it ends, the kit and the fee.
-  function extras(session) {
+  // What there is to know about a session, one thing on a line, each under its name: when, when to
+  // be there, when it ends, where, the address, the kit and the fee. A line is there only for what
+  // the session has. (The admins' feedback of 2026-12-08: the pieces ran together in two lines.)
+  // What an organiser typed (the place, the address, the kit) is never translated.
+  function facts(session) {
     const zone = session.timezone;
-    return [
-      session.gather_time ? `Be there ${sessionClockText(session.gather_time, zone)}` : null,
-      session.end_time ? `Ends ${sessionClockText(session.end_time, zone)}` : null,
-      session.kit_color ? `Kit: ${session.kit_color}` : null,
-      session.fee > 0 ? `Fee: ${sessionFeeText(session.fee)}` : null,
+    const place = [session.venue?.name.trim(), session.field_label?.trim()].filter(Boolean).join(", ");
+    const rows = [
+      ["When", html`<dd data-session-when>${sessionDayText(session)} · ${sessionClockText(session.start_time, zone, true)}</dd>`],
+      session.gather_time ? ["Be there", html`<dd data-session-gather>${sessionClockText(session.gather_time, zone)}</dd>`] : null,
+      session.end_time ? ["Ends", html`<dd data-session-end>${sessionClockText(session.end_time, zone)}</dd>`] : null,
+      ["Where", html`<dd data-session-place>${place ? html`<span translate="no">${place}</span>` : "Place to be confirmed"}${
+        session.venue?.map_url ? html` (<a href="${session.venue.map_url}" rel="noopener noreferrer">map</a>)` : null}</dd>`],
+      session.venue?.address ? ["Address", html`<dd data-session-address translate="no">${session.venue.address}</dd>`] : null,
+      session.kit_color ? ["Kit", html`<dd data-session-kit translate="no">${session.kit_color}</dd>`] : null,
+      session.fee > 0 ? ["Fee", html`<dd data-session-fee>${sessionFeeText(session.fee)}</dd>`] : null,
     ].filter(Boolean);
+    return html`<dl class="app-sessions-facts" data-session-facts>${rows.map(([name, value]) => html`<dt>${name}</dt>${value}`)}</dl>`;
   }
 
   // The list is in sign-up order and numbered, as the club's group-chat lists are. Each name has a
@@ -486,19 +494,15 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
   function render() {
     if (!data) { mount(body, html`<h1 id="session-title">Session</h1>`); return; }
     const { session, players, signUps, viewer } = data;
-    const more = extras(session);
-    // The page in the order people use it: what and when in a few lines, then the button, then
-    // who is coming. (The owner's request of 2026-12-08: the button and the list were a screen down.)
+    // The page in the order people use it: what, then when and where as a short list, then the
+    // button, then who is coming. (The owner's request of 2026-12-08: the button and the list were a screen down.)
     mount(body, html`
       <header class="app-sessions-head" data-session-head>
         <p class="app-sessions-type">${sessionTypeLabel(session.game_type)}</p>
         <h1 id="session-title">${sessionTitle(session)}</h1>
         ${session.status === "cancelled" ? html`<p class="app-error" data-session-cancelled>This session is cancelled.${
           session.cancellation_reason ? ` Reason: ${session.cancellation_reason}` : ""}</p>` : null}
-        <p class="app-sessions-when" data-session-when>${sessionDayText(session)} · ${sessionClockText(session.start_time, session.timezone, true)} · ${
-          sessionPlace(session)}${session.venue?.map_url ? html` (<a href="${session.venue.map_url}" rel="noopener noreferrer">map</a>)` : null}</p>
-        ${session.venue?.address ? html`<p class="app-muted" data-session-address>${session.venue.address}</p>` : null}
-        ${more.length ? html`<p class="app-muted" data-session-more>${more.join(" · ")}</p>` : null}
+        ${facts(session)}
         ${session.notes ? html`<p class="app-sessions-notes">${session.notes}</p>` : null}
         ${viewer.canCheckIn ? html`<p><a href="#/sessions/${session.id}/check-in" data-session-check-in>Run this session: the roster and teams</a></p>` : null}
         ${share && session.status !== "cancelled" && shareWords() ? html`<div data-session-share></div>` : null}
