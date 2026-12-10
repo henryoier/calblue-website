@@ -151,11 +151,11 @@ testAsync("[manage sessions] the form starts with what every session needs; the 
   await withManage({ service: pickupTestService([bare, full, noted]), sessions: true }, async (view) => {
     const names = (root) => [...root.querySelectorAll("input[name], select[name], textarea[name]")].map((field) => field.name).join(",");
     const more = () => view.main.querySelector("[data-pickup-options]");
-    // A new draft: five fields and the teams. The other ten are folded away.
+    // A new draft: five fields and the teams. The other twelve are folded away.
     view.button("new").click();
     t.equal(more().open, false);
     t.equal(more().querySelector("summary").textContent, "More options");
-    t.equal(names(more()), "team_id,venue_id,timezone,gather_time,end_time,registration_opens_at,registration_closes_at,kit_color,fee_override,notes");
+    t.equal(names(more()), "opponent,address,team_id,venue_id,timezone,gather_time,end_time,registration_opens_at,registration_closes_at,kit_color,fee_override,notes");
     t.equal(names(view.form()).split(",").filter((name) => !names(more()).split(",").includes(name)).join(","),
       "game_type,title,field_label,start_time,capacity");
     t.assert(Boolean(view.form().querySelector("[data-pickup-teams]").compareDocumentPosition(more()) & Node.DOCUMENT_POSITION_FOLLOWING),
@@ -272,6 +272,55 @@ testAsync("[manage sessions] Copy to a new date starts a new draft one week late
     t.equal(saves[0].details.gather_time, "2030-06-22T19:30:00Z");
     t.equal(saves[0].details.registration_closes_at, "2030-06-22T19:00:00Z");
     t.equal(saves[0].details.title, "Invented weekly training");
+  });
+});
+
+testAsync("[manage sessions] a session's opponent and address are under More options: typed, they are saved; a session that has them opens with them", async (t) => {
+  const saves = [];
+  const game = typed(1, "friendly", { title: "Invented game", gather_time: null, end_time: null, kit_color: null,
+    opponent: "Invented Rovers", address: "12 Invented Road" });
+  const service = pickupTestService([game], { save: async (details, request) => {
+    saves.push({ details, request });
+    return typed(request.row ? 1 : 906, request.type || "friendly", { ...details, updated_at: "2030-06-01T11:00:00.123457Z" });
+  } });
+  await withManage({ service, sessions: true }, async (view) => {
+    const more = () => view.main.querySelector("[data-pickup-options]");
+    // A new draft: the two fields are there, empty, each with its label, and nothing typed sends nothing.
+    view.button("new").click();
+    t.equal(view.form().querySelector('label[for="pickup-opponent"]').textContent, "Opponent (optional)");
+    t.equal(view.form().querySelector('label[for="pickup-address"]').textContent, "Address (optional)");
+    t.equal(view.field("opponent").value + view.field("address").value, "");
+    t.assert(more().contains(view.field("opponent")) && more().contains(view.field("address")), "both are under More options");
+    pickupTestFill(view.form(), { title: "Invented Saturday game", opponent: "  Invented United ", address: "7 Invented Road" });
+    pickupTestSubmit(view.form());
+    await pickupTestSettle();
+    t.equal(saves.length, 1);
+    t.equal(`${saves[0].details.opponent}|${saves[0].details.address}`, "Invented United|7 Invented Road", "trimmed, and sent with the details");
+    await pickupTestSettle();
+    // A session that has them: More options is open, and the fields hold them.
+    view.button("open", game.id).click();
+    t.equal(more().open, true);
+    t.equal(`${view.field("opponent").value}|${view.field("address").value}`, "Invented Rovers|12 Invented Road");
+    // Emptied and saved: sent as nothing.
+    pickupTestFill(view.form(), { opponent: "", address: "" });
+    pickupTestSubmit(view.form());
+    await pickupTestSettle();
+    t.equal(JSON.stringify([saves[1].details.opponent, saves[1].details.address]), "[null,null]");
+    await pickupTestSettle();
+    // An opponent that is too long is said under its field, and nothing is saved.
+    view.button("new").click();
+    pickupTestFill(view.form(), { title: "Invented Saturday game", opponent: "x".repeat(101) });
+    pickupTestSubmit(view.form());
+    await pickupTestSettle();
+    t.equal(saves.length, 2);
+    t.equal(view.main.querySelector('[data-pickup-field-error="opponent"]').textContent, "Use 100 characters or fewer.");
+    t.equal(more().open, true, "the part opens for the problem");
+  });
+  // Without the session screens the form has neither field.
+  await withManage({ service: pickupTestService([pickupTestRow(1)]) }, async (view) => {
+    view.button("new").click();
+    t.equal(view.field("opponent"), null);
+    t.equal(view.field("address"), null);
   });
 });
 

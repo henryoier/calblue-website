@@ -274,6 +274,14 @@ export function sessionLogicTests(sessions, t) {
       attendees: [{ display_name: "Sam Example", jersey_number: 7, participation: "player", team_id: black }] }));
     t.equal(clean.session.teams.length, 2);
     t.equal(clean.session.teams[1].taken, 11);
+    // The opponent and the address (migration 0012). A database from before it sends neither.
+    t.equal(`${clean.session.opponent}|${clean.session.address}`, "null|null");
+    const facts = sessions.sessionCleanDetail(detail({ session: summary({ opponent: "Invented Rovers", address: "12 Invented Road" }) }));
+    t.equal(`${facts.session.opponent}|${facts.session.address}`, "Invented Rovers|12 Invented Road");
+    t.equal(sessions.sessionCleanDetail(detail({ session: summary({ opponent: null, address: null }) })).session.opponent, null);
+    for (const odd of [{ opponent: 7 }, { address: ["x"] }, { opponent: "x".repeat(101) }, { address: "x".repeat(201) }]) {
+      t.equal(sessions.sessionCleanDetail(detail({ session: summary(odd) })), null, JSON.stringify(odd).slice(0, 30));
+    }
     // Whose a team is (migration 0011). A database from before it says nothing: the club's own.
     t.equal(clean.session.teams.map((each) => each.outside).join(), "false,false");
     const visiting = sessions.sessionCleanDetail(detail({ session: summary({ teams: [{ ...teams[0], outside: false }, { ...teams[1], outside: true }] }) }));

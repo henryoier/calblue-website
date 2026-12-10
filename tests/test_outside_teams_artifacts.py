@@ -82,10 +82,10 @@ class OutsideTeamsArtifactTest(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(hashlib.sha256((ROOT / "supabase/migrations" / name).read_bytes()).hexdigest(), digest)
 
-    def test_generator_and_linter_agree_on_eleven_migrations(self):
+    def test_generator_and_linter_agree_on_twelve_migrations(self):
         generated = build_migrations.build()
         self.assertEqual(tuple(generated), check_sql.LANDED_TARGETS)
-        self.assertEqual(len(generated), 11)
+        self.assertEqual(len(generated), 12)
         self.assertEqual(generated[NAME], self.sql)
         self.assertEqual(build_migrations.PLAN[NAME][1], [18])
         self.assertEqual(check_sql.check_migrations(generated), [])
@@ -213,7 +213,7 @@ class OutsideTeamsArtifactTest(unittest.TestCase):
         self.assertEqual(len(re.findall(r"```sql\n", guide)), 2, "the guide gives a preflight and a check, and no other SQL")
         self.assertIn("(migrations/0011_outside_teams.sql)", index)
         self.assertIn("0011-outside-teams.md", index)
-        self.assertTrue(re.search(r"\*\*0001 through 0011\*\*", index))
+        self.assertTrue(re.search(r"\*\*0001 through 0012\*\*", index))
 
 
 if __name__ == "__main__":

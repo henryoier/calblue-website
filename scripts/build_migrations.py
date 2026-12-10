@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate supabase/migrations/*.sql from docs/design/schema.sql.
 
-    python3 scripts/build_migrations.py           # write landed migrations 0001 through 0011
+    python3 scripts/build_migrations.py           # write landed migrations 0001 through 0012
     python3 scripts/build_migrations.py --check   # fail if any is missing or has drifted
     python3 scripts/build_migrations.py --target 0003_rls.sql  # explicitly select one migration
 
@@ -26,6 +26,7 @@ as one idea:
     0009_date_of_birth  whoever manages an identity may correct its date of birth
     0010_player_details  a player's own picture, Chinese name and contact
     0011_outside_teams  which teams of a session are other clubs'
+    0012_opponent_address  a session's opponent and address
 
 Phase-2 sections (9 hosted tournaments, 10 push/notifications) are not emitted yet; their later
 migration numbers will be assigned when those milestones land. Generation is reproducible; executing a generated
@@ -55,10 +56,11 @@ PLAN = {
     "0009_date_of_birth.sql": ("a date of birth its manager can correct", [16]),
     "0010_player_details.sql": ("a player's own picture, Chinese name and contact", [17]),
     "0011_outside_teams.sql": ("which teams of a session are other clubs'", [18]),
+    "0012_opponent_address.sql": ("a session's opponent and address", [19]),
 }
 LANDED_TARGETS = ("0001_core.sql", "0002_money.sql", "0003_rls.sql", "0004_player_verification.sql", "0005_pickup_games.sql",
                   "0006_sessions.sql", "0007_league_link.sql", "0008_session_presets.sql", "0009_date_of_birth.sql",
-                  "0010_player_details.sql", "0011_outside_teams.sql")
+                  "0010_player_details.sql", "0011_outside_teams.sql", "0012_opponent_address.sql")
 
 BANNER = re.compile(r"^--[ \t]+(\d+)\.[ \t]+\S.*$")
 NUMBERED_COMMENT = re.compile(r"^--[ \t]*\d+(?:\.|[ \t]|$)")

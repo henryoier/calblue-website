@@ -160,10 +160,16 @@ function sessionCleanSummary(source) {
       || !sessionCount(source.places_taken) || !sessionCount(source.waiting)) return null;
   const teams = sessionCleanTeams(source.teams);
   if (!teams) return null;
+  // Since migration 0012: who the game is against, and an address typed for this session. A
+  // database from before it sends neither.
+  const opponent = sessionText(source.opponent === undefined ? null : source.opponent, { nullable: true, maximum: 100 });
+  const address = sessionText(source.address === undefined ? null : source.address, { nullable: true, maximum: 200 });
+  if (!opponent.ok || !address.ok) return null;
   try { sessionFormatter(texts.timezone.value, { year: "numeric" }); } catch { return null; }
   const clean = { id, teams, game_type: source.game_type, status: source.status, venue, game_date: source.game_date,
     capacity: source.capacity, waitlist_enabled: source.waitlist_enabled, sign_up_open: source.sign_up_open,
-    started: source.started, fee: source.fee, places_taken: source.places_taken, waiting: source.waiting };
+    started: source.started, fee: source.fee, places_taken: source.places_taken, waiting: source.waiting,
+    opponent: opponent.value, address: address.value };
   for (const [field, text] of Object.entries(texts)) clean[field] = text.value;
   for (const [field, time] of Object.entries(times)) clean[field] = time.value;
   return clean;

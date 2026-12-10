@@ -117,7 +117,9 @@ function draftWeekly(rows, type, now) {
           details: { team_id: row.team_id, venue_id: row.venue_id, title: row.title, field_label: row.field_label,
             timezone: row.timezone, gather_time: moved("gather_time"), start_time: start, end_time: moved("end_time"),
             capacity: teams.length ? null : row.capacity, registration_opens_at: moved("registration_opens_at"),
-            registration_closes_at: moved("registration_closes_at"), kit_color: row.kit_color, notes: row.notes } });
+            registration_closes_at: moved("registration_closes_at"), kit_color: row.kit_color, notes: row.notes,
+            // Next week's session is at the same address. Its opponent, if it had one, is not carried over.
+            ...(row.address ? { address: row.address } : {}) } });
       } catch { /* a local time that does not exist on the new date: left to the organiser */ }
     }
   }

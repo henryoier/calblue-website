@@ -44,6 +44,9 @@ const PICKUP_INPUTS = [
   ["registration_closes_at", "Registration closes (optional)", "datetime-local"],
   ["kit_color", "Kit color (optional)", "text", 100],
 ];
+// With the session screens on, two more fields under "More options" (migration 0012): who the game is
+// against, and an address for this one session, shown in the place of a saved venue's.
+const PICKUP_SESSION_INPUTS = [["opponent", "Opponent (optional)", "text", 100], ["address", "Address (optional)", "text", 200]];
 // With the session screens on, the fields the form starts with; the others are under "More options".
 const PICKUP_FIRST_INPUTS = ["title", "field_label", "start_time", "capacity"];
 // The three changes of a game's state, with the words of each one's confirmation step.
@@ -293,6 +296,7 @@ function pickupFormTemplate(row, options, { sessions = false, copy = null, prese
             <details class="app-pickup-options" data-pickup-options>
               <summary>More options</summary>
               <div class="app-pickup-grid">
+                ${PICKUP_SESSION_INPUTS.map(input)}
                 ${teamField}
                 ${venueField}
                 ${zoneField}
@@ -323,6 +327,7 @@ function pickupFormTemplate(row, options, { sessions = false, copy = null, prese
 function pickupHasOptions(source) {
   return Boolean(source && (source.venue_id || source.gather_time || source.end_time || source.registration_opens_at
     || source.registration_closes_at || source.kit_color || source.fee_override != null || source.notes
+    || source.opponent || source.address
     || (source.timezone && source.timezone !== "America/Los_Angeles")));
 }
 
@@ -533,7 +538,8 @@ export function pickupView(mainEl, { service, context = {}, sessions = false, pr
 
   /** Puts a game's values (or the starting values of a new draft) into the form and sets its limits. */
   function fillForm(form, row) {
-    for (const name of ["title", "team_id", "venue_id", "field_label", "timezone", "capacity", "kit_color", "notes", "fee_override"]) {
+    for (const name of ["title", "team_id", "venue_id", "field_label", "timezone", "capacity", "kit_color", "notes", "fee_override",
+      "opponent", "address"]) {
       const input = form.elements.namedItem(name);
       if (input) input.value = row?.[name] == null ? "" : String(row[name]);
     }

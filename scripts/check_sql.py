@@ -30,7 +30,8 @@ PRESETS = "0008_session_presets.sql"
 BIRTH = "0009_date_of_birth.sql"
 DETAILS = "0010_player_details.sql"
 OUTSIDE = "0011_outside_teams.sql"
-LANDED_TARGETS = (CORE, MONEY, POLICIES, VERIFICATION, PICKUP, SESSIONS, LEAGUE, PRESETS, BIRTH, DETAILS, OUTSIDE)
+OPPONENT = "0012_opponent_address.sql"
+LANDED_TARGETS = (CORE, MONEY, POLICIES, VERIFICATION, PICKUP, SESSIONS, LEAGUE, PRESETS, BIRTH, DETAILS, OUTSIDE, OPPONENT)
 CORE_TABLES = {
     "profiles", "players", "venues", "clubs", "teams", "competitions",
     "games", "role_grants", "competition_registrations", "game_registrations",
@@ -985,6 +986,65 @@ def outside_checks(scan, problems):
         problems.append(f"{OUTSIDE}: save_session_preset(uuid,text,boolean) must stay for admins only")
 
 
+# 0012: one column on games and one on session_presets, five released functions that read or write
+# a session's opponent and address, and the organisers' list made again with two more columns (a
+# function's columns cannot be changed in place). It changes nobody's rights.
+OPPONENT_CONTRACT = {
+    "helpers": set(),
+    "invoker": set(),
+    "calls": {"list_managed_sessions(integer)"},
+    "replaced": {"validate_pickup_game_details(jsonb)": "definer", "save_pickup_game(uuid,timestamptz,jsonb)": "definer",
+                 "session_summary(uuid)": "definer", "session_preset_json(uuid)": "definer",
+                 "save_session_preset(uuid,text,boolean)": "definer"},
+    "ddl": (
+        r"alter table public\.games add column address text check \(char_length\(address\) between 1 and 200\)",
+        r"alter table public\.session_presets add column address text check \(char_length\(address\) between 1 and 200\)",
+        r"drop function public\.list_managed_sessions\(integer\)",
+    ),
+}
+
+
+def opponent_checks(scan, problems):
+    """What 0012 must hold to: the two are checked, written only where a session is saved, kept when
+    a caller leaves them out, and the organisers' list keeps its gate."""
+    bodies = {}
+    for start, end, statement in statements(scan):
+        function = matches(FUNCTION, statement)
+        if function:
+            bodies[function_signature(function[1], function[2], declaration=True)] = re.sub(
+                r"\s+", " ", scan.comments_removed[start:end])
+    rules = (
+        ("validate_pickup_game_details(jsonb)", "array['fee_override','game_type','teams','opponent','address']",
+         "must accept the keys opponent and address and no other new key"),
+        ("validate_pickup_game_details(jsonb)", "or char_length(result.opponent) > 100 or result.opponent ~ '[[:cntrl:]]'",
+         "must hold the opponent to one line of 100 characters"),
+        ("validate_pickup_game_details(jsonb)", "or char_length(result.address) > 200 or result.address ~ '[[:cntrl:]]'",
+         "must hold the address to one line of 200 characters"),
+        ("save_pickup_game(uuid,timestamptz,jsonb)", "opponent=case when p_details ? 'opponent' then details.opponent else g.opponent end",
+         "must keep the opponent of a session whose update does not send one"),
+        ("save_pickup_game(uuid,timestamptz,jsonb)", "address=case when p_details ? 'address' then details.address else g.address end",
+         "must keep the address of a session whose update does not send one"),
+        ("session_summary(uuid)", "'opponent', g.opponent, 'address', g.address,", "must return the two"),
+        ("list_managed_sessions(integer)", "g.game_type, public.session_teams_json(g.id), g.opponent, g.address",
+         "must return the two after the columns it had"),
+        ("session_preset_json(uuid)", "'address', p.address,", "must return a preset's address"),
+        ("save_session_preset(uuid,text,boolean)", "squads, auth.uid(), game.address)", "must keep the session's address in the preset"),
+    )
+    for signature, needle, rule in rules:
+        if bodies.get(signature, "").count(needle) != 1:
+            problems.append(f"{OPPONENT}: {signature} {rule}")
+    managed = bodies.get("list_managed_sessions(integer)", "")
+    if "public.can_manage_pickup_team(g.team_id)" not in managed or "raise exception 'pickup_forbidden'" not in managed:
+        problems.append(f"{OPPONENT}: list_managed_sessions(integer) must keep its checks of who manages a session")
+    if "public.can_manage_pickup_team(" not in bodies.get("save_pickup_game(uuid,timestamptz,jsonb)", ""):
+        problems.append(f"{OPPONENT}: save_pickup_game(uuid,timestamptz,jsonb) must keep its check of who manages the team")
+    if "public.is_admin() is not true" not in bodies.get("save_session_preset(uuid,text,boolean)", ""):
+        problems.append(f"{OPPONENT}: save_session_preset(uuid,text,boolean) must stay for admins only")
+    # A preset remembers where, not against whom.
+    if "opponent" in bodies.get("save_session_preset(uuid,text,boolean)", "") + bodies.get("session_preset_json(uuid)", ""):
+        problems.append(f"{OPPONENT}: a preset must not keep an opponent")
+
+
 def additive_checks(name, scan, problems, contract):
     """Bounded checks for a migration that adds functions for signed-in accounts to released tables.
 
@@ -1332,7 +1392,8 @@ def check_migrations(migrations, required_targets=LANDED_TARGETS):
                      else "session presets" if target == PRESETS
                      else "date of birth" if target == BIRTH
                      else "player details" if target == DETAILS
-                     else "outside teams" if target == OUTSIDE else target)
+                     else "outside teams" if target == OUTSIDE
+                     else "opponent and address" if target == OPPONENT else target)
             problems.append(f"{target}: required {stage} migration is missing")
     seen, all_rls = set(), set()
     for name, sql in sorted(migrations.items()):
@@ -1390,6 +1451,9 @@ def check_migrations(migrations, required_targets=LANDED_TARGETS):
         if name == OUTSIDE:
             additive_checks(name, scan, problems, OUTSIDE_CONTRACT)
             outside_checks(scan, problems)
+        if name == OPPONENT:
+            additive_checks(name, scan, problems, OPPONENT_CONTRACT)
+            opponent_checks(scan, problems)
     if POLICIES in migrations:
         for table in sorted(seen - all_rls):
             problems.append(f"{POLICIES}: public.{table} never has row-level security enabled")

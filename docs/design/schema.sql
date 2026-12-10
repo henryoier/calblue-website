@@ -5297,3 +5297,419 @@ begin
   end;
   return public.session_preset_json(saved);
 end $$;
+
+-- =====================================================================
+-- 19. A SESSION'S OPPONENT AND ADDRESS  (admins' feedback of 2026-12-08 — additive after 0011)
+-- =====================================================================
+
+-- A session's page lists what there is to know, one thing on a line. Two of
+-- the things asked for had no place: who a game is against, and the address
+-- to drive to when the session is not at a saved venue.
+--
+-- games.opponent has been there since 0001, as free text, and no function
+-- wrote it. It is now part of a session's details. address is new: free
+-- text for this one session, shown in the place of the saved venue's
+-- address. Both are optional, one line, trimmed. An organiser sets them
+-- with the rest of the session's form; everyone who can read a session
+-- reads them. A preset remembers the address, and not the opponent.
+alter table public.games add column address text check (char_length(address) between 1 and 200);
+alter table public.session_presets add column address text check (char_length(address) between 1 and 200);
+
+-- The details of the form may carry "opponent" and "address": text or null.
+-- The body is the released one of 0006 with the two keys allowed, trimmed and
+-- held to one line of at most 100 and 200 characters.
+create or replace function public.validate_pickup_game_details(p_details jsonb) returns public.games
+language plpgsql security definer set search_path = '' as $$
+declare
+  result public.games; key text; value text; parsed_time timestamptz;
+  required_keys text[] := array['team_id','venue_id','title','field_label','timezone',
+    'gather_time','start_time','end_time','capacity','registration_opens_at',
+    'registration_closes_at','kit_color','notes'];
+begin
+  if jsonb_typeof(p_details) is distinct from 'object'
+     or not (p_details ?& required_keys) then
+    raise exception 'pickup_invalid' using errcode = '22023';
+  end if;
+  for key in select jsonb_object_keys(p_details) loop
+    if not (key = any(required_keys || array['fee_override','game_type','teams','opponent','address'])) then
+      raise exception 'pickup_invalid' using errcode = '22023';
+    end if;
+    if key not in ('capacity','fee_override','teams')
+       and jsonb_typeof(p_details -> key) not in ('string','null') then
+      raise exception 'pickup_invalid' using errcode = '22023';
+    end if;
+  end loop;
+  if jsonb_typeof(p_details -> 'title') <> 'string'
+     or jsonb_typeof(p_details -> 'timezone') <> 'string'
+     or jsonb_typeof(p_details -> 'start_time') <> 'string' then
+    raise exception 'pickup_invalid' using errcode = '22023';
+  end if;
+  -- New in 0006: optional teams, checked by their own parser.
+  perform 1 from public.session_team_details(p_details -> 'teams');
+  -- New in 0006: an optional session type. Absent means pickup, as before.
+  if p_details ? 'game_type'
+     and (p_details ->> 'game_type') is distinct from 'pickup'
+     and (p_details ->> 'game_type') is distinct from 'training'
+     and (p_details ->> 'game_type') is distinct from 'friendly' then
+    raise exception 'pickup_invalid' using errcode = '22023';
+  end if;
+  foreach key in array array['team_id','venue_id'] loop
+    value := p_details ->> key;
+    if value is not null and value !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
+      raise exception 'pickup_invalid' using errcode = '22023';
+    end if;
+  end loop;
+  foreach key in array array['gather_time','start_time','end_time','registration_opens_at','registration_closes_at'] loop
+    value := p_details ->> key;
+    if value is not null then
+      if value !~ '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\.[0-9]{1,6})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$' then
+        raise exception 'pickup_invalid' using errcode = '22023';
+      end if;
+      begin
+        parsed_time := value::timestamptz;
+      exception when invalid_datetime_format or datetime_field_overflow or invalid_time_zone_displacement_value then
+        raise exception 'pickup_invalid' using errcode = '22023';
+      end;
+      if not isfinite(parsed_time)
+         or extract(year from parsed_time at time zone 'UTC') not between 1 and 9999 then
+        raise exception 'pickup_invalid' using errcode = '22023';
+      end if;
+    end if;
+  end loop;
+  if p_details -> 'capacity' <> 'null'::jsonb then
+    if jsonb_typeof(p_details -> 'capacity') <> 'number'
+       or (p_details ->> 'capacity') !~ '^[0-9]{1,5}$' then
+      raise exception 'pickup_invalid' using errcode = '22023';
+    end if;
+    if (p_details ->> 'capacity')::numeric not between 1 and 10000 then
+      raise exception 'pickup_invalid' using errcode = '22023';
+    end if;
+  end if;
+  if p_details ? 'fee_override' and p_details -> 'fee_override' <> 'null'::jsonb then
+    if jsonb_typeof(p_details -> 'fee_override') <> 'number'
+       or (p_details ->> 'fee_override') !~ '^[0-9]{1,8}(\.[0-9]{1,2})?$' then
+      raise exception 'pickup_invalid' using errcode = '22023';
+    end if;
+    if (p_details ->> 'fee_override')::numeric > 99999999.99 then
+      raise exception 'pickup_invalid' using errcode = '22023';
+    end if;
+  end if;
+  select * into result from jsonb_populate_record(null::public.games, p_details);
+  result.game_type := coalesce(result.game_type, 'pickup');
+  result.title := regexp_replace(result.title, '^[[:space:]]+|[[:space:]]+$', '', 'g');
+  result.field_label := nullif(regexp_replace(result.field_label, '^[[:space:]]+|[[:space:]]+$', '', 'g'), '');
+  result.kit_color := nullif(regexp_replace(result.kit_color, '^[[:space:]]+|[[:space:]]+$', '', 'g'), '');
+  result.notes := nullif(regexp_replace(result.notes, '^[[:space:]]+|[[:space:]]+$', '', 'g'), '');
+  -- New in 0012: who the game is against, and an address typed for this session.
+  result.opponent := nullif(regexp_replace(result.opponent, '^[[:space:]]+|[[:space:]]+$', '', 'g'), '');
+  result.address := nullif(regexp_replace(result.address, '^[[:space:]]+|[[:space:]]+$', '', 'g'), '');
+  if result.title = '' or char_length(result.title) > 200 or result.title ~ '[[:cntrl:]]'
+     or char_length(result.field_label) > 200 or result.field_label ~ '[[:cntrl:]]'
+     or char_length(result.kit_color) > 100 or result.kit_color ~ '[[:cntrl:]]'
+     or char_length(result.notes) > 4000 or translate(result.notes, E'\t\n\r', '') ~ '[[:cntrl:]]'
+     or char_length(result.timezone) > 100
+     or char_length(result.opponent) > 100 or result.opponent ~ '[[:cntrl:]]'
+     or char_length(result.address) > 200 or result.address ~ '[[:cntrl:]]' then
+    raise exception 'pickup_invalid' using errcode = '22023';
+  end if;
+  if result.venue_id is not null then
+    select v.timezone into value from public.venues v where v.id = result.venue_id for share;
+    if not found then raise exception 'pickup_invalid' using errcode = '22023'; end if;
+    result.timezone := value;
+  end if;
+  if char_length(result.timezone) > 100
+     or not exists (select 1 from pg_catalog.pg_timezone_names z where z.name = result.timezone) then
+    raise exception 'pickup_invalid' using errcode = '22023';
+  end if;
+  result.game_date := (result.start_time at time zone result.timezone)::date;
+  if extract(year from result.game_date) not between 1 and 9999
+     or result.gather_time > result.start_time or result.end_time <= result.start_time
+     or result.registration_opens_at > result.start_time
+     or result.registration_closes_at > result.start_time
+     or result.registration_opens_at > result.registration_closes_at then
+    raise exception 'pickup_invalid' using errcode = '22023';
+  end if;
+  return result;
+end $$;
+
+-- Saving a session writes the two. The body is the one of 0011 with them in
+-- the insert and the update. An update that does not send a key keeps what
+-- the session has.
+create or replace function public.save_pickup_game(p_game_id uuid, p_expected_updated_at timestamptz, p_details jsonb)
+returns table(id uuid, team_id uuid, venue_id uuid, title text, field_label text, timezone text,
+  gather_time timestamptz, start_time timestamptz, end_time timestamptz, game_date date,
+  capacity integer, registration_opens_at timestamptz, registration_closes_at timestamptz,
+  kit_color text, notes text, fee_override numeric, status text, cancellation_reason text,
+  updated_at timestamptz, created_at timestamptz)
+language plpgsql security definer set search_path = '' as $$
+declare previous public.games; details public.games; saved_id uuid; affected integer;
+  team_total integer; final_capacity integer;
+begin
+  if auth.uid() is null or not (public.is_admin() or exists (
+      select 1 from public.teams t where public.can_manage_pickup_team(t.id))) then
+    raise exception 'pickup_forbidden' using errcode = '42501';
+  end if;
+  if (p_game_id is null) <> (p_expected_updated_at is null)
+     or (p_expected_updated_at is not null and (not isfinite(p_expected_updated_at)
+       or extract(year from p_expected_updated_at at time zone 'UTC') not between 1 and 9999)) then
+    raise exception 'pickup_invalid' using errcode = '22023';
+  end if;
+  if public.is_admin() is not true and p_details ? 'fee_override' then
+    raise exception 'pickup_fee_forbidden' using errcode = '42501';
+  end if;
+  perform public.lock_billing();
+  if not exists (select 1 from public.profiles p where p.id = auth.uid()) then
+    raise exception 'pickup_forbidden' using errcode = '42501';
+  end if;
+  if p_game_id is not null then
+    select g.* into previous from public.games g where g.id = p_game_id for update;
+    if not found or previous.game_type not in ('pickup','training','friendly') then
+      raise exception 'pickup_conflict' using errcode = 'P0001';
+    end if;
+    if public.can_manage_pickup_team(previous.team_id) is not true then
+      raise exception 'pickup_forbidden' using errcode = '42501';
+    end if;
+    if previous.updated_at is distinct from p_expected_updated_at
+       or previous.status not in ('draft','published','reg_closed')
+       or previous.attendance_locked_at is not null
+       or exists (select 1 from public.charges c where c.game_id = p_game_id) then
+      raise exception 'pickup_conflict' using errcode = 'P0001';
+    end if;
+  end if;
+  details := public.validate_pickup_game_details(p_details);
+  if public.can_manage_pickup_team(details.team_id) is not true then
+    raise exception 'pickup_forbidden' using errcode = '42501';
+  end if;
+  if details.team_id is not null then
+    perform 1 from public.teams t join public.clubs c on c.id = t.club_id
+      where t.id = details.team_id and c.is_us for share of t,c;
+    if not found then raise exception 'pickup_invalid' using errcode = '22023'; end if;
+  end if;
+  if p_game_id is null then
+    insert into public.games as g(team_id,venue_id,game_type,title,field_label,timezone,gather_time,
+      start_time,end_time,capacity,registration_opens_at,registration_closes_at,kit_color,notes,
+      fee_override,status,created_by,opponent,address)
+    values(details.team_id,details.venue_id,details.game_type,details.title,details.field_label,details.timezone,
+      details.gather_time,details.start_time,details.end_time,details.capacity,details.registration_opens_at,
+      details.registration_closes_at,details.kit_color,details.notes,details.fee_override,'draft',auth.uid(),
+      details.opponent,details.address)
+    returning g.id into saved_id;
+  else
+    -- The type is fixed at creation: an edit may repeat it but not change it.
+    if p_details ? 'game_type' and details.game_type <> previous.game_type then
+      raise exception 'pickup_invalid' using errcode = '22023';
+    end if;
+    if details.capacity is not null and details.capacity < (select count(*) from public.game_registrations r
+        where r.game_id = p_game_id and r.status = 'registered' and r.participation in ('player','keeper')) then
+      raise exception 'pickup_capacity_conflict' using errcode = '22023';
+    end if;
+    update public.games g set team_id=details.team_id,venue_id=details.venue_id,title=details.title,
+      field_label=details.field_label,timezone=details.timezone,gather_time=details.gather_time,
+      start_time=details.start_time,end_time=details.end_time,capacity=details.capacity,
+      registration_opens_at=details.registration_opens_at,registration_closes_at=details.registration_closes_at,
+      kit_color=details.kit_color,notes=details.notes,
+      fee_override=case when p_details ? 'fee_override' then details.fee_override else g.fee_override end,
+      -- New in 0012. Left out, each keeps what it has: a page that does not know them cannot clear them.
+      opponent=case when p_details ? 'opponent' then details.opponent else g.opponent end,
+      address=case when p_details ? 'address' then details.address else g.address end
+    where g.id = p_game_id and g.updated_at = p_expected_updated_at
+    returning g.id into saved_id;
+  end if;
+  get diagnostics affected = row_count;
+  if affected <> 1 or saved_id is null then raise exception 'pickup_conflict' using errcode = 'P0001'; end if;
+  -- New in 0006: teams. The form sends every team it wants to keep; a team
+  -- with signed-up players cannot be removed or made smaller than its players.
+  if p_details ? 'teams' then
+    if exists (select 1 from public.session_team_details(p_details -> 'teams') d
+                where d.id is not null and not exists (select 1 from public.session_teams t
+                  where t.id = d.id and t.game_id = saved_id))
+       or (select count(d.id) <> count(distinct d.id) or count(*) <> count(distinct lower(d.name))
+             from public.session_team_details(p_details -> 'teams') d) then
+      raise exception 'pickup_invalid' using errcode = '22023';
+    end if;
+    if exists (select 1 from public.session_teams t
+                where t.game_id = saved_id
+                  and not exists (select 1 from public.session_team_details(p_details -> 'teams') d
+                                   where d.id = t.id)
+                  and exists (select 1 from public.game_registrations r
+                               where r.session_team_id = t.id and r.status = 'registered'))
+       or exists (select 1 from public.session_team_details(p_details -> 'teams') d
+                   where d.id is not null and d.capacity < (select count(*)
+                     from public.game_registrations r
+                    where r.session_team_id = d.id and r.status = 'registered'
+                      and r.participation in ('player','keeper'))) then
+      raise exception 'pickup_capacity_conflict' using errcode = '22023';
+    end if;
+    delete from public.session_teams t where t.game_id = saved_id
+       and not exists (select 1 from public.session_team_details(p_details -> 'teams') d
+                        where d.id = t.id);
+    update public.session_teams t set slot = d.slot, name = d.name, capacity = d.capacity
+      from public.session_team_details(p_details -> 'teams') d where t.id = d.id;
+    insert into public.session_teams(game_id, slot, name, capacity)
+    select saved_id, d.slot, d.name, d.capacity
+      from public.session_team_details(p_details -> 'teams') d where d.id is null;
+    -- New in 0011: which of the teams are other clubs'. Every team now stands
+    -- at the place in the list it was sent at, so its flag is read by place.
+    -- A team sent without the flag keeps the one it has: a page that does not
+    -- know the flag yet can save a session without clearing it.
+    update public.session_teams t
+       set outside = (listed.item ->> 'outside')::boolean
+      from jsonb_array_elements(case when jsonb_typeof(p_details -> 'teams') = 'array'
+                                     then p_details -> 'teams' else '[]'::jsonb end)
+           with ordinality as listed(item, place)
+     where t.game_id = saved_id and t.slot = listed.place and listed.item ? 'outside'
+       and t.outside is distinct from (listed.item ->> 'outside')::boolean;
+  end if;
+  -- With teams, the session's limit is the sum of the team limits.
+  select sum(t.capacity) into team_total from public.session_teams t where t.game_id = saved_id;
+  if team_total is not null then
+    if team_total < (select count(*) from public.game_registrations r
+        where r.game_id = saved_id and r.status = 'registered' and r.participation in ('player','keeper')) then
+      raise exception 'pickup_capacity_conflict' using errcode = '22023';
+    end if;
+    update public.games g set capacity = team_total
+     where g.id = saved_id and g.capacity is distinct from team_total;
+  end if;
+  -- New in 0006: more room moves waiting players in, longest wait first. The
+  -- released trigger does this only when somebody cancels.
+  if p_game_id is not null and previous.status in ('published','reg_closed') then
+    select g.capacity into final_capacity from public.games g where g.id = saved_id;
+    if final_capacity is null then
+      update public.game_registrations r set status = 'registered'
+       where r.game_id = p_game_id and r.status = 'waitlisted'
+         and r.participation in ('player','keeper');
+    else
+      while public.promote_from_waitlist(p_game_id) is not null loop
+        null;
+      end loop;
+    end if;
+    perform public.session_fill_teams(saved_id);
+  end if;
+  return query select g.id,g.team_id,g.venue_id,g.title,g.field_label,g.timezone,g.gather_time,
+    g.start_time,g.end_time,g.game_date,g.capacity,g.registration_opens_at,g.registration_closes_at,
+    g.kit_color,g.notes,g.fee_override,g.status,g.cancellation_reason,g.updated_at,g.created_at
+    from public.games g where g.id = saved_id;
+end $$;
+
+-- What anyone may know about a session, with the two.
+create or replace function public.session_summary(p_session uuid) returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object(
+    'id', g.id, 'game_type', g.game_type, 'title', g.title,
+    'venue', case when v.id is null then null else jsonb_build_object(
+      'name', v.name, 'address', v.address, 'map_url', v.map_url) end,
+    'field_label', g.field_label, 'timezone', g.timezone,
+    'gather_time', g.gather_time, 'start_time', g.start_time, 'end_time', g.end_time,
+    'game_date', g.game_date, 'capacity', g.capacity, 'waitlist_enabled', g.waitlist_enabled,
+    'registration_opens_at', g.registration_opens_at,
+    'registration_closes_at', g.registration_closes_at,
+    'kit_color', g.kit_color,
+    'notes', g.notes,
+    'opponent', g.opponent, 'address', g.address,
+    'status', g.status, 'cancellation_reason', g.cancellation_reason,
+    'fee', public.resolve_game_fee(g.id),
+    'teams', public.session_teams_json(g.id),
+    'places_taken', (select count(*) from public.game_registrations r
+       where r.game_id = g.id and r.status = 'registered' and r.participation in ('player','keeper')),
+    'waiting', (select count(*) from public.game_registrations r
+       where r.game_id = g.id and r.status = 'waitlisted' and r.participation in ('player','keeper')),
+    'sign_up_open', g.status = 'published' and g.start_time > now()
+       and (g.registration_opens_at is null or g.registration_opens_at <= now())
+       and (g.registration_closes_at is null or g.registration_closes_at > now()),
+    'started', g.start_time <= now())
+  from public.games g left join public.venues v on v.id = g.venue_id
+  where g.id = p_session
+$$;
+
+-- The organisers' list returns the two as well. A function cannot be given
+-- more columns in place, so it is dropped and made again in this
+-- transaction, with the body and the privileges it had.
+drop function public.list_managed_sessions(integer);
+create function public.list_managed_sessions(p_offset integer default 0)
+returns table(id uuid, team_id uuid, venue_id uuid, title text, field_label text, timezone text,
+  gather_time timestamptz, start_time timestamptz, end_time timestamptz, game_date date,
+  capacity integer, registration_opens_at timestamptz, registration_closes_at timestamptz,
+  kit_color text, notes text, fee_override numeric, status text, cancellation_reason text,
+  updated_at timestamptz, created_at timestamptz, game_type text, teams jsonb,
+  opponent text, address text)
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  if auth.uid() is null or not (public.is_admin() or exists (
+      select 1 from public.teams t where public.can_manage_pickup_team(t.id)))
+     or not exists (select 1 from public.profiles p where p.id = auth.uid()) then
+    raise exception 'pickup_forbidden' using errcode = '42501';
+  end if;
+  if p_offset is null or p_offset < 0 then
+    raise exception 'pickup_invalid' using errcode = '22023';
+  end if;
+  return query select g.id,g.team_id,g.venue_id,g.title,g.field_label,g.timezone,g.gather_time,
+    g.start_time,g.end_time,g.game_date,g.capacity,g.registration_opens_at,g.registration_closes_at,
+    g.kit_color,g.notes,g.fee_override,g.status,g.cancellation_reason,g.updated_at,g.created_at,
+    g.game_type, public.session_teams_json(g.id), g.opponent, g.address
+    from public.games g
+    where g.game_type in ('pickup','training','friendly') and public.can_manage_pickup_team(g.team_id)
+    order by g.created_at desc,g.id desc limit 21 offset p_offset;
+end $$;
+
+revoke all on function public.list_managed_sessions(integer) from public, anon, authenticated;
+grant execute on function public.list_managed_sessions(integer) to authenticated;
+
+-- A preset as the app reads it, with the address.
+create or replace function public.session_preset_json(p_preset uuid) returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object('id', p.id, 'name', p.name, 'game_type', p.game_type,
+    'team_id', p.team_id, 'venue_id', p.venue_id, 'title', p.title, 'field_label', p.field_label,
+    'timezone', p.timezone, 'weekday', p.weekday, 'start_clock', substring(p.start_clock::text from 1 for 5),
+    'gather_minutes', p.gather_minutes, 'duration_minutes', p.duration_minutes,
+    'opens_minutes', p.opens_minutes, 'closes_minutes', p.closes_minutes,
+    'capacity', p.capacity, 'kit_color', p.kit_color, 'notes', p.notes, 'teams', p.teams,
+    'address', p.address,
+    'updated_at', p.updated_at)
+  from public.session_presets p where p.id = p_preset
+$$;
+
+-- A preset keeps the session's address. The body is the one of 0011 with it.
+create or replace function public.save_session_preset(p_session uuid, p_name text, p_replace boolean default false)
+returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare game public.games; label text := btrim(coalesce(p_name, '')); kick_off timestamp;
+  squads jsonb; saved uuid;
+begin
+  if auth.uid() is null or public.is_admin() is not true then
+    raise exception 'preset_forbidden' using errcode = '42501';
+  end if;
+  if p_session is null or p_replace is null or char_length(label) not between 1 and 60
+     or label ~ '[[:cntrl:]]' then
+    raise exception 'preset_invalid' using errcode = '22023';
+  end if;
+  select g.* into game from public.games g where g.id = p_session;
+  if game.id is null or game.game_type not in ('pickup','training','friendly') then
+    raise exception 'preset_invalid' using errcode = '22023';
+  end if;
+  if p_replace then
+    delete from public.session_presets p where lower(p.name) = lower(label);
+  end if;
+  if (select count(*) from public.session_presets) >= 40 then
+    raise exception 'preset_limit' using errcode = 'P0001';
+  end if;
+  kick_off := game.start_time at time zone game.timezone;
+  select coalesce(jsonb_agg(jsonb_build_object('name', t.name, 'capacity', t.capacity, 'outside', t.outside)
+           order by t.slot, t.created_at, t.id), '[]'::jsonb) into squads
+    from public.session_teams t where t.game_id = game.id;
+  begin
+    insert into public.session_presets as p (name, game_type, team_id, venue_id, title, field_label,
+        timezone, weekday, start_clock, gather_minutes, duration_minutes, opens_minutes, closes_minutes,
+        capacity, kit_color, notes, teams, created_by, address)
+    values (label, game.game_type, game.team_id, game.venue_id, game.title, game.field_label,
+        game.timezone, extract(isodow from kick_off)::smallint, date_trunc('minute', kick_off)::time,
+        round(extract(epoch from (game.start_time - game.gather_time)) / 60)::integer,
+        round(extract(epoch from (game.end_time - game.start_time)) / 60)::integer,
+        round(extract(epoch from (game.start_time - game.registration_opens_at)) / 60)::integer,
+        round(extract(epoch from (game.start_time - game.registration_closes_at)) / 60)::integer,
+        game.capacity, game.kit_color, game.notes, squads, auth.uid(), game.address)
+    returning p.id into saved;
+  exception when unique_violation then
+    raise exception 'preset_exists' using errcode = 'P0001';
+  end;
+  return public.session_preset_json(saved);
+end $$;
