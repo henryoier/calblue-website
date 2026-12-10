@@ -113,6 +113,7 @@ FEATURES = {
     "opponent_address": _has("app/views/pickup.js", "PICKUP_SESSION_INPUTS"),  # a session's opponent and address
     "gather_first": _has("app/views/pickup.js", 'const PICKUP_FIRST_INPUTS = ["title", "field_label", "gather_time"'),  # when to be there stands with the kick-off
     "names_db": _has("supabase/migrations/0013_names_outside.sql"),              # the database refuses a name without an account on the club's own lists
+    "report_outside": _has("app/views/session-admin.js", "data-report-outside"),  # Attendance counts the sessions played in other clubs' teams apart
 }
 # The words of the list's link for someone with no name yet, in Chinese.
 GO_ZH = "报名" if FEATURES["sessions_first"] else "填上你的名字"
@@ -2229,13 +2230,36 @@ def run_session(c):
             r.check(seen["prices"].get("pickup") == "8.00" and seen["prices"].get("training") == "5.00", "the prices do not start from the fee list (pickup 8.00, training 5.00)")
             r.check(seen["total"].startswith("$"), "the total of what is owed is not an amount")
             r.check(seen["second"] and seen["fits"], "what is owed is not on the phone's screen beside the name: the table has to be scrolled sideways to see it")
-            owed = json.loads(c.sql("""select coalesce(jsonb_object_agg(t.who, t.n), '{}')::text from (select p.display_name as who, count(*) as n
+            apart = FEATURES["report_outside"]
+            owed = json.loads(c.sql("""select coalesce(jsonb_object_agg(t.who, jsonb_build_array(t.own, t.away)), '{}')::text from (
+                select p.display_name as who, count(*) filter (where not coalesce(st.outside, false)) as own,
+                       count(*) filter (where coalesce(st.outside, false)) as away
                 from public.game_registrations g join public.games s on s.id = g.game_id join public.players p on p.id = g.player_id
+                left join public.session_teams st on st.id = g.session_team_id
                 where g.status = 'registered' and s.game_type = 'pickup' and s.start_time <= now() and s.status <> 'cancelled' group by p.display_name) t"""))
-            r.note("pickups played, from the database: " + json.dumps(owed))
-            for who, played in owed.items():
+            r.note("pickups played, from the database, as [on the club's own lists, in another club's team]: " + json.dumps(owed))
+            for who, (own, away) in owed.items():
                 line = next((row for row in seen["rows"] if row.startswith(who + " ")), "")
-                r.check(line.endswith("$" + format(played * 8, ".2f")), f"{who} played {played} finished pickup(s) at $8 and nothing else, but the page says: {line}")
+                due = own * 8 if apart else (own + away) * 8
+                r.check(line.endswith("$" + format(due, ".2f")),
+                        f"{who} played {own} pickup(s) on the club's own lists and {away} in another club's team, at $8"
+                        + (", and only the club's own are owed for" if apart else "") + f", but the page says: {line}")
+            if apart:
+                columns = b.js("return [...document.querySelectorAll('[data-report-players] thead th')].map((x) => x.textContent.trim())")
+                away_total = sum(away for _, away in owed.values())
+                shown = b.js("return [...document.querySelectorAll('[data-report-players] tbody tr')].map((tr) => [tr.querySelector('th').textContent.trim(),"
+                             " (tr.querySelector('[data-report-outside]')?.textContent || '').trim(), (tr.querySelector('[data-report-total]')?.textContent || '').trim()])")
+                r.note("the table's columns: " + ", ".join(columns) + " · each player's sessions in other clubs' teams and total played: "
+                       + " / ".join(f"{name}: {away or '-'} of {total}" for name, away, total in shown))
+                r.check(("Other clubs' teams" in columns) == (away_total > 0), "the column for other clubs' teams should be there exactly when somebody played in one")
+                if away_total:
+                    note = b.text("[data-report-outside-note]") or ""
+                    r.note("the page says: " + note)
+                    r.check("in no amount due" in note, "the page does not say that sessions in another club's team are in no amount due")
+                    for who, (own, away) in owed.items():
+                        row = next((item for item in shown if item[0].startswith(who)), None)
+                        r.check(row is not None and row[1] == str(away), f"{who}'s sessions in another club's team should read {away}: {row}")
+                    b.shot(r.out / "report-outside.png", True)
             b.type('[data-report-price="pickup"]', "10")
             after = b.js(read)
             r.note("with pickup at 10: amount due in total: " + after["total"] + " · " + " / ".join(after["rows"]))
