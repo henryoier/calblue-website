@@ -106,6 +106,7 @@ FEATURES = {
     "two_tabs": _has("app/views/sign-in.js", "data-sign-in-by-code"),            # the sign-in page has two tabs, Sign in and Register
     "profile_five": _has("app/config.js", "PROFILE_REQUIRED_ENABLED"),           # My identity asks every registered player for five things
     "league_template": _has("app/views/identity.js", "data-identity-template"),  # the league's record is a template for a new identity, not a link
+    "profile_gate": _has("app/views/sessions.js", "data-session-profile-needed"),  # signing up asks for a finished player profile
 }
 # The words of the list's link for someone with no name yet, in Chinese.
 GO_ZH = "报名" if FEATURES["sessions_first"] else "填上你的名字"
@@ -1250,16 +1251,20 @@ def set_birth_date(b, value):
 
 def fill_rest(b, birth, phone, number):
     """In an open form that asks for the five: the date of birth, the phone number and the shirt number,
-    where they are empty. Says whether the form asks."""
+    where they are empty. Says how many of them it gave (none where the form does not ask)."""
     if not asks_five(b):
-        return False
+        return 0
+    given = 0
     if not b.js("return document.querySelector('#identity-date_of_birth').value"):
         set_birth_date(b, birth)
+        given += 1
     if not b.js("return document.querySelector('#identity-phone').value"):
         b.type("#identity-phone", phone)
+        given += 1
     if not b.js("return document.querySelector('#identity-preferred_number').value"):
         b.type("#identity-preferred_number", str(number))
-    return True
+        given += 1
+    return given
 
 
 MISSING_JS = ("const b = document.querySelector('[data-identity-missing]');"
@@ -1268,8 +1273,32 @@ MISSING_JS = ("const b = document.querySelector('[data-identity-missing]');"
 FIVE = {"Olive Organiser": ("1988-02-03", "+1 (650) 555-0101", 8), "Mason Member": ("1991-06-07", "+1 (650) 555-0102", 14)}
 
 
-def create_identity(c, b, name):
-    nav(c, b, "#/identity")
+PROFILE_ASKED_JS = "return Boolean(document.querySelector('[data-session-profile-needed]'))"
+PROFILE_BACK_JS = "return Boolean(document.querySelector('[data-identity-back]'))"
+
+
+def profile_asked(b):
+    """What a session's page says in the place of the sign-up button, where it asks for a finished profile."""
+    b.wait(PROFILE_ASKED_JS, 20, "the page to ask for a player profile")
+    return b.js("return [...document.querySelectorAll('[data-session-profile-needed] p, [data-session-profile-needed] li')]"
+                ".map((e) => e.textContent.replace(/\\s+/g, ' ').trim()).join(' | ')")
+
+
+def back_to_sign_up(c, b, title):
+    """On My identity, once nothing is missing: note the way back, and take it to the session's page."""
+    b.wait(PROFILE_BACK_JS, 30, "the way back to the sign-up")
+    back = b.js("return document.querySelector('[data-identity-back]').getAttribute('href')")
+    c.report.note("My identity says: " + re.sub(r"\s+", " ", b.text("[data-identity-done]") or "") + " · it leads to " + back)
+    c.report.check(back == f"#/sessions/{c.ids[title]}", "the way back does not lead to the session the person came from")
+    b.click("[data-identity-back]")
+    b.wait("return document.querySelector('#session-title')?.textContent.trim() === arguments[0]", 20, "the session's page again", args=(title,))
+    b.wait("return !(document.querySelector('[data-session-body]')?.getAttribute('aria-busy') === 'true')", 20, "the session to load")
+
+
+def create_identity(c, b, name, there=False):
+    """`there`: My identity is open already, with its address as it is (a sign-up sent the person here)."""
+    if not there:
+        nav(c, b, "#/identity")
     b.click('[data-identity-action="create-self"]')
     b.type("#identity-display_name", name)
     if asks_five(b):
@@ -1657,10 +1686,30 @@ def member(c):
     r.step("Sign in from that page with the code in the email (first time for this address)", b, code)
 
     def profile():
+        if FEATURES["profile_gate"]:
+            said = profile_asked(b)
+            r.note("in the place of the sign-up button the page says: " + said)
+            r.check(said == "To sign up, create your player profile first. | Create my profile", "a new account is not sent to create its player profile")
+            r.check(not b.exists('[data-session-action="sign_up"]') and not b.exists('[data-session-name-form="member"]'),
+                    "the page still has a sign-up button, or makes the profile from a name alone")
+            b.js("document.querySelector('[data-session-profile-needed]').scrollIntoView({ block: 'center' })")
+            b.shot(r.out / "gate-session.png")       # the session's page, asking for a player profile
+            b.click("[data-session-profile-go]")
+            b.find('[data-identity-action="create-self"]')
+            r.note("the link leads to: " + b.js("return location.hash"))
+            create_identity(c, b, "Mason Member", there=True)
+            b.wait(PROFILE_BACK_JS, 30, "the way back to the sign-up")
+            b.js("document.querySelector('[data-identity-done]').scrollIntoView({ block: 'center' })")
+            b.shot(r.out / "gate-done.png")          # My identity, with the way back
+            back_to_sign_up(c, b, "Tuesday training")
+            r.check(b.exists('[data-session-action="sign_up"]') and not b.exists("[data-session-profile-needed]"),
+                    "back on the session's page the sign-up button is not there")
+            return
         b.wait("return Boolean(document.querySelector('a[href=\"#/identity\"]'))", 15, "the hint to add a player profile")
         r.note("the page says: " + (b.js("return [...document.querySelectorAll('[aria-labelledby=\"session-sign-up-title\"] p')].map((p) => p.textContent.trim()).join(' / ')") or ""))
         create_identity(c, b, "Mason Member")
-    r.step("Add a player profile, as the page asks", b, profile)
+    r.step("The page asks for a player profile: create it on My identity with the five things, and go back to the sign-up" if FEATURES["profile_gate"]
+           else "Add a player profile, as the page asks", b, profile, full=FEATURES["profile_gate"])
 
     def training():
         nav(c, b, "#/sessions")
@@ -3209,6 +3258,13 @@ def league(c):
     # The league's record of a player is a template for a new identity and nothing more (the owner's rule of 2026-12-09):
     # My identity then shows no link, and the steps from there on are about an identity that is the member's own.
     TEMPLATE = FEATURES["league_template"]
+    # Signing up asks for a finished profile: a new account is sent to My identity, finds itself in the league there,
+    # adds the rest, and goes back to the session to join a team.
+    GATE = FEATURES["profile_gate"]
+    league_offered_js = "return Boolean(document.querySelector('[data-identity-league] [data-league-action=\"open\"]'))"
+    form_face_js = ("const i = document.querySelector('[data-identity-picture-preview] .app-avatar img');"
+                    " return i ? { src: i.getAttribute('src'), loaded: i.complete && i.naturalWidth > 0 } : null")
+    join_js = "return document.querySelectorAll('[data-session-action=\"join_team\"]').length > 0"
     own_card = '.app-identity-card [data-identity-action="open"]'
     card_face_js = ("const i = document.querySelector('.app-identity-card .app-avatar img');"
                     " return i ? { src: i.getAttribute('src'), loaded: i.complete && i.naturalWidth > 0 } : null")
@@ -3227,6 +3283,19 @@ def league(c):
         return offered, b.js(PICKER_JS)
 
     def offer():
+        if GATE:
+            sign_in_with_code(c, one, CASEY)
+            nav(c, one, "#/sessions")
+            open_session(c, one, NEXT_PICKUP)
+            said = profile_asked(one)
+            r.note("in the place of the teams to join the page says: " + said)
+            r.check(said == "To sign up, create your player profile first. | Create my profile", "a new account is not sent to create its player profile")
+            r.check(not one.exists('[data-session-action="join_team"]') and not one.exists('[data-session-name-form="member"]')
+                    and not one.exists("[data-session-league]"), "the page still offers a team to join, a profile from a name alone, or the league")
+            one.click("[data-session-profile-go]")
+            one.wait(league_offered_js, 25, "My identity, offering to find yourself in the league")
+            r.note("My identity says: " + re.sub(r"\s+", " ", one.text("[data-identity-own]") or ""))
+            return
         sign_in_with_code(c, one, CASEY)
         nav(c, one, "#/sessions")
         open_session(c, one, NEXT_PICKUP)
@@ -3235,7 +3304,8 @@ def league(c):
         r.check(form and form["kind"] == "member", "a member with no profile is not asked for the name on the list")
         r.note("under it: " + re.sub(r"\s+", " ", one.text("[data-session-league]") or "(nothing)"))
         r.check(one.exists('[data-session-league] [data-league-action="open"]'), "the page does not offer to find yourself in the league")
-    r.step("A new account opens the pickup: the page offers to find yourself in the league", one, offer, full=True)
+    r.step("A new account opens the pickup: the page asks for a player profile, and My identity offers to find yourself in the league" if GATE
+           else "A new account opens the pickup: the page offers to find yourself in the league", one, offer, full=True)
 
     def faces():
         offered, seen = open_picker(one)
@@ -3247,14 +3317,41 @@ def league(c):
     r.step("Choose a team: its players, each with a photo", one, faces, full=True)
 
     def pick():
+        if GATE:
+            one.click('[data-league-player="nccsf:90101"]')
+            one.find("#identity-display_name")
+            photos_settled(one, "[data-identity-picture-preview]")
+            held = one.js("return document.querySelector('#identity-display_name').value")
+            preview = one.js(form_face_js)
+            r.note(f"the form opened with the name “{held}” · " + re.sub(r"\s+", " ", one.text("[data-identity-template]") or ""))
+            r.check(held == "Casey Example" and preview and preview["src"] == casey and preview["loaded"],
+                    "the form was not filled in with the league's name and photo")
+            r.check(c.sql("select count(*) from public.players where display_name = 'Casey Example'") == "0", "tapping yourself saved an identity before the form was saved")
+            return
         one.click('[data-league-player="nccsf:90101"]')
         one.wait("return document.querySelector('[data-session-league] [data-league]')?.dataset.league === 'picked'", 10, "the pick to show")
         held = one.js("return document.querySelector('#session-name').value")
         r.note("the name field now holds: " + held + " · the pick: " + re.sub(r"\s+", " ", one.text("[data-session-league]") or ""))
         r.check(held == "Casey Example", "the league's name was not put into the name field")
-    r.step("Tap yourself: the name is filled in", one, pick, full=True)
+    r.step("Tap yourself: the form opens with the league's name and photo" if GATE else "Tap yourself: the name is filled in", one, pick, full=True)
 
     def join():
+        if GATE:
+            given = fill_rest(one, "1989-03-04", "+1 (650) 555-0105", 5)
+            r.note(f"{given} more things were given: a date of birth, a phone number and a shirt number; the league's photo is the picture")
+            one.click('[data-identity-action="save"]')
+            back_to_sign_up(c, one, NEXT_PICKUP)
+            one.wait(join_js, 25, "the teams to join")
+            white = teams_on_page(one)["White"]
+            act(c, one, lambda: one.click(f'[data-session-action="join_team"][data-team-id="{white}"]'), "You're in")
+            photos_settled(one, people)
+            listed = one.js(FACES_JS)
+            r.note("the list: " + json.dumps(listed))
+            mine = next((face for face in listed if face["name"] == "Casey Example"), None)
+            r.check(mine and mine["photo"] == casey and mine["loaded"], "Casey Example is not on the list with the league photo")
+            r.check(any(face["name"] == "Robin Newcomer" and not face["photo"] for face in listed) or "newcomer" not in c.done,
+                    "a member with no league photo should have initials, not a photo")
+            return
         white = teams_on_page(one)["White"]
         act(c, one, lambda: one.click(f'[data-name-team="{white}"]'), "You're in")
         r.check(not one.exists("[data-session-league-note]"), "the page says the league photo was not added: " + (one.text("[data-session-league-note]") or ""))
@@ -3265,12 +3362,17 @@ def league(c):
         r.check(mine and mine["photo"] == casey and mine["loaded"], "Casey Example is not on the list with the league photo")
         r.check(any(face["name"] == "Robin Newcomer" and not face["photo"] for face in listed) or "newcomer" not in c.done,
                 "a member who is not linked should have initials, not a photo")
-    r.step("Join White: signed up with the league's name, and the photo is on the list", one, join, full=True)
+    r.step("Add the rest and save; My identity leads back to the pickup; join White: the league's name and photo are on the list" if GATE
+           else "Join White: signed up with the league's name, and the photo is on the list", one, join, full=True)
 
     def taken():
         sign_in_with_code(c, two, DEVON)
         nav(c, two, "#/sessions")
         open_session(c, two, NEXT_PICKUP)
+        if GATE:
+            profile_asked(two)
+            two.click("[data-session-profile-go]")
+            two.wait(league_offered_js, 25, "My identity, offering to find yourself in the league")
         _, seen = open_picker(two)
         r.note("players shown to the second account: " + json.dumps(seen))
         held = next((player for player in seen if player["name"] == "Casey Example"), None)
@@ -3279,6 +3381,21 @@ def league(c):
     r.step("Another new account sees that player as linked to another account", two, taken, full=True)
 
     def second():
+        if GATE:
+            two.click('[data-league-player="nccsf:90102"]')
+            two.wait("return document.querySelector('#identity-display_name')?.value === 'Devon Example'", 15, "the form with the league's name")
+            fill_rest(two, "1990-09-10", "+1 (650) 555-0104", 17)
+            two.click('[data-identity-action="save"]')
+            back_to_sign_up(c, two, NEXT_PICKUP)
+            two.wait(join_js, 25, "the teams to join")
+            black = teams_on_page(two)["Black"]
+            act(c, two, lambda: two.click(f'[data-session-action="join_team"][data-team-id="{black}"]'), "You're in")
+            photos_settled(two, people)
+            listed = two.js(FACES_JS)
+            r.note("the list: " + json.dumps(listed))
+            r.check(sum(1 for face in listed if face["photo"] and face["loaded"]) == 2, "the list should show two league photos")
+            r.check(any(face["name"] == "Devon Example" and face["photo"] == devon for face in listed), "Devon Example is not on the list with their own league photo")
+            return
         two.click('[data-league-player="nccsf:90102"]')
         two.wait("return document.querySelector('#session-name').value === 'Devon Example'", 10, "the name to be filled in")
         black = teams_on_page(two)["Black"]
@@ -3288,7 +3405,8 @@ def league(c):
         r.note("the list: " + json.dumps(listed))
         r.check(sum(1 for face in listed if face["photo"] and face["loaded"]) == 2, "the list should show two league photos")
         r.check(any(face["name"] == "Devon Example" and face["photo"] == devon for face in listed), "Devon Example is not on the list with their own league photo")
-    r.step("The second account picks its own record and joins Black", two, second, full=True)
+    r.step("The second account picks its own record, adds the rest, goes back and joins Black" if GATE
+           else "The second account picks its own record and joins Black", two, second, full=True)
 
     def linked():
         if TEMPLATE:
@@ -3302,7 +3420,11 @@ def league(c):
             r.check(not one.exists("[data-identity-league] [data-league]") and not one.exists('[data-identity-league="unlink"]')
                     and not re.search(r"Linked to|Remove the link|Find yourself in the league", said),
                     "an account that has an identity is still shown the league")
-            if FEATURES["profile_five"]:
+            if GATE:
+                time.sleep(1.5)   # give a list that should not come the time to come
+                r.check(one.js(MISSING_JS) == [], "a profile that was finished before signing up is told that something is missing")
+                r.note("nothing is listed as missing: the rest was given when the identity was made")
+            elif FEATURES["profile_five"]:
                 one.wait(needs_js, 20, "the list of what the profile still needs")
                 lacking = one.js(MISSING_JS)
                 r.note("the page lists what this profile still needs: " + " / ".join(lacking))
@@ -3406,7 +3528,7 @@ def league(c):
             if TEMPLATE:
                 two.get(APP + "?preview=sessions&lang=en#/identity")
                 two.wait("return Boolean(document.querySelector('.app-identity-card')) && document.documentElement.lang === 'en'", 30, "My identity in English")
-                if FEATURES["profile_five"]:
+                if FEATURES["profile_five"] and not GATE:
                     two.wait(needs_js, 20, "the list of what the profile still needs")
                     lacking = two.js(MISSING_JS)
                     r.note("the page lists what this profile still needs: " + " / ".join(lacking))
