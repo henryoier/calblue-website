@@ -118,14 +118,25 @@ if FEATURES["link_button"]:
               f'<p>Or use the link: <a href="{_LINK}en">open the sign-in page</a> and press “Sign in here”. The link signs in the browser it opens in; '
               "to be signed in inside WeChat, go back there and type the code above. Use the code or the link, not both.</p>\n"
               '<p style="color:#667085;font-size:13px">不是你本人操作的话，忽略这封邮件即可。 If you did not ask for this email, you can ignore it.</p>\n')
+    # Where the code goes, as the emails say it. With the sign-in page of two tabs there is no "Email code" tab
+    # to name: the code's field is where the email was asked for (the wording proposed with #208).
+    if FEATURES["two_tabs"]:
+        _SIGN_IN_WHERE = ("<p>回到刚才的登录页面，填上这串数字。它只能用一次，一小时内有效。</p>\n"
+                          "<p>Go back to the sign-in page and type this code. It works once, for one hour.</p>\n")
+        _CONFIRM_WHERE = ("<p>回到刚才的页面，填上这串数字，就完成验证并登录了。它只能用一次，一小时内有效。</p>\n"
+                          "<p>Go back to the page you came from and type this code. "
+                          "That confirms the address and signs you in. It works once, for one hour.</p>\n")
+    else:
+        _SIGN_IN_WHERE = ("<p>回到刚才的登录页面，在“邮件验证码”一栏填上这串数字。它只能用一次，一小时内有效。</p>\n"
+                          "<p>Go back to the sign-in page and type this code on the “Email code” tab. It works once, for one hour.</p>\n")
+        _CONFIRM_WHERE = ("<p>回到刚才的页面，在“邮件验证码”一栏填邮箱和这串数字，就完成验证并登录了。它只能用一次，一小时内有效。</p>\n"
+                          "<p>Go back to the page you came from, open the “Email code” tab, and type your email address and this code. "
+                          "That confirms the address and signs you in. It works once, for one hour.</p>\n")
     TEMPLATES = {
         "magic_link": ("CalBlue 登录验证码 · Your sign-in code", "<h2>CalBlue 登录验证码 · Your sign-in code</h2>\n" + _CODE + "\n"
-                       "<p>回到刚才的登录页面，在“邮件验证码”一栏填上这串数字。它只能用一次，一小时内有效。</p>\n"
-                       "<p>Go back to the sign-in page and type this code on the “Email code” tab. It works once, for one hour.</p>\n" + _LINKS),
+                       + _SIGN_IN_WHERE + _LINKS),
         "confirmation": ("CalBlue 邮箱验证码 · Confirm your email address", "<h2>CalBlue 邮箱验证码 · Confirm your email address</h2>\n" + _CODE + "\n"
-                         "<p>回到刚才的页面，在“邮件验证码”一栏填邮箱和这串数字，就完成验证并登录了。它只能用一次，一小时内有效。</p>\n"
-                         "<p>Go back to the page you came from, open the “Email code” tab, and type your email address and this code. "
-                         "That confirms the address and signs you in. It works once, for one hour.</p>\n" + _LINKS),
+                         + _CONFIRM_WHERE + _LINKS),
     }
 # Sign-in with a password: three invented addresses and invented passwords, on this machine's throwaway stack.
 PAT, QUINN, LINA = "pat@example.com", "quinn@example.com", "lina@example.com"
@@ -462,6 +473,12 @@ def mail_code(message):
     found = (re.search(r"opening the link:\s*<strong>\s*(\d{6,10})\s*</strong>", message["html"])
              or re.search(r"<p[^>]*>\s*(\d{6,10})\s*</p>", message["html"]))
     return found.group(1) if found else None
+
+
+def mail_where(message):
+    """What an email says about where its code goes: the paragraphs after the code, as text."""
+    found = re.findall(r"<p>([^<]*(?:这串数字|this code)[^<]*)</p>", message["html"])
+    return " / ".join(html.unescape(sentence).strip() for sentence in found[:2])
 
 
 def masked(link):
@@ -1191,6 +1208,12 @@ def request_email(c, b, email):
     message = c.mail.newest(email)
     link = mail_link(message)
     c.report.note(f"email “{message['subject']}” arrived; code: {'yes' if mail_code(message) else 'NO'}; link: " + masked(link))
+    said, noted = mail_where(message), c.ids.setdefault("mail-where", [])
+    if said and message["subject"] not in noted:
+        noted.append(message["subject"])
+        c.report.note("where the code goes, as that email says it: " + said)
+        if two_tabs(b) and ("tab" in said or "一栏" in said):
+            c.report.problem("the email names a tab that the sign-in page with two tabs does not have")
     return message
 
 
