@@ -43,6 +43,7 @@ except ImportError:   # a tree without the league's lists: the league journey is
 
 APP = "http://localhost:8080/app/"          # one of the three addresses sign-in is allowed from
 APP_ON = "http://localhost:8091/app/"       # a second copy, with the sessions switched on for everyone
+APP_LISTS = "http://localhost:8092/app/"    # a third copy, as shipped: the club's own lists are for registered players
 PROXY_PORT = 54399
 PROXY = f"https://127.0.0.1:{PROXY_PORT}"   # app/config.js accepts https only
 ZONE = "America/Los_Angeles"
@@ -108,6 +109,7 @@ FEATURES = {
     "league_template": _has("app/views/identity.js", "data-identity-template"),  # the league's record is a template for a new identity, not a link
     "profile_gate": _has("app/views/sessions.js", "data-session-profile-needed"),  # signing up asks for a finished player profile
     "outside_teams": _has("app/views/pickup.js", "data-team-outside"),  # a team of a session can be marked as another club's
+    "account_lists": _has("app/config.js", "ACCOUNT_LISTS_ENABLED"),  # the club's own lists are for registered players
 }
 # The words of the list's link for someone with no name yet, in Chinese.
 GO_ZH = "报名" if FEATURES["sessions_first"] else "填上你的名字"
@@ -532,8 +534,11 @@ def start_proxy(work, api):
     return process
 
 
-def build_site(target, key, sessions_on, passwords_on=False):
-    """The repository as committed; app/config.js alone is pointed at the local stack."""
+def build_site(target, key, sessions_on, passwords_on=False, lists=False):
+    """The repository as committed; app/config.js alone is pointed at the local stack.
+    `lists`: leave the rule that the club's own lists are for registered players as the tree ships
+    it. The first two copies switch it off: their journeys add names without an account to every
+    kind of list, as the app let them before the rule."""
     for name in sh(["git", "ls-files", "-z"], cwd=ROOT).split("\0"):
         if name and (ROOT / name).is_file():
             (target / name).parent.mkdir(parents=True, exist_ok=True)
@@ -551,6 +556,8 @@ def build_site(target, key, sessions_on, passwords_on=False):
                         f"export const PASSWORD_SIGN_IN_ENABLED = {'true' if passwords_on else 'false'};"))
     if FEATURES["profile_five"] and sessions_on:
         changes.append((r"export const PROFILE_REQUIRED_ENABLED = (?:false|true);", "export const PROFILE_REQUIRED_ENABLED = false;"))
+    if FEATURES["account_lists"] and not lists:
+        changes.append((r"export const ACCOUNT_LISTS_ENABLED = (?:false|true);", "export const ACCOUNT_LISTS_ENABLED = false;"))
     for pattern, replacement in changes:
         text, count = re.subn(pattern, lambda _match, value=replacement: value, text)
         if count != 1:
@@ -4882,6 +4889,120 @@ def site(c):
                    lambda browser=browser, address=address, expect=expect: phone_header(c, browser, address, expect))
 
 
+# What a session's page offers someone, read from the page: the form for a typed name, its buttons,
+# the sentence about who the list is for, and this phone's own lines.
+LISTS_JS = r"""
+const q = (s) => document.querySelector(s);
+const words = (e) => e ? e.innerText.replace(/\s+/g, ' ').trim() : '';
+const form = q('[data-session-name-form]');
+return { form: Boolean(form), folded: Boolean(form && form.closest('details[data-session-another]')),
+  buttons: form ? [...form.querySelectorAll('button')].map((b) => b.textContent.trim()) : [],
+  note: words(q('[data-session-names-note]')), needed: words(q('[data-session-account-needed]')),
+  own: words(q('[data-session-sign-in]')), full: words(q('[data-session-names-full]')),
+  links: [...document.querySelectorAll('[data-session-account-needed] a, [data-session-sign-in] a')].map((a) => a.textContent.trim() + ' -> ' + a.getAttribute('href')),
+  lines: [...document.querySelectorAll('[data-player-line]')].map((e) => e.innerText.replace(/\s+/g, ' ').trim()),
+  mine: [...document.querySelectorAll('[data-player-line] button')].map((b) => b.textContent.trim()) };
+"""
+
+
+def lists_journey(c):
+    """The app as shipped: a game, a training and the club's own teams are for registered players;
+    a name without an account is for another club's team."""
+    r, v, a = c.report, c.phone("lists visitor"), c.phone("lists account")
+    own, visiting = NEXT_PICKUP, "Pickup with visitors"
+
+    def to_page(b, title, lang="en"):
+        b.get(APP_LISTS + f"?lang={lang}#/sessions")
+        b.wait("return document.querySelector('[data-sessions-list]')?.getAttribute('aria-busy') === 'false'", 30, "the list of sessions")
+        return open_session(c, b, title)
+
+    def own_list():
+        key = to_page(v, own)
+        seen = v.js(LISTS_JS)
+        r.note("a visitor on a pickup of the club's own teams: " + json.dumps(seen, ensure_ascii=False))
+        r.check(not seen["form"], "a visitor is offered a form for a typed name on a list of the club's own")
+        r.check(seen["needed"] == "This list is for registered players. Sign in or create an account to sign up.",
+                "the page does not say that the list is for registered players, with the two ways to an account")
+        r.check(not seen["own"], "the page says who the list is for twice")
+        v.shot(r.out / "lists-own.png", True)
+        # "create an account" opens the sign-in page on its Register tab, which leads back here.
+        v.click("[data-session-account-needed] [data-session-register]")
+        v.wait("return location.hash.startsWith('#/sign-in')", 15, "the sign-in page")
+        sign_in_ready(v)
+        tab = v.js("return document.querySelector('[data-sign-in-tab][aria-selected=\"true\"]')?.dataset.signInTab || ''")
+        back = v.js("return new URLSearchParams(location.hash.split('?')[1] || '').get('returnTo') || ''")
+        r.note(f"“create an account” opens the sign-in page on the tab “{tab}”, which leads back to {back}")
+        r.check(tab == "register", "“create an account” does not open the Register tab")
+        r.check(back == f"#/sessions/{key}", "the Register tab does not lead back to the session")
+    r.step("A visitor on a pickup of the club's own teams: no name field; the list is for registered players, with the ways to an account", v, own_list, full=True)
+
+    def visitors_team():
+        to_page(v, visiting)
+        seen = v.js(LISTS_JS)
+        r.note("a visitor on a pickup with another club's team: " + json.dumps(seen, ensure_ascii=False))
+        r.check(seen["form"] and seen["buttons"] == ["Join Visitors"], "the name form does not offer another club's team alone: " + ", ".join(seen["buttons"]))
+        r.check(seen["note"].startswith("No account needed for another club's team."), "the form does not say a name is enough for another club's team")
+        r.check(seen["own"] == "CalBlue's own teams are for registered players. Sign in or create an account to join one.",
+                "the page does not say that the club's own teams are for registered players")
+        v.shot(r.out / "lists-visitors.png", True)
+        add_name(c, v, "Guest Visitor", "Visitors", "Guest Visitor is in")
+        after = v.js(LISTS_JS)
+        people = people_on_page(v)
+        r.note("after adding the name: " + json.dumps(people, ensure_ascii=False) + " · this phone's lines: " + " / ".join(after["lines"]) + " · its buttons: " + ", ".join(after["mine"]))
+        r.check(any(heading.startswith("Visitors (1 of") and "Guest Visitor" in " ".join(names) for heading, names in people.items()),
+                "the name is not listed under the other club's team")
+        r.check(after["mine"] == ["Cancel Guest Visitor's place"], "the name's own line offers more than taking it off: " + ", ".join(after["mine"]))
+    r.step("On a pickup with another club's team, the name field offers that team only; a name joins it", v, visitors_team, full=True)
+
+    def remembered():
+        # The phone remembers the name. On the club's own list it is offered nothing; where another
+        # club has a team it stands where it is.
+        to_page(v, own)
+        seen = v.js(LISTS_JS)
+        r.note("the same phone on the club's own pickup: " + json.dumps(seen, ensure_ascii=False))
+        r.check(not seen["form"] and not seen["mine"], "a remembered name is offered a sign-up on a list of the club's own")
+        v.get(APP_LISTS + "?lang=en#/sessions")
+        v.wait("return document.querySelector('[data-sessions-list]')?.getAttribute('aria-busy') === 'false'", 30, "the list of sessions")
+        rows = v.js("return [...document.querySelectorAll('[data-session-row]')].map((row) => row.querySelector('h3').textContent.trim() + ': '"
+                    " + ([...row.querySelectorAll('[data-player-line]')].map((e) => e.innerText.replace(/\\s+/g, ' ').trim()).join(' / ') || 'nothing for this phone’s name'))")
+        r.note("the list, for this phone: " + " | ".join(rows))
+        r.check(any(row.startswith(own + ": nothing") for row in rows), "the list offers the remembered name something on the club's own pickup")
+        r.check(any(row.startswith(visiting + ": Guest Visitor is in") for row in rows), "the list does not say where the remembered name stands")
+    r.step("The phone's remembered name: nothing to press on the club's own list, and its place where another club has a team", v, remembered, full=True)
+
+    def account():
+        sign_in_with_code(c, a, MEMBER, APP_LISTS)
+        to_page(a, visiting)
+        seen = a.js(LISTS_JS)
+        r.note("an account on the pickup with another club's team: " + json.dumps(seen, ensure_ascii=False))
+        r.check(sorted(seen["mine"]) == ["Join Blue", "Join Visitors"], "an account is not offered both teams: " + ", ".join(seen["mine"]))
+        r.check(seen["folded"] and seen["buttons"] == ["Join Visitors"], "the account's form for another name does not offer the other club's team alone")
+        r.check(not seen["needed"] and not seen["own"], "a signed-in account is told to sign in")
+        blue = teams_on_page(a).get("Blue")
+        act(c, a, lambda: a.click(f'[data-session-action="join_team"][data-team-id="{blue}"]'), "You're in")
+        r.note("teams: " + json.dumps(people_on_page(a), ensure_ascii=False))
+        to_page(a, own)
+        there = a.js(LISTS_JS)
+        r.note("the account on the club's own pickup: " + json.dumps(there, ensure_ascii=False))
+        r.check(not there["form"], "on a list of the club's own an account is offered a form for another name")
+    r.step("An account joins the club's own team, and is offered another club's team for a name it adds", a, account, full=True)
+
+    def in_chinese():
+        to_page(v, own, "zh")
+        v.wait("return document.documentElement.lang.startsWith('zh')", 15, "the page in Chinese")
+        needed = re.sub(r"\s+", " ", v.text("[data-session-account-needed]") or "")
+        r.note("the club's own pickup in Chinese says: " + needed)
+        r.check(needed.replace(" ", "") == "这个名单只对注册球员开放。请先登录或创建账号再报名。", "the sentence about registered players is not in Chinese")
+        to_page(v, visiting, "zh")
+        seen = v.js(LISTS_JS)
+        r.note("the pickup with another club's team in Chinese: " + json.dumps(seen, ensure_ascii=False))
+        r.check("CalBlue 自己的队只对注册球员开放" in seen["own"], "the sentence about the club's own teams is not in Chinese")
+        left = v.js(LEFT_ENGLISH_JS)
+        r.check(not left, "text of the page is still English for a Chinese reader: " + " / ".join(left[:6]))
+        v.get(APP_LISTS + "?lang=en#/sessions")
+    r.step("The two sentences in Chinese", v, in_chinese, full=True)
+
+
 JOURNEYS = [("Organiser", "An organiser signs in with the email link and sets the club up", organiser, (), "sessions"),
             ("Member", "A member signs in with the code and signs up", member, ("sessions",), "member"),
             ("Guests", "Two phones without accounts add names; the waitlist moves", guests, ("sessions", "member"), "guests"),
@@ -4895,11 +5016,12 @@ JOURNEYS = [("Organiser", "An organiser signs in with the email link and sets th
             ("League", "Two new members find themselves in the league; photos on the list", league, ("weekly",), "league"),
             ("Password", "Accounts with a password: create, confirm, sign in, set one later", password, (), "password"),
             ("Presets", "An admin keeps a session as a preset and starts a draft from it", presets_journey, ("weekly",), "presets"),
+            ("Lists", "The club's own lists are for registered players; a name is for another club's team", lists_journey, ("presets",), "lists"),
             ("Site", "The public site's menu at four widths, and its way into the app", site, (), "site")]
 # Only the journeys whose feature this tree carries.
 JOURNEYS = [journey for journey in JOURNEYS
             if FEATURES.get({"Newcomer": "first_name", "League": "league", "Password": "passwords",
-                             "Presets": "presets"}.get(journey[0], ""), True)]
+                             "Presets": "presets", "Lists": "account_lists"}.get(journey[0], ""), True)]
 
 
 def run(stack, out):
@@ -4924,6 +5046,13 @@ def run(stack, out):
             # The first copy has sign-in with a password on; the second is as shipped, with the sessions on.
             build_site(work / name, facts["key"], on, passwords_on=not on)
             serve(work / name, port)
+        if FEATURES["account_lists"]:
+            # The third copy is the app as it ships: passwords on, and the lists' rule on.
+            (work / "site-lists").mkdir()
+            build_site(work / "site-lists", facts["key"], False, passwords_on=True, lists=True)
+            shipped = (work / "site-lists" / "app" / "config.js").read_text()
+            print("site: site-lists ships the lists' rule", "ON" if "export const ACCOUNT_LISTS_ENABLED = true;" in shipped else "OFF")
+            serve(work / "site-lists", 8092)
         children.append(start_chromedriver(9515))
         c = Ctx(report, facts, "http://127.0.0.1:9515", chrome)
         warm_up(c)
