@@ -48,7 +48,9 @@ const PICKUP_INPUTS = [
 // against, and an address for this one session, shown in the place of a saved venue's.
 const PICKUP_SESSION_INPUTS = [["opponent", "Opponent (optional)", "text", 100], ["address", "Address (optional)", "text", 200]];
 // With the session screens on, the fields the form starts with; the others are under "More options".
-const PICKUP_FIRST_INPUTS = ["title", "field_label", "start_time", "capacity"];
+// When to be there stands with the kick-off (the owner's request of 2026-12-10: a session needs no
+// end; what players need is when to be there and when it starts). The end stays under More options.
+const PICKUP_FIRST_INPUTS = ["title", "field_label", "gather_time", "start_time", "capacity"];
 // The three changes of a game's state, with the words of each one's confirmation step.
 const PICKUP_STEPS = {
   publish: { heading: "Publish game", confirm: "publication", done: "Game published.",
@@ -275,8 +277,8 @@ function pickupFormTemplate(row, options, { sessions = false, copy = null, prese
   const notesField = html`<label for="pickup-notes">Operational notes (optional)</label><textarea id="pickup-notes" name="notes" rows="4" maxlength="8000" aria-describedby="pickup-notes-help pickup-notes-error"></textarea>
             <p id="pickup-notes-help" class="app-muted">Published game notes may be visible to signed-in members. Do not include medical or personal contact details.</p>${pickupFieldError("notes")}`;
   // With the session screens on, the form starts with what every session needs: its type, name,
-  // place, kick-off and limit, then its teams. What is set once in a while (the organising team,
-  // a saved venue and its time zone, when to be there, the end, when sign-up opens and closes,
+  // place, when to be there, kick-off and limit, then its teams. What is set once in a while (the
+  // organising team, a saved venue and its time zone, the end, when sign-up opens and closes,
   // the kit, a fee of its own, the notes) is under "More options". (The owner's request of
   // 2026-12-08: the form was sixteen fields in a row.)
   const first = PICKUP_INPUTS.filter(([name]) => PICKUP_FIRST_INPUTS.includes(name));
@@ -325,7 +327,7 @@ function pickupFormTemplate(row, options, { sessions = false, copy = null, prese
  * open for such a session, so that what is set is seen.
  */
 function pickupHasOptions(source) {
-  return Boolean(source && (source.venue_id || source.gather_time || source.end_time || source.registration_opens_at
+  return Boolean(source && (source.venue_id || source.end_time || source.registration_opens_at
     || source.registration_closes_at || source.kit_color || source.fee_override != null || source.notes
     || source.opponent || source.address
     || (source.timezone && source.timezone !== "America/Los_Angeles")));

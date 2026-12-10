@@ -148,16 +148,19 @@ testAsync("[manage sessions] the form starts with what every session needs; the 
   const bare = typed(1, "pickup", { title: "Invented bare pickup", gather_time: null, end_time: null, kit_color: null });
   const full = typed(2, "training", { title: "Invented full training" });   // it has a gather time, an end and a kit
   const noted = typed(3, "pickup", { title: "Invented noted pickup", gather_time: null, end_time: null, kit_color: null, notes: "Bring both shirts" });
-  await withManage({ service: pickupTestService([bare, full, noted]), sessions: true }, async (view) => {
+  const gathered = typed(4, "pickup", { title: "Invented gathered pickup", end_time: null, kit_color: null });   // when to be there, and no end
+  await withManage({ service: pickupTestService([bare, full, noted, gathered]), sessions: true }, async (view) => {
     const names = (root) => [...root.querySelectorAll("input[name], select[name], textarea[name]")].map((field) => field.name).join(",");
     const more = () => view.main.querySelector("[data-pickup-options]");
-    // A new draft: five fields and the teams. The other twelve are folded away.
+    // A new draft: six fields and the teams, with when to be there just before the kick-off. The other eleven are folded away.
     view.button("new").click();
     t.equal(more().open, false);
     t.equal(more().querySelector("summary").textContent, "More options");
-    t.equal(names(more()), "opponent,address,team_id,venue_id,timezone,gather_time,end_time,registration_opens_at,registration_closes_at,kit_color,fee_override,notes");
+    t.equal(names(more()), "opponent,address,team_id,venue_id,timezone,end_time,registration_opens_at,registration_closes_at,kit_color,fee_override,notes");
     t.equal(names(view.form()).split(",").filter((name) => !names(more()).split(",").includes(name)).join(","),
-      "game_type,title,field_label,start_time,capacity");
+      "game_type,title,field_label,gather_time,start_time,capacity");
+    t.equal(view.form().querySelector('label[for="pickup-gather_time"]').textContent, "Gather time (optional)");
+    t.equal(view.field("gather_time").value + view.field("end_time").value, "", "neither is filled in for the organiser");
     t.assert(Boolean(view.form().querySelector("[data-pickup-teams]").compareDocumentPosition(more()) & Node.DOCUMENT_POSITION_FOLLOWING),
       "the teams come before what is folded away");
     for (const field of view.form().querySelectorAll("input[name], select[name], textarea[name]")) {
@@ -171,9 +174,16 @@ testAsync("[manage sessions] the form starts with what every session needs; the 
     t.equal(document.activeElement, view.field("end_time"));
     t.equal(view.main.querySelector('[data-pickup-field-error="end_time"]').textContent, "End time must be after the start.");
     view.button("discard").click();
-    // A session with none of it: folded. A session with a gather time, an end and a kit: open. One with notes: open.
+    // A session with none of it: folded. A session with an end and a kit: open. One with notes: open.
     view.button("open", bare.id).click();
     t.equal(more().open, false);
+    view.button("discard").click();
+    // When to be there is not folded away, so a session that has it and no end stays folded, with the time on show.
+    view.button("open", gathered.id).click();
+    t.equal(more().open, false);
+    t.equal(view.field("gather_time").value, "2030-06-15T12:30");
+    t.equal(more().contains(view.field("gather_time")), false);
+    t.equal(view.field("end_time").value, "");
     view.button("discard").click();
     view.button("open", noted.id).click();
     t.equal(more().open, true);
