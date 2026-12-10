@@ -501,7 +501,7 @@ testAsync("[manage sessions] at 360px a team's row fits, and its tick is a full 
   });
 });
 
-testAsync("[manage sessions] a cancelled session is deleted after a confirmation step that says what goes and what stays", async (t) => {
+testAsync("[manage sessions] a cancelled session is deleted after a confirmation step that says nobody will see it and that it is kept", async (t) => {
   const kept = typed(1, "training", { title: "Invented training", status: "published" });
   const gone = typed(2, "pickup", { title: "Invented pickup 2", status: "cancelled", cancellation_reason: "Field closed" });
   const service = pickupTestService([kept, gone]);
@@ -517,7 +517,7 @@ testAsync("[manage sessions] a cancelled session is deleted after a confirmation
     // The step: which session, what deleting does, and two buttons. No reason is asked for.
     t.equal(panel.hidden, false);
     t.equal(panel.querySelector("h2").textContent, "Delete game: Invented pickup 2");
-    t.assert(panel.textContent.includes("This removes the game and its sign-up list for good. It cannot be undone. Players and their accounts are not touched."),
+    t.assert(panel.textContent.includes("After this nobody sees the game: it is on no list and its page does not open. The game and its sign-up list are kept as archived. No screen brings it back."),
       panel.textContent);
     t.equal([...panel.querySelectorAll("form fieldset button")].map((button) => button.textContent.trim()).join("|"),
       "Confirm deletion|Go back without changing the game");

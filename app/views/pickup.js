@@ -52,7 +52,7 @@ const PICKUP_SESSION_INPUTS = [["opponent", "Opponent (optional)", "text", 100],
 // end; what players need is when to be there and when it starts). The end stays under More options.
 const PICKUP_FIRST_INPUTS = ["title", "field_label", "gather_time", "start_time", "capacity"];
 // The three changes of a game's state, and deleting a cancelled one, with the words of each one's
-// confirmation step.
+// confirmation step. A deleted game is archived (migration 0017): kept, and shown to nobody.
 const PICKUP_STEPS = {
   publish: { heading: "Publish game", confirm: "publication", done: "Game published.",
     effect: "This makes the game visible to members and public game readers. Check the venue and local times before confirming." },
@@ -61,7 +61,7 @@ const PICKUP_STEPS = {
   cancel: { heading: "Cancel game", confirm: "cancellation", done: "Game cancelled. Existing registrations were kept.",
     effect: "Cancellation keeps existing registrations for the record. A cancelled game cannot be finalized or generate attendance charges. This screen cannot reopen it." },
   delete: { heading: "Delete game", confirm: "deletion", done: "Game deleted.", busy: "Deleting the game…",
-    effect: "This removes the game and its sign-up list for good. It cannot be undone. Players and their accounts are not touched." },
+    effect: "After this nobody sees the game: it is on no list and its page does not open. The game and its sign-up list are kept as archived. No screen brings it back." },
 };
 
 const pickupText = (value) => typeof value === "string" ? value : "";

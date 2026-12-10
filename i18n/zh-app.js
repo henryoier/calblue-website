@@ -627,7 +627,7 @@ window.CALBLUE_ZH = {
     "Cancellation reason (required)": "取消原因（必填）",
     "This reason appears on the game. Do not include private personal information.": "这个原因会显示在活动上。请不要写个人隐私信息。",
     "Confirm cancellation": "确认取消",
-    "This removes the game and its sign-up list for good. It cannot be undone. Players and their accounts are not touched.": "删除后，这场活动和它的报名名单会被永久移除，无法恢复。球员资料和账号不受影响。",
+    "After this nobody sees the game: it is on no list and its page does not open. The game and its sign-up list are kept as archived. No screen brings it back.": "删除后，任何人都看不到这场活动：它不在任何列表里，页面也打不开。活动和它的报名名单会作为存档保留。页面上无法恢复。",
     "Confirm deletion": "确认删除",
     "Deleting the game…": "正在删除…",
     "Game deleted.": "活动已删除。",
