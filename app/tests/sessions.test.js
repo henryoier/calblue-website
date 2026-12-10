@@ -1401,5 +1401,43 @@ testAsync("[session page] a game's opponent has a line of its own, and an addres
   });
 });
 
+testAsync("[session page] a web address typed as the address or in the notes is a link that can be tapped; everything else stays text", async (t) => {
+  const map = "https://maps.example.invalid/abc123";
+  // A map link pasted as the session's address, and the same link in its notes.
+  const linked = sessionTestSummary(1, { game_type: "friendly", title: "Invented game", address: map, notes: `Bring both shirts. ${map}` });
+  await withDetail({ service: sessionTestService({ sessions: [linked], players: [], signedIn: false }) }, async (view) => {
+    const address = view.main.querySelector("[data-session-address]");
+    t.equal(address.textContent, map, "the address reads as it was typed");
+    const link = address.querySelector("a");
+    t.equal(link.getAttribute("href"), map);
+    t.equal(link.textContent, map);
+    t.equal(link.getAttribute("rel"), "noopener noreferrer");
+    t.equal(link.getAttribute("translate"), "no", "a web address is never translated");
+    t.equal(link.getAttribute("target"), null, "it opens the way the map link beside the place does");
+    const notes = view.main.querySelector(".app-sessions-notes");
+    t.equal(notes.textContent, `Bring both shirts. ${map}`, "the notes read as they were typed");
+    t.equal([...notes.querySelectorAll("a")].map((item) => `${item.getAttribute("href")} ${item.getAttribute("translate")}`).join(), `${map} no`);
+    t.equal(view.main.querySelectorAll("[data-session-link]").length, 2);
+  });
+  // Words around an address stay words, and what ends the sentence is outside the link.
+  const mixed = sessionTestSummary(1, { address: `Gate B (${map}), <b>north</b> side` });
+  await withDetail({ service: sessionTestService({ sessions: [mixed], players: [], signedIn: false }) }, async (view) => {
+    const address = view.main.querySelector("[data-session-address]");
+    t.equal(address.textContent, `Gate B (${map}), <b>north</b> side`);
+    t.equal([...address.querySelectorAll("a")].map((item) => item.getAttribute("href")).join(), map);
+    t.equal(address.querySelector("b"), null, "markup that was typed is shown as text");
+    t.equal(address.childNodes.length, 3, "text, the link, text");
+  });
+  // An address in words, and things that only look like a link, are text as before.
+  for (const text of ["12 Invented Road", "javascript:alert(1)", "maps.example.invalid/abc", "https://localhost/a"]) {
+    const plain = sessionTestSummary(1, { address: text, notes: null });
+    await withDetail({ service: sessionTestService({ sessions: [plain], players: [], signedIn: false }) }, async (view) => {
+      t.equal(view.main.querySelector("[data-session-address]").textContent, text);
+      t.equal(view.main.querySelector("[data-session-link]"), null, text);
+      t.equal(view.main.querySelector(".app-sessions-notes"), null, "no notes, no paragraph");
+    });
+  }
+});
+
 // For the suites in other files that draw a session's page (sessions.league.test.js).
 export { withDetail as sessionTestWithDetail, sessionTestProfiles, sessionNameForm, sessionSubmitName, sessionLine };

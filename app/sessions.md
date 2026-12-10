@@ -260,6 +260,10 @@ is against and the address. Since migration 0012 a session's details carry both:
 - **A session's page** lists **Opponent** after the times, and **Address** after the place
   (`facts()` in `views/sessions.js`). An address typed for the session stands in the place of the
   saved venue's; with neither, the line is not there.
+- A web address typed as the address, or anywhere in the notes, is a link that can be tapped: an
+  organiser pastes a map link, and players open it (`sessionTextParts` in `js/sessions.js`; since
+  December 10, 2026). Only an `http` or `https` address whose host is a name with a dot becomes a
+  link; the words around it, and the full stop or bracket that ends the sentence, stay text.
 - A copy starts with both. A preset, and next week's suggested draft, keep the address and not the
   opponent.
 

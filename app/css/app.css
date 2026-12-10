@@ -665,7 +665,8 @@ body {
 .app-avatar-0 { background: #071b3f; } .app-avatar-1 { background: #1d4ed8; } .app-avatar-2 { background: #0f766e; }
 .app-avatar-3 { background: #7c2d12; } .app-avatar-4 { background: #6d28d9; } .app-avatar-5 { background: #b45309; }
 .app-avatar-6 { background: #be123c; } .app-avatar-7 { background: #15803d; }
-.app-sessions-notes { white-space: pre-wrap; }
+/* A long web address in the notes breaks where the line ends, so the page never slides sideways. */
+.app-sessions-notes { white-space: pre-wrap; overflow-wrap: anywhere; }
 .app-sessions [data-sessions-status] { margin: 0; }
 /* A result or a problem is a bar at the bottom edge of the screen: it is seen wherever the page is
    scrolled to, and showing it never moves the page. A tap dismisses it. The two elements are never

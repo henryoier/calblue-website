@@ -10,7 +10,7 @@ import { sessionShare } from "./session-share.js";
 import { shareHost, shareText, shareTitle } from "../js/share.js";
 import { SESSION_LIMITS, sessionId, sessionActionLabel, sessionChoice, sessionClockText, sessionDayText,
   sessionFeeText, sessionListName, sessionNameOnList, sessionNamesAllowed, sessionPlacesText, sessionProblemText, sessionResultText,
-  sessionStateText, sessionTeamsFor, sessionTypeLabel } from "../js/sessions.js";
+  sessionStateText, sessionTeamsFor, sessionTextParts, sessionTypeLabel } from "../js/sessions.js";
 
 const sessionTitle = (session) => session.title.trim() || "Untitled session";
 const sessionHref = (session) => `#/sessions/${session.id}`;
@@ -419,6 +419,11 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
   // be there, when it ends, where, the address, the kit and the fee. A line is there only for what
   // the session has. (The admins' feedback of 2026-12-08: the pieces ran together in two lines.)
   // What an organiser typed (the place, the address, the kit) is never translated.
+  // What an organiser typed, with the web addresses in it as links (js/sessions.js: sessionTextParts).
+  // A map link pasted as the address, or in the notes, can then be tapped. An address is never translated.
+  const typed = (value) => sessionTextParts(value).map((part) => (part.href
+    ? html`<a href="${part.href}" rel="noopener noreferrer" translate="no" data-session-link>${part.text}</a>` : part.text));
+
   function facts(session) {
     const zone = session.timezone;
     const place = [session.venue?.name.trim(), session.field_label?.trim()].filter(Boolean).join(", ");
@@ -431,7 +436,7 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
         session.venue?.map_url ? html` (<a href="${session.venue.map_url}" rel="noopener noreferrer">map</a>)` : null}</dd>`],
       // An address typed for this session stands in the place of the saved venue's.
       session.address || session.venue?.address
-        ? ["Address", html`<dd data-session-address translate="no">${session.address || session.venue.address}</dd>`] : null,
+        ? ["Address", html`<dd data-session-address translate="no">${typed(session.address || session.venue.address)}</dd>`] : null,
       session.kit_color ? ["Kit", html`<dd data-session-kit translate="no">${session.kit_color}</dd>`] : null,
       session.fee > 0 ? ["Fee", html`<dd data-session-fee>${sessionFeeText(session.fee)}</dd>`] : null,
     ].filter(Boolean);
@@ -628,7 +633,7 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
         ${session.status === "cancelled" ? html`<p class="app-error" data-session-cancelled>This session is cancelled.${
           session.cancellation_reason ? ` Reason: ${session.cancellation_reason}` : ""}</p>` : null}
         ${facts(session)}
-        ${session.notes ? html`<p class="app-sessions-notes">${session.notes}</p>` : null}
+        ${session.notes ? html`<p class="app-sessions-notes">${typed(session.notes)}</p>` : null}
         ${viewer.canCheckIn ? html`<p><a href="#/sessions/${session.id}/check-in" data-session-check-in>Run this session: the roster and teams</a></p>` : null}
         ${share && session.status !== "cancelled" && shareWords() ? html`<div data-session-share></div>` : null}
       </header>
