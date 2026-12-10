@@ -104,6 +104,7 @@ FEATURES = {
     "info_list": _has("app/views/sessions.js", "data-session-facts"),            # a session's page lists what there is to know, one thing on a line
     "same_name": _has("app/views/sessions.js", "data-session-same-name"),        # a typed name that is on the list already is asked about
     "two_tabs": _has("app/views/sign-in.js", "data-sign-in-by-code"),            # the sign-in page has two tabs, Sign in and Register
+    "profile_five": _has("app/config.js", "PROFILE_REQUIRED_ENABLED"),           # My identity asks every registered player for five things
 }
 # The words of the list's link for someone with no name yet, in Chinese.
 GO_ZH = "报名" if FEATURES["sessions_first"] else "填上你的名字"
@@ -545,6 +546,8 @@ def build_site(target, key, sessions_on, passwords_on=False):
     if FEATURES["passwords"]:
         changes.append((r"export const PASSWORD_SIGN_IN_ENABLED = (?:false|true);",
                         f"export const PASSWORD_SIGN_IN_ENABLED = {'true' if passwords_on else 'false'};"))
+    if FEATURES["profile_five"] and sessions_on:
+        changes.append((r"export const PROFILE_REQUIRED_ENABLED = (?:false|true);", "export const PROFILE_REQUIRED_ENABLED = false;"))
     for pattern, replacement in changes:
         text, count = re.subn(pattern, lambda _match, value=replacement: value, text)
         if count != 1:
@@ -1234,10 +1237,45 @@ def type_code(c, b, email, code):
                   25, "the code to be checked")
 
 
+def asks_five(b):
+    """Whether the open identity form asks for the five things every registered player is asked for."""
+    return b.exists('#identity-phone[aria-required="true"]')
+
+
+def set_birth_date(b, value):
+    b.js("const f = document.querySelector('#identity-date_of_birth'); f.value = arguments[0];"
+         " f.dispatchEvent(new Event('input', { bubbles: true })); f.dispatchEvent(new Event('change', { bubbles: true }));", value)
+
+
+def fill_rest(b, birth, phone, number):
+    """In an open form that asks for the five: the date of birth, the phone number and the shirt number,
+    where they are empty. Says whether the form asks."""
+    if not asks_five(b):
+        return False
+    if not b.js("return document.querySelector('#identity-date_of_birth').value"):
+        set_birth_date(b, birth)
+    if not b.js("return document.querySelector('#identity-phone').value"):
+        b.type("#identity-phone", phone)
+    if not b.js("return document.querySelector('#identity-preferred_number').value"):
+        b.type("#identity-preferred_number", str(number))
+    return True
+
+
+MISSING_JS = ("const b = document.querySelector('[data-identity-missing]');"
+              " return b && !b.hidden ? [...b.querySelectorAll('li')].map((i) => i.textContent.trim()) : []")
+# Invented dates of birth, phone numbers (555-01xx is kept for fiction) and shirt numbers.
+FIVE = {"Olive Organiser": ("1988-02-03", "+1 (650) 555-0101", 8), "Mason Member": ("1991-06-07", "+1 (650) 555-0102", 14)}
+
+
 def create_identity(c, b, name):
     nav(c, b, "#/identity")
     b.click('[data-identity-action="create-self"]')
     b.type("#identity-display_name", name)
+    if asks_five(b):
+        # This copy of the site asks every registered player for five things: the other four.
+        choose_picture(c, b)
+        fill_rest(b, *FIVE[name])
+        c.report.note("the form asks for five things; a picture, a date of birth, a phone number and a shirt number were given with the name")
     b.click('[data-identity-action="save"]')
     said = b.wait("const s = document.querySelector('[data-identity-status]'); const t = s ? s.textContent.trim() : '';"
                   " return t && !t.endsWith('...') && !t.endsWith('…') ? t : '';", 25, "the identity to be saved")
@@ -3287,9 +3325,18 @@ def league(c):
         def own_picture():
             two.get(APP + "?preview=sessions&lang=en#/identity")
             two.wait("return Boolean(document.querySelector('[data-identity-league=\"unlink\"]')) && document.documentElement.lang === 'en'", 30, "My identity in English")
+            if FEATURES["profile_five"]:
+                # Made from the league's record, the identity has a name and the league's photo, which stands in for a picture.
+                two.wait("const b = document.querySelector('[data-identity-missing]'); return Boolean(b && !b.hidden)", 20, "the list of what the profile still needs")
+                lacking = two.js(MISSING_JS)
+                r.note("the page lists what this profile still needs: " + " / ".join(lacking))
+                r.check(lacking == ["Your date of birth", "A phone number", "Your shirt number"],
+                        "an identity linked to the league should lack a date of birth, a phone number and a shirt number, and no picture")
             two.click('[data-identity-action="open"]')
             two.find("#identity-avatar")
             own["picture"] = choose_picture(c, two)
+            if fill_rest(two, "1990-09-10", "+1 (650) 555-0104", 17):
+                r.note("the form asks for five things: a date of birth, a phone number and a shirt number were given too")
             two.click('[data-identity-action="save"]')
             two.wait("return !document.querySelector('[data-identity-form]')", 30, "the form to close after saving")
             two.wait("return Boolean(document.querySelector('[data-identity-league=\"unlink\"]'))", 25, "the league block again")
@@ -3812,6 +3859,105 @@ def password(c):
         r.check(answer.startswith("IN:"), "the password set in My identity does not sign in: " + answer[2:])
         r.note("signed in with the new password as: " + answer[3:])
     r.step("That account signs out and signs in with the password it set", e, link_only_signs_in, full=True)
+
+    if FEATURES["profile_five"]:
+        five_sql = ("select coalesce(date_of_birth::text, '-') || ' | ' || coalesce(phone, '-') || ' | ' || coalesce(preferred_number::text, '-') || ' | ' "
+                    "|| case when avatar is null then 'no picture' else 'a picture' end from public.players where display_name = 'Lina Example'")
+        front_js = ("return [...document.querySelectorAll('[data-identity-form] label[for^=\"identity-\"]')]"
+                    ".filter((l) => !l.closest('details')).map((l) => l.textContent.trim())")
+        errors_js = ("return [...document.querySelectorAll('[data-identity-form] [data-field-error]')].filter((o) => !o.hidden)"
+                     ".map((o) => o.dataset.fieldError + ': ' + o.textContent.trim())")
+
+        def five_asked():
+            nav(c, e, "#/identity")
+            e.click('[data-identity-action="create-self"]')
+            e.find("#identity-display_name")
+            front = e.js(front_js)
+            r.note("the form starts with: " + " · ".join(front))
+            r.check(front == ["Display name (required)", "Picture (required)", "Date of birth (required)", "Phone number (required)",
+                              "Preferred shirt number (required)", "Chinese name (optional)", "WeChat ID (optional)"],
+                    "the form does not start with the five things, then the Chinese name and the WeChat ID")
+            e.type("#identity-display_name", "Lina Example")
+            e.click('[data-identity-action="save"]')
+            e.wait("return document.querySelectorAll('[data-identity-form] [data-field-error]:not([hidden])').length", 15, "the form to say what is missing")
+            said = e.js(errors_js)
+            r.note("saved with the name alone, the form says: " + " / ".join(said))
+            r.check(said == ["avatar: Add a picture: the club asks every player for one.", "date_of_birth: Enter your date of birth.",
+                             "phone: Enter a phone number.", "preferred_number: Enter your shirt number, from 0 to 99."],
+                    "saving with the name alone was not refused under each of the four fields")
+            r.check(c.sql("select count(*) from public.players where display_name = 'Lina Example'") == "0", "an identity was saved without the five things")
+            e.js("document.querySelector('[data-identity-form]').scrollIntoView({ block: 'start' })")
+            e.shot(c.report.out / "five-refused.png")       # the form, with a sentence under each field that is missing
+        r.step("My identity asks a new player for five things: the name alone is refused, under each field", e, five_asked, full=True)
+
+        def five_given():
+            choose_picture(c, e)
+            fill_rest(e, "1992-08-09", "+1 (650) 555-0103", 0)
+            e.click('[data-identity-action="save"]')
+            said = e.wait("const s = document.querySelector('[data-identity-status]'); const t = s ? s.textContent.trim() : '';"
+                          " return t && !t.endsWith('...') && !t.endsWith('…') ? t : '';", 25, "the identity to be saved")
+            stored = c.sql(five_sql)
+            r.note(f"the screen says: {said} · in the database: {stored}")
+            r.check("was created" in said and stored == "1992-08-09 | +1 (650) 555-0103 | 0 | a picture", "the identity was not created with the five things (0 is a shirt number)")
+            time.sleep(1.5)   # what the profile lacks is read again after a save: give the answer time to arrive
+            r.check(e.js(MISSING_JS) == [], "a profile with all five is told that something is missing")
+        r.step("With a picture, a date of birth, a phone number and a shirt number the identity is created", e, five_given, full=True)
+
+        def five_listed():
+            c.sql("update public.players set phone = null, preferred_number = null where display_name = 'Lina Example'")
+            r.note("done in SQL, to stand for an identity saved before the club asked for these: the phone number and the shirt number were taken away")
+            e.get(APP + "?preview=sessions&lang=en#/identity")
+            e.wait("const b = document.querySelector('[data-identity-missing]'); return Boolean(b && !b.hidden)", 30, "the list of what the profile needs")
+            lacking = e.js(MISSING_JS)
+            said = re.sub(r"\s+", " ", e.text("[data-identity-missing]") or "")
+            r.note("My identity says: " + said)
+            r.check(lacking == ["A phone number", "Your shirt number"], "the page does not list the two things the identity lacks")
+            r.check(said.endswith("Complete my profile"), "the list has no Complete my profile button")
+            e.shot(c.report.out / "five-missing.png")       # the list of what the profile still needs
+        r.step("An identity saved before this lacks two of them: My identity lists what the profile still needs", e, five_listed, full=True)
+
+        def five_chinese():
+            e.get(APP + "?preview=sessions&lang=zh#/identity")
+            e.wait("const b = document.querySelector('[data-identity-missing]'); return Boolean(b && !b.hidden && /[\\u3400-\\u9fff]/.test(b.textContent))", 30,
+                   "the list in Chinese")
+            lacking = e.js(MISSING_JS)
+            r.note("in Chinese: " + re.sub(r"\s+", " ", e.text("[data-identity-missing]") or ""))
+            r.check(lacking == ["手机号", "球衣号码"], "the list of what is missing is not in Chinese")
+            e.click("[data-identity-missing] button")
+            e.find("#identity-phone")
+            e.wait("return /[\\u3400-\\u9fff]/.test(document.querySelector('label[for=\"identity-phone\"]')?.textContent || '')", 15, "the form in Chinese")
+            front = e.js(front_js)
+            r.note("the form starts with: " + " · ".join(front))
+            r.check(front == ["显示名称（必填）", "头像（必填）", "出生日期（必填）", "手机号（必填）", "希望的球衣号码（必填）", "中文名（可选）", "微信号（可选）"],
+                    "the form's first fields are not in Chinese")
+            e.click('[data-identity-action="save"]')
+            e.wait("const o = document.querySelector('[data-field-error=\"phone\"]'); return Boolean(o && !o.hidden && /[\\u3400-\\u9fff]/.test(o.textContent))", 15,
+                   "the refusal in Chinese")
+            said = e.js(errors_js)
+            r.note("saved as it is, the form says: " + " / ".join(said))
+            r.check(said == ["phone: 请填手机号。", "preferred_number: 请填球衣号码，0 到 99。"], "the refusal under the two fields is not in Chinese")
+            left = e.js(LEFT_ENGLISH_JS)
+            r.check(not left, "English left on My identity: " + " | ".join(left[:6]))
+            e.js("document.querySelector('#identity-phone').scrollIntoView({ block: 'center' })")
+        r.step("The list and the form in Chinese", e, five_chinese, full=True)
+
+        def five_completed():
+            e.get(APP + "?preview=sessions&lang=en#/identity")
+            e.wait("const b = document.querySelector('[data-identity-missing]'); return Boolean(b && !b.hidden) && document.documentElement.lang === 'en'", 30,
+                   "My identity in English again")
+            e.click("[data-identity-missing] button")
+            e.find("#identity-phone")
+            r.check(e.js("return document.querySelector('#identity-date_of_birth').value") == "1992-08-09", "the form opened by Complete my profile does not hold what was saved")
+            e.type("#identity-phone", "+1 (650) 555-0103")
+            e.type("#identity-preferred_number", "23")
+            e.click('[data-identity-action="save"]')
+            e.wait("return !document.querySelector('[data-identity-form]')", 30, "the form to close after saving")
+            time.sleep(1.5)   # what the profile lacks is read again after a save: give the answer time to arrive
+            r.check(e.js(MISSING_JS) == [], "after completing the profile the page still lists something")
+            stored = c.sql(five_sql)
+            r.note("the page says: " + (e.text("[data-identity-status]") or "") + " · in the database: " + stored + " · nothing is listed any more")
+            r.check(stored == "1992-08-09 | +1 (650) 555-0103 | 23 | a picture", "completing the profile was not saved")
+        r.step("Complete my profile opens the form; the two are given and saved, and nothing is listed any more", e, five_completed, full=True)
 
     def zh():
         z = c.phone("password zh")
