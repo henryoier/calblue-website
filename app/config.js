@@ -46,6 +46,12 @@ export const SESSION_FINISH_ENABLED = false;
 // those five first, and does not save a person's own identity without them. The league's photo
 // of a player counts as their picture. Off, the form is as it was: only the name is required.
 export const PROFILE_REQUIRED_ENABLED = true;
+// Whoever collects the money keeps the list (the admins' rules of 2026-12-09). A game, a training
+// and the club's own teams at a pickup are for registered players: an account signs up, and a
+// name without an account is for another club's team only. With this on, the pages offer a typed
+// name only where a session has a team of another club, and only for such a team. Off, a typed
+// name joins any list, as before. The database follows with a migration of its own.
+export const ACCOUNT_LISTS_ENABLED = true;
 // Sign-in with a password, and creating an account with one. On since the try-out of December
 // 2026. The project must confirm new addresses ("Confirm email" on) and send its emails through
 // a mail service that delivers: app/sign-in.md, "Sign-in with a password".

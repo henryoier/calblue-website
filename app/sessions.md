@@ -320,7 +320,31 @@ those two kinds (`sessionPhoto`).
   list one is already on is never stopped, and a read that fails stops nobody.
   With the rule off, the first sign-up asks once on the session page for the name to show on the
   list, saves it as the player profile, and signs the person up; the rest of the profile can wait.
-- **By name, without an account.** The session page has a name field. The first time, the browser
+- **By name, without an account: for another club's team.** Whoever collects the money keeps the
+  list (the admins' rules of 2026-12-09). A game, a training and the club's own teams at a pickup
+  are for registered players; a name is enough for a team that another club brings
+  ([Teams of other clubs](#teams-of-other-clubs)). With `ACCOUNT_LISTS_ENABLED` on, which is how
+  the app ships:
+  - **A session with no team of another club** has no name field. A visitor reads "This list is
+    for registered players. Sign in or create an account to sign up.": the first link opens the
+    sign-in page, the second its Register tab, and both lead back to the session. An account has
+    no "Add another name" there.
+  - **A session with another club's team** has the name field, and it offers that club's teams
+    only ("Join Visitors"). Under it: "No account needed for another club's team. …". A visitor
+    also reads "CalBlue's own teams are for registered players. Sign in or create an account to
+    join one."
+  - **Other clubs' teams with no place left**, while the club's own still have room: no name field,
+    and "The other clubs' teams are full." When the whole session is full and it has a waitlist,
+    a name may wait.
+  - **A name this phone remembers** is offered the same: no sign-up on a list of the club's own,
+    another club's teams where there are any. A name that is on a list already stays, and can be
+    taken off.
+  - An account joins any team, the club's own or another club's.
+
+  The rule is in `sessionTeamsFor` and `sessionNamesAllowed` (`js/sessions.js`), which the list
+  and a session's page ask. With the switch off, a typed name joins any list, as before.
+
+  How a name is kept: the first time, the browser
   makes a random secret and keeps it (`calblue.sessions.device` in its storage). The database
   stores only a hash of it. From then on that browser gets its names back, signs them up with one
   tap, and is the only one, besides the admins, that can take them off a list.
@@ -335,9 +359,10 @@ those two kinds (`sessionPhoto`).
 Clearing the browser's storage loses the secret: the names stay on their lists, and only an
 admin can take them off. A name added this way has no account, so its fee reaches nobody's bill.
 
-The rule about the profile is the pages' rule for now. The database still accepts a sign-up from
-any account that has a player, and a typed name on any list; its own rules (an account for the
-club's own lists, a typed name for other teams at pickup) come with the next database change.
+Both rules, the finished profile and the lists of registered players, are the pages' rules for
+now. The database still accepts a sign-up from any account that has a player, and a typed name on
+any list; its own rules come with the migrations that follow 0011. An admin can still add anyone
+to any list from the session's roster.
 
 ## Sharing a session
 

@@ -9,8 +9,8 @@ import { leaguePicker } from "./league-picker.js";
 import { sessionShare } from "./session-share.js";
 import { shareHost, shareText, shareTitle } from "../js/share.js";
 import { SESSION_LIMITS, sessionId, sessionActionLabel, sessionChoice, sessionClockText, sessionDayText,
-  sessionFeeText, sessionListName, sessionNameOnList, sessionPlacesText, sessionProblemText, sessionResultText, sessionStateText,
-  sessionTypeLabel } from "../js/sessions.js";
+  sessionFeeText, sessionListName, sessionNameOnList, sessionNamesAllowed, sessionPlacesText, sessionProblemText, sessionResultText,
+  sessionStateText, sessionTeamsFor, sessionTypeLabel } from "../js/sessions.js";
 
 const sessionTitle = (session) => session.title.trim() || "Untitled session";
 const sessionHref = (session) => `#/sessions/${session.id}`;
@@ -27,8 +27,13 @@ const roomIn = (team) => team.taken < team.capacity;
 // to change to, which the session's own page does; the list links to that page instead.
 // `blocked`: the signed-in person's own profile is not finished, so their own line has no button
 // that signs them up (what takes them off a list stays).
-function playerLines(session, players, signUps, { buttons, teams = false, blocked = false }) {
+// `accountLists`: the club's own lists are for registered players. A name without an account is
+// then offered another club's teams only, and no sign-up where a session has none.
+function playerLines(session, players, signUps, { buttons, teams = false, blocked = false, accountLists = false }) {
   return players.map((player) => {
+    // The teams this player may join, and whether a name without an account has any here.
+    const joinable = sessionTeamsFor(session, player, { accountLists });
+    const named = accountLists && player.by_name === true;
     const choice = sessionChoice(session, player, signUps);
     const mine = signUps.find((signUp) => signUp.player_id === player.id) || null;
     const team = mine ? teamOf(session, mine.team_id) : null;
@@ -37,11 +42,15 @@ function playerLines(session, players, signUps, { buttons, teams = false, blocke
       ? (player.is_self ? `You're in: ${team.name}.` : `${name} is in: ${team.name}.`) + (session.started ? " The list is locked." : "")
       : sessionStateText(choice, player, session);
     // Their own sign-up waits for a finished profile: the button is not drawn (leaving a list is).
-    const stopped = blocked && player.is_self && Boolean(choice.action) && !["cancel", "leave_waitlist"].includes(choice.action);
-    if (!text && (!choice.action || stopped)) return null;
+    const signing = Boolean(choice.action) && !["cancel", "leave_waitlist"].includes(choice.action);
     const pick = teamsOf(session).length > 0 && choice.action === "sign_up";
+    // A name without an account signs up only where another club has a team, and for a place in
+    // such a team: with none, or with none that has room, no button is drawn for it.
+    const refused = named && signing && (!joinable.length || (pick && !joinable.some(roomIn)));
+    const stopped = (blocked && player.is_self && signing) || refused;
+    if (!text && (!choice.action || stopped)) return null;
     const others = buttons && teams && choice.state === "in" && choice.action && session.sign_up_open
-      ? teamsOf(session).filter((other) => other.id !== mine.team_id && roomIn(other)) : [];
+      ? joinable.filter((other) => other.id !== mine.team_id && roomIn(other)) : [];
     // Signing up is what these pages are for: its button is the filled one. Leaving, and changing
     // to another team, are quiet ones.
     const button = (action, label, teamId = "", main = !["cancel", "leave_waitlist"].includes(action)) => html`<button type="button"
@@ -52,7 +61,7 @@ function playerLines(session, players, signUps, { buttons, teams = false, blocke
       ${text ? html`<p>${text}</p>` : null}
       ${!buttons || !choice.action || stopped ? null
         : !pick ? button(choice.action, sessionActionLabel(choice.action, player))
-        : teams ? teamsOf(session).filter(roomIn).map((open) => button("join_team",
+        : teams ? joinable.filter(roomIn).map((open) => button("join_team",
           player.is_self ? `Join ${open.name}` : `Add ${name} to ${open.name}`, open.id))
         : html`<a class="app-button app-sessions-primary" href="${sessionHref(session)}">Choose a team</a>`}
       ${others.map((other) => button("join_team", `Move to ${other.name}`, other.id, false))}
@@ -140,7 +149,10 @@ async function change(service, button, players, reload, view, controllers) {
 // `profile` is given where signing up asks for a finished player profile (the club's rule of
 // 2026-12-09): { state({ signal }), href }. An account whose profile lacks something is told so
 // above the list, and its rows have no sign-up button.
-export function sessionsView(mainEl, { service, context = {}, signInHref = "#/sign-in", createProfile = null, profile = null } = {}) {
+// `accountLists`: the club's own lists are for registered players (app/config.js). A name this
+// phone remembers is then offered a sign-up only where another club has a team.
+export function sessionsView(mainEl, { service, context = {}, signInHref = "#/sign-in", createProfile = null, profile = null,
+  accountLists = false } = {}) {
   mount(mainEl, html`
     <section class="app-sessions" aria-labelledby="sessions-title">
       <header class="app-sessions-head">
@@ -212,7 +224,7 @@ export function sessionsView(mainEl, { service, context = {}, signInHref = "#/si
             : html`<p>${sessionPlacesText(session)}${session.fee > 0 ? ` · ${sessionFeeText(session.fee)}` : ""}</p>`}
           ${playerLines(session, single ? data.players
             : data.players.filter((player) => session.my_sign_ups.some((signUp) => signUp.player_id === player.id)),
-            session.my_sign_ups, { buttons: single, blocked: Boolean(needs) })}
+            session.my_sign_ups, { buttons: single, blocked: Boolean(needs), accountLists })}
           ${data.players.length > 1 && session.status !== "cancelled"
             ? html`<p><a class="app-button" href="${sessionHref(session)}">Choose who to sign up</a></p>`
             // Nobody to sign up with one tap yet (a visitor, or an account's first time): the
@@ -314,7 +326,7 @@ const PROFILE_PROBLEMS = {
 // An account whose profile lacks something gets, in place of its sign-up button, what is missing
 // and the way to My identity. (The app then gives no `createProfile`: the profile is made there.)
 export function sessionDetailView(mainEl, { service, context = {}, session: requested, signInHref = "#/sign-in",
-  createProfile = null, league = null, share = null, profile = null } = {}) {
+  createProfile = null, league = null, share = null, profile = null, accountLists = false, registerHref = "" } = {}) {
   mount(mainEl, html`
     <section class="app-sessions app-sessions-detail" aria-labelledby="session-title">
       <p class="app-sessions-back"><a href="#/sessions">All sessions</a></p>
@@ -470,7 +482,13 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
     if ((!member && typeof service.signUpByName !== "function") || !session.sign_up_open) return null;
     const full = session.capacity !== null && session.places_taken >= session.capacity;
     if (full && !session.waitlist_enabled) return null;
-    const open = full ? [] : teamsOf(session).filter(roomIn);
+    // Where the club's own lists are for registered players, a typed name is for another club's
+    // team: the form is there only where the session has one, and offers only such teams. With
+    // none of them free, there is nothing to offer (the page says so under the lines).
+    const named = accountLists && !member;
+    if (named && !sessionNamesAllowed(session, { accountLists })) return null;
+    const open = full ? [] : (named ? sessionTeamsFor(session, { by_name: true }, { accountLists }) : teamsOf(session)).filter(roomIn);
+    if (named && !full && !open.length) return null;
     // Where a finished profile is asked for, a signed-in account signs up as itself, with its
     // profile: the form for typed names is then for other people, and folded away.
     const first = players.length === 0 && !(profile && data.viewer.signedIn);
@@ -494,10 +512,37 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
       ${member
         ? html`<p class="app-muted" data-session-first-time>You are asked this once. The name is saved with your account, and from then on one tap signs you up. You can change it in <a href="#/identity">My identity</a>.</p>
           ${leagueOn ? html`<div data-session-league></div>` : null}`
-        : html`<p class="app-muted">No account needed. This phone remembers the name, so only this phone and the organisers can take it off the list.</p>`}
+        : named
+          ? html`<p class="app-muted" data-session-names-note>No account needed for another club's team. This phone remembers the name, so only this phone and the organisers can take it off the list.</p>`
+          : html`<p class="app-muted">No account needed. This phone remembers the name, so only this phone and the organisers can take it off the list.</p>`}
     </form>`;
     return own ? form
       : html`<details class="app-sessions-more" data-session-another><summary>Add another name</summary>${form}</details>`;
+  }
+
+  // Under the sign-up: who this list is for, and the way in for someone who is not signed in.
+  // Where the club's own lists are for registered players, a visitor is told so, with the two
+  // ways to an account; where a session also has other clubs' teams, that a name is enough there.
+  function whoFor() {
+    const { session, viewer } = data;
+    const ways = html`<a href="${signInHref}">Sign in</a>${registerHref ? html` or <a href="${registerHref}" data-session-register>create an account</a>` : null}`;
+    if (!accountLists || !session.sign_up_open) {
+      return viewer.signedIn ? null : html`<p data-session-sign-in>Have an account? <a href="${signInHref}">Sign in</a> to sign up with it.</p>`;
+    }
+    // An account signs up with its own lines above: this is for someone who is not signed in.
+    if (viewer.signedIn) return null;
+    const teams = sessionTeamsFor(session, { by_name: true }, { accountLists });
+    // A session whose teams are all other clubs' has no list of the club's own to speak of.
+    if (teams.length && teams.length === teamsOf(session).length) {
+      return html`<p data-session-sign-in>Have an account? <a href="${signInHref}">Sign in</a> to sign up with it.</p>`;
+    }
+    const full = session.capacity !== null && session.places_taken >= session.capacity;
+    // Other clubs' teams with no place left, while the session still has room in the club's own.
+    const noneFree = teams.length > 0 && !full && !teams.some(roomIn)
+      ? html`<p class="app-muted" data-session-names-full>The other clubs' teams are full.</p>` : null;
+    return html`${noneFree}${teams.length
+      ? html`<p data-session-sign-in>CalBlue's own teams are for registered players. ${ways} to join one.</p>`
+      : html`<p data-session-account-needed>This list is for registered players. ${ways} to sign up.</p>`}`;
   }
 
   // The question before a second entry of one name. It stands in the form, under its buttons.
@@ -589,14 +634,14 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
       </header>
       <section class="app-state app-sessions-act" aria-labelledby="session-sign-up-title">
         <h2 id="session-sign-up-title">Sign-up</h2>
-        ${playerLines(session, players, signUps, { buttons: true, teams: true, blocked: Boolean(needs) })}
+        ${playerLines(session, players, signUps, { buttons: true, teams: true, blocked: Boolean(needs), accountLists })}
         ${needs ? (session.sign_up_open && !signUps.some((signUp) => players.some((player) => player.is_self && player.id === signUp.player_id))
             ? profileNotice(needs, profile.href) : null)
           : viewer.signedIn && !firstTime() && !players.some((player) => !player.by_name)
             ? html`<p>To sign up with your account, first add your player profile in <a href="#/identity">My identity</a>.</p>` : null}
         ${nameForm()}
         ${leagueNote ? html`<p class="app-muted" data-session-league-note>${leagueNote}</p>` : null}
-        ${!viewer.signedIn ? html`<p data-session-sign-in>Have an account? <a href="${signInHref}">Sign in</a> to sign up with it.</p>` : null}
+        ${whoFor()}
       </section>
       <section class="app-state" aria-labelledby="session-people-title">
         <h2 id="session-people-title">Who's coming (${session.places_taken})</h2>
