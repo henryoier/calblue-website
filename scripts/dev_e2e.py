@@ -116,6 +116,7 @@ FEATURES = {
     "names_db": _has("supabase/migrations/0013_names_outside.sql"),              # the database refuses a name without an account on the club's own lists
     "report_outside": _has("app/views/session-admin.js", "data-report-outside"),  # Attendance counts the sessions played in other clubs' teams apart
     "league_shared": _has("supabase/migrations/0015_league_template.sql"),        # a league player can be picked by any number of accounts
+    "text_links": _has("app/js/sessions.js", "sessionTextParts"),                 # a web address typed as the address or in the notes is a link
 }
 # The words of the list's link for someone with no name yet, in Chinese.
 GO_ZH = "报名" if FEATURES["sessions_first"] else "填上你的名字"
@@ -4715,8 +4716,12 @@ def presets_journey(c):
             b.get(APP + "?preview=sessions&lang=en#/manage/pickup")
             b.wait("return document.querySelector('.app-presets')?.getAttribute('aria-busy') === 'false'", 30, "Manage sessions")
             typed = FEATURES["opponent_address"]
+            # A map link pasted as the address and into the notes, as an organiser does. (Invented: the name ends in
+            # ".invalid", which no browser can reach.)
+            map_link = "https://maps.example.invalid/abc123"
             create_session(c, b, "pickup", visiting, 12, teams=(("Blue", 2), ("Visitors", 2, True)),
-                           opponent="Invented Rovers" if typed else None, address="12 Invented Road" if typed else None)
+                           opponent="Invented Rovers" if typed else None, address=map_link if typed else None,
+                           notes=("Bring both shirts. Map: " + map_link) if typed else None)
             line = b.js("const row = [...document.querySelectorAll('.app-pickup-row')].find((r) => r.querySelector('h3')?.textContent.trim() === arguments[0]);"
                         " return row?.querySelector('[data-pickup-teams-line]')?.textContent.trim() || ''", visiting)
             r.note("on Manage sessions the draft says: " + line)
@@ -4741,7 +4746,17 @@ def presets_journey(c):
                 listed = dict(pairs)
                 r.note("what the page lists: " + " | ".join(f"{name}: {value}" for name, value in pairs))
                 r.check(listed.get("Opponent") == "Invented Rovers", "the session's page does not list the opponent that was typed")
-                r.check(listed.get("Address") == "12 Invented Road", "the session's page does not list the address that was typed")
+                r.check(listed.get("Address") == map_link, "the session's page does not list the address that was typed")
+                said = re.sub(r"\s+", " ", b.text(".app-sessions-notes") or "")
+                r.check(said == "Bring both shirts. Map: " + map_link, "the session's page does not show the notes as they were typed: " + said)
+                links = b.js("return [...document.querySelectorAll('[data-session-address] a, .app-sessions-notes a')]"
+                             ".map((a) => [a.closest('[data-session-address]') ? 'address' : 'notes', a.getAttribute('href'), a.href, a.textContent.trim(), a.getAttribute('rel') || ''].join(' | '))")
+                r.note("web addresses on the page that can be tapped: " + ("; ".join(links) or "none"))
+                if FEATURES["text_links"]:
+                    r.check(links == [f"{place} | {map_link} | {map_link} | {map_link} | noopener noreferrer" for place in ("address", "notes")],
+                            "the map link typed as the address and in the notes is not a link in both places")
+                else:
+                    r.note("in this version a web address typed as the address or in the notes is plain text")
                 order = [name for name, _ in pairs]
                 r.check(order.index("Opponent") < order.index("Where") < order.index("Address"), "the opponent, the place and the address are not in that order: " + ", ".join(order))
             b.shot(r.out / "outside-session.png", True)
