@@ -4586,12 +4586,14 @@ def presets_journey(c):
             r.note("the session's page lists its teams: " + "; ".join(seen))
             r.check(seen == ["Blue (0 of 2)", "Visitors (0 of 2) | Another club's team"], "the page does not say which team is another club's")
             if FEATURES["opponent_address"]:
-                listed = b.js("return Object.fromEntries([...document.querySelectorAll('[data-session-facts] dt')]"
-                              ".map((name) => [name.textContent.trim(), (name.nextElementSibling?.textContent || '').replace(/\\s+/g, ' ').trim()]))")
-                r.note("what the page lists: " + json.dumps(listed, ensure_ascii=False))
+                # As pairs: an object's keys do not keep the page's order on the way here.
+                pairs = b.js("return [...document.querySelectorAll('[data-session-facts] dt')]"
+                             ".map((name) => [name.textContent.trim(), (name.nextElementSibling?.textContent || '').replace(/\\s+/g, ' ').trim()])")
+                listed = dict(pairs)
+                r.note("what the page lists: " + " | ".join(f"{name}: {value}" for name, value in pairs))
                 r.check(listed.get("Opponent") == "Invented Rovers", "the session's page does not list the opponent that was typed")
                 r.check(listed.get("Address") == "12 Invented Road", "the session's page does not list the address that was typed")
-                order = list(listed)
+                order = [name for name, _ in pairs]
                 r.check(order.index("Opponent") < order.index("Where") < order.index("Address"), "the opponent, the place and the address are not in that order: " + ", ".join(order))
             b.shot(r.out / "outside-session.png", True)
             key = c.ids[visiting]
