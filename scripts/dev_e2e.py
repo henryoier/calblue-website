@@ -84,7 +84,7 @@ FEATURES = {
     "nav_button": _has("index.html", 'class="button button-small" href="app/#/sign-in"'),   # Sign in is the button that ends the public menu
     "shipped_on": _has("app/config.js", "export const SESSIONS_ENABLED = true;"),             # the session screens ship switched on for everyone
     "league_shipped": _has("app/config.js", "export const LEAGUE_LINK_ENABLED = true;"),       # ... and so does finding yourself in the league
-    "identity_from_league": _has("app/views/identity-league.js", "createIdentity"),            # My identity creates an identity from the league's record
+    "identity_from_league": _has("app/views/identity-league.js", "createIdentity") or _has("app/views/identity.js", "data-identity-template"),   # My identity creates an identity from the league's record
     "birth_editable": _has("supabase/migrations/0009_date_of_birth.sql"),                      # whoever manages an identity may correct its date of birth
     "manage_menu": _has("app/views/manage.js") or _has("app/views/pickup.js", "data-manage-links"),                                                # the menu has four entries, and Manage is one page
     "share": _has("app/views/session-share.js"),                                               # a session's page has Share: the text for a chat
@@ -105,6 +105,7 @@ FEATURES = {
     "same_name": _has("app/views/sessions.js", "data-session-same-name"),        # a typed name that is on the list already is asked about
     "two_tabs": _has("app/views/sign-in.js", "data-sign-in-by-code"),            # the sign-in page has two tabs, Sign in and Register
     "profile_five": _has("app/config.js", "PROFILE_REQUIRED_ENABLED"),           # My identity asks every registered player for five things
+    "league_template": _has("app/views/identity.js", "data-identity-template"),  # the league's record is a template for a new identity, not a link
 }
 # The words of the list's link for someone with no name yet, in Chinese.
 GO_ZH = "报名" if FEATURES["sessions_first"] else "填上你的名字"
@@ -3199,6 +3200,15 @@ def newcomer(c):
 def league(c):
     r, one, two = c.report, c.phone("league 1"), c.phone("league 2")
     people = '[aria-labelledby="session-people-title"]'
+    # The league's record of a player is a template for a new identity and nothing more (the owner's rule of 2026-12-09):
+    # My identity then shows no link, and the steps from there on are about an identity that is the member's own.
+    TEMPLATE = FEATURES["league_template"]
+    own_card = '.app-identity-card [data-identity-action="open"]'
+    card_face_js = ("const i = document.querySelector('.app-identity-card .app-avatar img');"
+                    " return i ? { src: i.getAttribute('src'), loaded: i.complete && i.naturalWidth > 0 } : null")
+    made_sql = ("select coalesce(string_agg(display_name || ' ' || league_ref, ', ' order by display_name), 'nobody') "
+                "from public.players where league_ref is not null")
+    needs_js = "const b = document.querySelector('[data-identity-missing]'); return Boolean(b && !b.hidden)"
     casey, devon = sync_league.PHOTO_URL.format(folder=901, player=90101, extension="jpg"), sync_league.PHOTO_URL.format(folder=901, player=90102, extension="png")
 
     def open_picker(b):
@@ -3275,6 +3285,24 @@ def league(c):
     r.step("The second account picks its own record and joins Black", two, second, full=True)
 
     def linked():
+        if TEMPLATE:
+            nav(c, one, "#/identity")
+            one.wait("return Boolean(document.querySelector('.app-identity-card .app-avatar img'))", 25, "the identity's card with the league's photo")
+            photos_settled(one, "[data-identity-own]")
+            said = re.sub(r"\s+", " ", one.text("[data-identity-own]") or "")
+            r.note("Your player identity says: " + said)
+            image = one.js(card_face_js)
+            r.check(image and image["src"] == casey and image["loaded"], "the member's card does not show the league's photo")
+            r.check(not one.exists("[data-identity-league] [data-league]") and not one.exists('[data-identity-league="unlink"]')
+                    and not re.search(r"Linked to|Remove the link|Find yourself in the league", said),
+                    "an account that has an identity is still shown the league")
+            if FEATURES["profile_five"]:
+                one.wait(needs_js, 20, "the list of what the profile still needs")
+                lacking = one.js(MISSING_JS)
+                r.note("the page lists what this profile still needs: " + " / ".join(lacking))
+                r.check(lacking == ["Your date of birth", "A phone number", "Your shirt number"],
+                        "an identity made from the league's record should lack a date of birth, a phone number and a shirt number, and no picture")
+            return
         nav(c, one, "#/identity")
         one.wait("return Boolean(document.querySelector('[data-identity-league=\"unlink\"]'))", 25, "the league block with its Remove the link button")
         photos_settled(one, "[data-identity-league]")
@@ -3282,9 +3310,38 @@ def league(c):
         image = one.js("const i = document.querySelector('[data-identity-league] .app-avatar img');"
                        " return i ? { src: i.getAttribute('src'), loaded: i.complete && i.naturalWidth > 0 } : null")
         r.check(image and image["src"] == casey and image["loaded"], "My identity does not show the member's league photo")
-    r.step("My identity shows the link and the photo", one, linked, full=True)
+    r.step("My identity shows the identity with the league's photo, and nothing about a link" if TEMPLATE
+           else "My identity shows the link and the photo", one, linked, full=True)
 
     def unlink():
+        if TEMPLATE:
+            # The identity is the member's own: its name is changed, and the photo it was made with stays.
+            one.click(own_card)
+            one.find("#identity-display_name")
+            held = one.js("return document.querySelector('#identity-display_name').value")
+            under = one.text("[data-identity-picture-status]") or ""
+            r.note(f"the form holds the name “{held}”; under the picture: {under}")
+            r.check(held == "Casey Example" and under == "This is your photo from the league. Choose a picture to use your own instead.",
+                    "the form does not hold the league's name and say that its picture is the league's photo")
+            one.type("#identity-display_name", "KC Example")
+            if fill_rest(one, "1989-03-04", "+1 (650) 555-0105", 5):
+                r.note("the form asks for five things: a date of birth, a phone number and a shirt number were given too")
+            one.click('[data-identity-action="save"]')
+            one.wait("return !document.querySelector('[data-identity-form]')", 30, "the form to close after saving")
+            r.note("the page says: " + (one.text("[data-identity-status]") or ""))
+            nav(c, one, "#/sessions")
+            open_session(c, one, NEXT_PICKUP)
+            photos_settled(one, people)
+            listed = one.js(FACES_JS)
+            r.note("the list: " + json.dumps(listed))
+            r.check(any(face["name"] == "KC Example" and face["photo"] == casey and face["loaded"] for face in listed),
+                    "the list should show the member under the new name, with the league's photo")
+            r.check(not any(face["name"] == "Casey Example" for face in listed), "the league's name is still on the list")
+            r.check(any(face["name"] == "Devon Example" and face["photo"] == devon and face["loaded"] for face in listed), "the second account's photo should stay on the list")
+            kept = c.sql(made_sql)
+            r.note("in the database, the identities made from a league record: " + kept)
+            r.check(kept == "Devon Example nccsf:90102, KC Example nccsf:90101", "the database should hold both identities, each with the league record it was made from")
+            return
         one.click('[data-identity-league="unlink"]')
         said = one.wait("const s = document.querySelector('[data-identity-league-status]'); return s && s.textContent.trim() ? s.textContent.trim() : ''", 25, "the result")
         r.note("the screen says: " + said)
@@ -3303,9 +3360,25 @@ def league(c):
         kept = c.sql("select coalesce(string_agg(display_name || ' ' || league_ref, ', ' order by display_name), 'nobody') from public.players where league_ref is not null")
         r.note("in the database, linked: " + kept)
         r.check(kept == "Devon Example nccsf:90102", "the database should hold the second account's link and no other")
-    r.step("Remove the link: the photo leaves the list, and the other member's stays", one, unlink, full=True)
+    r.step("The identity is the member's own: the name is changed and saved, and the list shows it with the same photo" if TEMPLATE
+           else "Remove the link: the photo leaves the list, and the other member's stays", one, unlink, full=True)
 
     def zh():
+        if TEMPLATE:
+            two.get(APP + "?preview=sessions&lang=zh#/identity")
+            two.wait("return Boolean(document.querySelector('.app-identity-card .app-avatar img'))", 30, "the card with the league's photo")
+            photos_settled(two, "[data-identity-own]")
+            block = re.sub(r"\s+", " ", two.text("[data-identity-own]") or "")
+            r.note("Your player identity, in Chinese: " + block)
+            r.check("Devon Example" in block, "the league's name is not shown as written")
+            r.check(not two.exists("[data-identity-league] [data-league]") and not re.search(r"解除关联|Linked to|Remove the link", block),
+                    "the page still shows a link to the league")
+            left = two.js(LEFT_ENGLISH_JS)
+            r.check(not left, "English left on My identity: " + " | ".join(left[:6]))
+            outside = [path for path in PHOTO_HITS if not LEAGUE_PHOTO.match(path)]
+            r.note(f"the stand-in for the league's photo server answered {len(PHOTO_HITS)} requests, all for players' small photos: {not outside}")
+            r.check(PHOTO_HITS and not outside, "the browsers asked the league's server for something other than a player's small photo: " + ", ".join(outside[:4]))
+            return
         two.get(APP + "?preview=sessions&lang=zh#/identity")
         two.wait("return Boolean(document.querySelector('[data-identity-league=\"unlink\"]'))", 30, "the league block")
         photos_settled(two, "[data-identity-league]")
@@ -3317,12 +3390,41 @@ def league(c):
         outside = [path for path in PHOTO_HITS if not LEAGUE_PHOTO.match(path)]
         r.note(f"the stand-in for the league's photo server answered {len(PHOTO_HITS)} requests, all for players' small photos: {not outside}")
         r.check(PHOTO_HITS and not outside, "the browsers asked the league's server for something other than a player's small photo: " + ", ".join(outside[:4]))
-    r.step("The second account reads its link in Chinese", two, zh, full=True)
+    r.step("The second account's identity in Chinese: the league's photo, and no link" if TEMPLATE
+           else "The second account reads its link in Chinese", two, zh, full=True)
 
     if FEATURES["identity_details"]:
         own = {}
 
         def own_picture():
+            if TEMPLATE:
+                two.get(APP + "?preview=sessions&lang=en#/identity")
+                two.wait("return Boolean(document.querySelector('.app-identity-card')) && document.documentElement.lang === 'en'", 30, "My identity in English")
+                if FEATURES["profile_five"]:
+                    two.wait(needs_js, 20, "the list of what the profile still needs")
+                    lacking = two.js(MISSING_JS)
+                    r.note("the page lists what this profile still needs: " + " / ".join(lacking))
+                    r.check(lacking == ["Your date of birth", "A phone number", "Your shirt number"],
+                            "an identity made from the league's record should lack a date of birth, a phone number and a shirt number, and no picture")
+                two.click(own_card)
+                two.find("#identity-avatar")
+                own["picture"] = choose_picture(c, two)
+                if fill_rest(two, "1990-09-10", "+1 (650) 555-0104", 17):
+                    r.note("the form asks for five things: a date of birth, a phone number and a shirt number were given too")
+                two.click('[data-identity-action="save"]')
+                two.wait("return !document.querySelector('[data-identity-form]')", 30, "the form to close after saving")
+                two.wait("return (document.querySelector('.app-identity-card .app-avatar img')?.getAttribute('src') || '').startsWith('data:image/jpeg')", 20,
+                         "the card with the member's own picture")
+                photos_settled(two, "[data-identity-own]")
+                shown = two.js("return [...document.querySelectorAll('[data-identity-own] .app-avatar img')].map((i) => i.getAttribute('src'))")
+                r.note(f"pictures in Your player identity: {len(shown)}, the member's own: {all(src == own['picture'] for src in shown)}")
+                r.check(len(shown) == 1 and shown[0] == own["picture"], "the card should show the member's own picture, in place of the league's photo")
+                r.check(not two.exists("[data-identity-league] [data-league]"), "the league is shown to an account that has an identity")
+                linked = c.sql("select league_ref || ' | league photo kept: ' || (photo_url is not null) || ' | own picture: ' || (avatar is not null) "
+                               "from public.players where display_name = 'Devon Example'")
+                r.note("in the database: " + linked)
+                r.check(linked == "nccsf:90102 | league photo kept: true | own picture: true", "the league photo's address should stay on record beside the member's own picture")
+                return
             two.get(APP + "?preview=sessions&lang=en#/identity")
             two.wait("return Boolean(document.querySelector('[data-identity-league=\"unlink\"]')) && document.documentElement.lang === 'en'", 30, "My identity in English")
             if FEATURES["profile_five"]:
@@ -3350,7 +3452,8 @@ def league(c):
                            "from public.players where display_name = 'Devon Example'")
             r.note("in the database: " + linked)
             r.check(linked == "nccsf:90102 | league photo kept: true | own picture: true", "the link to the league should stay beside the member's own picture")
-        r.step("A linked member chooses a picture of their own: My identity shows it and says so", two, own_picture, full=True)
+        r.step("A member whose picture is the league's photo chooses one of their own: My identity shows it" if TEMPLATE
+               else "A linked member chooses a picture of their own: My identity shows it and says so", two, own_picture, full=True)
 
         def own_on_list():
             nav(c, two, "#/sessions")
@@ -3364,6 +3467,37 @@ def league(c):
         r.step("On the list the member's own picture stands in place of the league photo", two, own_on_list, full=True)
 
         def league_again():
+            if TEMPLATE:
+                nav(c, two, "#/identity")
+                two.wait("return Boolean(document.querySelector('.app-identity-card'))", 25, "My identity")
+                two.click(own_card)
+                two.find("#identity-avatar")
+                two.click('[data-identity-action="remove-picture"]')
+                photos_settled(two, "[data-identity-picture-preview]")
+                preview = two.js("const i = document.querySelector('[data-identity-picture-preview] .app-avatar img'); return i ? i.getAttribute('src') : ''")
+                r.note("with the member's own picture taken away, the form shows: " + ("the league's photo" if preview == devon else (preview[:40] or "no picture"))
+                       + " · " + (two.text("[data-identity-picture-status]") or ""))
+                r.check(preview == devon, "the form should show the league's photo again when the member's own picture is taken away")
+                two.click('[data-identity-action="save"]')
+                two.wait("return !document.querySelector('[data-identity-form]')", 30, "the form to close after saving")
+                two.wait("return document.querySelector('.app-identity-card .app-avatar img')?.getAttribute('src') === arguments[0]", 20,
+                         "the league's photo on the card again", args=(devon,))
+                photos_settled(two, "[data-identity-own]")
+                shown = two.js("return [...document.querySelectorAll('[data-identity-own] .app-avatar img')].map((i) => ({ src: i.getAttribute('src'), loaded: i.complete && i.naturalWidth > 0 }))")
+                r.note("with the picture removed, pictures in Your player identity: " + json.dumps(shown))
+                r.check(len(shown) == 1 and shown[0]["src"] == devon and shown[0]["loaded"], "the card should show the league's photo again")
+                nav(c, two, "#/sessions")
+                open_session(c, two, NEXT_PICKUP)
+                photos_settled(two, people)
+                listed = two.js(FACES_ALIAS_JS)
+                r.note("the list: " + brief_faces(listed))
+                r.check(any(face["name"] == "Devon Example" and face["photo"] == devon and face["loaded"] for face in listed),
+                        "with the picture removed the list should show the league photo again")
+                stored = c.sql("select league_ref || ' | league photo kept: ' || (photo_url is not null) || ' | own picture: ' || (avatar is not null) "
+                               "from public.players where display_name = 'Devon Example'")
+                r.note("in the database: " + stored)
+                r.check(stored == "nccsf:90102 | league photo kept: true | own picture: false", "removing the picture should leave the league photo's address as it was")
+                return
             nav(c, two, "#/identity")
             two.wait("return Boolean(document.querySelector('[data-identity-league=\"unlink\"]'))", 25, "My identity")
             two.click('[data-identity-action="open"]')
@@ -3430,6 +3564,19 @@ def league(c):
             r.step("The Manage page in Chinese, from the menu", boss, manage_zh, full=True)
 
         def admin_links():
+            if TEMPLATE:
+                boss.get(APP + "?preview=sessions&lang=en#/admin/admins")
+                boss.wait("return Boolean(document.querySelector('[data-league-link]')) && document.documentElement.lang === 'en'", 30,
+                          "the league links in English")
+                photos_settled(boss, "[data-admins-league]")
+                rows = boss.js("return [...document.querySelectorAll('[data-league-link]')].map((li) => ({ text: li.innerText.replace(/\\s+/g, ' ').trim(),"
+                               " loaded: (() => { const i = li.querySelector('.app-avatar img'); return i ? i.complete && i.naturalWidth > 0 : false; })() }))")
+                r.note("the list: " + json.dumps(rows))
+                r.check(len(rows) == 2 and any("Devon Example" in row["text"] and "Linked to Devon Example, Invented Rovers" in row["text"] for row in rows)
+                        and any("KC Example" in row["text"] and "Linked to Casey Example, Invented Rovers" in row["text"] for row in rows),
+                        "the Admins page should list both identities made from a league record, each with the league player's name and team")
+                r.check(all(row["loaded"] for row in rows), "a league player's photo did not load on the Admins page")
+                return
             boss.get(APP + "?preview=sessions&lang=en#/admin/admins")
             boss.wait("return Boolean(document.querySelector('[data-league-link]')) && document.documentElement.lang === 'en'", 30,
                       "the league links in English")
@@ -3440,9 +3587,24 @@ def league(c):
             r.check(len(rows) == 1 and "Devon Example" in rows[0]["text"] and "Linked to Devon Example, Invented Rovers" in rows[0]["text"],
                     "the Admins page should list the one link that is left, with the league player's name and team")
             r.check(bool(rows) and rows[0]["loaded"], "the linked player's photo did not load on the Admins page")
-        r.step("An admin sees who is linked to which league player", boss, admin_links, full=True)
+        r.step("An admin sees which identity was made from which league player" if TEMPLATE
+               else "An admin sees who is linked to which league player", boss, admin_links, full=True)
 
         def admin_asks():
+            if TEMPLATE:
+                # Two identities are on the list: the question is asked for the second account's.
+                found = boss.js("for (const li of document.querySelectorAll('[data-league-link]')) {"
+                                " if (li.innerText.includes('Devon Example')) { li.setAttribute('data-e2e-row', 'devon'); return true; } } return false;")
+                r.check(found, "the second account's identity is not on the admins' list")
+                boss.click('[data-e2e-row="devon"] [data-league-links="ask"]')
+                asked = boss.wait("return document.querySelector('[data-league-links-ask]')?.textContent.trim() || ''", 15, "the question before removing")
+                row = boss.js("const li = document.querySelector('[data-league-links-ask]')?.closest('[data-league-link]');"
+                              " return li ? { devon: li.innerText.includes('Devon Example'), buttons: [...li.querySelectorAll('button')].map((x) => x.textContent.trim()) } : null")
+                r.note("the page asks: " + asked + " · in that row: " + json.dumps(row))
+                r.check(asked == "Remove this link?" and row and row["devon"] and row["buttons"] == ["Yes, remove", "Keep"],
+                        "removing should ask first, in the row of the identity it is about, with Yes, remove and Keep")
+                r.check(c.sql("select count(*) from public.players where league_ref is not null") == "2", "asking must not remove anything")
+                return
             boss.click('[data-league-links="ask"]')
             asked = boss.wait("return document.querySelector('[data-league-links-ask]')?.textContent.trim() || ''", 15, "the question before removing")
             buttons = boss.js("return [...document.querySelectorAll('[data-league-link] button')].map((x) => x.textContent.trim())")
@@ -3452,6 +3614,30 @@ def league(c):
         r.step("“Remove the link” asks first", boss, admin_asks, full=True)
 
         def admin_removes():
+            if TEMPLATE:
+                boss.click('[data-league-links="confirm"]')
+                said = boss.wait("const s = document.querySelector('[data-league-links-status]'); const t = s ? s.textContent.trim() : '';"
+                                 " return t && document.querySelectorAll('[data-league-link]').length === 1 ? t : '';", 25, "the league record to be taken off")
+                r.note("the page says: " + said + " · left on the list: " + re.sub(r"\s+", " ", boss.text("[data-league-link]") or ""))
+                r.check(said == "The link is removed.", "removing did not say that it is removed")
+                left = c.sql(made_sql)
+                r.note("in the database, still made from a league record: " + left)
+                r.check(left == "KC Example nccsf:90101", "the database should hold the first account's league record and no other")
+                two.get(APP + "?preview=sessions&lang=en#/identity")
+                two.wait("return Boolean(document.querySelector('.app-identity-card')) && document.documentElement.lang === 'en'", 30, "the member's My identity")
+                if FEATURES["profile_five"]:
+                    two.wait(needs_js, 20, "the list of what the profile still needs")
+                    lacking = two.js(MISSING_JS)
+                    r.note("the member's My identity now lists what the profile needs: " + " / ".join(lacking))
+                    r.check(lacking == ["A picture"], "without the league's photo the member's profile should need a picture, and nothing else")
+                face = two.js("const a = document.querySelector('.app-identity-card .app-avatar');"
+                              " return a ? { initials: a.dataset.initials, photo: a.querySelector('img')?.getAttribute('src') || '' } : null")
+                r.note("the member's card: " + json.dumps(face))
+                r.check(face and not face["photo"] and face["initials"] == "DE", "the member's card should show DE, and no photo")
+                r.check(not two.exists("[data-identity-league] [data-league]"), "the league is shown to an account that has an identity")
+                outside = [path for path in PHOTO_HITS if not LEAGUE_PHOTO.match(path)]
+                r.check(not outside, "the browsers asked the league's server for something other than a player's small photo: " + ", ".join(outside[:4]))
+                return
             boss.click('[data-league-links="confirm"]')
             said = boss.wait("const s = document.querySelector('[data-league-links-status]'); const t = s ? s.textContent.trim() : '';"
                              " return t && document.querySelector('[data-league-links-none]') ? t : '';", 25, "the link to be removed")
@@ -3466,7 +3652,8 @@ def league(c):
             r.note("the member's My identity now says: " + re.sub(r"\s+", " ", two.text("[data-identity-league]") or ""))
             outside = [path for path in PHOTO_HITS if not LEAGUE_PHOTO.match(path)]
             r.check(not outside, "the browsers asked the league's server for something other than a player's small photo: " + ", ".join(outside[:4]))
-        r.step("The admin removes the link; the member can link again", boss, admin_removes, full=True)
+        r.step("The admin removes it: the member's card shows the name's characters, and the profile asks for a picture" if TEMPLATE
+               else "The admin removes the link; the member can link again", boss, admin_removes, full=True)
 
     if FEATURES["identity_from_league"]:
         three = c.phone("league 3")
@@ -3491,6 +3678,40 @@ def league(c):
         r.step("Find yourself in the league, on My identity: choose a team, its players", three, league_faces, full=True)
 
         def from_league():
+            if TEMPLATE:
+                three.click('[data-league-player="nccsf:90103"]')
+                three.find("#identity-display_name")
+                photos_settled(three, "[data-identity-picture-preview]")
+                held = three.js("return document.querySelector('#identity-display_name').value")
+                preview = three.js("const i = document.querySelector('[data-identity-picture-preview] .app-avatar img');"
+                                   " return i ? { src: i.getAttribute('src'), loaded: i.complete && i.naturalWidth > 0 } : null")
+                r.note("the form opened: " + re.sub(r"\s+", " ", three.text("[data-identity-template]") or "") + f" · the name field holds “{held}” · under the picture: "
+                       + (three.text("[data-identity-picture-status]") or ""))
+                r.check(held == "Jordan Example", "the form was not filled in with the league's name")
+                r.check(preview and "/thumb-90103." in preview["src"] and preview["loaded"], "the form does not show the league's photo of the player")
+                r.check(c.sql("select count(*) from public.players where display_name = 'Jordan Example'") == "0", "tapping yourself saved an identity before the form was saved")
+                three.js("document.querySelector('[data-identity-detail]').scrollIntoView({ block: 'start' })")
+                three.shot(r.out / "league-form.png")       # the form, filled in from the league's record
+                if fill_rest(three, "1993-11-12", "+1 (650) 555-0106", 21):
+                    r.note("the form asks for five things: a date of birth, a phone number and a shirt number were given; the league's photo is the picture")
+                three.click('[data-identity-action="save"]')
+                name = three.wait("return (document.querySelector('.app-identity-card h3')?.textContent || '').trim()", 30, "the identity to be created")
+                said = three.wait("const s = document.querySelector('[data-identity-status]'); const t = s ? s.textContent.trim() : '';"
+                                  " return t && !t.endsWith('...') ? t : ''", 15, "the page to say what happened")
+                three.wait("return Boolean(document.querySelector('.app-identity-card .app-avatar img'))", 20, "the league's photo on the card")
+                photos_settled(three, "[data-identity-own]")
+                card = three.js(card_face_js)
+                r.note(f"the identity now shown: {name} · the page says: {said}")
+                r.check(name == "Jordan Example" and said.startswith("The player identity was created."), "the identity was not created with the league's name")
+                r.check(card and "/thumb-90103." in card["src"] and card["loaded"], "the card does not show the league's photo")
+                r.check(not three.exists('[data-identity-action="create-self"]') and not three.exists("[data-identity-league] [data-league]"),
+                        "the league or Create my identity is still offered although the identity exists")
+                saved = c.sql("select display_name || ' ' || coalesce(league_ref, '(no league record)') || ' photo:' || (photo_url is not null) || ' account:' || (account_id is not null)"
+                              " || ' own picture:' || (avatar is not null) from public.players where display_name = 'Jordan Example'")
+                r.note("in the database: " + saved)
+                r.check(saved == "Jordan Example nccsf:90103 photo:true account:true own picture:false",
+                        "the database does not hold one identity with the league's name and the league photo's address")
+                return
             three.click('[data-league-player="nccsf:90103"]')
             name = three.wait("return (document.querySelector('.app-identity-card h3')?.textContent || '').trim()", 30, "the identity to be created")
             said = three.wait("const s = document.querySelector('[data-identity-status]'); return s && s.textContent.trim() ? s.textContent.trim() : ''", 15,
@@ -3505,9 +3726,27 @@ def league(c):
                           " from public.players where display_name = 'Jordan Example'")
             r.note("in the database: " + saved)
             r.check(saved == "Jordan Example nccsf:90103 photo:true account:true", "the database does not hold one identity with the league's name, link and photo")
-        r.step("Tap yourself: the identity is created from the league's record, with its name and photo", three, from_league, full=True)
+        r.step("Tap yourself: the form opens filled in from the league's record; with the rest added and saved, the identity is created" if TEMPLATE
+               else "Tap yourself: the identity is created from the league's record, with its name and photo", three, from_league, full=True)
 
         def from_league_chinese():
+            if TEMPLATE:
+                three.get(APP + "?preview=sessions&lang=zh#/identity")
+                three.wait("return Boolean(document.querySelector('.app-identity-card .app-avatar img'))", 30, "the card with the league's photo")
+                photos_settled(three, "[data-identity-own]")
+                block = re.sub(r"\s+", " ", three.text("[data-identity-own]") or "")
+                r.note("Your player identity, in Chinese: " + block)
+                r.check("Jordan Example" in block, "the league's name is not shown as written")
+                three.click(own_card)
+                three.find("#identity-avatar")
+                three.wait("return /[\\u3400-\\u9fff]/.test(document.querySelector('[data-identity-picture-status]')?.textContent || '')", 15, "the form in Chinese")
+                under = three.text("[data-identity-picture-status]") or ""
+                r.note("in the form, under the picture: " + under)
+                r.check(under == "这是你在联赛的照片。想用自己的头像，请点“选择图片”。", "the sentence under the league's photo is not in Chinese")
+                left = three.js(LEFT_ENGLISH_JS)
+                r.check(not left, "English left on My identity: " + " | ".join(left[:6]))
+                three.js("document.querySelector('[data-identity-picture]').scrollIntoView({ block: 'center' })")
+                return
             three.get(APP + "?preview=sessions&lang=zh#/identity")
             three.wait("return Boolean(document.querySelector('[data-identity-league=\"unlink\"]'))", 30, "the link under the identity")
             photos_settled(three, "[data-identity-league]")
@@ -3515,7 +3754,8 @@ def league(c):
             r.note("Your player identity, in Chinese: " + block)
             r.check("Jordan Example" in block, "the league's name is not shown as written")
             r.check(not re.search(r"Linked to|Remove the link|League photo", block), "a sentence of the league link is not in Chinese: " + block)
-        r.step("The identity created from the league, in Chinese", three, from_league_chinese, full=True)
+        r.step("The identity made from the league's record, in Chinese" if TEMPLATE
+               else "The identity created from the league, in Chinese", three, from_league_chinese, full=True)
 
 
 # ---------------------------------------------------------------------------------------------
