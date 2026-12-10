@@ -604,6 +604,9 @@ window.CALBLUE_ZH = {
     "Remove": "删除",
     "Add a team": "添加一个队",
     "Another club's team": "外队",
+    "No account needed for another club's team. This phone remembers the name, so only this phone and the organisers can take it off the list.": "报名外队不需要账号。这部手机会记住这个名字，所以只有这部手机和组织者能把它从名单上去掉。",
+    "The other clubs' teams are full.": "外队都满了。",
+    "This list is for registered players. Sign in to sign up.": "这个名单只对注册球员开放。请登录后报名。",
     "Tick “Another club's team” for a team that another club brings and collects the fees for.": "别的球队带来、并由他们自己收费的队，请勾选“外队”。",
     "Give each team a name and a limit from 1 to 200. Names must differ.": "请给每个队起名，并设置 1 到 200 的上限。队名不能重复。",
     "Check the teams before continuing.": "请先检查分队再继续。",
@@ -847,6 +850,11 @@ window.CALBLUE_ZH = {
     { "en": ["To sign up with your account, first add your player profile in", "My identity", "."], "zh": ["要用账号报名，请先到", "我的资料", "添加球员资料。"] },
     { "en": ["You are asked this once. The name is saved with your account, and from then on one tap signs you up. You can change it in", "My identity", "."], "zh": ["只问这一次。名字会保存到你的账号里，以后一键就能报名。可以在", "我的资料", "里修改。"] },
     { "en": ["To sign up with your account, first add your player profile in", "My identity", ". Or open a session and add your name."], "zh": ["要用账号报名，请先到", "我的资料", "添加球员资料。也可以打开一场活动，直接填上名字。"] },
+    // Who a list is for, with the ways to an account (the admins' rules of 2026-12-09).
+    { "en": ["This list is for registered players.", "Sign in", "or", "create an account", "to sign up."], "zh": ["这个名单只对注册球员开放。请先", "登录", "或", "创建账号", "再报名。"] },
+    { "en": ["This list is for registered players.", "Sign in", "to sign up."], "zh": ["这个名单只对注册球员开放。请先", "登录", "再报名。"] },
+    { "en": ["CalBlue's own teams are for registered players.", "Sign in", "or", "create an account", "to join one."], "zh": ["CalBlue 自己的队只对注册球员开放。请先", "登录", "或", "创建账号", "再加入。"] },
+    { "en": ["CalBlue's own teams are for registered players.", "Sign in", "to join one."], "zh": ["CalBlue 自己的队只对注册球员开放。请先", "登录", "再加入。"] },
   ],
 
   "patterns": [

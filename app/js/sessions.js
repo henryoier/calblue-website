@@ -566,6 +566,25 @@ export function sessionChoice(session, player, signUps) {
   return session.waitlist_enabled ? { state: "none", position: null, action: "join_waitlist", reason: null } : none("full");
 }
 
+/**
+ * The teams of a session a player may join. Whoever collects the money keeps the list (the
+ * admins' rules of 2026-12-09): with `accountLists`, a name without an account (`by_name`) joins
+ * another club's team only; an account joins any team.
+ */
+export function sessionTeamsFor(session, player, { accountLists = false } = {}) {
+  const teams = Array.isArray(session?.teams) ? session.teams : [];
+  return accountLists === true && player?.by_name === true ? teams.filter((team) => team.outside === true) : teams;
+}
+
+/**
+ * Whether a name without an account may be added to this session at all: with `accountLists`,
+ * only where another club has a team. A game, a training and a pickup of the club's own teams
+ * are then for registered players.
+ */
+export function sessionNamesAllowed(session, { accountLists = false } = {}) {
+  return accountLists !== true || (Array.isArray(session?.teams) && session.teams.some((team) => team.outside === true));
+}
+
 /** The words on the button for an action. `player.is_self` is the signed-in person. */
 export function sessionActionLabel(action, player) {
   const name = player.display_name.trim() || "this player";
@@ -639,6 +658,7 @@ export function sessionProblemText(code, reading = false) {
     case "guest_unconfirmed": return "We could not confirm that the guest was added. Search for the name before adding it again, so the guest is not recorded twice.";
     case "guest_not_added": return "The guest was recorded but could not be added to this session. Find them by name above and add them; do not record them again.";
     case "team_full": return "That team is full. Pick another team.";
+    case "account_required": return "This list is for registered players. Sign in to sign up.";
     case "names_busy": return "Too many names were added in a short time. Sign in to sign up, or ask an organiser to add you.";
     case "no_device": return "This browser cannot remember a name. Sign in to sign up.";
     case "invalid_name": return "Type a name of 1 to 40 characters.";
@@ -729,6 +749,9 @@ export function createSessionService({ client, isCurrent = () => true, device = 
   // Database refusals, by the names migration 0006 raises.
   function refusal(error) {
     if (!error) return null;
+    // A name without an account on a list that is for registered players (the migration that
+    // follows 0011 raises it; until then the pages do not offer the button).
+    if (error.message === "session_account_required") return "account_required";
     if (error.code === "42501") return "access_denied";
     if (error.code === "22023") return "invalid_session";
     if (error.code === "P0001") {

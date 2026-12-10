@@ -240,6 +240,33 @@ export function sessionLogicTests(sessions, t) {
     t.equal(sessions.sessionAvatar("Sam Example").tone, sessions.sessionAvatar("  sam   EXAMPLE ").tone, "spaces and capitals do not change the colour");
     t.assert(new Set(tones).size >= 3, "different names spread over the colours: " + tones.join(","));
   });
+  t.test("whose lists: with the club's own lists for registered players, a name without an account is for another club's team", () => {
+    const own = { id: black, name: "Black", capacity: 11, taken: 9, outside: false };
+    const visiting = { id: white, name: "Visitors", capacity: 11, taken: 5, outside: true };
+    const pickup = { teams: [own, visiting] };
+    const account = { id: me.id, display_name: "Sam Example", is_self: true, can_sign_up: true, by_name: false };
+    const named = { id: two, display_name: "Guest One", is_self: false, can_sign_up: true, by_name: true };
+    const on = { accountLists: true };
+    // An account joins any team; a typed name joins another club's team only.
+    t.equal(sessions.sessionTeamsFor(pickup, account, on).map((team) => team.name).join(), "Black,Visitors");
+    t.equal(sessions.sessionTeamsFor(pickup, named, on).map((team) => team.name).join(), "Visitors");
+    t.equal(sessions.sessionTeamsFor({ teams: [own] }, named, on).length, 0);
+    t.equal(sessions.sessionTeamsFor({ teams: [] }, named, on).length, 0);
+    // With the rule off, or with nothing said about it, every team is for everyone, as before.
+    t.equal(sessions.sessionTeamsFor(pickup, named, { accountLists: false }).length, 2);
+    t.equal(sessions.sessionTeamsFor(pickup, named).length, 2);
+    // A team that does not say whose it is (a database from before migration 0011) is the club's own.
+    t.equal(sessions.sessionTeamsFor({ teams: [{ id: black, name: "Black", capacity: 11, taken: 0 }] }, named, on).length, 0);
+    t.equal(sessions.sessionTeamsFor(null, named, on).length + sessions.sessionTeamsFor({}, named, on).length, 0);
+    // Whether a name may be added at all: only where another club has a team.
+    t.equal(sessions.sessionNamesAllowed(pickup, on), true);
+    t.equal(sessions.sessionNamesAllowed({ teams: [own] }, on), false, "a pickup of the club's own teams");
+    t.equal(sessions.sessionNamesAllowed({ teams: [] }, on), false, "a training, a game: one plain list");
+    t.equal(sessions.sessionNamesAllowed(null, on), false);
+    t.equal(sessions.sessionNamesAllowed({ teams: [] }, { accountLists: false }), true);
+    t.equal(sessions.sessionNamesAllowed({ teams: [] }), true);
+    t.equal(sessions.sessionProblemText("account_required"), "This list is for registered players. Sign in to sign up.");
+  });
   t.test("a session's teams, the team of a sign-up and names added without an account are read strictly", () => {
     const clean = sessions.sessionCleanDetail(detail({ session: summary({ teams }),
       my_sign_ups: [signUp(me, { team_id: black })],

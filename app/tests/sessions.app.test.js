@@ -46,7 +46,8 @@ function sessionAppFactory() {
 function sessionAppFixture({ hash = "#/sessions", session = sessionAppSession(), factory = sessionAppFactory(),
   client = {}, enabled = true, peopleFactory = null, feeFactory = null, pickupFactory = null, preview = null,
   adminFactory = null, loadFixtures = null, identityFactory = null, leagueFactory = null, leagueLink = false,
-  presetFactory = null, sessionPresets = false, shareTools = "shipped", sessionFinish = true, profileRequired = false } = {}) {
+  presetFactory = null, sessionPresets = false, shareTools = "shipped", sessionFinish = true, profileRequired = false,
+  accountLists = false, register = false } = {}) {
   const originalUrl = location.href; const originalTitle = document.title; const previousFocus = document.activeElement;
   history.replaceState(null, "", hash);
   const root = document.createElement("div");
@@ -59,7 +60,9 @@ function sessionAppFixture({ hash = "#/sessions", session = sessionAppSession(),
   document.body.append(root);
   const options = { root, session, loadClient: async () => client, configured: () => true,
     authFlow: { assertSafeToLoad() {}, completeCallback: async () => ({ handled: false }), clearPending() {},
-      requestLink: async () => { throw new Error("This test must not request an email link."); } },
+      requestLink: async () => { throw new Error("This test must not request an email link."); },
+      // `register`: the sign-in page can create an account, so a page may lead to its Register tab.
+      ...(register ? { createAccount: async () => { throw new Error("This test must not create an account."); } } : {}) },
     createSessions: factory };
   if (peopleFactory) options.createSessionPeople = peopleFactory;
   if (feeFactory) options.createFees = feeFactory;
@@ -80,6 +83,9 @@ function sessionAppFixture({ hash = "#/sessions", session = sessionAppSession(),
   // the session's page, as it was built; "shipped" leaves the switch out, which proves what
   // app/config.js does on its own.
   if (profileRequired !== "shipped") options.profileRequired = profileRequired;
+  // Most of these tests run with typed names on every list, as it was built; "shipped" leaves the
+  // switch out, which proves what app/config.js does on its own.
+  if (accountLists !== "shipped") options.accountLists = accountLists;
   // The tests never fetch the public site's schedule files.
   options.loadFixtures = loadFixtures || (async () => ({ fixtures: [], failed: [] }));
   // The tests never touch this browser's real storage for names added without an account.
@@ -778,6 +784,35 @@ testAsync("[sessions app] as shipped, signing up asks for a finished profile: th
     await off.app.start(); await sessionTestSettle(); await sessionTestSettle();
     t.equal(off.main.querySelector("[data-session-profile-needed]"), null);
     t.equal(off.main.querySelector("[data-session-name-form]").dataset.sessionNameForm, "member");
+  } finally { off.dispose(); }
+});
+
+testAsync("[sessions app] as shipped, a list of the club's own is for registered players: a visitor is led to sign in or to the Register tab, and back", async (t) => {
+  const factory = () => sessionTestService({ players: [], signedIn: false });
+  const here = `#/sessions/${sessionTestId(1)}`;
+  const view = sessionAppFixture({ factory, hash: here, accountLists: "shipped", register: true });
+  try {
+    await view.app.start(); await sessionTestSettle();
+    t.equal(view.main.querySelector("[data-session-name-form]"), null, "no form for a typed name");
+    const told = view.main.querySelector("[data-session-account-needed]");
+    t.equal(told.textContent.replace(/\s+/g, " ").trim(), "This list is for registered players. Sign in or create an account to sign up.");
+    const [signIn, register] = [...told.querySelectorAll("a")].map((link) => link.getAttribute("href"));
+    t.equal(signIn, `#/sign-in?returnTo=${encodeURIComponent(here)}`);
+    t.equal(register, `#/sign-in?returnTo=${encodeURIComponent(here)}&tab=register`);
+  } finally { view.dispose(); }
+  // Where the sign-in page cannot create an account, the page names one way.
+  const plain = sessionAppFixture({ factory, hash: here, accountLists: "shipped" });
+  try {
+    await plain.app.start(); await sessionTestSettle();
+    t.equal(plain.main.querySelector("[data-session-account-needed]").textContent.replace(/\s+/g, " ").trim(),
+      "This list is for registered players. Sign in to sign up.");
+  } finally { plain.dispose(); }
+  // Switched off, a typed name joins any list, as before.
+  const off = sessionAppFixture({ factory, hash: here, accountLists: false, register: true });
+  try {
+    await off.app.start(); await sessionTestSettle();
+    t.assert(Boolean(off.main.querySelector("[data-session-name-form]")));
+    t.equal(off.main.querySelector("[data-session-account-needed]"), null);
   } finally { off.dispose(); }
 });
 
