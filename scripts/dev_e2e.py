@@ -2040,6 +2040,7 @@ def guests(c):
                 fine, text = act(c, one, lambda: one.click(f'[data-session-action="sign_up"][data-player-id="{alpha}"]'))
                 r.check(not fine and text == "This list is for registered players. Sign in to sign up.",
                         "the database did not refuse a name without an account on the game's list: " + text)
+                one.shot(r.out / "names-refused.png", True)      # the database's refusal, as the page says it
             one.reload()
             one.wait("return !(document.querySelector('[data-session-body]')?.getAttribute('aria-busy') === 'true') && Boolean(document.querySelector('#session-title'))", 20, "the game's page again")
             after = people_on_page(one)
