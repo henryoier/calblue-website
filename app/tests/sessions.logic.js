@@ -152,6 +152,47 @@ export function sessionLogicTests(sessions, t) {
     }
   });
 
+  t.test("a web address in a typed text is a piece of its own, to be shown as a link; everything else stays text", () => {
+    const map = "https://maps.example.invalid/abc123";
+    const link = (address) => ({ text: address, href: address });
+    const samples = [
+      // A map link pasted as a session's address: the whole text is the link.
+      [map, [link(map)]],
+      // In the notes, after other words and a line break.
+      [`Invented league, Sat-13\nMap: ${map}`, [{ text: "Invented league, Sat-13\nMap: " }, link(map)]],
+      // Text on both sides; the address keeps its question, its ampersand and its fragment.
+      ["Park at http://maps.example.invalid/lot?level=2&row=b#gate then walk",
+        [{ text: "Park at " }, link("http://maps.example.invalid/lot?level=2&row=b#gate"), { text: " then walk" }]],
+      // What ends the sentence is not part of the address.
+      [`See ${map}.`, [{ text: "See " }, link(map), { text: "." }]],
+      [`Gate B (${map}), north side`, [{ text: "Gate B (" }, link(map), { text: "), north side" }]],
+      [`${map}, ${map}/b!`, [link(map), { text: ", " }, link(`${map}/b`), { text: "!" }]],
+      // A bracket the address opened itself belongs to it.
+      ["https://maps.example.invalid/Field_(north)", [link("https://maps.example.invalid/Field_(north)")]],
+      // Chinese right after the address ends it.
+      [`地图：${map}，从北门进`, [{ text: "地图：" }, link(map), { text: "，从北门进" }]],
+      ["HTTPS://Maps.Example.Invalid/A", [link("HTTPS://Maps.Example.Invalid/A")]],
+    ];
+    for (const [text, wanted] of samples) {
+      const parts = sessions.sessionTextParts(text);
+      t.equal(JSON.stringify(parts), JSON.stringify(wanted), text);
+      t.equal(parts.map((part) => part.text).join(""), text, "every character is in exactly one piece");
+    }
+    // Not a link: words, an address without http or https, another scheme, a host that is no name
+    // with a dot, a name before an @, an address glued to a word.
+    for (const text of ["12 Invented Road", "maps.example.invalid/abc", "javascript:alert(1)", "ftp://files.example.invalid/a",
+      "https://localhost/a", "http://127.0.0.1/a", "https://club.example.invalid@elsewhere.example.invalid/a",
+      "seehttps://maps.example.invalid/a", "https://", "https://...", '<a href="https://maps.example.invalid/a">x</a> onclick']) {
+      const parts = sessions.sessionTextParts(text);
+      t.equal(parts.filter((part) => part.href).length, text.startsWith("<a") ? 1 : 0, text);
+      t.equal(parts.map((part) => part.text).join(""), text, text);
+    }
+    // Markup around an address stays text: only the address itself is the link.
+    t.equal(JSON.stringify(sessions.sessionTextParts('<a href="https://maps.example.invalid/a">x</a>')),
+      JSON.stringify([{ text: '<a href="' }, link("https://maps.example.invalid/a"), { text: '">x</a>' }]));
+    for (const none of ["", null, undefined, 7, {}, []]) t.equal(JSON.stringify(sessions.sessionTextParts(none)), "[]", String(none));
+  });
+
   t.test("session list answers are copied field by field", () => {
     const clean = sessions.sessionCleanList(listing({ sessions: [{ ...summary({ surprise: "x" }), my_sign_ups: [signUp(me)] }] }));
     t.equal(clean.sessions.length, 1);

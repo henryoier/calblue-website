@@ -65,6 +65,59 @@ export function sessionSafeUrl(value) {
   return value;
 }
 
+// A web address inside a text someone typed: http or https, then printable ASCII without quotes,
+// angle brackets, the backtick and the backslash. Chinese text right after an address ends it.
+const SESSION_LINK_IN_TEXT = "https?:\\/\\/[\\x21\\x23-\\x26\\x28-\\x3b\\x3d\\x3f-\\x5b\\x5d-\\x5f\\x61-\\x7e]+";
+// Its host is a name with a dot, and nothing stands before it: no "user@", no bare number.
+const SESSION_LINK_HOST = /^https?:\/\/(?:[a-z0-9-]+\.)+[a-z]{2,}(?::[0-9]{1,5})?(?:[/?#]|$)/i;
+const SESSION_LINK_OPENERS = { ")": "(", "]": "[", "}": "{" };
+
+// The address without what ends the sentence around it: a full stop, a comma, a closing bracket
+// that the address did not open.
+function sessionLinkEnd(address) {
+  let end = address.length;
+  while (end > 0) {
+    const last = address[end - 1];
+    if (".,;:!?".includes(last)) { end -= 1; continue; }
+    const opener = SESSION_LINK_OPENERS[last];
+    if (opener) {
+      const held = address.slice(0, end);
+      if (held.split(last).length > held.split(opener).length) { end -= 1; continue; }
+    }
+    break;
+  }
+  return end;
+}
+
+/**
+ * A text an organiser typed (an address, the notes), cut into what a page draws: the text, and the
+ * web addresses in it, which a page shows as links that can be tapped. Returns the pieces in
+ * order, [{ text }, { text, href }, ...]; every character of the text is in exactly one piece.
+ * A text with no web address is one piece, and no text is no piece.
+ */
+export function sessionTextParts(value) {
+  if (typeof value !== "string" || !value) return [];
+  const parts = [];
+  const plain = (text) => {
+    if (!text) return;
+    const last = parts[parts.length - 1];
+    if (last && !last.href) last.text += text; else parts.push({ text });
+  };
+  const pattern = new RegExp(SESSION_LINK_IN_TEXT, "gi");
+  let from = 0;
+  for (let found = pattern.exec(value); found; found = pattern.exec(value)) {
+    const address = found[0].slice(0, sessionLinkEnd(found[0]));
+    // An address glued to the word before it ("seehttps://…") is left as it was typed.
+    const glued = found.index > 0 && /[A-Za-z0-9]/.test(value[found.index - 1]);
+    if (glued || !SESSION_LINK_HOST.test(address) || !sessionSafeUrl(address)) continue;
+    plain(value.slice(from, found.index));
+    parts.push({ text: address, href: address });
+    from = found.index + address.length;
+  }
+  plain(value.slice(from));
+  return parts;
+}
+
 /** "$5.00", or "No fee" for a free session. */
 export function sessionFeeText(fee) {
   if (typeof fee !== "number" || !Number.isFinite(fee) || fee < 0) return "Fee unavailable";
