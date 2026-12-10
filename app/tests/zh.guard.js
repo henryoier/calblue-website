@@ -38,7 +38,7 @@ const FIXTURE_DATA = [
   /^· (Legal Demo \d+|Invented legal name)$/,
   /^Name %_ literal$/,
   /^[A-Z]{2}(, [A-Z]{2})*$/,   // positions: CM, CF
-  /^(Black|White) \d+\/\d+$/,   // a team and how full it is
+  /^(Black|White|Visitors) \d+\/\d+$/,   // a team and how full it is
   /^[^\s@]+@[^\s@]+\.[a-z]+$/,   // an email address
   /^(· )?<(img src=x onerror|svg onload|script).*$/,   // what the suites type to see that it is shown as text
   /^Bring both shirts\.?$/,   // a session's notes

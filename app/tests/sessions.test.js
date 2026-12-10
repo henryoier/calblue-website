@@ -508,6 +508,24 @@ testAsync("[session page] with teams, the names are grouped by team", async (t) 
     const lists = [...view.main.querySelectorAll(".app-sessions-people")].map((list) => (
       [...list.children].map((item) => item.textContent.replace(/\s+/g, " ").trim()).join(",")));
     t.equal(lists.join("|"), "#7 Sam Example,Pat Example|Kim Example|Lee Example");
+    t.equal(view.main.querySelectorAll("[data-session-team-outside]").length, 0, "teams of the club's own carry no note");
+  });
+});
+
+testAsync("[session page] another club's team says so under its name, and the club's own teams say nothing", async (t) => {
+  const session = sessionTestSummary(1, { capacity: 22, places_taken: 1,
+    teams: [{ id: TEAM_BLACK, name: "Black", capacity: 11, taken: 1, outside: false }, { id: TEAM_WHITE, name: "Visitors", capacity: 11, taken: 0, outside: true }] });
+  const service = sessionTestService({ sessions: [session], players: [], signedIn: false,
+    attendees: [{ display_name: "Sam Example", jersey_number: 7, participation: "player", team_id: TEAM_BLACK }] });
+  await withDetail({ service }, async (view) => {
+    const notes = [...view.main.querySelectorAll("[data-session-team-outside]")];
+    t.equal(notes.length, 1);
+    t.equal(notes[0].textContent, "Another club's team");
+    t.equal(notes[0].dataset.sessionTeamOutside, TEAM_WHITE);
+    // It stands right under that team's heading, before the team's names.
+    t.equal(notes[0].previousElementSibling, view.main.querySelector(`[data-session-team="${TEAM_WHITE}"]`));
+    t.equal([...view.main.querySelectorAll("[data-session-team]")].map((heading) => heading.textContent).join("|"), "Black (1 of 11)|Visitors (0 of 11)",
+      "the headings are as they were");
   });
 });
 

@@ -110,7 +110,8 @@ function draftWeekly(rows, type, now) {
         if (!(at > now)) continue;
         if (at > now + DRAFT_LIMITS.aheadDays * DRAFT_DAY) break;
         if (live.some((other) => Math.abs(draftTime(other.start_time) - at) < DRAFT_LIMITS.slotHours * 3600000)) continue;
-        const teams = (row.teams || []).map((team) => ({ id: null, name: team.name, capacity: team.capacity }));
+        // Next week's teams are this week's, as new teams: their names, their limits, and whose each is.
+        const teams = (row.teams || []).map((team) => ({ id: null, name: team.name, capacity: team.capacity, outside: team.outside === true }));
         suggestions.push({ key: `weekly:${type}:${start}`, kind: "weekly", type, title: row.title, at, teams,
           from: { title: row.title, start_time: row.start_time, timezone: row.timezone },
           details: { team_id: row.team_id, venue_id: row.venue_id, title: row.title, field_label: row.field_label,

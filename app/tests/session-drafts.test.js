@@ -92,7 +92,8 @@ testAsync("[drafts] the button creates each ticked suggestion as a draft, in ord
     t.equal(saves.length, 2);
     t.equal(saves.map(([details, request]) => `${request.type} ${details.start_time} ${request.row}`).join("|"),
       "pickup 2030-06-14T03:00:00Z null|training 2030-06-19T02:30:00Z null");
-    t.equal(JSON.stringify(saves[0][1].teams), JSON.stringify([{ id: null, name: "Black", capacity: 11 }, { id: null, name: "White", capacity: 11 }]));
+    t.equal(JSON.stringify(saves[0][1].teams),
+      JSON.stringify([{ id: null, name: "Black", capacity: 11, outside: false }, { id: null, name: "White", capacity: 11, outside: false }]));
     t.equal(saves[0][0].capacity, null);
     t.equal(saves[0][0].title, "Thursday pickup");
     t.equal(view.status().textContent, "2 drafts created. Publish each on Manage sessions when sign-up should start.");

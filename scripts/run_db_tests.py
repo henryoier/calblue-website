@@ -158,8 +158,9 @@ insert into public.games(id,team_id,game_type,title,timezone,gather_time,start_t
   ('{CONTRACT_TEAMS}','{race_id(3201)}','friendly','League game vs Example FC','America/Los_Angeles',
    {CONTRACT_KICK_OFF} + interval '2 days' - interval '30 minutes',{CONTRACT_KICK_OFF} + interval '2 days',4,
    'White','Arrive 30 minutes early','published');
-insert into public.session_teams(id,game_id,slot,name,capacity) values
-  ('{CONTRACT_BLACK}','{CONTRACT_TEAMS}',1,'Black',2),('{CONTRACT_WHITE}','{CONTRACT_TEAMS}',2,'White',2);
+-- Black is the club's own team; White is another club's (migration 0011).
+insert into public.session_teams(id,game_id,slot,name,capacity,outside) values
+  ('{CONTRACT_BLACK}','{CONTRACT_TEAMS}',1,'Black',2,false),('{CONTRACT_WHITE}','{CONTRACT_TEAMS}',2,'White',2,true);
 """
 # Every database function a screen calls. The API finds a function by its name and the names of
 # the parameters it is sent, so the harness compares what the app sends with these.

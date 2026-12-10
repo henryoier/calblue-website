@@ -59,8 +59,10 @@ export function presetClean(source) {
   const teams = [];
   for (const item of source.teams) {
     const teamName = presetObject(item) ? presetText(item.name, PICKUP_TEAM_LIMITS.name) : null;
-    if (!teamName || !Number.isInteger(item.capacity) || item.capacity < 1 || item.capacity > PICKUP_TEAM_LIMITS.capacity) return null;
-    teams.push({ name: teamName, capacity: item.capacity });
+    if (!teamName || !Number.isInteger(item.capacity) || item.capacity < 1 || item.capacity > PICKUP_TEAM_LIMITS.capacity
+        || (item.outside !== undefined && typeof item.outside !== "boolean")) return null;
+    // A preset kept before migration 0011 says nothing of whose a team is: it is then the club's own.
+    teams.push({ name: teamName, capacity: item.capacity, outside: item.outside === true });
   }
   return { id, name, game_type: source.game_type, team_id: team, venue_id: venue, title, field_label: fieldLabel, timezone,
     weekday: source.weekday, start_clock: source.start_clock, gather_minutes: minutes[0], duration_minutes: minutes[1],
@@ -111,7 +113,7 @@ export function presetDraft(preset, now = Date.now()) {
       kit_color: clean.kit_color, notes: clean.notes, fee_override: null,
       gather_time: from(clean.gather_minutes, -1), start_time: presetInstantText(start), end_time: from(clean.duration_minutes, 1),
       registration_opens_at: from(clean.opens_minutes, -1), registration_closes_at: from(clean.closes_minutes, -1),
-      teams: clean.teams.map((team) => ({ id: null, name: team.name, capacity: team.capacity })) };
+      teams: clean.teams.map((team) => ({ id: null, name: team.name, capacity: team.capacity, outside: team.outside })) };
   }
   return null;
 }

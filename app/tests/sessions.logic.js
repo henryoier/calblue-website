@@ -247,6 +247,10 @@ export function sessionLogicTests(sessions, t) {
       attendees: [{ display_name: "Sam Example", jersey_number: 7, participation: "player", team_id: black }] }));
     t.equal(clean.session.teams.length, 2);
     t.equal(clean.session.teams[1].taken, 11);
+    // Whose a team is (migration 0011). A database from before it says nothing: the club's own.
+    t.equal(clean.session.teams.map((each) => each.outside).join(), "false,false");
+    const visiting = sessions.sessionCleanDetail(detail({ session: summary({ teams: [{ ...teams[0], outside: false }, { ...teams[1], outside: true }] }) }));
+    t.equal(visiting.session.teams.map((each) => `${each.name}:${each.outside}`).join(), "Black:false,White:true");
     t.equal(clean.signUps[0].team_id, black);
     t.equal(clean.players[1].by_name, true);
     t.equal(clean.attendees[0].team_id, black);
@@ -257,6 +261,7 @@ export function sessionLogicTests(sessions, t) {
       "team twice": detail({ session: summary({ teams: [teams[0], teams[0]] }) }),
       "team without a limit": detail({ session: summary({ teams: [{ id: black, name: "Black", capacity: 0, taken: 0 }] }) }),
       "team name not text": detail({ session: summary({ teams: [{ id: black, name: 7, capacity: 11, taken: 0 }] }) }),
+      "whose a team is, not as true or false": detail({ session: summary({ teams: [{ id: black, name: "Black", capacity: 11, taken: 0, outside: "yes" }] }) }),
       "too many teams": detail({ session: summary({ teams: Array.from({ length: 21 }, () => teams[0]) }) }),
       "a waiting sign-up with a team": detail({ my_sign_ups: [signUp(me, { status: "waitlisted", waitlist_position: 1, team_id: black })] }),
       "sign-up team not an id": detail({ my_sign_ups: [signUp(me, { team_id: "x" })] }),

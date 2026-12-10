@@ -49,7 +49,12 @@ export function draftLogicTests(drafts, t) {
     t.equal(found.length, 1);
     t.equal(found[0].details.start_time, "2026-12-04T04:00:00Z");
     t.equal(found[0].details.capacity, null, "with teams, the limit is their sum and the service sets it");
-    t.equal(JSON.stringify(found[0].teams), JSON.stringify([{ id: null, name: "Black", capacity: 11 }, { id: null, name: "White", capacity: 11 }]));
+    t.equal(JSON.stringify(found[0].teams),
+      JSON.stringify([{ id: null, name: "Black", capacity: 11, outside: false }, { id: null, name: "White", capacity: 11, outside: false }]));
+    // Whose each team is goes with it: next week's draft has the visiting team marked as this week's session has.
+    const visiting = suggest([row("pickup", "2026-11-27T04:00:00+00:00", { title: "Thursday pickup", capacity: 22,
+      teams: [{ ...black, outside: false }, { ...white, name: "Visitors", outside: true }] })]);
+    t.equal(visiting[0].teams.map((each) => `${each.name}:${each.outside}`).join(), "Black:false,Visitors:true");
   });
 
   t.test("the time of day is kept across a clock change", () => {

@@ -265,6 +265,7 @@ function pickupFormTemplate(row, options, { sessions = false, copy = null, prese
                 : html`<p>Fee override: ${row?.fee_override == null ? "Inherited from the fee schedule" : row.fee_override}. Only an administrator can change fees.</p>`;
   const teamsField = !sessions ? null : html`<fieldset class="app-pickup-teams" data-pickup-teams><legend>Teams (optional)</legend>
               <p class="app-muted">Leave empty for one plain sign-up list. With teams, each player joins a team, and the session's limit is the sum of the team limits.</p>
+              <p class="app-muted" data-pickup-teams-outside-help>Tick “Another club's team” for a team that another club brings and collects the fees for.</p>
               <div data-pickup-team-rows></div>
               <button type="button" class="app-button" data-pickup-action="team-add">Add a team</button>
               ${pickupFieldError("teams")}</fieldset>`;
@@ -325,11 +326,15 @@ function pickupHasOptions(source) {
     || (source.timezone && source.timezone !== "America/Los_Angeles")));
 }
 
-/** One team of the form: its name and its limit. `team.id` is set for a team the session already has. */
+/**
+ * One team of the form: its name, its limit, and whether it is another club's. `team.id` is set
+ * for a team the session already has. The tick is set by addTeamRow, after the row is drawn.
+ */
 function pickupTeamTemplate(team, number) {
   return html`<div class="app-pickup-team" data-pickup-team data-team-id="${team?.id || ""}">
       <label>Team name <input type="text" data-team-name maxlength="${PICKUP_TEAM_LIMITS.name}" value="${team?.name ?? `Team ${number}`}"></label>
       <label>Limit <input type="number" data-team-capacity min="1" max="${PICKUP_TEAM_LIMITS.capacity}" value="${team?.capacity ?? 11}"></label>
+      <label class="app-pickup-team-outside"><input type="checkbox" data-team-outside>Another club's team</label>
       <button type="button" class="app-button" data-pickup-action="team-remove">Remove</button></div>`;
 }
 
@@ -574,13 +579,16 @@ export function pickupView(mainEl, { service, context = {}, sessions = false, pr
     if (!rowsEl || rowsEl.children.length >= PICKUP_TEAM_LIMITS.teams) return;
     const holder = document.createElement("div");
     mount(holder, pickupTeamTemplate(team, rowsEl.children.length + 1));
+    // A new team is the club's own; a team the session has keeps what the database says of it.
+    holder.firstElementChild.querySelector("[data-team-outside]").checked = team?.outside === true;
     rowsEl.append(holder.firstElementChild);
   }
 
   /** The teams as the form holds them, unchecked. */
   function formTeams() {
     return [...panel.querySelectorAll("[data-pickup-team]")].map((rowEl) => ({ id: rowEl.dataset.teamId || null,
-      name: rowEl.querySelector("[data-team-name]").value, capacity: rowEl.querySelector("[data-team-capacity]").value }));
+      name: rowEl.querySelector("[data-team-name]").value, capacity: rowEl.querySelector("[data-team-capacity]").value,
+      outside: rowEl.querySelector("[data-team-outside]").checked }));
   }
 
   /** With teams the session's limit is their sum, so the single limit is shown and not typed. */

@@ -178,9 +178,10 @@ function sessionCleanTeams(source) {
     const id = sessionObject(item) ? sessionId(item.id) : null;
     const name = id ? sessionText(item.name, { maximum: 60 }) : { ok: false };
     if (!id || seen.has(id) || !name.ok || !Number.isInteger(item.capacity) || item.capacity < 1 || item.capacity > 1000
-        || !sessionCount(item.taken)) return null;
+        || !sessionCount(item.taken) || (item.outside !== undefined && typeof item.outside !== "boolean")) return null;
     seen.add(id);
-    clean.push({ id, name: name.value, capacity: item.capacity, taken: item.taken });
+    // `outside`: the team is another club's (migration 0011). A database from before it says nothing.
+    clean.push({ id, name: name.value, capacity: item.capacity, taken: item.taken, outside: item.outside === true });
   }
   return clean;
 }
