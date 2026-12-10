@@ -67,6 +67,8 @@ function errorText(error, saving = false) {
 // What a record still lacks, as the page lists it.
 const MISSING = { display_name: "Your name", avatar: "A picture", date_of_birth: "Your date of birth",
   phone: "A phone number", preferred_number: "Your shirt number" };
+// Under the picture of a form whose picture is the league's photo of the player.
+const LEAGUE_PICTURE = "This is your photo from the league. Choose a picture to use your own instead.";
 // What the form says under a field that every registered player is asked for and that is empty.
 const NEEDED = { avatar: "Add a picture: the club asks every player for one.", date_of_birth: "Enter your date of birth.",
   phone: "Enter a phone number.", preferred_number: "Enter your shirt number, from 0 to 99." };
@@ -154,10 +156,13 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
   const notice = section.querySelector("[data-identity-status]");
   const failure = section.querySelector("[data-identity-error]");
   const missingBox = section.querySelector("[data-identity-missing]");
-  // What this account's record still lacks, and whether the league's photo stands in for a picture.
-  // Null while it is not known: then nothing is listed, and the form asks for no picture.
+  // What this account's record still lacks. Null while it is not known, and when the five are not
+  // asked for: then nothing is listed, and the form asks for no picture.
   let profile = null;
   let profileTicket = 0;
+  // The league's small photo of the person's own identity, as an address, when the record holds
+  // one: it stands in for a picture, here as on the lists. Null when there is none or it is not known.
+  let ownPhoto = null;
   const reload = section.querySelector('[data-identity-action="reload"]');
   const switchHelp = section.querySelector("[data-identity-switch-help]");
   const toolbarEl = section.querySelector(".app-identity-toolbar");
@@ -166,13 +171,11 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
   const leagueRoot = document.createElement("div");
   leagueRoot.setAttribute("data-identity-league", "");
   list.after(leagueRoot);
-  let leagueBusy = false;
+  // The league's record of a player is a template for a new identity, and nothing more (the
+  // owner's rule of 2026-12-09): picking oneself opens the form filled in with the league's name
+  // and photo. Once the identity is saved it is the person's own, and the league is not shown.
   const leagueBlock = league ? identityLeague(leagueRoot, { league, isCurrent: () => isCurrent(),
-    createIdentity: (displayName, options) => service.create("self", { display_name: displayName }, options),
-    onBusy(busy) { leagueBusy = busy === true; if (isCurrent()) syncControls(); },
-    // A link to the league made or removed changes whether the league's photo stands in for a picture.
-    onLink() { if (isCurrent()) void refreshProfile(); },
-    onCreated: (outcome) => leagueCreated(outcome) }) : null;
+    onPick: (player) => fromLeague(player) }) : null;
   const passwordPart = typeof setPassword === "function"
     ? passwordBlock(section.querySelector("[data-identity-password]"), { setPassword, email, isCurrent: () => isCurrent() }) : null;
   const isCurrent = () => routeCurrent() && mainEl.contains(section) && section.isConnected;
@@ -200,16 +203,35 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
       <button type="button" class="app-button app-identity-primary" data-identity-action="open" data-identity-id="${own.id}">Complete my profile</button>` : html``);
   }
 
-  // Reads what the account's record lacks. A failure leaves it unknown, which asks for nothing.
+  // Reads what the account's own record lacks, and the league's photo it holds. A failure leaves
+  // both unknown: nothing is asked for, and the card shows the name's characters.
   async function refreshProfile() {
-    if (!asked || typeof service?.profileState !== "function") return;
+    if (typeof service?.profileState !== "function") return;
     const ticket = ++profileTicket;
     let state = null;
     try { state = await service.profileState(); } catch (_) { state = null; }
     if (ticket !== profileTicket || !isCurrent()) return;
-    profile = state && Array.isArray(state.missing)
-      ? { missing: state.missing.filter((name) => Object.prototype.hasOwnProperty.call(MISSING, name)), leaguePhoto: state.leaguePhoto === true } : null;
+    profile = asked && state && Array.isArray(state.missing)
+      ? { missing: state.missing.filter((name) => Object.prototype.hasOwnProperty.call(MISSING, name)) } : null;
+    ownPhoto = state && typeof state.photo === "string" ? state.photo : null;
+    drawOwnFace();
+    // A form of the person's own that is open shows the same photo.
+    if (editor && editor.kind === "self" && !editor.creating) {
+      const said = detail.querySelector("[data-identity-picture-status]")?.textContent || "";
+      showPicture(said === LEAGUE_PICTURE ? "" : said);
+    }
     syncControls();
+  }
+
+  // The league's photo that stands in for a picture in a form: the template's in a form filled in
+  // from the league, the record's in the person's own form. A child's form has none.
+  const leaguePhotoOf = (state) => state.kind !== "self" ? null : state.creating ? (state.template?.photo || null) : ownPhoto;
+
+  // The person's own card shows their picture, else the league's photo, else the name's characters.
+  function drawOwnFace() {
+    const own = rows?.own;
+    const face = own ? list.querySelector(`[data-identity-face="${own.id}"]`) : null;
+    if (face) mount(face, avatarTemplate(own.display_name, own.avatar || ownPhoto));
   }
 
   function clearValues(root) {
@@ -221,51 +243,36 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
   }
 
   function syncControls() {
-    reload.disabled = !available || listBusy || leagueBusy || Boolean(editor);
+    reload.disabled = !available || listBusy || Boolean(editor);
     switchHelp.hidden = !editor;
     // The short page offers to read the list again only when it could not be read.
     if (short) toolbarEl.hidden = listBusy || Boolean(rows);
     // The league block keeps its own buttons (views/identity-league.js).
     for (const button of list.querySelectorAll("button")) {
-      if (!leagueRoot.contains(button)) button.disabled = listBusy || leagueBusy || Boolean(editor);
+      if (!leagueRoot.contains(button)) button.disabled = listBusy || Boolean(editor);
     }
     drawMissing();
-    const complete = missingBox.querySelector("button");
-    if (complete) complete.disabled = leagueBusy;
+    syncLeague();
   }
 
-  // What the league block shows follows what the account has: its identity's link, or the offer to
-  // create the identity from the league's record. The offer steps aside while the form that
-  // creates the identity by hand is open, so the two cannot both create one.
+  // The league's lists are offered to an account with no identity yet, while no form is open.
   function syncLeague() {
     if (!leagueBlock) return;
-    if (!rows) leagueBlock.hide();
-    else if (rows.own) leagueBlock.show(rows.own.display_name, rows.own.avatar);
-    else if (editor?.creating && editor.kind === "self") leagueBlock.hide();
-    else leagueBlock.offer();
+    if (rows && !rows.own && !editor && !listBusy) leagueBlock.offer();
+    else leagueBlock.hide();
   }
 
-  function leagueCreated({ identity, linked, problem }) {
-    if (!isCurrent() || !rows) return;
-    if (!identity) {
-      // There is no form here to correct: a name the league holds that cannot be used is typed by hand.
-      announce(problem?.code === "invalid_identity"
-        ? "Your name as the league has it could not be used. Use Create my identity and type your name."
-        : errorText(problem, true), true, true);
-      return;
-    }
-    const created = summary(identity);
-    if (!created) {
-      // The answer is not an identity we can show. Read the list again rather than guess.
-      void loadList();
-      return;
-    }
-    rows.own = created;
-    profile = null; profileTicket += 1;   // what the new identity lacks is read afresh
-    renderList();
-    void refreshProfile();
-    if (linked) announce("Your identity was created from your league record. Open it to change the name or add your details.", false, true);
-    else announce(`Your identity was created, but it was not linked to your league record. ${problem}`, true, true);
+  // A league player picked as oneself: the form for a new identity opens, filled in from the
+  // league's record. Nothing is saved until the person saves the form.
+  function fromLeague(player) {
+    if (!isCurrent() || !rows || rows.own || editor || listBusy) return;
+    const name = text(player?.name).trim().slice(0, IDENTITY_LIMITS.display_name);
+    const ref = text(player?.ref);
+    if (!name || !ref) return;
+    detailGeneration += 1;
+    detailController?.abort();
+    announce("");
+    showEditor("self", null, { ref, extension: text(player.extension), photo: text(player.photo) || null, name });
   }
 
   function emptyDetail() {
@@ -279,18 +286,17 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
     detailController?.abort();
     detailController = null;
     clearValues(detail);
-    const offerAgain = Boolean(editor?.creating && editor.kind === "self");
     editor = null;
     failedSelection = null;
     emptyDetail();
-    syncControls();
-    if (offerAgain && rows && !rows.own) syncLeague();
+    syncControls();   // an account with no identity is offered the league's lists again
   }
 
   function card(row) {
     return html`
       <li class="app-identity-card">
-        <div class="app-identity-who">${avatarTemplate(row.display_name, row.avatar)}<div>
+        <div class="app-identity-who"><span class="app-identity-face" data-identity-face="${row.id}">${
+          avatarTemplate(row.display_name, row.avatar || (rows?.own?.id === row.id ? ownPhoto : null))}</span><div>
           <h3>${row.display_name}</h3>
           ${row.chinese_name ? html`<p class="app-identity-alias" lang="zh-Hans" translate="no" data-identity-alias>${row.chinese_name}</p>` : null}
         </div></div>
@@ -319,7 +325,6 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
     `);
     list.querySelector("[data-identity-league-slot]").replaceWith(leagueRoot);
     syncControls();
-    syncLeague();
   }
 
   async function loadList() {
@@ -331,7 +336,7 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
     closeEditor();
     listBusy = true;
     rows = null;
-    profile = null; profileTicket += 1;
+    profile = null; ownPhoto = null; profileTicket += 1;
     leagueBlock?.hide();
     list.after(leagueRoot);   // out of the list, which is about to be drawn again
     announce("");
@@ -362,14 +367,17 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
     }
   }
 
-  function showEditor(kind, row = null) {
+  // `template` is a league player the person picked as themselves: { ref, extension, photo, name }.
+  // The form for a new identity of their own then starts with the league's name and photo.
+  function showEditor(kind, row = null, template = null) {
     clearValues(detail);
+    const from = !row && kind === "self" ? template : null;
     // `birth` is the date of birth as it was loaded: the form sends the date only when it was changed.
     // `avatar` is the picture as it was loaded and `picture` the one the form now shows: it is sent
     // only when it was changed. `choosing` counts the photos chosen, so that a slow one cannot win.
     editor = { kind, id: row?.id || null, creating: !row, verification: row?.verification_status || "pending", busy: false, uncertain: false,
       birth: text(row?.date_of_birth), avatar: identityPicture(row?.avatar), picture: identityPicture(row?.avatar),
-      name: text(row?.display_name), choosing: 0 };
+      name: text(row?.display_name) || text(from?.name), choosing: 0, template: from };
     failedSelection = null;
     const heading = row ? `Edit ${kind === "self" ? "your identity" : "child identity"}` : kind === "self" ? "Create my identity" : "Add child";
     // The form's parts. The long form has them in the order they were built in; the short one starts
@@ -432,6 +440,7 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
     detail.hidden = false;
     mount(detail, html`
       <h2>${heading}</h2>
+      ${from ? html`<p class="app-muted" data-identity-template>Filled in from your record in the NCCSF league: your name and your league photo. Change anything you like, add the rest, and save.</p>` : null}
       ${short ? null : about}
       ${row?.verification_note ? html`<div data-identity-verification-note>
         <p><strong>${row.verification_status === "rejected" ? "Reason not approved" : "Verification note"}:</strong></p>
@@ -467,6 +476,7 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
         : name === "preferred_number" ? (row?.[name] ?? "") : text(row?.[name]);
       if (IDENTITY_LIMITS[name]) input.maxLength = IDENTITY_LIMITS[name];
     }
+    if (from) form.elements.namedItem("display_name").value = from.name;
     form.elements.namedItem("display_name").required = true;
     // What is asked for is checked by the page, which says what is missing under each field: the
     // browser's own check would stop at the first one, in its own words.
@@ -479,8 +489,7 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
     form.elements.namedItem("is_public").checked = row?.is_public === true;
     showPicture();
     detail.setAttribute("aria-busy", "false");
-    syncControls();
-    if (!row && kind === "self") syncLeague();   // the offer to create it from the league steps aside
+    syncControls();   // the league's lists step aside while a form is open
     detail.focus();
   }
 
@@ -490,9 +499,11 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
     if (!block || !editor) return;
     // The characters under the picture are those of the name as the form now has it.
     const typed = detail.querySelector("#identity-display_name")?.value.trim();
-    mount(block.querySelector("[data-identity-picture-preview]"), avatarTemplate(typed || editor.name, editor.picture));
+    // Without a picture of their own, the league's photo is the picture, as on the lists.
+    const standIn = editor.picture ? null : leaguePhotoOf(editor);
+    mount(block.querySelector("[data-identity-picture-preview]"), avatarTemplate(typed || editor.name, editor.picture || standIn));
     block.querySelector('[data-identity-action="remove-picture"]').hidden = !editor.picture;
-    block.querySelector("[data-identity-picture-status]").textContent = status;
+    block.querySelector("[data-identity-picture-status]").textContent = status || (standIn ? LEAGUE_PICTURE : "");
   }
 
   function pictureProblem(message) {
@@ -601,8 +612,9 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
     // only what was changed is sent, so the sent values alone do not say what the record will hold.
     const lacking = {};
     if (asked && state.kind === "self") {
-      // The league's photo stands in for a picture. While that is not known, no picture is asked for.
-      if (!state.picture && profile !== null && !profile.leaguePhoto) lacking.avatar = NEEDED.avatar;
+      // The league's photo stands in for a picture. For an identity that exists, while what is on
+      // record is not known, no picture is asked for.
+      if (!state.picture && !leaguePhotoOf(state) && (state.creating || profile !== null)) lacking.avatar = NEEDED.avatar;
       if (!form.querySelector("#identity-date_of_birth").value) lacking.date_of_birth = NEEDED.date_of_birth;
       if (!form.elements.namedItem("phone").value.trim()) lacking.phone = NEEDED.phone;
       if (!form.elements.namedItem("preferred_number").value.trim()) lacking.preferred_number = NEEDED.preferred_number;
@@ -628,13 +640,28 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
       if (!active()) return;
       const savedSummary = summary(saved);
       if (!savedSummary || (!state.creating && saved.id !== state.id)) throw { code: "save_unconfirmed" };
+      // Filled in from the league, and the league's photo kept as the picture: its address is put
+      // on record. (The database does that by linking the identity to the league's record. With a
+      // picture of their own nothing of the league's is kept.)
+      let photoLost = false;
+      if (state.creating && state.template?.photo && !state.picture) {
+        let kept = null;
+        if (typeof league?.link === "function") {
+          try { kept = (await league.link(state.template.ref, state.template.extension, { signal: controller.signal }))?.photo || null; }
+          catch (_) { kept = null; }
+          if (!active()) return;
+        }
+        photoLost = !kept;
+        ownPhoto = typeof kept === "string" ? kept : null;
+      }
       if (state.kind === "self") rows.own = savedSummary;
       else rows.children = [...rows.children.filter((row) => row.id !== saved.id), savedSummary];
       profile = null; profileTicket += 1;   // what the saved identity lacks is read afresh
       closeEditor();
       renderList();
       void refreshProfile();
-      announce(state.creating ? "The player identity was created. Open it to review the saved details." : "Your changes were saved.", false, true);
+      if (photoLost) announce("Your identity was created, but your league photo could not be added. Open your identity and choose a picture.", true, true);
+      else announce(state.creating ? "The player identity was created. Open it to review the saved details." : "Your changes were saved.", false, true);
     } catch (error) {
       if (!active()) return;
       state.busy = false;

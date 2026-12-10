@@ -984,13 +984,17 @@ testAsync("[identity view] five things are asked for: saving without one of them
 });
 
 testAsync("[identity view] five things are asked for: the league's photo stands in for a picture, and while the record is not known no picture is asked for", async (t) => {
-  for (const [state, why] of [[{ id: SELF_ID, missing: [], leaguePhoto: true }, "the league's photo is on record"],
-    [() => { throw new Error("offline"); }, "what is on record could not be read"]]) {
+  const leaguePhoto = "https://nccsf.org/en/img/player/photo/123/thumb-12345.jpg";
+  for (const [state, why, says] of [
+    [{ id: SELF_ID, missing: [], leaguePhoto: true, photo: leaguePhoto }, "the league's photo is on record",
+      "This is your photo from the league. Choose a picture to use your own instead."],
+    [() => { throw new Error("offline"); }, "what is on record could not be read", ""]]) {
     const service = identityAsked(state, { load: async (id) => identityRow(id, { phone: "+1 (650) 555-0100" }) });
     await withIdentity({ service, simple: true, required: true }, async (view) => {
       t.equal(identityMissingBox(view).hidden, true, why);
       view.button("open").click(); await settleIdentity();
-      t.equal(identityPreview(view).querySelector("img"), null, "the form holds no picture of the person's own");
+      t.equal(view.button("remove-picture").hidden, true, "the form holds no picture of the person's own");
+      t.equal(identityPictureStatus(view), says, why);
       view.input("chinese_name").value = "示例";
       submitIdentity(view.form()); await settleIdentity();
       t.equal(service.calls.update.length, 1, why);
@@ -1048,14 +1052,15 @@ testAsync("[identity view] five things are asked for: not of a child's identity,
     submitIdentity(view.form()); await settleIdentity();
     t.equal(parent.calls.update.length, 1, "saved with the name alone");
   });
-  // The long page, and the short page with the rule off: nothing is read or listed, and the form is as it was.
+  // The long page, and the short page with the rule off: nothing is listed, and the form is as it
+  // was. (The record is still read once: the card shows the league's photo it holds.)
   for (const options of [{ required: true }, { simple: true }, { simple: true, required: false }, { simple: true, required: "yes" }]) {
     const service = identityAsked({ id: SELF_ID, missing: ["phone"], leaguePhoto: false },
       { load: async (id) => identityRow(id, { date_of_birth: null }) });
     await withIdentity({ service, ...options }, async (view) => {
       const what = JSON.stringify(options);
       t.equal(identityMissingBox(view).hidden, true, what);
-      t.equal(service.reads.length, 0, what);
+      t.equal(service.reads.length, 1, what);
       view.button("open").click(); await settleIdentity();
       t.equal(view.form().querySelector('label[for="identity-phone"]').textContent, "Phone number (optional)", what);
       submitIdentity(view.form()); await settleIdentity();

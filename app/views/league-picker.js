@@ -48,7 +48,7 @@ export function leaguePicker(root, { league, onPick = () => {}, isCurrent = () =
             <option value="">Choose a team</option>
             ${teams.map((item) => html`<option translate="no" value="${item.id}"${item.id === team ? raw(" selected") : null}>${item.name}</option>`)}
           </select></div>
-        ${chosen ? html`<p class="app-muted" data-league-hint>Tap yourself. Link only your own record: your photo will show beside your name on the lists.</p>
+        ${chosen ? html`<p class="app-muted" data-league-hint>Tap yourself: your name and your league photo are filled in. Pick only your own record.</p>
           <ul class="app-league-faces">${chosen.players.map(face)}</ul>` : null}
         <div class="app-sessions-actions"><button type="button" class="app-button" data-league-action="close">Cancel</button></div>
       </div>`);

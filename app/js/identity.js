@@ -318,15 +318,16 @@ export function createIdentityService({ client, accountId, isCurrent = () => tru
 
     /**
      * What the caller's own player record still lacks of what every registered player is asked
-     * for: { id, missing, leaguePhoto }. An account with no record lacks all of it, and its id
-     * is null. One read of the account's own row; nothing is written.
+     * for: { id, missing, leaguePhoto, photo }. An account with no record lacks all of it, and its
+     * id is null. `photo` is the address of the league's small photo of the player when the record
+     * holds one, else null. One read of the account's own row; nothing is written.
      */
     async profileState({ signal } = {}) {
       const raw = await read(() => client.from("players")
         .select("id,account_id,display_name,avatar,photo_url,date_of_birth,phone,preferred_number")
         .eq("account_id", actor).maybeSingle(), signal);
       live(signal);
-      if (raw === null) return { id: null, missing: [...IDENTITY_REQUIRED], leaguePhoto: false };
+      if (raw === null) return { id: null, missing: [...IDENTITY_REQUIRED], leaguePhoto: false, photo: null };
       const number = raw?.preferred_number;
       if (!raw || typeof raw !== "object" || Array.isArray(raw) || !identityId(raw.id) || identityId(raw.account_id) !== actor
         || typeof raw.display_name !== "string"
@@ -337,8 +338,10 @@ export function createIdentityService({ client, accountId, isCurrent = () => tru
         || !(number === null || (Number.isInteger(number) && number >= 0 && number <= 99))) {
         throw identityError("load_failed");
       }
-      const leaguePhoto = typeof raw.photo_url === "string" && IDENTITY_LEAGUE_PHOTO.test(raw.photo_url);
-      return { id: identityId(raw.id), missing: identityMissing(raw, { leaguePhoto }), leaguePhoto };
+      // The league's small photo of the player: a list shows it for a player who chose no picture.
+      const photo = typeof raw.photo_url === "string" && IDENTITY_LEAGUE_PHOTO.test(raw.photo_url) ? raw.photo_url : null;
+      const leaguePhoto = photo !== null;
+      return { id: identityId(raw.id), missing: identityMissing(raw, { leaguePhoto }), leaguePhoto, photo };
     },
 
     async load(playerId, { signal } = {}) {
