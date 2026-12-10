@@ -29,7 +29,8 @@ LEAGUE = "0007_league_link.sql"
 PRESETS = "0008_session_presets.sql"
 BIRTH = "0009_date_of_birth.sql"
 DETAILS = "0010_player_details.sql"
-LANDED_TARGETS = (CORE, MONEY, POLICIES, VERIFICATION, PICKUP, SESSIONS, LEAGUE, PRESETS, BIRTH, DETAILS)
+OUTSIDE = "0011_outside_teams.sql"
+LANDED_TARGETS = (CORE, MONEY, POLICIES, VERIFICATION, PICKUP, SESSIONS, LEAGUE, PRESETS, BIRTH, DETAILS, OUTSIDE)
 CORE_TABLES = {
     "profiles", "players", "venues", "clubs", "teams", "competitions",
     "games", "role_grants", "competition_registrations", "game_registrations",
@@ -937,6 +938,53 @@ PRESET_CONTRACT = {
 }
 
 
+# 0011: one column on session_teams, and four released functions that read or write it. It adds
+# no function, no call for a client and no privilege, and changes nobody's rights: who may sign
+# up, and what anyone owes, is as it was.
+OUTSIDE_CONTRACT = {
+    "helpers": set(),
+    "invoker": set(),
+    "calls": set(),
+    "replaced": {"session_teams_json(uuid)": "definer", "session_team_details(jsonb)": "definer",
+                 "save_pickup_game(uuid,timestamptz,jsonb)": "definer", "save_session_preset(uuid,text,boolean)": "definer"},
+    "ddl": (
+        r"alter table public\.session_teams add column outside boolean not null default false",
+    ),
+}
+
+
+def outside_checks(scan, problems):
+    """What 0011 must hold to: the flag is read and written where a session's teams are, and nowhere
+    that decides who may sign up."""
+    bodies = {}
+    for start, end, statement in statements(scan):
+        function = matches(FUNCTION, statement)
+        if function:
+            bodies[function_signature(function[1], function[2], declaration=True)] = re.sub(
+                r"\s+", " ", scan.comments_removed[start:end])
+    rules = (
+        ("session_teams_json(uuid)", "'outside', t.outside,", "must return each team's flag"),
+        ("session_team_details(jsonb)", "given.key not in ('id','name','capacity','outside')",
+         "must accept the key outside and no other new key"),
+        ("session_team_details(jsonb)", "jsonb_typeof(item -> 'outside') is distinct from 'boolean'",
+         "must refuse a flag that is not true or false"),
+        ("save_pickup_game(uuid,timestamptz,jsonb)", "set outside = (listed.item ->> 'outside')::boolean",
+         "must write each team's flag"),
+        ("save_pickup_game(uuid,timestamptz,jsonb)", "where t.game_id = saved_id and t.slot = listed.place and listed.item ? 'outside'",
+         "must write the flags of the saved session's own teams only, and leave a team that was sent without one as it is"),
+        ("save_session_preset(uuid,text,boolean)", "jsonb_build_object('name', t.name, 'capacity', t.capacity, 'outside', t.outside)",
+         "must keep each team's flag in the preset"),
+    )
+    for signature, needle, rule in rules:
+        if bodies.get(signature, "").count(needle) != 1:
+            problems.append(f"{OUTSIDE}: {signature} {rule}")
+    # The management functions keep their gates: an organiser of the team, and an admin for presets.
+    if "public.can_manage_pickup_team(" not in bodies.get("save_pickup_game(uuid,timestamptz,jsonb)", ""):
+        problems.append(f"{OUTSIDE}: save_pickup_game(uuid,timestamptz,jsonb) must keep its check of who manages the team")
+    if "public.is_admin() is not true" not in bodies.get("save_session_preset(uuid,text,boolean)", ""):
+        problems.append(f"{OUTSIDE}: save_session_preset(uuid,text,boolean) must stay for admins only")
+
+
 def additive_checks(name, scan, problems, contract):
     """Bounded checks for a migration that adds functions for signed-in accounts to released tables.
 
@@ -1283,7 +1331,8 @@ def check_migrations(migrations, required_targets=LANDED_TARGETS):
                      else "sessions" if target == SESSIONS else "league link" if target == LEAGUE
                      else "session presets" if target == PRESETS
                      else "date of birth" if target == BIRTH
-                     else "player details" if target == DETAILS else target)
+                     else "player details" if target == DETAILS
+                     else "outside teams" if target == OUTSIDE else target)
             problems.append(f"{target}: required {stage} migration is missing")
     seen, all_rls = set(), set()
     for name, sql in sorted(migrations.items()):
@@ -1338,6 +1387,9 @@ def check_migrations(migrations, required_targets=LANDED_TARGETS):
         if name == DETAILS:
             additive_checks(name, scan, problems, DETAILS_CONTRACT)
             details_checks(scan, problems)
+        if name == OUTSIDE:
+            additive_checks(name, scan, problems, OUTSIDE_CONTRACT)
+            outside_checks(scan, problems)
     if POLICIES in migrations:
         for table in sorted(seen - all_rls):
             problems.append(f"{POLICIES}: public.{table} never has row-level security enabled")

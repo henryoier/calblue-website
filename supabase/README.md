@@ -39,6 +39,12 @@ Apply migrations in order, once each:
     Chinese name, and no list shows the contact. It adds four columns to `players` with their rules and
     one helper no client can call, and replaces the body of the released `session_detail`. Apply it to
     production **before** the app that reads the columns.
+11. [0011_outside_teams.sql](migrations/0011_outside_teams.sql): the admins' rules of 2026-12-09. Read
+    the [outside teams migration and test guide](0011-outside-teams.md). A team inside a session says
+    whether it is the club's own or another club's; needs 0008. It adds one column to `session_teams`
+    and replaces the bodies of four released functions that read or write a session's teams. It changes
+    nobody's rights: who may sign up, and what anyone owes, is as it was. Apply it to production
+    **before** the app that sends the flag.
 
 Migrations 0001–0004 have owner-reported scratch verification; PR #107 recorded the results and
 remaining manual coverage. Migration 0005 still needs its own owner-run execution checks. On a
@@ -98,8 +104,8 @@ python3 scripts/check_sql.py
 python3 -m unittest discover -s tests -v
 ```
 
-Default generation/checking now requires **0001 through 0010**. Sections 11 to 17 append
-forward-only verification, pickup, session, league-link, preset, date-of-birth and player-details changes without rewriting released sections. Future files require explicit repeatable
+Default generation/checking now requires **0001 through 0011**. Sections 11 to 18 append
+forward-only verification, pickup, session, league-link, preset, date-of-birth, player-details and outside-team changes without rewriting released sections. Future files require explicit repeatable
 `--target` selections; they are not silently created as part of this issue. `--check` never writes
 files or creates directories and fails if a required file is missing or different.
 
