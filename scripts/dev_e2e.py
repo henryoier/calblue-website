@@ -2764,11 +2764,16 @@ def chinese(c):
 # A first sign-up with one field, and finding yourself in the league.
 
 # Each name on a session's list: its avatar's initials, and its photo when it has one.
+# A player with a shirt number has it before the name ("#5 Casey Example"): the name is read without it,
+# and the number beside it.
 FACES_JS = r"""
 return [...document.querySelectorAll('[aria-labelledby="session-people-title"] .app-sessions-faces li')].map((li) => {
   const avatar = li.querySelector('.app-avatar'); const image = avatar ? avatar.querySelector('img') : null;
-  return { name: li.textContent.replace(/\s+/g, ' ').trim(), initials: avatar ? avatar.dataset.initials : null,
+  const copy = li.cloneNode(true); for (const n of copy.querySelectorAll('.app-sessions-number')) n.remove();
+  const face = { name: copy.textContent.replace(/\s+/g, ' ').trim(), initials: avatar ? avatar.dataset.initials : null,
     photo: image ? image.getAttribute('src') : null, loaded: image ? image.complete && image.naturalWidth > 0 : false };
+  const number = li.querySelector('.app-sessions-number'); if (number) face.number = number.textContent.trim();
+  return face;
 });
 """
 # Each player the league picker shows for the chosen team.
@@ -2860,9 +2865,13 @@ def picture_facts(r, picture, name):
 FACES_ALIAS_JS = r"""
 return [...document.querySelectorAll('[aria-labelledby="session-people-title"] .app-sessions-faces li')].map((li) => {
   const avatar = li.querySelector('.app-avatar'); const image = avatar ? avatar.querySelector('img') : null;
-  return { name: (li.querySelector('.app-sessions-face-name')?.textContent || '').replace(/\s+/g, ' ').trim(),
+  const copy = li.querySelector('.app-sessions-face-name')?.cloneNode(true) || null;
+  if (copy) for (const n of copy.querySelectorAll('.app-sessions-number')) n.remove();
+  const face = { name: (copy?.textContent || '').replace(/\s+/g, ' ').trim(),
     alias: (li.querySelector('[data-session-alias]')?.textContent || '').trim(), initials: avatar ? avatar.dataset.initials : null,
     photo: image ? image.getAttribute('src') : null, loaded: image ? image.complete && image.naturalWidth > 0 : false };
+  const number = li.querySelector('.app-sessions-number'); if (number) face.number = number.textContent.trim();
+  return face;
 });
 """
 
