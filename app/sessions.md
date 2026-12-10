@@ -234,10 +234,14 @@ after them.
 ## The session form: five fields first
 
 The form to create or change a session was sixteen fields in a row. With the session screens on
-it starts with what every session needs: the type, the name, the place, the kick-off and the
-limit; then the teams. The other ten (the organising team, a saved venue, the time zone, when to
-be there, the end, when sign-up opens and closes, the kit, a fee of its own, the notes) are under
+it starts with what every session needs: the type, the name, the place, when to be there, the
+kick-off and the limit; then the teams. The others (the organising team, a saved venue, the time
+zone, the end, when sign-up opens and closes, the kit, a fee of its own, the notes) are under
 **More options** (`details[data-pickup-options]` in `views/pickup.js`).
+
+When to be there joined the first fields on 2026-12-10, at the owner's request: a session needs no
+end, and what players need is when to be there and when it starts. Both stay optional. The end is
+under More options; a session without one has no "Ends" line on its page.
 
 - The part starts **open** for a session that has any of what it holds (`pickupHasOptions`), so
   that what is set is seen; for a new draft it starts closed. A copy and a draft from a preset
