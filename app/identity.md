@@ -43,6 +43,32 @@ on the field. Until 0009 is applied to a project, that project refuses a changed
 answers as it does for an identity the account cannot reach; every other field saves as before. A
 verified identity stays verified, and nothing records what the date was before.
 
+## Five things every registered player is asked for
+
+The club asks every registered player for **a name, a picture, a date of birth, a phone number and
+a shirt number** (the admins' decision of 2026-12-09: with these on record the season's attendance
+and what everyone owes can be worked out without chasing people). `PROFILE_REQUIRED_ENABLED` in
+`app/config.js` switches it; it is on. It applies on the short page, which is the page when the
+session screens are on.
+
+- **A person's own form starts with the five**, each marked "(required)": display name, picture,
+  date of birth, phone number, preferred shirt number. The Chinese name and the WeChat ID follow.
+  Legal name, positions, jersey size, the emergency contact, medical notes and the roster choice
+  stay under "More details".
+- **Saving without one of them is refused**, with a sentence under each field that is missing
+  ("Enter your date of birth."). The page checks the form as it stands, because a change sends only
+  what was changed. A date of birth under 18 is still refused, as before.
+- **The league's photo counts as a picture.** A player linked to their league record is not asked
+  for another one. While the page does not know what is on record (the read failed), it asks for
+  no picture.
+- **An identity saved before this, or made from the league's record, is not changed.** The page
+  lists what it still lacks above the list ("Your profile still needs: …") with **Complete my
+  profile**, which opens the form. `profileState()` of `js/identity.js` reads that: one read of
+  the account's own row; it writes nothing.
+- **A child's identity is not asked for them**: its form is as it was.
+- The database does not enforce this yet. Signing up for a session does not check it either; that
+  is the next step.
+
 ## Picture, Chinese name and contact
 
 An identity can carry four more things, all optional (the owner's request of 2026-12-04,

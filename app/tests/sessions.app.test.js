@@ -46,7 +46,7 @@ function sessionAppFactory() {
 function sessionAppFixture({ hash = "#/sessions", session = sessionAppSession(), factory = sessionAppFactory(),
   client = {}, enabled = true, peopleFactory = null, feeFactory = null, pickupFactory = null, preview = null,
   adminFactory = null, loadFixtures = null, identityFactory = null, leagueFactory = null, leagueLink = false,
-  presetFactory = null, sessionPresets = false, shareTools = "shipped", sessionFinish = true } = {}) {
+  presetFactory = null, sessionPresets = false, shareTools = "shipped", sessionFinish = true, profileRequired = "shipped" } = {}) {
   const originalUrl = location.href; const originalTitle = document.title; const previousFocus = document.activeElement;
   history.replaceState(null, "", hash);
   const root = document.createElement("div");
@@ -76,6 +76,7 @@ function sessionAppFixture({ hash = "#/sessions", session = sessionAppSession(),
   // Most of these tests run with finishing on, as it was built; "shipped" leaves the switch out,
   // which proves what app/config.js does on its own.
   if (sessionFinish !== "shipped") options.sessionFinish = sessionFinish;
+  if (profileRequired !== "shipped") options.profileRequired = profileRequired;
   // The tests never fetch the public site's schedule files.
   options.loadFixtures = loadFixtures || (async () => ({ fixtures: [], failed: [] }));
   // The tests never touch this browser's real storage for names added without an account.
@@ -673,6 +674,26 @@ testAsync("[sessions app] My identity is the short page when the session screens
       t.equal(Boolean(view.main.querySelector(".app-identity-short")), on, String(enabled));
       t.equal(view.main.querySelector("header").classList.contains("app-state"), !on, String(enabled));
       t.equal(view.main.textContent.includes("separate, upcoming features"), !on, String(enabled));
+    } finally { view.dispose(); }
+  }
+});
+
+testAsync("[sessions app] as shipped, My identity asks every registered player for five things; with the rule or the session screens off it does not", async (t) => {
+  const own = { id: sessionTestId(978), account_id: SESSION_APP_ACCOUNT_A, guardian_account_id: null, display_name: "Demo Member",
+    verification_status: "pending", is_public: false, default_positions: [], preferred_number: null };
+  for (const [profileRequired, enabled, asked] of [["shipped", true, true], [true, true, true], [false, true, false], [true, false, false]]) {
+    const reads = [];
+    const identityFactory = () => ({ list: async () => ({ own, children: [] }), load: async () => { throw new Error("not used"); },
+      create: async () => { throw new Error("not used"); }, update: async () => { throw new Error("not used"); },
+      profileState: async () => { reads.push(1); return { id: own.id, missing: ["phone"], leaguePhoto: false }; } });
+    const view = sessionAppFixture({ hash: "#/identity", session: sessionAppSession({ authenticated: true }), identityFactory, profileRequired, enabled });
+    try {
+      await view.app.start(); await sessionTestSettle(); await sessionTestSettle();
+      const what = `${profileRequired} ${enabled}`;
+      t.equal(view.main.querySelector("h1").textContent, "My identity");
+      t.equal(view.main.querySelector("[data-identity-missing]").hidden, !asked, what);
+      t.equal(reads.length, asked ? 1 : 0, what);
+      if (asked) t.equal(view.main.querySelector("[data-identity-missing] li").textContent, "A phone number");
     } finally { view.dispose(); }
   }
 });

@@ -403,6 +403,11 @@ body {
 .app-identity-picture p { margin: 0.35rem 0 0; }
 .app-identity-detail { min-width: 0; }
 /* The short page: what is rarely set is folded under "More details". */
+/* What a person's own identity still lacks of what every registered player is asked for. */
+.app-identity-missing { margin-block: 0.75rem; padding: 0.85rem 1rem; border: 1px solid #cbd5e1; border-left: 4px solid var(--cyan, #ffc51b);
+  border-radius: 0.5rem; background: #fff; }
+.app-identity-missing p { margin: 0 0 0.4rem; font-weight: 600; }
+.app-identity-missing ul { margin: 0 0 0.75rem; padding-left: 1.25rem; }
 .app-identity-more { margin-block: 0.5rem 1rem; }
 .app-identity-more > summary { cursor: pointer; font-weight: 600; color: var(--app-link); padding-block: 0.65rem; }
 .app-identity-more > .app-identity-fields { margin-top: 0.5rem; }

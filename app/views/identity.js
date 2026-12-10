@@ -64,10 +64,17 @@ function errorText(error, saving = false) {
   }
 }
 
-function field(name, type = "text", hint = "") {
+// What a record still lacks, as the page lists it.
+const MISSING = { display_name: "Your name", avatar: "A picture", date_of_birth: "Your date of birth",
+  phone: "A phone number", preferred_number: "Your shirt number" };
+// What the form says under a field that every registered player is asked for and that is empty.
+const NEEDED = { avatar: "Add a picture: the club asks every player for one.", date_of_birth: "Enter your date of birth.",
+  phone: "Enter a phone number.", preferred_number: "Enter your shirt number, from 0 to 99." };
+
+function field(name, type = "text", hint = "", needed = false) {
   return html`
     <div class="app-identity-field">
-      <label for="identity-${name}">${LABELS[name]}${name === "display_name" ? " (required)" : " (optional)"}</label>
+      <label for="identity-${name}">${LABELS[name]}${name === "display_name" || needed ? " (required)" : " (optional)"}</label>
       <input id="identity-${name}" name="${name}" type="${type}" aria-describedby="identity-${name}-help identity-${name}-error">
       <p id="identity-${name}-help" class="app-muted app-identity-help">${hint}</p>
       <p id="identity-${name}-error" class="app-identity-field-error" data-field-error="${name}" hidden></p>
@@ -84,12 +91,17 @@ function field(name, type = "text", hint = "") {
 // account's address. With it, the page has a block to set one (views/password.js).
 // `makePicture(file)` turns a chosen photo into the small picture an identity keeps (views/picture.js).
 export function identityView(mainEl, { service, context = {}, sessions = false, league = null, setPassword = null,
-  email = "", makePicture = pictureFromFile, simple = false } = {}) {
+  email = "", makePicture = pictureFromFile, simple = false, required = false } = {}) {
   // `simple` is the page of the first version (the owner's request of 2026-12-08): the heading, the
   // person's own identity with its picture and names, and a short form: the name, the Chinese
   // name, the picture, the WeChat ID and the phone number. Everything else the form has is under
   // "More details". Children are shown only where the account has any.
   const short = simple === true;
+  // `required`: every registered player is asked for a name, a picture, a date of birth, a phone
+  // number and a shirt number (the admins' decision of 2026-12-09). The short page then puts those
+  // five first in a person's own form, does not save it without them, and lists what a saved
+  // identity still lacks. A child's identity is not asked for them.
+  const asked = short && required === true;
   let disposed = false;
   let listGeneration = 0;
   let detailGeneration = 0;
@@ -127,6 +139,7 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
       ${short ? null : toolbar}
       <p data-identity-status role="status" aria-live="polite" aria-atomic="true" tabindex="-1"></p>
       <div class="app-error" data-identity-error role="alert" tabindex="-1" hidden></div>
+      <div class="app-identity-missing" data-identity-missing role="status" hidden></div>
       <div data-identity-list aria-busy="true"><p role="status">Loading your identities...</p></div>
       ${short ? null : html`<div data-identity-password></div>`}
       <section class="app-state app-identity-detail" data-identity-detail aria-label="Private identity details" tabindex="-1"></section>
@@ -140,6 +153,11 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
   const detail = section.querySelector("[data-identity-detail]");
   const notice = section.querySelector("[data-identity-status]");
   const failure = section.querySelector("[data-identity-error]");
+  const missingBox = section.querySelector("[data-identity-missing]");
+  // What this account's record still lacks, and whether the league's photo stands in for a picture.
+  // Null while it is not known: then nothing is listed, and the form asks for no picture.
+  let profile = null;
+  let profileTicket = 0;
   const reload = section.querySelector('[data-identity-action="reload"]');
   const switchHelp = section.querySelector("[data-identity-switch-help]");
   const toolbarEl = section.querySelector(".app-identity-toolbar");
@@ -152,6 +170,8 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
   const leagueBlock = league ? identityLeague(leagueRoot, { league, isCurrent: () => isCurrent(),
     createIdentity: (displayName, options) => service.create("self", { display_name: displayName }, options),
     onBusy(busy) { leagueBusy = busy === true; if (isCurrent()) syncControls(); },
+    // A link to the league made or removed changes whether the league's photo stands in for a picture.
+    onLink() { if (isCurrent()) void refreshProfile(); },
     onCreated: (outcome) => leagueCreated(outcome) }) : null;
   const passwordPart = typeof setPassword === "function"
     ? passwordBlock(section.querySelector("[data-identity-password]"), { setPassword, email, isCurrent: () => isCurrent() }) : null;
@@ -163,6 +183,33 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
     failure.textContent = error ? message : "";
     failure.hidden = !error;
     if (focus) (error ? failure : notice).focus();
+  }
+
+  // What the person's own identity still lacks, with the button that opens its form. It steps aside
+  // while a form is open (the form marks those fields itself) and while the list is being read.
+  let missingDrawn = "";
+  function drawMissing() {
+    const own = rows?.own || null;
+    const lacking = profile && own && !editor && !listBusy ? profile.missing : [];
+    const key = lacking.length ? `${own.id}:${lacking.join(",")}` : "";
+    if (key === missingDrawn) return;
+    missingDrawn = key;
+    missingBox.hidden = lacking.length === 0;
+    mount(missingBox, lacking.length ? html`<p>The club asks every registered player for five things. Your profile still needs:</p>
+      <ul>${lacking.map((name) => html`<li data-identity-missing-item="${name}">${MISSING[name]}</li>`)}</ul>
+      <button type="button" class="app-button app-identity-primary" data-identity-action="open" data-identity-id="${own.id}">Complete my profile</button>` : html``);
+  }
+
+  // Reads what the account's record lacks. A failure leaves it unknown, which asks for nothing.
+  async function refreshProfile() {
+    if (!asked || typeof service?.profileState !== "function") return;
+    const ticket = ++profileTicket;
+    let state = null;
+    try { state = await service.profileState(); } catch (_) { state = null; }
+    if (ticket !== profileTicket || !isCurrent()) return;
+    profile = state && Array.isArray(state.missing)
+      ? { missing: state.missing.filter((name) => Object.prototype.hasOwnProperty.call(MISSING, name)), leaguePhoto: state.leaguePhoto === true } : null;
+    syncControls();
   }
 
   function clearValues(root) {
@@ -182,6 +229,9 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
     for (const button of list.querySelectorAll("button")) {
       if (!leagueRoot.contains(button)) button.disabled = listBusy || leagueBusy || Boolean(editor);
     }
+    drawMissing();
+    const complete = missingBox.querySelector("button");
+    if (complete) complete.disabled = leagueBusy;
   }
 
   // What the league block shows follows what the account has: its identity's link, or the offer to
@@ -211,7 +261,9 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
       return;
     }
     rows.own = created;
+    profile = null; profileTicket += 1;   // what the new identity lacks is read afresh
     renderList();
+    void refreshProfile();
     if (linked) announce("Your identity was created from your league record. Open it to change the name or add your details.", false, true);
     else announce(`Your identity was created, but it was not linked to your league record. ${problem}`, true, true);
   }
@@ -279,6 +331,7 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
     closeEditor();
     listBusy = true;
     rows = null;
+    profile = null; profileTicket += 1;
     leagueBlock?.hide();
     list.after(leagueRoot);   // out of the list, which is about to be drawn again
     announce("");
@@ -295,6 +348,7 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
       if ((result.own && !own) || children.some((row) => !row)) throw new Error("invalid list");
       rows = { own, children };
       renderList();
+      void refreshProfile();
     } catch (error) {
       if (!active()) return;
       mount(list, html`<p>Your identity list is not available yet. Use <strong>Reload identities</strong> to try again.</p>`);
@@ -323,11 +377,13 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
     const about = html`
       <p class="app-muted">Private details are available to the person, their guardian where applicable, and administrators. Authorized match staff can access emergency contacts and medical information for their match duties.</p>
       <p><strong>Verification:</strong> <span data-identity-verification>${statusLabel(row?.verification_status || "pending")}</span>. Verification is managed by administrators, not by this form.</p>`;
-    const first = html`
-            ${field("display_name", "text", "The name used on schedules and, if you opt in and are verified, the public roster.")}
-            ${field("chinese_name", "text", "Shown under the name on sign-up lists.")}
+    // Every registered player is asked for five things in their own form: see `asked`, above.
+    const needs = asked && kind === "self";
+    const nameField = field("display_name", "text", "The name used on schedules and, if you opt in and are verified, the public roster.");
+    const chineseField = field("chinese_name", "text", "Shown under the name on sign-up lists.");
+    const pictureField = html`
             <div class="app-identity-field app-identity-field-wide app-identity-picture" data-identity-picture>
-              <label for="identity-avatar">Picture (optional)</label>
+              <label for="identity-avatar">${needs ? "Picture (required)" : "Picture (optional)"}</label>
               <div class="app-identity-picture-row">
                 <span data-identity-picture-preview></span>
                 <div class="app-identity-actions">
@@ -340,16 +396,22 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
               <p data-identity-picture-status role="status" class="app-muted"></p>
               <p id="identity-avatar-error" class="app-identity-field-error" data-field-error="avatar" hidden></p>
             </div>`;
-    const official = html`
-            ${field("legal_name", "text", "Kept out of the public roster.")}
-            ${field("date_of_birth", "date", row ? "Correct it here if it is wrong or missing. A known minor needs a guardian-managed identity."
-              : "You can correct it later. A known minor needs a guardian-managed identity.")}
-            ${field("default_positions", "text", "Separate positions with commas, for example CM, CF.")}
-            ${field("preferred_number", "number", "A whole number from 0 to 99.")}
-            ${field("jersey_size")}`;
-    const contact = html`
-            ${field("wechat_id", "text", CONTACT_HINT)}
-            ${field("phone", "tel", CONTACT_HINT)}`;
+    const legalField = field("legal_name", "text", "Kept out of the public roster.");
+    const birthField = field("date_of_birth", "date", row ? "Correct it here if it is wrong or missing. A known minor needs a guardian-managed identity."
+      : "You can correct it later. A known minor needs a guardian-managed identity.", needs);
+    const positionsField = field("default_positions", "text", "Separate positions with commas, for example CM, CF.");
+    const numberField = field("preferred_number", "number", "A whole number from 0 to 99.", needs);
+    const jerseyField = field("jersey_size");
+    const wechatField = field("wechat_id", "text", CONTACT_HINT);
+    const phoneField = field("phone", "tel", CONTACT_HINT, needs);
+    // The long form, in the order it always had. The short form starts with the names, the picture
+    // and the contact; where the five are asked for, with those five, then the Chinese name and the
+    // WeChat ID. What is left is under "More details".
+    const whole = [nameField, chineseField, pictureField, legalField, birthField, positionsField, numberField, jerseyField, wechatField, phoneField];
+    const front = needs ? [nameField, pictureField, birthField, phoneField, numberField, chineseField, wechatField]
+      : [nameField, chineseField, pictureField, wechatField, phoneField];
+    const folded = needs ? [legalField, positionsField, jerseyField]
+      : [legalField, birthField, positionsField, numberField, jerseyField];
     const safety = html`
             ${field("emergency_contact_name")}
             ${field("emergency_contact_phone", "tel")}
@@ -379,13 +441,13 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
       <form data-identity-form novalidate autocomplete="off" aria-label="${heading}" aria-busy="false">
         <fieldset>
           <legend>Player details</legend>
-          ${short ? html`<div class="app-identity-fields">${first}${contact}</div>
+          ${short ? html`<div class="app-identity-fields">${front}</div>
           <details class="app-identity-more" data-identity-more>
             <summary>More details</summary>
             ${about}
-            <div class="app-identity-fields">${official}${safety}</div>
+            <div class="app-identity-fields">${folded}${safety}</div>
             ${privacy}
-          </details>` : html`<div class="app-identity-fields">${first}${official}${contact}${safety}</div>
+          </details>` : html`<div class="app-identity-fields">${whole}${safety}</div>
           ${privacy}`}
           <div class="app-identity-actions">
             <button type="submit" class="app-button app-identity-primary" data-identity-action="save">${row ? "Save changes" : "Create identity"}</button>
@@ -406,6 +468,9 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
       if (IDENTITY_LIMITS[name]) input.maxLength = IDENTITY_LIMITS[name];
     }
     form.elements.namedItem("display_name").required = true;
+    // What is asked for is checked by the page, which says what is missing under each field: the
+    // browser's own check would stop at the first one, in its own words.
+    if (needs) for (const name of ["date_of_birth", "phone", "preferred_number"]) form.querySelector(`#identity-${name}`).setAttribute("aria-required", "true");
     const number = form.elements.namedItem("preferred_number");
     number.min = "0"; number.max = "99"; number.step = "1";
     const birth = form.querySelector("#identity-date_of_birth");
@@ -532,9 +597,20 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
     const state = editor;
     const values = valuesFrom(form);
     const checked = validateIdentity(values, { creating: state.creating, kind: state.kind, today: identityToday() });
-    if (Object.keys(checked.errors).length) {
+    // What every registered player is asked for is read from the form as it stands: on a change
+    // only what was changed is sent, so the sent values alone do not say what the record will hold.
+    const lacking = {};
+    if (asked && state.kind === "self") {
+      // The league's photo stands in for a picture. While that is not known, no picture is asked for.
+      if (!state.picture && profile !== null && !profile.leaguePhoto) lacking.avatar = NEEDED.avatar;
+      if (!form.querySelector("#identity-date_of_birth").value) lacking.date_of_birth = NEEDED.date_of_birth;
+      if (!form.elements.namedItem("phone").value.trim()) lacking.phone = NEEDED.phone;
+      if (!form.elements.namedItem("preferred_number").value.trim()) lacking.preferred_number = NEEDED.preferred_number;
+    }
+    const problems = { ...lacking, ...checked.errors };
+    if (Object.keys(problems).length) {
       announce("Review the highlighted fields and try again.", true);
-      fieldErrors(form, checked.errors, true);
+      fieldErrors(form, problems, true);
       return;
     }
     const generation = detailGeneration;
@@ -554,8 +630,10 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
       if (!savedSummary || (!state.creating && saved.id !== state.id)) throw { code: "save_unconfirmed" };
       if (state.kind === "self") rows.own = savedSummary;
       else rows.children = [...rows.children.filter((row) => row.id !== saved.id), savedSummary];
+      profile = null; profileTicket += 1;   // what the saved identity lacks is read afresh
       closeEditor();
       renderList();
+      void refreshProfile();
       announce(state.creating ? "The player identity was created. Open it to review the saved details." : "Your changes were saved.", false, true);
     } catch (error) {
       if (!active()) return;

@@ -479,6 +479,55 @@ export function identityDataTests(identity, t) {
     a.equal(client.calls[0].sent, false);
   });
 
+  // What every registered player is asked for (the admins' decision of 2026-12-09).
+  const state = (overrides = {}) => ({ id: playerA, account_id: accountA, display_name: "Member", avatar: picture(), photo_url: null,
+    date_of_birth: "1990-01-01", phone: "+1 650 555 0100", preferred_number: 0, ...overrides });
+
+  t.testAsync("[identity] profileState reads the caller's own row once and says what it lacks of the five", async (a) => {
+    const client = database({ data: state({ claim_code: "PROVIDER SECRET", medical_notes: "PRIVATE MEDICAL" }), error: null });
+    const whole = await service(client).profileState();
+    a.equal(JSON.stringify(whole), JSON.stringify({ id: playerA, missing: [], leaguePhoto: false }), "nothing of the row itself is handed on");
+    a.equal(client.calls.length, 1);
+    a.equal(client.calls[0].table, "players");
+    a.equal(step(client.calls[0], "select")[0], "id,account_id,display_name,avatar,photo_url,date_of_birth,phone,preferred_number");
+    a.equal(step(client.calls[0], "eq").join("|"), "account_id|" + accountA);
+    a.assert(Boolean(step(client.calls[0], "maybeSingle")));
+    a.equal(client.calls[0].steps.some((entry) => ["insert", "update"].includes(entry.method)), false, "nothing is written");
+    // An account with no player record lacks all five.
+    const none = await service(database({ data: null, error: null })).profileState();
+    a.equal(JSON.stringify(none), JSON.stringify({ id: null,
+      missing: ["display_name", "avatar", "date_of_birth", "phone", "preferred_number"], leaguePhoto: false }));
+    // What is missing, in the order the form asks for it.
+    const bare = await service(database({ data: state({ avatar: null, date_of_birth: null, phone: null, preferred_number: null }), error: null })).profileState();
+    a.equal(bare.missing.join(","), "avatar,date_of_birth,phone,preferred_number");
+    // The league's small photo of the player stands in for a picture; another address does not.
+    const league = await service(database({ data: state({ avatar: null,
+      photo_url: "https://nccsf.org/en/img/player/photo/123/thumb-12345.jpg" }), error: null })).profileState();
+    a.equal(JSON.stringify(league), JSON.stringify({ id: playerA, missing: [], leaguePhoto: true }));
+    const other = await service(database({ data: state({ avatar: null, photo_url: "https://example.invalid/photo.jpg" }), error: null })).profileState();
+    a.equal(JSON.stringify(other), JSON.stringify({ id: playerA, missing: ["avatar"], leaguePhoto: false }));
+  });
+
+  t.testAsync("[identity] profileState fails closed on a row that is not the caller's, on malformed values and on a failed read", async (a) => {
+    for (const bad of [{ account_id: accountB }, { account_id: null }, { id: "not-an-id" }, { display_name: 7 },
+      { avatar: "https://example.invalid/a.jpg" }, { photo_url: 7 }, { date_of_birth: "1990-02-30" }, { phone: 6505550100 },
+      { preferred_number: 100 }, { preferred_number: -1 }, { preferred_number: "7" }, { preferred_number: 7.5 }]) {
+      await rejectCode(service(database({ data: state(bad), error: null })).profileState(), "load_failed", a);
+    }
+    await rejectCode(service(database({ data: [state()], error: null })).profileState(), "load_failed", a);
+    await rejectCode(service(database({ data: "PROVIDER SECRET", error: null })).profileState(), "load_failed", a);
+    await rejectCode(service(database({ data: null, error: { message: "PROVIDER SECRET" } })).profileState(), "load_failed", a);
+    await rejectCode(service(database(new Error("PROVIDER SECRET"))).profileState(), "load_failed", a);
+    // A page that was left is told nothing, and nothing is asked for it.
+    const left = database({ data: state(), error: null });
+    await rejectCode(service(left, { isCurrent: () => false }).profileState(), "stale_request", a);
+    a.equal(left.calls.length, 0);
+    // An answer that arrives after the account changed is not handed on.
+    let current = true;
+    const late = database(() => { current = false; return { data: state(), error: null }; });
+    await rejectCode(service(late, { isCurrent: () => current }).profileState(), "stale_request", a);
+  });
+
   t.testAsync("[identity] abort during a dispatched write is unconfirmed even after a success response", async (a) => {
     const wait = deferred();
     const signal = { aborted: false };

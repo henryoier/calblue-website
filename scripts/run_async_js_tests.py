@@ -61,7 +61,7 @@ const auth = { safeReturnTo, allowedRedirectUrl, normalizeEmail, parseAuthCallba
 """
 
 RUN = """
-const identity = { createIdentityService, validateIdentity, identityToday, identityPicture, IDENTITY_LIMITS };
+const identity = { createIdentityService, validateIdentity, identityToday, identityPicture, identityMissing, IDENTITY_LIMITS, IDENTITY_REQUIRED };
 identityLogicTests(identity, { test, assert, equal });
 identityDataTests(identity, { testAsync });
 const verification = { createVerificationService, validateVerificationSearch, validateVerificationDecision, VERIFICATION_LIMITS };
