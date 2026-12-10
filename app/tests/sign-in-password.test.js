@@ -93,7 +93,9 @@ testAsync("[sign-in password] the password form is on the first tab, and the ema
 });
 
 testAsync("[sign-in password] one tab for each way to sign in, and one form on the screen at a time", async (t) => {
-  await withPassword({ verifyCode: async () => ({ signedIn: true, returnTo: "#/" }) }, async ({ main }) => {
+  // Three ways and no new accounts: the page with a tab for each. (With new accounts too, the page
+  // has two tabs, Sign in and Register: sign-in-account.test.js.)
+  await withPassword({ verifyCode: async () => ({ signedIn: true, returnTo: "#/" }), createAccount: null }, async ({ main }) => {
     const list = main.querySelector('[role="tablist"]');
     const tabs = [...list.querySelectorAll('[role="tab"]')];
     const panels = [...main.querySelectorAll('[role="tabpanel"]')];
@@ -133,7 +135,7 @@ testAsync("[sign-in password] one tab for each way to sign in, and one form on t
 });
 
 testAsync("[sign-in password] the arrow keys move along the tabs", async (t) => {
-  await withPassword({ verifyCode: async () => ({}) }, async ({ main }) => {
+  await withPassword({ verifyCode: async () => ({}), createAccount: null }, async ({ main }) => {
     const tabs = [...main.querySelectorAll('[role="tab"]')];
     const press = (tab, key) => {
       const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
@@ -163,7 +165,7 @@ testAsync("[sign-in password] the arrow keys move along the tabs", async (t) => 
 });
 
 testAsync("[sign-in password] a link that could not be used opens the Email link tab, where a new one is asked for", async (t) => {
-  await withPassword({ callbackError: "expired", verifyCode: async () => ({}) }, async ({ main }) => {
+  await withPassword({ callbackError: "expired", verifyCode: async () => ({}), createAccount: null }, async ({ main }) => {
     const panels = [...main.querySelectorAll('[role="tabpanel"]')];
     t.equal(panels.filter((panel) => !panel.hidden).map((panel) => panel.dataset.signInPanel).join(","), "link");
     t.equal(main.querySelector('[data-sign-in-tab="link"]').getAttribute("aria-selected"), "true");
@@ -172,7 +174,7 @@ testAsync("[sign-in password] a link that could not be used opens the Email link
 });
 
 testAsync("[sign-in password] leaving the page switches the tabs off", async (t) => {
-  await withPassword({ verifyCode: async () => ({}) }, async ({ main, cleanup }) => {
+  await withPassword({ verifyCode: async () => ({}), createAccount: null }, async ({ main, cleanup }) => {
     const tabs = [...main.querySelectorAll('[role="tab"]')];
     cleanup();
     t.equal(tabs.every((tab) => tab.disabled), true);
@@ -241,16 +243,8 @@ testAsync("[sign-in password] a new account whose address must be confirmed is t
     t.equal(document.activeElement, status);
     t.equal(password.value, "");
   });
-  // With the code form on the page, the sentence names the code, and the code form has the address.
-  await withPassword({ verifyCode: async () => ({ signedIn: true, returnTo: "#/" }) }, async ({ main, form, email, password, mode, status }) => {
-    mode.click();
-    email.value = "new@example.com";
-    password.value = "long enough";
-    submit(form);
-    await settle();
-    t.assert(status.textContent.includes("Open its link, or type its code on the Email code tab, to finish."), status.textContent);
-    t.equal(main.querySelector("#app-sign-in-code-email").value, "new@example.com");
-  });
+  // (With the emails' code on as well, a new account types its code on the Register tab of the
+  // page with two tabs: sign-in-account.test.js.)
   // On a project that confirms nothing, the new account is signed in at once.
   await withPassword({ createAccount: async () => ({ signedIn: true, returnTo: "#/" }) }, async ({ form, email, password, mode, status }) => {
     mode.click();
@@ -302,7 +296,7 @@ testAsync("[sign-in password] each problem selects fixed guidance, the password 
       t.equal(error.textContent, text, code);
     });
   }
-  await withPassword({ verifyCode: async () => ({}), signInWithPassword: failing("email_not_confirmed") }, async ({ form, error }) => {
+  await withPassword({ verifyCode: async () => ({}), createAccount: null, signInWithPassword: failing("email_not_confirmed") }, async ({ form, error }) => {
     submit(form);
     await settle();
     t.equal(error.textContent, "This email address is not confirmed yet. Open the link in the email that was sent to it, or type that email's code on the Email code tab.");
@@ -337,10 +331,10 @@ testAsync("[sign-in password] a second press while signing in sends nothing, and
 });
 
 testAsync("[sign-in password] a 360px form fits its container with touch-sized controls", async (t) => {
-  await withPassword({ verifyCode: async () => ({}) }, async ({ main, email, password, button, mode }) => {
+  await withPassword({ verifyCode: async () => ({}), createAccount: null }, async ({ main, email, password, button }) => {
     main.style.width = "360px";
     t.assert(main.scrollWidth <= 360, `the sign-in page overflowed: ${main.scrollWidth}px`);
-    for (const control of [email, password, button, mode]) t.assert(parseFloat(getComputedStyle(control).minHeight) >= 44, control.className || control.name);
+    for (const control of [email, password, button]) t.assert(parseFloat(getComputedStyle(control).minHeight) >= 44, control.className || control.name);
     t.assert(parseFloat(getComputedStyle(password).fontSize) >= 16, "a phone must not zoom into the password field");
     t.equal(main.querySelectorAll("form").length, 3, "password, link and code");
     // The three tabs stand in one row and fill it, each a full touch target that holds its whole name.

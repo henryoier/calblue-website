@@ -87,7 +87,7 @@ testAsync("[sign-in link app] a refused link brings back the ordinary sign-in pa
     t.assert(location.hash.startsWith("#/sign-in"), location.hash);
     t.equal(view.main.querySelector("[data-sign-in-confirm]"), null, "the button is gone");
     t.equal(view.main.querySelector('[role="alert"]').textContent.trim(), LINK_FAILED);
-    t.equal([...view.main.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent).join(" | "), "Password | Email link | Email code");
+    t.equal([...view.main.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent).join(" | "), "Sign in | Register");
     t.assert(!view.main.textContent.includes("raw secret detail"));
   } finally { view.dispose(); }
 });
@@ -107,7 +107,7 @@ testAsync("[sign-in link app] a problem that may pass keeps the button, and Sign
     t.equal(view.calls.dismissed, 1);
     t.equal(view.main.querySelector("[data-sign-in-confirm]"), null);
     t.equal(view.main.querySelector('[role="alert"]:not([hidden])'), null, "nothing went wrong: no notice");
-    t.equal(view.main.querySelectorAll('[role="tab"]').length, 3);
+    t.equal(view.main.querySelectorAll('[role="tab"]').length, 2);
   } finally { view.dispose(); }
 });
 
@@ -124,7 +124,7 @@ testAsync("[sign-in link app] a signed-in account keeps its session and is told 
     try {
       await view.app.start(); await settle();
       t.equal(view.main.querySelector("[data-sign-in-confirm]"), null, JSON.stringify(setup));
-      t.equal(view.main.querySelectorAll('[role="tab"]').length, 3);
+      t.equal(view.main.querySelectorAll('[role="tab"]').length, 2);
     } finally { view.dispose(); }
   }
 });
