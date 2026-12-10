@@ -185,16 +185,24 @@ while trying the app out) its card has **Delete game**, the last button under Mo
 draft or a published session, cancel it first. Cancelling asks for a reason and is the step that
 tells people the session is off; deleting is the clean-up after it.
 
-The button opens the same confirmation step the three state changes use. It says what goes and
-what stays: the game and its sign-up list are removed for good, and players and their accounts
-are not touched. No reason is asked for. Confirming calls `remove()` of `js/pickup.js`, which
-sends the session's id and the version the list showed to `delete_cancelled_session`
-([migration 0016](../supabase/0016-delete-cancelled.md)) and counts the deletion as done only
-when the database answers with that id. The list is then read again.
+The button opens the same confirmation step the three state changes use. It says what deleting
+does: nobody sees the game any more, and the game and its sign-up list are kept as archived. No
+reason is asked for. Confirming calls `remove()` of `js/pickup.js`, which sends the session's id
+and the version the list showed to `delete_cancelled_session` and counts the deletion as done
+only when the database answers with that id. The list is then read again.
+
+**A deleted session is archived, not removed** (the owner's word, the day the button went live;
+[migration 0017](../supabase/0017-archived-sessions.md)). The database marks the session and
+keeps it with its sign-ups and its teams. No list and no page shows an archived session to
+anyone, organisers and admins included: it is off the list of sessions and off Manage sessions,
+and its page says "This session is not available. It may have been removed." There is no list
+of archived sessions and no button that brings one back; the database's owner can.
+[Migration 0016](../supabase/0016-delete-cancelled.md), live for a few hours, removed the
+session and its list for good.
 
 Whoever may cancel a session may delete it. The database refuses a session that is not
-cancelled, one that changed since the list was read, and one that has a charge. A deleted
-session's page says "This session is not available. It may have been removed."
+cancelled, one that changed since the list was read, one that has a charge, and one that is
+deleted already.
 
 ## My identity: the short page
 

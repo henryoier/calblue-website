@@ -782,9 +782,10 @@ export function createPickupService({ client, isCurrent = () => true, sessions =
     },
 
     /**
-     * Deletes a cancelled game for good, with its sign-up list and its teams (migration 0016), and
-     * answers { id } once the database has confirmed that game's id. Only a cancelled game is
-     * sent: one that is not cancelled is refused here, and the database refuses it as well.
+     * Deletes a cancelled game, and answers { id } once the database has confirmed that game's
+     * id. Since migration 0017 the database archives it: the game, its sign-up list and its teams
+     * are kept, and no list and no page shows them to anyone. Only a cancelled game is sent: one
+     * that is not cancelled is refused here, and the database refuses it as well.
      */
     async remove(row, { signal } = {}) {
       mayChange(signal);

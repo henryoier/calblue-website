@@ -1,5 +1,9 @@
 # Migration 0016: a cancelled session can be deleted
 
+> **Since [migration 0017](0017-archived-sessions.md) a deleted session is archived, not removed.**
+> This page describes what 0016 installed. On a database that has 0017, the function keeps its
+> name and its answer, removes nothing, and the check script below no longer passes.
+
 The owner's ask of 2026-12-10, while trying the app out: a cancelled session must be deletable.
 Until now a cancelled session stayed on Manage sessions for ever, so the sessions made to try
 the app would have stood there beside the real ones.

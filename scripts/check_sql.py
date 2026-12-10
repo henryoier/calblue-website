@@ -35,8 +35,9 @@ NAMES = "0013_names_outside.sql"
 REPORT = "0014_report_outside.sql"
 TEMPLATE = "0015_league_template.sql"
 DELETED = "0016_delete_cancelled.sql"
+ARCHIVED = "0017_archived_sessions.sql"
 LANDED_TARGETS = (CORE, MONEY, POLICIES, VERIFICATION, PICKUP, SESSIONS, LEAGUE, PRESETS, BIRTH, DETAILS, OUTSIDE, OPPONENT, NAMES,
-                  REPORT, TEMPLATE, DELETED)
+                  REPORT, TEMPLATE, DELETED, ARCHIVED)
 CORE_TABLES = {
     "profiles", "players", "venues", "clubs", "teams", "competitions",
     "games", "role_grants", "competition_registrations", "game_registrations",
@@ -1279,6 +1280,89 @@ def delete_checks(scan, problems):
         problems.append(f"{DELETED}: {signature} must run as its owner with an empty search path")
 
 
+# 0017: "deleting" a cancelled session archives it. One column, the table's public read, and five
+# released functions whose bodies it replaces. It creates no function and changes no privilege.
+ARCHIVE_CONTRACT = {
+    "helpers": set(),
+    "invoker": set(),
+    "calls": set(),
+    "replaced": {"session_game(uuid)": "definer", "list_pickup_games(integer)": "definer", "list_sessions(integer,text)": "definer",
+                 "list_managed_sessions(integer)": "definer", "delete_cancelled_session(uuid,timestamptz)": "definer"},
+    "ddl": (
+        r"alter table public\.games add column archived_at timestamptz",
+        r"alter policy games_public_read on public\.games using \(status <> 'draft' and archived_at is null\)",
+    ),
+}
+
+
+def archive_checks(scan, problems):
+    """What 0017 must hold to: deleting sets archived_at and removes nothing; it is still only for a
+    cancelled session, by whoever may cancel it, as last seen, never one with a charge, and never
+    twice; and no list and no page shows an archived session."""
+    bodies = {}
+    for start, end, statement in statements(scan):
+        function = matches(FUNCTION, statement)
+        if function:
+            bodies[function_signature(function[1], function[2], declaration=True)] = re.sub(
+                r"\s+", " ", scan.comments_removed[start:end])
+    refused = "then raise exception 'pickup_forbidden' using errcode = '42501'; end if;"
+    conflict = "then raise exception 'pickup_conflict' using errcode = 'P0001'; end if;"
+    state = ("if previous.status <> 'cancelled' or previous.archived_at is not null "
+             "or previous.updated_at is distinct from p_expected_updated_at or previous.attendance_locked_at is not null "
+             "or exists (select 1 from public.charges c where c.game_id = p_game_id) " + conflict)
+    archive = ("update public.games g set archived_at = statement_timestamp() where g.id = p_game_id and g.status = 'cancelled' "
+               "and g.archived_at is null and g.updated_at = p_expected_updated_at returning g.* into archived;")
+    record = ("insert into public.audit_log (actor_id, action, table_name, row_id, before, after) "
+              "values (auth.uid(), 'update', 'games', previous.id::text, to_jsonb(previous), to_jsonb(archived));")
+    delete = "delete_cancelled_session(uuid,timestamptz)"
+    rules = (
+        (delete, "if auth.uid() is null or not (public.is_admin() or exists ( select 1 from public.teams t "
+                 "where public.can_manage_pickup_team(t.id))) " + refused, "must be for signed-in admins and organisers"),
+        (delete, "if not exists (select 1 from public.profiles p where p.id = auth.uid()) " + refused, "must ask for the caller's own account"),
+        (delete, "if public.can_manage_pickup_team(previous.team_id) is not true " + refused, "must ask for the right to manage the session's own team"),
+        (delete, "perform public.lock_billing();", "must take the billing lock, as every change to a session does"),
+        (delete, "select g.* into previous from public.games g where g.id = p_game_id for update;", "must lock the session it reads"),
+        (delete, "if not found or previous.game_type not in ('pickup','training','friendly') " + conflict,
+         "must refuse what is not a pickup, a training or a game"),
+        (delete, state, "must archive only a cancelled session that is not archived yet, as the caller last saw it, with no charge and no locked attendance"),
+        (delete, archive, "must set archived_at on that one session, still cancelled, not archived and as the caller saw it"),
+        (delete, "if archived.id is null " + conflict, "must fail when it archived no session"),
+        (delete, record, "must write who archived the session, and the session before and after, to the audit log"),
+        (delete, "return p_game_id;", "must answer with the session it archived"),
+        ("session_game(uuid)", "if not found or game.game_type not in ('pickup','training','friendly') or game.status = 'draft' "
+                               "or game.archived_at is not null then raise exception 'session_not_found' using errcode = 'P0001'; end if;",
+         "must not find an archived session, as it does not find a draft"),
+        ("list_sessions(integer,text)", "where g.game_type in ('pickup','training','friendly') and g.start_time > now() and g.archived_at is null and (g.status in",
+         "must leave archived sessions off the list"),
+        ("list_managed_sessions(integer)", "where g.game_type in ('pickup','training','friendly') and g.archived_at is null "
+                                           "and public.can_manage_pickup_team(g.team_id) order by",
+         "must leave archived sessions off the list of sessions to manage"),
+        ("list_pickup_games(integer)", "from public.games g where g.game_type = 'pickup' and g.archived_at is null "
+                                       "and public.can_manage_pickup_team(g.team_id) order by",
+         "must leave archived games off the old list of pickup games"),
+    )
+    for signature, needle, rule in rules:
+        if bodies.get(signature, "").count(needle) != 1:
+            problems.append(f"{ARCHIVED}: {signature} {rule}")
+    body = bodies.get(delete, "")
+    # The session's state is checked first; then it is archived; then the record is written.
+    order = [body.find(needle) for needle in (state, archive, record)]
+    if -1 not in order and order != sorted(order):
+        problems.append(f"{ARCHIVED}: {delete} must check the session first, then archive it, then write the audit entry")
+    # Its writes are that one update and the audit entry.
+    if len(re.findall(r"\bupdate\s+public\.", body)) != 1 or len(re.findall(r"\binsert\s+into\b", body)) != 1:
+        problems.append(f"{ARCHIVED}: {delete} must write nothing but archived_at and the audit entry")
+    # Nothing in this migration removes a row, in any function or while installing.
+    whole = re.sub(r"\s+", " ", scan.comments_removed).lower()
+    if re.search(r"\bdelete\s+from\b|\btruncate\b|\bdrop\s", whole):
+        problems.append(f"{ARCHIVED}: nothing may be deleted, truncated or dropped: a deleted session is kept")
+    for signature, text in bodies.items():
+        if signature != delete and re.search(r"\b(update|insert\s+into)\b", text.split(" as $$", 1)[-1]):
+            problems.append(f"{ARCHIVED}: {signature} reads; it must not write")
+        if not re.search(r"\bsecurity definer set search_path = ''", text):
+            problems.append(f"{ARCHIVED}: {signature} must run as its owner with an empty search path")
+
+
 def additive_checks(name, scan, problems, contract):
     """Bounded checks for a migration that adds functions for signed-in accounts to released tables.
 
@@ -1631,7 +1715,8 @@ def check_migrations(migrations, required_targets=LANDED_TARGETS):
                      else "names outside" if target == NAMES
                      else "report outside" if target == REPORT
                      else "league template" if target == TEMPLATE
-                     else "delete cancelled" if target == DELETED else target)
+                     else "delete cancelled" if target == DELETED
+                     else "archived sessions" if target == ARCHIVED else target)
             problems.append(f"{target}: required {stage} migration is missing")
     seen, all_rls = set(), set()
     for name, sql in sorted(migrations.items()):
@@ -1704,6 +1789,9 @@ def check_migrations(migrations, required_targets=LANDED_TARGETS):
         if name == DELETED:
             additive_checks(name, scan, problems, DELETE_CONTRACT)
             delete_checks(scan, problems)
+        if name == ARCHIVED:
+            additive_checks(name, scan, problems, ARCHIVE_CONTRACT)
+            archive_checks(scan, problems)
     if POLICIES in migrations:
         for table in sorted(seen - all_rls):
             problems.append(f"{POLICIES}: public.{table} never has row-level security enabled")

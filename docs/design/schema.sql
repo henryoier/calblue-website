@@ -6200,3 +6200,175 @@ end $$;
 
 revoke all on function public.delete_cancelled_session(uuid, timestamptz) from public, anon, authenticated;
 grant execute on function public.delete_cancelled_session(uuid, timestamptz) to authenticated;
+
+-- =====================================================================
+-- 24. A DELETED SESSION IS ARCHIVED, NOT REMOVED  (the owner's word of 2026-12-10 — additive after 0016)
+-- =====================================================================
+
+-- The owner, hours after 0016: a deleted session should only stop being
+-- shown to people. It is basically never needed again, but it is kept, as
+-- archived. 0016 removed the session and its sign-up list for good.
+--
+-- From here on, "deleting" a cancelled session sets games.archived_at, and
+-- nothing is removed:
+--   * the session keeps its state (cancelled), its sign-ups and its teams;
+--   * nothing shows an archived session to anyone: the list of sessions, a
+--     session's page and everything done on it, both lists of sessions to
+--     manage, and the table's own public read;
+--   * the money rules are untouched: to them it is the cancelled session it
+--     was. A cancelled session is in no attendance report and has no charge.
+-- Who may do it, and when, is as in 0016: whoever may cancel the session,
+-- only a cancelled one, only as last seen, never one with a charge. Doing it
+-- twice is refused. The audit log says who archived it.
+--
+-- There is no screen that brings an archived session back. The table's owner
+-- can, by setting archived_at back to null.
+alter table public.games add column archived_at timestamptz;
+
+-- The table's public read (0003) let anyone read any session that is not a
+-- draft. An archived one is no longer among them. Admins and the session's
+-- organisers still read it through the released staff policies.
+alter policy games_public_read on public.games
+  using (status <> 'draft' and archived_at is null);
+
+-- A session by its id, for everything that is done on a session's page: an
+-- archived one is not found, like a draft. The body is the released one of
+-- 0006 with that condition.
+create or replace function public.session_game(p_session uuid) returns public.games
+language plpgsql stable security definer set search_path = '' as $$
+declare game public.games;
+begin
+  select g.* into game from public.games g where g.id = p_session;
+  if not found or game.game_type not in ('pickup','training','friendly') or game.status = 'draft'
+     or game.archived_at is not null then
+    raise exception 'session_not_found' using errcode = 'P0001';
+  end if;
+  return game;
+end $$;
+
+-- The old pickup-only list of games to manage (0005), without archived ones.
+create or replace function public.list_pickup_games(p_offset integer default 0)
+returns table(id uuid, team_id uuid, venue_id uuid, title text, field_label text, timezone text,
+  gather_time timestamptz, start_time timestamptz, end_time timestamptz, game_date date,
+  capacity integer, registration_opens_at timestamptz, registration_closes_at timestamptz,
+  kit_color text, notes text, fee_override numeric, status text, cancellation_reason text,
+  updated_at timestamptz, created_at timestamptz)
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  if auth.uid() is null or not (public.is_admin() or exists (
+      select 1 from public.teams t where public.can_manage_pickup_team(t.id)))
+     or not exists (select 1 from public.profiles p where p.id = auth.uid()) then
+    raise exception 'pickup_forbidden' using errcode = '42501';
+  end if;
+  if p_offset is null or p_offset < 0 then
+    raise exception 'pickup_invalid' using errcode = '22023';
+  end if;
+  return query select g.id,g.team_id,g.venue_id,g.title,g.field_label,g.timezone,g.gather_time,
+    g.start_time,g.end_time,g.game_date,g.capacity,g.registration_opens_at,g.registration_closes_at,
+    g.kit_color,g.notes,g.fee_override,g.status,g.cancellation_reason,g.updated_at,g.created_at
+    from public.games g where g.game_type = 'pickup' and g.archived_at is null
+      and public.can_manage_pickup_team(g.team_id)
+    order by g.created_at desc,g.id desc limit 21 offset p_offset;
+end $$;
+
+-- The list of sessions (0006), without archived ones. It listed a cancelled
+-- session to the people on its list until its kick-off; an archived one has
+-- kept its list, and is not shown.
+create or replace function public.list_sessions(p_offset integer default 0, p_device text default null)
+returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare ids uuid[]; sessions_json jsonb; phone_hash text := public.session_device_hash(p_device);
+begin
+  if p_offset is null or p_offset < 0 or p_offset > 100000
+     or (p_device is not null and phone_hash is null) then
+    raise exception 'session_invalid' using errcode = '22023';
+  end if;
+  select coalesce(array_agg(page.id order by page.start_time, page.id), '{}'::uuid[]) into ids
+    from (select g.id, g.start_time from public.games g
+           where g.game_type in ('pickup','training','friendly')
+             and g.start_time > now()
+             and g.archived_at is null
+             and (g.status in ('published','reg_closed')
+                  or (g.status = 'cancelled' and exists (
+                        select 1 from public.game_registrations r
+                         where r.game_id = g.id and r.status in ('registered','waitlisted'))))
+           order by g.start_time, g.id limit 21 offset p_offset) page;
+  select coalesce(jsonb_agg(public.session_summary(listed.id)
+      || jsonb_build_object('my_sign_ups', public.session_my_sign_ups(listed.id, phone_hash))
+      order by listed.ord), '[]'::jsonb) into sessions_json
+    from unnest(ids[1:20]) with ordinality as listed(id, ord);
+  return jsonb_build_object('sessions', sessions_json,
+    'has_more', coalesce(array_length(ids, 1), 0) > 20,
+    'players', public.session_my_players(phone_hash), 'signed_in', auth.uid() is not null);
+end $$;
+
+-- The list of sessions to manage (0012), without archived ones.
+create or replace function public.list_managed_sessions(p_offset integer default 0)
+returns table(id uuid, team_id uuid, venue_id uuid, title text, field_label text, timezone text,
+  gather_time timestamptz, start_time timestamptz, end_time timestamptz, game_date date,
+  capacity integer, registration_opens_at timestamptz, registration_closes_at timestamptz,
+  kit_color text, notes text, fee_override numeric, status text, cancellation_reason text,
+  updated_at timestamptz, created_at timestamptz, game_type text, teams jsonb,
+  opponent text, address text)
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  if auth.uid() is null or not (public.is_admin() or exists (
+      select 1 from public.teams t where public.can_manage_pickup_team(t.id)))
+     or not exists (select 1 from public.profiles p where p.id = auth.uid()) then
+    raise exception 'pickup_forbidden' using errcode = '42501';
+  end if;
+  if p_offset is null or p_offset < 0 then
+    raise exception 'pickup_invalid' using errcode = '22023';
+  end if;
+  return query select g.id,g.team_id,g.venue_id,g.title,g.field_label,g.timezone,g.gather_time,
+    g.start_time,g.end_time,g.game_date,g.capacity,g.registration_opens_at,g.registration_closes_at,
+    g.kit_color,g.notes,g.fee_override,g.status,g.cancellation_reason,g.updated_at,g.created_at,
+    g.game_type, public.session_teams_json(g.id), g.opponent, g.address
+    from public.games g
+    where g.game_type in ('pickup','training','friendly') and g.archived_at is null
+      and public.can_manage_pickup_team(g.team_id)
+    order by g.created_at desc,g.id desc limit 21 offset p_offset;
+end $$;
+
+-- "Delete" archives. The checks are the released ones of 0016, and one more:
+-- a session that is archived already is refused.
+create or replace function public.delete_cancelled_session(p_game_id uuid, p_expected_updated_at timestamptz)
+returns uuid
+language plpgsql security definer set search_path = '' as $$
+declare previous public.games; archived public.games;
+begin
+  if auth.uid() is null or not (public.is_admin() or exists (
+      select 1 from public.teams t where public.can_manage_pickup_team(t.id))) then
+    raise exception 'pickup_forbidden' using errcode = '42501';
+  end if;
+  if p_game_id is null or p_expected_updated_at is null or not isfinite(p_expected_updated_at)
+     or extract(year from p_expected_updated_at at time zone 'UTC') not between 1 and 9999 then
+    raise exception 'pickup_invalid' using errcode = '22023';
+  end if;
+  perform public.lock_billing();
+  if not exists (select 1 from public.profiles p where p.id = auth.uid()) then
+    raise exception 'pickup_forbidden' using errcode = '42501';
+  end if;
+  select g.* into previous from public.games g where g.id = p_game_id for update;
+  if not found or previous.game_type not in ('pickup','training','friendly') then
+    raise exception 'pickup_conflict' using errcode = 'P0001';
+  end if;
+  if public.can_manage_pickup_team(previous.team_id) is not true then
+    raise exception 'pickup_forbidden' using errcode = '42501';
+  end if;
+  if previous.status <> 'cancelled'
+     or previous.archived_at is not null
+     or previous.updated_at is distinct from p_expected_updated_at
+     or previous.attendance_locked_at is not null
+     or exists (select 1 from public.charges c where c.game_id = p_game_id) then
+    raise exception 'pickup_conflict' using errcode = 'P0001';
+  end if;
+  update public.games g set archived_at = statement_timestamp()
+   where g.id = p_game_id and g.status = 'cancelled' and g.archived_at is null
+     and g.updated_at = p_expected_updated_at
+  returning g.* into archived;
+  if archived.id is null then raise exception 'pickup_conflict' using errcode = 'P0001'; end if;
+  insert into public.audit_log (actor_id, action, table_name, row_id, before, after)
+  values (auth.uid(), 'update', 'games', previous.id::text, to_jsonb(previous), to_jsonb(archived));
+  return p_game_id;
+end $$;
