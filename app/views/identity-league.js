@@ -36,9 +36,11 @@ export function identityLeagueProblem(code) {
  * (else `problem` is the error that stopped it), and `linked` whether the link was saved too (else
  * `problem` is the sentence that says why).
  * `onBusy(busy)` is told while a creation is on its way, so the page can hold its other buttons.
+ * `onLink()` is told after a link was made or removed: what the league's photo stands for on the
+ * page may have changed.
  */
 export function identityLeague(root, { league, isCurrent = () => true, createIdentity = null, onCreated = () => {},
-  onBusy = () => {} } = {}) {
+  onBusy = () => {}, onLink = () => {} } = {}) {
   const available = ["lists", "links", "link", "unlink"].every((name) => typeof league?.[name] === "function");
   const canCreate = available && typeof createIdentity === "function";
   let name = "";
@@ -100,12 +102,14 @@ export function identityLeague(root, { league, isCurrent = () => true, createIde
     controller = new AbortController();
     busy = true; message = ""; problem = false;
     for (const button of root.querySelectorAll("button")) button.disabled = true;
+    let changed = false;
     try {
       const result = await action(controller.signal);
       if (ticket !== generation || !isCurrent()) return;
       mine = { playerId: result.playerId, ref: result.ref, photo: result.photo };
       state = mine.ref ? "linked" : "unlinked";
       message = done;
+      changed = true;
     } catch (error) {
       if (ticket !== generation || !isCurrent()) return;
       message = PROBLEMS[error?.code] || OTHER_PROBLEM;
@@ -114,6 +118,7 @@ export function identityLeague(root, { league, isCurrent = () => true, createIde
     busy = false;
     draw();
     root.querySelector("[data-identity-league-status]")?.focus();
+    if (changed) onLink();
   }
 
   const link = (player) => change((signal) => league.link(player.ref, player.extension, { signal }),

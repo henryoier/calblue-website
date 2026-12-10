@@ -309,6 +309,27 @@ testAsync("[identity league] an answer for a page that is no longer shown is dro
   });
 });
 
+testAsync("[identity league] the page is told when a link is made or removed, and not when one is refused", async (t) => {
+  let told = 0;
+  await withBlock({ options: { onLink: () => { told += 1; } } }, async (view) => {
+    view.block.show("Demo Member");
+    await sessionTestSettle();
+    t.equal(told, 0, "reading the link tells nothing");
+    await view.pick(701, "nccsf:12345");
+    t.equal(told, 1);
+    view.button("unlink").click();
+    await sessionTestSettle();
+    t.equal(told, 2);
+  });
+  told = 0;
+  await withBlock({ league: leagueTestService({ fail: { link: "taken" } }), options: { onLink: () => { told += 1; } } }, async (view) => {
+    view.block.show("Demo Member");
+    await sessionTestSettle();
+    await view.pick(701, "nccsf:12345");
+    t.equal(told, 0);
+  });
+});
+
 // ---- Inside My identity ------------------------------------------------------------------------
 
 const IDENTITY_SELF = "c0250000-0000-4000-8000-000000000201";
@@ -450,4 +471,31 @@ testAsync("[identity league] leaving My identity clears the league block with th
     cleanup();
     t.equal(main.querySelector(".app-identity").childNodes.length, 0);
   } finally { cleanup(); main.remove(); }
+});
+
+testAsync("[identity league] on My identity, linking to the league takes the picture off the list of what the profile still needs", async (t) => {
+  const league = leagueTestService();
+  const service = identityOwnService(true);
+  let reads = 0;
+  // The league's photo stands in for a picture: what the record lacks follows the link.
+  service.profileState = async () => {
+    reads += 1;
+    return league.state.mine.ref ? { id: IDENTITY_SELF, missing: [], leaguePhoto: true }
+      : { id: IDENTITY_SELF, missing: ["avatar"], leaguePhoto: false };
+  };
+  await withIdentityPage({ service, league, simple: true, required: true }, async (main) => {
+    const box = main.querySelector("[data-identity-missing]");
+    t.equal([...box.querySelectorAll("li")].map((item) => item.textContent).join(), "A picture");
+    t.equal(reads, 1);
+    await pickOnPage(main, 701, "nccsf:12345");
+    await sessionTestSettle();
+    t.equal(league.calls.link.length, 1);
+    t.equal(reads, 2, "what the profile lacks is read again after the link");
+    t.equal(box.hidden, true, "the league's photo is the picture");
+    // Removing the link brings the picture back onto the list.
+    main.querySelector('[data-identity-league="unlink"]').click();
+    await sessionTestSettle(); await sessionTestSettle();
+    t.equal(reads, 3);
+    t.equal([...box.querySelectorAll("li")].map((item) => item.textContent).join(), "A picture");
+  });
 });

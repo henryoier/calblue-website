@@ -33,6 +33,28 @@ const identityInput = (object, key) => identityOwn(object, key) ? object[key] : 
 // Keep in step with the table's rule (players_avatar_format) and with sessionPhoto in js/sessions.js.
 const IDENTITY_PICTURE = /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/;
 const IDENTITY_PHONE = /^[0-9+() .-]{5,40}$/;
+// The league's small photo of a player, which the lists show when a player chose no picture. Keep in
+// step with list_photo_url (migration 0007) and SESSION_PHOTO in js/sessions.js.
+const IDENTITY_LEAGUE_PHOTO = /^https:\/\/nccsf\.org\/en\/img\/player\/photo\/[0-9]{1,7}\/thumb-[1-9][0-9]{0,8}\.(?:jpg|jpeg|png)$/;
+
+/** What the club asks of every registered player, in the order My identity asks for it. */
+export const IDENTITY_REQUIRED = Object.freeze(["display_name", "avatar", "date_of_birth", "phone", "preferred_number"]);
+
+/**
+ * Which of those a player's record still lacks, in that order. `leaguePhoto` says the league's
+ * photo of the player is on record: on the lists it stands in for a picture, so it does here.
+ */
+export function identityMissing(row, { leaguePhoto = false } = {}) {
+  const source = row && typeof row === "object" && !Array.isArray(row) ? row : {};
+  const has = {
+    display_name: typeof source.display_name === "string" && source.display_name.trim() !== "",
+    avatar: Boolean(identityPicture(source.avatar)) || leaguePhoto === true,
+    date_of_birth: Boolean(identityDateParts(source.date_of_birth)),
+    phone: typeof source.phone === "string" && source.phone.trim() !== "",
+    preferred_number: Number.isInteger(source.preferred_number),
+  };
+  return IDENTITY_REQUIRED.filter((field) => !has[field]);
+}
 
 /** A player's own picture as it is kept: a small JPEG as a data address. Null for anything else. */
 export function identityPicture(value) {
@@ -292,6 +314,31 @@ export function createIdentityService({ client, accountId, isCurrent = () => tru
       }
       live(signal);
       return { own, children };
+    },
+
+    /**
+     * What the caller's own player record still lacks of what every registered player is asked
+     * for: { id, missing, leaguePhoto }. An account with no record lacks all of it, and its id
+     * is null. One read of the account's own row; nothing is written.
+     */
+    async profileState({ signal } = {}) {
+      const raw = await read(() => client.from("players")
+        .select("id,account_id,display_name,avatar,photo_url,date_of_birth,phone,preferred_number")
+        .eq("account_id", actor).maybeSingle(), signal);
+      live(signal);
+      if (raw === null) return { id: null, missing: [...IDENTITY_REQUIRED], leaguePhoto: false };
+      const number = raw?.preferred_number;
+      if (!raw || typeof raw !== "object" || Array.isArray(raw) || !identityId(raw.id) || identityId(raw.account_id) !== actor
+        || typeof raw.display_name !== "string"
+        || !(raw.avatar === null || identityPicture(raw.avatar))
+        || !(raw.photo_url === null || typeof raw.photo_url === "string")
+        || !(raw.date_of_birth === null || identityDateParts(raw.date_of_birth))
+        || !(raw.phone === null || typeof raw.phone === "string")
+        || !(number === null || (Number.isInteger(number) && number >= 0 && number <= 99))) {
+        throw identityError("load_failed");
+      }
+      const leaguePhoto = typeof raw.photo_url === "string" && IDENTITY_LEAGUE_PHOTO.test(raw.photo_url);
+      return { id: identityId(raw.id), missing: identityMissing(raw, { leaguePhoto }), leaguePhoto };
     },
 
     async load(playerId, { signal } = {}) {

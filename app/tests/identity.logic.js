@@ -220,6 +220,25 @@ export function identityLogicTests(identity, t) {
     t.equal(safe.data.date_of_birth, null);
   });
 
+  t.test("identity: what a record still lacks of the five things every registered player is asked for", () => {
+    t.equal(identity.IDENTITY_REQUIRED.join(","), "display_name,avatar,date_of_birth,phone,preferred_number");
+    const picture = "data:image/jpeg;base64," + "A".repeat(377);
+    const whole = { display_name: "Member", avatar: picture, date_of_birth: "1990-01-01", phone: "650 555 0100", preferred_number: 0 };
+    t.equal(identity.identityMissing(whole).join(","), "", "0 is a shirt number");
+    t.equal(identity.identityMissing({ ...whole, avatar: null }).join(","), "avatar");
+    t.equal(identity.identityMissing({ ...whole, avatar: null }, { leaguePhoto: true }).join(","), "", "the league's photo stands in for a picture");
+    t.equal(identity.identityMissing({ ...whole, avatar: "https://example.invalid/a.jpg" }).join(","), "avatar", "only a picture as the page makes one counts");
+    t.equal(identity.identityMissing({ display_name: "Member" }).join(","), "avatar,date_of_birth,phone,preferred_number", "in the order the form asks");
+    t.equal(identity.identityMissing({ ...whole, display_name: "   ", phone: "  ", date_of_birth: "1990-02-30", preferred_number: "7" }).join(","),
+      "display_name,date_of_birth,phone,preferred_number", "blank text, a date that does not exist and a number as text do not count");
+    for (const nothing of [null, undefined, [], "Member", 7]) {
+      t.equal(identity.identityMissing(nothing).join(","), identity.IDENTITY_REQUIRED.join(","));
+    }
+    t.equal(identity.identityMissing(null, { leaguePhoto: true }).join(","), "display_name,date_of_birth,phone,preferred_number");
+    t.equal(identity.identityMissing(whole, { leaguePhoto: "yes" }).join(","), "");
+    t.equal(identity.identityMissing({ ...whole, avatar: null }, { leaguePhoto: "yes" }).join(","), "avatar", "only true says the league's photo is there");
+  });
+
   t.test("identity validation rejects malformed forms and unknown creation modes", () => {
     for (const value of [null, undefined, [], "Member", 12]) t.assert(Boolean(validate(value).errors._form));
     t.assert(Boolean(creation({}, { kind: "admin" }).errors._form));

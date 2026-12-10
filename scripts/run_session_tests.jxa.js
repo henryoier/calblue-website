@@ -65,7 +65,7 @@ function run(argv) {
   evaluate(source("app/tests/identity.logic.js"));
   evaluate(source("app/tests/identity.data.test.js"));
   evaluate(`
-    var identity = { createIdentityService, validateIdentity, identityToday, identityPicture, IDENTITY_LIMITS };
+    var identity = { createIdentityService, validateIdentity, identityToday, identityPicture, identityMissing, IDENTITY_LIMITS, IDENTITY_REQUIRED };
     identityLogicTests(identity, { test, assert, equal });
     identityDataTests(identity, { testAsync });
   `);

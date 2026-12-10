@@ -877,3 +877,201 @@ testAsync("[identity view] form labels, live states and narrow layout remain usa
     t.assert(parseFloat(getComputedStyle(view.button("save")).minHeight) >= 44);
   });
 });
+
+// ---- What every registered player is asked for (the admins' decision of 2026-12-09) ----------------
+
+// A service that also says what the account's own record lacks. `state` is its answer, or a
+// function of how many times it was asked.
+function identityAsked(state, overrides = {}) {
+  const reads = [];
+  const service = identityService({
+    list: async () => ({ own: identityRow(), children: [] }),
+    profileState: async (options) => { reads.push(options); return typeof state === "function" ? state(reads.length) : state; },
+    ...overrides });
+  service.reads = reads;
+  return service;
+}
+const identityMissingBox = (view) => view.main.querySelector("[data-identity-missing]");
+const identityFieldSays = (view, name) => {
+  const output = view.form().querySelector(`[data-field-error="${name}"]`);
+  return output.hidden ? "" : output.textContent;
+};
+const identityFieldNames = (root) => [...root.querySelectorAll("input[name], textarea[name]")].map((field) => field.name).join(",");
+
+testAsync("[identity view] five things are asked for: the page lists what the identity lacks, and Complete my profile opens the form with the five first", async (t) => {
+  const service = identityAsked({ id: SELF_ID, missing: ["avatar", "phone"], leaguePhoto: false });
+  await withIdentity({ service, simple: true, required: true }, async (view) => {
+    const box = identityMissingBox(view);
+    t.equal(box.hidden, false);
+    t.equal(box.getAttribute("role"), "status");
+    t.equal(box.querySelector("p").textContent, "The club asks every registered player for five things. Your profile still needs:");
+    t.equal([...box.querySelectorAll("li")].map((item) => `${item.dataset.identityMissingItem}=${item.textContent}`).join(" | "),
+      "avatar=A picture | phone=A phone number");
+    t.equal(service.reads.length, 1, "read once, after the list");
+    const complete = box.querySelector("button");
+    t.equal(complete.textContent, "Complete my profile");
+    complete.click(); await settleIdentity();
+    t.equal(service.calls.load.length, 1);
+    t.equal(service.calls.load[0].id, SELF_ID, "the person's own identity is opened");
+    t.equal(box.hidden, true, "while the form is open it marks the fields itself");
+    // The five come first, the picture second; then the Chinese name and the WeChat ID.
+    const more = view.form().querySelector("[data-identity-more]");
+    const folded = identityFieldNames(more).split(",");
+    t.equal(identityFieldNames(view.form()).split(",").filter((name) => !folded.includes(name)).join(","),
+      "display_name,date_of_birth,phone,preferred_number,chinese_name,wechat_id");
+    const front = [...view.form().querySelector(".app-identity-fields").children];
+    t.equal(front.indexOf(view.form().querySelector("[data-identity-picture]")), 1, "the picture comes second");
+    t.equal(folded.join(","), "legal_name,default_positions,jersey_size,emergency_contact_name,emergency_contact_phone,medical_notes,is_public");
+    for (const [name, label] of [["display_name", "Display name (required)"], ["avatar", "Picture (required)"],
+      ["date_of_birth", "Date of birth (required)"], ["phone", "Phone number (required)"],
+      ["preferred_number", "Preferred shirt number (required)"], ["chinese_name", "Chinese name (optional)"],
+      ["wechat_id", "WeChat ID (optional)"], ["legal_name", "Legal name (optional)"]]) {
+      t.equal(view.form().querySelector(`label[for="identity-${name}"]`).textContent, label);
+    }
+    for (const name of ["date_of_birth", "phone", "preferred_number"]) {
+      t.equal(view.form().querySelector(`#identity-${name}`).getAttribute("aria-required"), "true", name);
+      t.equal(view.form().querySelector(`#identity-${name}`).required, false, "the page checks it, in its own words");
+    }
+    // Closing the form brings the list of what is missing back.
+    view.button("cancel").click(); await settleIdentity();
+    t.equal(box.hidden, false);
+    t.equal(box.querySelectorAll("li").length, 2);
+  });
+});
+
+testAsync("[identity view] five things are asked for: saving without one of them is refused under its field, and nothing is sent", async (t) => {
+  const lacking = ["avatar", "date_of_birth", "phone", "preferred_number"];
+  const service = identityAsked((asked) => ({ id: SELF_ID, missing: asked === 1 ? lacking : [], leaguePhoto: false }),
+    { load: async (id) => identityRow(id, { date_of_birth: null, preferred_number: null }) });
+  await withIdentity({ service, simple: true, required: true, makePicture: async () => identityPictureOf("C") }, async (view) => {
+    t.equal(identityMissingBox(view).querySelectorAll("li").length, 4);
+    view.button("open").click(); await settleIdentity();
+    submitIdentity(view.form()); await settleIdentity();
+    t.equal(service.calls.update.length, 0);
+    t.equal(view.error().textContent, "Review the highlighted fields and try again.");
+    t.equal(identityFieldSays(view, "avatar"), "Add a picture: the club asks every player for one.");
+    t.equal(identityFieldSays(view, "date_of_birth"), "Enter your date of birth.");
+    t.equal(identityFieldSays(view, "phone"), "Enter a phone number.");
+    t.equal(identityFieldSays(view, "preferred_number"), "Enter your shirt number, from 0 to 99.");
+    t.equal(identityFieldSays(view, "display_name"), "");
+    t.equal(document.activeElement, view.button("choose-picture"), "the first of them takes the keyboard");
+    // Three of the four: the one that is left is still refused, alone.
+    chooseIdentityPhoto(view); await settleIdentity();
+    view.form().querySelector("#identity-date_of_birth").value = "1994-05-06";
+    view.input("phone").value = "+1 (650) 555-0100";
+    submitIdentity(view.form()); await settleIdentity();
+    t.equal(service.calls.update.length, 0);
+    t.equal(identityFieldSays(view, "avatar") + identityFieldSays(view, "date_of_birth") + identityFieldSays(view, "phone"), "");
+    t.equal(identityFieldSays(view, "preferred_number"), "Enter your shirt number, from 0 to 99.");
+    t.equal(document.activeElement, view.input("preferred_number"));
+    // A space is not a phone number.
+    view.input("preferred_number").value = "0";
+    view.input("phone").value = "   ";
+    submitIdentity(view.form()); await settleIdentity();
+    t.equal(service.calls.update.length, 0);
+    t.equal(identityFieldSays(view, "phone"), "Enter a phone number.");
+    // All five: saved. 0 is a shirt number.
+    view.input("phone").value = "+1 (650) 555-0100";
+    submitIdentity(view.form()); await settleIdentity();
+    t.equal(service.calls.update.length, 1);
+    const sent = service.calls.update[0].values;
+    t.equal(`${sent.date_of_birth} | ${sent.phone} | ${sent.preferred_number} | ${sent.avatar === identityPictureOf("C")}`,
+      "1994-05-06 | +1 (650) 555-0100 | 0 | true");
+    t.equal(view.form(), null);
+    t.equal(service.reads.length, 2, "what is missing is read again after a save");
+    t.equal(identityMissingBox(view).hidden, true, "and nothing is listed any more");
+  });
+});
+
+testAsync("[identity view] five things are asked for: the league's photo stands in for a picture, and while the record is not known no picture is asked for", async (t) => {
+  for (const [state, why] of [[{ id: SELF_ID, missing: [], leaguePhoto: true }, "the league's photo is on record"],
+    [() => { throw new Error("offline"); }, "what is on record could not be read"]]) {
+    const service = identityAsked(state, { load: async (id) => identityRow(id, { phone: "+1 (650) 555-0100" }) });
+    await withIdentity({ service, simple: true, required: true }, async (view) => {
+      t.equal(identityMissingBox(view).hidden, true, why);
+      view.button("open").click(); await settleIdentity();
+      t.equal(identityPreview(view).querySelector("img"), null, "the form holds no picture of the person's own");
+      view.input("chinese_name").value = "示例";
+      submitIdentity(view.form()); await settleIdentity();
+      t.equal(service.calls.update.length, 1, why);
+    });
+  }
+  // What the service says is taken as it is: something else than a list of names lists nothing.
+  const odd = identityAsked({ id: SELF_ID, missing: "phone", leaguePhoto: false });
+  await withIdentity({ service: odd, simple: true, required: true }, async (view) => {
+    t.equal(identityMissingBox(view).hidden, true);
+  });
+  const unknown = identityAsked({ id: SELF_ID, missing: ["phone", "medical_notes", "<img src=x onerror=alert(1)>"], leaguePhoto: false });
+  await withIdentity({ service: unknown, simple: true, required: true }, async (view) => {
+    t.equal([...identityMissingBox(view).querySelectorAll("li")].map((item) => item.textContent).join(), "A phone number", "only the five are ever listed");
+  });
+});
+
+testAsync("[identity view] five things are asked for: a new identity is created with all five", async (t) => {
+  const five = ["display_name", "avatar", "date_of_birth", "phone", "preferred_number"];
+  const service = identityAsked((asked) => asked === 1 ? { id: null, missing: five, leaguePhoto: false } : { id: SELF_ID, missing: [], leaguePhoto: false },
+    { list: async () => ({ own: null, children: [] }) });
+  await withIdentity({ service, simple: true, required: true, makePicture: async () => identityPictureOf("D") }, async (view) => {
+    t.equal(identityMissingBox(view).hidden, true, "an account with no identity is told it has none, not what one would lack");
+    view.button("create-self").click(); await settleIdentity();
+    t.equal(view.form().querySelector('label[for="identity-phone"]').textContent, "Phone number (required)");
+    view.input("display_name").value = "Demo Member";
+    submitIdentity(view.form()); await settleIdentity();
+    t.equal(service.calls.create.length, 0);
+    t.equal([...view.form().querySelectorAll("[data-field-error]")].filter((output) => !output.hidden).map((output) => output.dataset.fieldError).join(","),
+      "avatar,date_of_birth,phone,preferred_number");
+    chooseIdentityPhoto(view); await settleIdentity();
+    view.form().querySelector("#identity-date_of_birth").value = "1994-05-06";
+    view.input("phone").value = "650 555 0100";
+    view.input("preferred_number").value = "23";
+    submitIdentity(view.form()); await settleIdentity();
+    t.equal(service.calls.create.length, 1);
+    const { kind, values } = service.calls.create[0];
+    t.equal(`${kind} | ${values.display_name} | ${values.date_of_birth} | ${values.phone} | ${values.preferred_number} | ${values.avatar === identityPictureOf("D")}`,
+      "self | Demo Member | 1994-05-06 | 650 555 0100 | 23 | true");
+    t.equal(identityMissingBox(view).hidden, true);
+  });
+});
+
+testAsync("[identity view] five things are asked for: not of a child's identity, not on the long page, and not with the rule off", async (t) => {
+  // A child's form keeps its order and asks for the name only.
+  const parent = identityAsked({ id: SELF_ID, missing: [], leaguePhoto: false },
+    { list: async () => ({ own: identityRow(), children: [identityRow(CHILD_ID)] }),
+      load: async (id) => identityRow(id, { date_of_birth: null, preferred_number: null }) });
+  await withIdentity({ service: parent, simple: true, required: true }, async (view) => {
+    view.main.querySelector(`[data-identity-action="open"][data-identity-id="${CHILD_ID}"]`).click(); await settleIdentity();
+    t.equal(view.form().querySelector('label[for="identity-date_of_birth"]').textContent, "Date of birth (optional)");
+    t.equal(view.form().querySelector('label[for="identity-avatar"]').textContent, "Picture (optional)");
+    t.equal(view.form().querySelector("#identity-phone").getAttribute("aria-required"), null);
+    t.assert(view.form().querySelector("[data-identity-more]").contains(view.form().querySelector("#identity-date_of_birth")),
+      "the date of birth is under More details, as before");
+    submitIdentity(view.form()); await settleIdentity();
+    t.equal(parent.calls.update.length, 1, "saved with the name alone");
+  });
+  // The long page, and the short page with the rule off: nothing is read or listed, and the form is as it was.
+  for (const options of [{ required: true }, { simple: true }, { simple: true, required: false }, { simple: true, required: "yes" }]) {
+    const service = identityAsked({ id: SELF_ID, missing: ["phone"], leaguePhoto: false },
+      { load: async (id) => identityRow(id, { date_of_birth: null }) });
+    await withIdentity({ service, ...options }, async (view) => {
+      const what = JSON.stringify(options);
+      t.equal(identityMissingBox(view).hidden, true, what);
+      t.equal(service.reads.length, 0, what);
+      view.button("open").click(); await settleIdentity();
+      t.equal(view.form().querySelector('label[for="identity-phone"]').textContent, "Phone number (optional)", what);
+      submitIdentity(view.form()); await settleIdentity();
+      t.equal(service.calls.update.length, 1, what);
+    });
+  }
+});
+
+testAsync("[identity view] five things are asked for: at 360px the list of what is missing fits, and its button is a full touch target", async (t) => {
+  const service = identityAsked({ id: SELF_ID, missing: ["avatar", "date_of_birth", "phone", "preferred_number"], leaguePhoto: false });
+  await withIdentity({ service, simple: true, required: true }, async (view) => {
+    view.main.style.width = "360px";
+    t.assert(view.main.scrollWidth <= 360, `the page overflowed: ${view.main.scrollWidth}px`);
+    const button = identityMissingBox(view).querySelector("button");
+    t.assert(parseFloat(getComputedStyle(button).minHeight) >= 44, "the button is a full touch target");
+    button.click(); await settleIdentity();
+    t.assert(view.main.scrollWidth <= 360, `with the form open the page overflowed: ${view.main.scrollWidth}px`);
+  });
+});

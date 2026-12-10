@@ -11,7 +11,7 @@ import { sessionDeviceFromPage } from "./device.js";
 import { createAdminService } from "./admins.js";
 import { draftLoadFixtures } from "./drafts.js";
 import { createLeagueService } from "./league.js";
-import { FIXTURE_SOURCES, LEAGUE_LINK_ENABLED, LEAGUE_SOURCE, PASSWORD_SIGN_IN_ENABLED, SESSIONS_ENABLED,
+import { FIXTURE_SOURCES, LEAGUE_LINK_ENABLED, LEAGUE_SOURCE, PASSWORD_SIGN_IN_ENABLED, PROFILE_REQUIRED_ENABLED, SESSIONS_ENABLED,
   SESSION_FINISH_ENABLED, SESSION_PRESETS_ENABLED, SIGN_IN_CODE_ENABLED } from "../config.js";
 import { createPresetService } from "./presets.js";
 import { shareToolsFromPage } from "./share.js";
@@ -42,6 +42,7 @@ export function createApp({ root = document, session = defaultSession, loadClien
   signInCode = SIGN_IN_CODE_ENABLED, passwordSignIn = PASSWORD_SIGN_IN_ENABLED, leagueLink = LEAGUE_LINK_ENABLED,
   createLeague = (options) => createLeagueService({ fetcher: (url, init) => fetch(url, init), url: LEAGUE_SOURCE, ...options }),
   sessionPresets = SESSION_PRESETS_ENABLED, createPresets = createPresetService, sessionFinish = SESSION_FINISH_ENABLED,
+  profileRequired = PROFILE_REQUIRED_ENABLED,
   shareTools = () => shareToolsFromPage(globalThis, { poster: sessionPoster }) } = {}) {
   // The session screens are shown when they are switched on for everyone, or when this browser
   // asked to preview them (js/preview.js). Either way the database decides what an account may do.
@@ -118,6 +119,8 @@ export function createApp({ root = document, session = defaultSession, loadClien
       ? (password) => authFlow.setPassword(identityClient, password) : null;
     // With the session screens on, the page is the short one of the first version.
     return identityView(mainEl, { service, context, sessions: sessionsEnabled === true, simple: sessionsEnabled === true, league, setPassword,
+      // What every registered player is asked for: asked on the short page, where the switch is on.
+      required: sessionsEnabled === true && profileRequired === true,
       email: session.getSession()?.user?.email || "" });
   }
 

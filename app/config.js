@@ -41,6 +41,11 @@ export const SESSION_PRESETS_ENABLED = true;
 // one session. Nothing is removed: the screens and the database's functions are kept, and
 // setting this to true brings them back.
 export const SESSION_FINISH_ENABLED = false;
+// What the club asks of every registered player (the admins' decision of 2026-12-09): a name, a
+// picture, a date of birth, a phone number and a shirt number. With this on, My identity asks for
+// those five first, and does not save a person's own identity without them. The league's photo
+// of a player counts as their picture. Off, the form is as it was: only the name is required.
+export const PROFILE_REQUIRED_ENABLED = true;
 // Sign-in with a password, and creating an account with one. On since the try-out of December
 // 2026. The project must confirm new addresses ("Confirm email" on) and send its emails through
 // a mail service that delivers: app/sign-in.md, "Sign-in with a password".
