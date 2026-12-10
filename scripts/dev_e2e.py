@@ -43,7 +43,7 @@ except ImportError:   # a tree without the league's lists: the league journey is
 
 APP = "http://localhost:8080/app/"          # one of the three addresses sign-in is allowed from
 APP_ON = "http://localhost:8091/app/"       # a second copy, with the sessions switched on for everyone
-APP_LISTS = "http://localhost:8092/app/"    # a third copy, as shipped: the club's own lists are for registered players
+APP_LISTS = APP                             # the first copy, with the lists' rule as shipped while the Lists journey runs
 PROXY_PORT = 54399
 PROXY = f"https://127.0.0.1:{PROXY_PORT}"   # app/config.js accepts https only
 ZONE = "America/Los_Angeles"
@@ -534,11 +534,11 @@ def start_proxy(work, api):
     return process
 
 
-def build_site(target, key, sessions_on, passwords_on=False, lists=False):
+def build_site(target, key, sessions_on, passwords_on=False):
     """The repository as committed; app/config.js alone is pointed at the local stack.
-    `lists`: leave the rule that the club's own lists are for registered players as the tree ships
-    it. The first two copies switch it off: their journeys add names without an account to every
-    kind of list, as the app let them before the rule."""
+    Both copies start with the rule that the club's own lists are for registered players switched
+    off: the older journeys add names without an account to every kind of list, as the app let them
+    before the rule. The Lists journey switches it back to what the tree ships (lists_rule)."""
     for name in sh(["git", "ls-files", "-z"], cwd=ROOT).split("\0"):
         if name and (ROOT / name).is_file():
             (target / name).parent.mkdir(parents=True, exist_ok=True)
@@ -556,7 +556,7 @@ def build_site(target, key, sessions_on, passwords_on=False, lists=False):
                         f"export const PASSWORD_SIGN_IN_ENABLED = {'true' if passwords_on else 'false'};"))
     if FEATURES["profile_five"] and sessions_on:
         changes.append((r"export const PROFILE_REQUIRED_ENABLED = (?:false|true);", "export const PROFILE_REQUIRED_ENABLED = false;"))
-    if FEATURES["account_lists"] and not lists:
+    if FEATURES["account_lists"]:
         changes.append((r"export const ACCOUNT_LISTS_ENABLED = (?:false|true);", "export const ACCOUNT_LISTS_ENABLED = false;"))
     for pattern, replacement in changes:
         text, count = re.subn(pattern, lambda _match, value=replacement: value, text)
@@ -4905,11 +4905,28 @@ return { form: Boolean(form), folded: Boolean(form && form.closest('details[data
 """
 
 
+def lists_rule(c, shipped):
+    """Set the first copy's rule about the club's own lists: as the tree ships it, or off. The copy
+    is served from disk and never cached, so a page that is opened afterwards reads the new value."""
+    config = c.report.out.parent / "e2e-work" / "site" / "app" / "config.js"
+    as_shipped = re.search(r"export const ACCOUNT_LISTS_ENABLED = (false|true);", (ROOT / "app" / "config.js").read_text())[1]
+    value = as_shipped if shipped else "false"
+    text, count = re.subn(r"export const ACCOUNT_LISTS_ENABLED = (?:false|true);", f"export const ACCOUNT_LISTS_ENABLED = {value};", config.read_text())
+    if count != 1:
+        raise RuntimeError("the first copy's app/config.js has no ACCOUNT_LISTS_ENABLED line")
+    config.write_text(text)
+    return value
+
+
 def lists_journey(c):
     """The app as shipped: a game, a training and the club's own teams are for registered players;
     a name without an account is for another club's team."""
-    r, v, a = c.report, c.phone("lists visitor"), c.phone("lists account")
+    r = c.report
     own, visiting = NEXT_PICKUP, "Pickup with visitors"
+    rule = lists_rule(c, True)
+    print("     (for this journey the first copy of the app has ACCOUNT_LISTS_ENABLED = " + rule + ", as the tree ships it)")
+    # Two phones that open the app for the first time, after the switch: they read the shipped value.
+    v, a = c.phone("lists visitor"), c.phone("lists account")
 
     def to_page(b, title, lang="en"):
         b.get(APP_LISTS + f"?lang={lang}#/sessions")
@@ -4917,6 +4934,7 @@ def lists_journey(c):
         return open_session(c, b, title)
 
     def own_list():
+        r.note("for this journey the first copy of the app has ACCOUNT_LISTS_ENABLED = " + rule + ", as the tree ships it")
         key = to_page(v, own)
         seen = v.js(LISTS_JS)
         r.note("a visitor on a pickup of the club's own teams: " + json.dumps(seen, ensure_ascii=False))
@@ -5001,6 +5019,7 @@ def lists_journey(c):
         r.check(not left, "text of the page is still English for a Chinese reader: " + " / ".join(left[:6]))
         v.get(APP_LISTS + "?lang=en#/sessions")
     r.step("The two sentences in Chinese", v, in_chinese, full=True)
+    lists_rule(c, False)
 
 
 JOURNEYS = [("Organiser", "An organiser signs in with the email link and sets the club up", organiser, (), "sessions"),
@@ -5046,13 +5065,6 @@ def run(stack, out):
             # The first copy has sign-in with a password on; the second is as shipped, with the sessions on.
             build_site(work / name, facts["key"], on, passwords_on=not on)
             serve(work / name, port)
-        if FEATURES["account_lists"]:
-            # The third copy is the app as it ships: passwords on, and the lists' rule on.
-            (work / "site-lists").mkdir()
-            build_site(work / "site-lists", facts["key"], False, passwords_on=True, lists=True)
-            shipped = (work / "site-lists" / "app" / "config.js").read_text()
-            print("site: site-lists ships the lists' rule", "ON" if "export const ACCOUNT_LISTS_ENABLED = true;" in shipped else "OFF")
-            serve(work / "site-lists", 8092)
         children.append(start_chromedriver(9515))
         c = Ctx(report, facts, "http://127.0.0.1:9515", chrome)
         warm_up(c)
