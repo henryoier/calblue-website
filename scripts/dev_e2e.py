@@ -118,6 +118,7 @@ FEATURES = {
     "league_shared": _has("supabase/migrations/0015_league_template.sql"),        # a league player can be picked by any number of accounts
     "text_links": _has("app/js/sessions.js", "sessionTextParts"),                 # a web address typed as the address or in the notes is a link
     "delete_cancelled": _has("app/views/pickup.js", 'act("delete", "Delete game")'),   # a cancelled session can be deleted
+    "archive_deleted": _has("app/views/pickup.js", "kept as archived"),              # ... and deleting archives it (0017): kept, shown to nobody
 }
 # The words of the list's link for someone with no name yet, in Chinese.
 GO_ZH = "报名" if FEATURES["sessions_first"] else "填上你的名字"
@@ -2586,6 +2587,11 @@ def weekly(c):
                      "(select count(*) from public.game_registrations where game_id = '{0}') || ' sign-ups | ' || "
                      "(select count(*) from public.session_teams where game_id = '{0}') || ' teams | ' || "
                      "(select count(*) from public.players) || ' players in all'").format(training)
+        if FEATURES["archive_deleted"]:
+            state_sql += " || ' | archived: ' || coalesce((select (archived_at is not null)::text from public.games where id = '{0}'), 'no such session')".format(training)
+        sentence = ("After this nobody sees the game: it is on no list and its page does not open. The game and its sign-up list are kept as archived. No screen brings it back."
+                    if FEATURES["archive_deleted"] else
+                    "This removes the game and its sign-up list for good. It cannot be undone. Players and their accounts are not touched.")
 
         def delete_cancelled():
             nav(c, b, "#/manage/pickup")
@@ -2609,8 +2615,7 @@ def weekly(c):
             r.check(before.startswith("1 session | ") and int(before.split(" | ")[1].split()[0]) >= 1,
                     "the cancelled training should still be there with the member's sign-up before it is deleted")
             r.check(step["heading"] == "Delete game: Tuesday training", "the step does not name the session it deletes")
-            r.check("This removes the game and its sign-up list for good. It cannot be undone. Players and their accounts are not touched." in step["text"],
-                    "the step does not say what deleting does: " + step["text"][:200])
+            r.check(sentence in step["text"], "the step does not say what deleting does: " + step["text"][:200])
             r.check(step["buttons"] == ["Confirm deletion", "Go back without changing the game"] and not step["reason"],
                     "the step should have Confirm deletion and Go back, and ask for no reason")
             r.check(c.sql(state_sql) == before, "opening the step changed something in the database")
@@ -2620,16 +2625,33 @@ def weekly(c):
             b.wait("return !document.querySelector(`[data-pickup-row=\"${arguments[0]}\"]`)", 20, "the cancelled session's card to be gone", args=(training,))
             after = c.sql(state_sql)
             r.note("after, in the database: " + after)
-            r.check(after.startswith("0 session | 0 sign-ups | 0 teams | ") and after.split(" | ")[-1] == before.split(" | ")[-1],
-                    "the session, its sign-ups and its teams should be gone, and every player still there")
-            logged = c.sql("select count(*) || ' | by the organiser: ' || coalesce(bool_and(a.actor_id = (select u.id from auth.users u where u.email = '" + ORGANISER + "'))::text, 'nobody')"
-                           " || ' | ' || coalesce(max(a.before ->> 'title'), '-') || ' | ' || coalesce(max(a.before ->> 'status'), '-')"
-                           " from public.audit_log a where a.table_name = 'games' and a.action = 'delete' and a.row_id = '" + training + "'")
-            r.note("the audit log, for that session: " + logged)
-            r.check(logged == "1 | by the organiser: true | Tuesday training | cancelled", "the audit log should hold one entry: who deleted the session, and what it was")
+            if FEATURES["archive_deleted"]:
+                # Deleting archives: the session, its sign-ups and its teams are all there, and the session is marked.
+                r.check(before.endswith(" | archived: false") and after == before.replace(" | archived: false", " | archived: true"),
+                        "the session should be kept with its sign-ups and its teams, marked archived, and nothing else changed")
+                logged = c.sql("select count(*) || ' | by the organiser: ' || coalesce(bool_and(a.actor_id = (select u.id from auth.users u where u.email = '" + ORGANISER + "'))::text, 'nobody')"
+                               " || ' | ' || coalesce(max(a.before ->> 'title'), '-') || ' | ' || coalesce(max(a.after ->> 'status'), '-')"
+                               " || ' | archived before: ' || coalesce(bool_or(a.before ->> 'archived_at' is not null)::text, '-')"
+                               " || ' | archived after: ' || coalesce(bool_and(a.after ->> 'archived_at' is not null)::text, '-')"
+                               " from public.audit_log a where a.table_name = 'games' and a.action = 'update' and a.row_id = '" + training + "'")
+                r.note("the audit log, for that session: " + logged)
+                r.check(logged == "1 | by the organiser: true | Tuesday training | cancelled | archived before: false | archived after: true",
+                        "the audit log should hold one entry: who archived the session, and the session before and after")
+                removed = c.sql("select count(*) from public.audit_log a where a.action = 'delete' and a.table_name = 'games'")
+                r.check(removed == "0", "the audit log says a session was removed")
+            else:
+                r.check(after.startswith("0 session | 0 sign-ups | 0 teams | ") and after.split(" | ")[-1] == before.split(" | ")[-1],
+                        "the session, its sign-ups and its teams should be gone, and every player still there")
+                logged = c.sql("select count(*) || ' | by the organiser: ' || coalesce(bool_and(a.actor_id = (select u.id from auth.users u where u.email = '" + ORGANISER + "'))::text, 'nobody')"
+                               " || ' | ' || coalesce(max(a.before ->> 'title'), '-') || ' | ' || coalesce(max(a.before ->> 'status'), '-')"
+                               " from public.audit_log a where a.table_name = 'games' and a.action = 'delete' and a.row_id = '" + training + "'")
+                r.note("the audit log, for that session: " + logged)
+                r.check(logged == "1 | by the organiser: true | Tuesday training | cancelled", "the audit log should hold one entry: who deleted the session, and what it was")
             scroll_settled(b)
             b.shot(r.out / "delete-done.png")
-        r.step("Delete the cancelled training: the step says what goes and what stays; the card, its sign-ups and its teams are gone, the players are not",
+        r.step("Delete the cancelled training: the step says nobody will see it and that it is kept; its card is gone, and the database keeps it, archived, with its sign-ups"
+               if FEATURES["archive_deleted"] else
+               "Delete the cancelled training: the step says what goes and what stays; the card, its sign-ups and its teams are gone, the players are not",
                b, delete_cancelled, full=True)
 
         def member_after_delete():
@@ -2646,6 +2668,25 @@ def weekly(c):
             r.check(not m.exists("[data-session-facts]") and not m.exists('[aria-labelledby="session-sign-up-title"] button'),
                     "the page of a deleted session still shows the session or a button")
         r.step("The member no longer finds the training: it is off their list, and its page says it is not available", m, member_after_delete, full=True)
+
+        if FEATURES["archive_deleted"]:
+            def organiser_after_delete():
+                b.get(APP + "#/manage/pickup")
+                b.reload()
+                b.wait("return Boolean(document.querySelector('[data-pickup-list] .app-pickup-row'))", 30, "Manage sessions after a reload")
+                titles = b.js("return [...document.querySelectorAll('.app-pickup-row h3')].map((x) => x.textContent.trim())")
+                r.note("Manage sessions after a reload: " + " / ".join(titles))
+                r.check("Tuesday training" not in titles, "the deleted training is back on Manage sessions after a reload")
+                b.get(APP + f"#/sessions/{training}")
+                said = b.wait("const e = document.querySelector('.app-sessions [data-sessions-error]:not([hidden])'); return e ? e.textContent.trim() : ''", 20,
+                              "the page to say that the session is not there")
+                r.note("the deleted session's page, for the organiser who is an admin: " + said)
+                r.check(said == "This session is not available. It may have been removed.", "an admin still opens the page of a deleted session")
+                kept = c.sql(state_sql)
+                r.note("in the database, still: " + kept)
+                r.check(kept.endswith(" | archived: true") and kept.startswith("1 session | "), "the archived session should still be in the database")
+            r.step("After a reload the organiser, who is an admin, does not find it either: not on Manage sessions, not by its address; the database still has it",
+                   b, organiser_after_delete, full=True)
 
 
 FIELD_JS = ("const f = document.querySelector(arguments[0]); return { keyboard: document.activeElement === f, text: f.value, off: f.disabled,"
