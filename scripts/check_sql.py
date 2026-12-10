@@ -31,7 +31,8 @@ BIRTH = "0009_date_of_birth.sql"
 DETAILS = "0010_player_details.sql"
 OUTSIDE = "0011_outside_teams.sql"
 OPPONENT = "0012_opponent_address.sql"
-LANDED_TARGETS = (CORE, MONEY, POLICIES, VERIFICATION, PICKUP, SESSIONS, LEAGUE, PRESETS, BIRTH, DETAILS, OUTSIDE, OPPONENT)
+NAMES = "0013_names_outside.sql"
+LANDED_TARGETS = (CORE, MONEY, POLICIES, VERIFICATION, PICKUP, SESSIONS, LEAGUE, PRESETS, BIRTH, DETAILS, OUTSIDE, OPPONENT, NAMES)
 CORE_TABLES = {
     "profiles", "players", "venues", "clubs", "teams", "competitions",
     "games", "role_grants", "competition_registrations", "game_registrations",
@@ -1045,6 +1046,70 @@ def opponent_checks(scan, problems):
         problems.append(f"{OPPONENT}: a preset must not keep an opponent")
 
 
+# 0013: one private helper and the bodies of three released functions. A name without an account
+# takes a place only in another club's team; the queue and the choice of a team follow. No table,
+# no column, no privilege. The admins' functions are not in it.
+NAMES_CONTRACT = {
+    "helpers": {"session_team_for(uuid,boolean)"},
+    "invoker": set(),
+    "calls": set(),
+    "replaced": {"session_fill_teams(uuid)": "definer", "promote_from_waitlist(uuid)": "definer",
+                 "sign_up_by_name(uuid,text,uuid,text,uuid)": "definer"},
+    "ddl": (),
+}
+
+
+def names_checks(scan, problems):
+    """What 0013 must hold to: a name is refused on the club's own lists, nobody on a list is
+    dropped, a session without teams moves its queue as released, and the brakes stay."""
+    bodies = {}
+    for start, end, statement in statements(scan):
+        function = matches(FUNCTION, statement)
+        if function:
+            bodies[function_signature(function[1], function[2], declaration=True)] = re.sub(
+                r"\s+", " ", scan.comments_removed[start:end])
+    by_name, queue = "sign_up_by_name(uuid,text,uuid,text,uuid)", "promote_from_waitlist(uuid)"
+    rules = (
+        ("session_team_for(uuid,boolean)", "and (t.outside or not p_named)", 1,
+         "must offer a name another club's team only"),
+        ("session_team_for(uuid,boolean)", "order by (t.outside and not p_named), t.capacity - held.taken desc, t.slot, t.created_at, t.id", 1,
+         "must give an account the club's own teams first, then the team with the most room"),
+        ("session_team_for(uuid,boolean)", "where t.game_id = p_session and held.taken < t.capacity", 1,
+         "must offer only a team of the session that has a free place"),
+        ("session_fill_teams(uuid)", "target := public.session_team_for(p_session, pending.named);", 1,
+         "must ask the helper for each player's team"),
+        ("session_fill_teams(uuid)", "if target is null and pending.named then target := public.session_team_for(p_session, false); end if;", 1,
+         "must place a name that already holds a place as before, when no other club's team has room"),
+        (queue, "if exists (select 1 from public.session_teams t where t.game_id = p_game) then", 1,
+         "must keep its new part to sessions that have teams"),
+        (queue, "then name_team is not null else own_team is not null end", 1,
+         "must move in only a waiter who may take the place that opened"),
+        (queue, "session_team_id = case when is_named then name_team else own_team end", 1,
+         "must give the waiter it moves in a team of the right kind"),
+        (queue, "order by registered_at, id limit 1 for update skip locked;", 1,
+         "must keep the released choice for a session without teams"),
+        (queue, "if taken >= cap then return null; end if;", 1, "must never move anyone into a full session"),
+        (by_name, "raise exception 'session_account_required' using errcode = '42501';", 2,
+         "must refuse a name on a list of the club's own, for a new sign-up and for a move"),
+        (by_name, "if not exists (select 1 from public.session_teams t where t.game_id = p_session and t.outside) or (p_team is not null and team_outside is not true) then", 1,
+         "must refuse a name where no team is another club's, and in a team that is the club's own"),
+        (by_name, "seat_team := public.session_team_for(p_session, true);", 1,
+         "must choose another club's team for a name that names none"),
+        (by_name, "if p_team is null or p_team is not distinct from existing.session_team_id then return public.session_sign_up_result(existing.id); end if;", 1,
+         "must answer a repeated sign-up with the sign-up there is"),
+        (by_name, "raise exception 'session_busy' using errcode = 'P0001';", 1, "must keep the brakes against a flood of names"),
+        (by_name, "if known <> phone_hash then raise exception 'session_forbidden' using errcode = '42501'; end if;", 1,
+         "must keep a name to the phone that added it"),
+    )
+    for signature, needle, wanted, rule in rules:
+        if bodies.get(signature, "").count(needle) != wanted:
+            problems.append(f"{NAMES}: {signature} {rule}")
+    # Nothing in it takes a player off a list, and nothing in it writes money.
+    for signature, body in bodies.items():
+        if re.search(r"\bdelete\s+from\b|status\s*=\s*'cancelled'|public\.charges|public\.payments", body):
+            problems.append(f"{NAMES}: {signature} must not take a player off a list or touch what anyone owes")
+
+
 def additive_checks(name, scan, problems, contract):
     """Bounded checks for a migration that adds functions for signed-in accounts to released tables.
 
@@ -1393,7 +1458,8 @@ def check_migrations(migrations, required_targets=LANDED_TARGETS):
                      else "date of birth" if target == BIRTH
                      else "player details" if target == DETAILS
                      else "outside teams" if target == OUTSIDE
-                     else "opponent and address" if target == OPPONENT else target)
+                     else "opponent and address" if target == OPPONENT
+                     else "names outside" if target == NAMES else target)
             problems.append(f"{target}: required {stage} migration is missing")
     seen, all_rls = set(), set()
     for name, sql in sorted(migrations.items()):
@@ -1454,6 +1520,9 @@ def check_migrations(migrations, required_targets=LANDED_TARGETS):
         if name == OPPONENT:
             additive_checks(name, scan, problems, OPPONENT_CONTRACT)
             opponent_checks(scan, problems)
+        if name == NAMES:
+            additive_checks(name, scan, problems, NAMES_CONTRACT)
+            names_checks(scan, problems)
     if POLICIES in migrations:
         for table in sorted(seen - all_rls):
             problems.append(f"{POLICIES}: public.{table} never has row-level security enabled")

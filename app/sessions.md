@@ -385,10 +385,14 @@ those two kinds (`sessionPhoto`).
 Clearing the browser's storage loses the secret: the names stay on their lists, and only an
 admin can take them off. A name added this way has no account, so its fee reaches nobody's bill.
 
-Both rules, the finished profile and the lists of registered players, are the pages' rules for
-now. The database still accepts a sign-up from any account that has a player, and a typed name on
-any list; its own rules come with the migrations that follow 0011. An admin can still add anyone
-to any list from the session's roster.
+The lists of registered players are the database's rule too, since migration 0013
+([its guide](../supabase/0013-names-outside.md)): it refuses a name without an account on a list of
+the club's own (`session_account_required`), gives a name that names no team another club's team,
+and moves in from the waitlist the earliest waiter who may take the place that opened. Nobody who
+was on a list is taken off it.
+
+The finished profile is the pages' rule only: the database accepts a sign-up from any account that
+has a player. An admin can still add anyone to any list from the session's roster.
 
 ## Sharing a session
 

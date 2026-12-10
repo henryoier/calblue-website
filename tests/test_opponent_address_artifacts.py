@@ -73,10 +73,10 @@ class OpponentAddressArtifactTest(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(hashlib.sha256((ROOT / "supabase/migrations" / name).read_bytes()).hexdigest(), digest)
 
-    def test_generator_and_linter_agree_on_twelve_migrations(self):
+    def test_generator_and_linter_agree_on_thirteen_migrations(self):
         generated = build_migrations.build()
         self.assertEqual(tuple(generated), check_sql.LANDED_TARGETS)
-        self.assertEqual(len(generated), 12)
+        self.assertEqual(len(generated), 13)
         self.assertEqual(generated[NAME], self.sql)
         self.assertEqual(build_migrations.PLAN[NAME][1], [19])
         self.assertEqual(check_sql.check_migrations(generated), [])
@@ -220,7 +220,7 @@ class OpponentAddressArtifactTest(unittest.TestCase):
         self.assertEqual(len(re.findall(r"```sql\n", guide)), 2, "the guide gives a preflight and a check, and no other SQL")
         self.assertIn("(migrations/0012_opponent_address.sql)", index)
         self.assertIn("0012-opponent-address.md", index)
-        self.assertTrue(re.search(r"\*\*0001 through 0012\*\*", index))
+        self.assertTrue(re.search(r"\*\*0001 through 0013\*\*", index))
 
 
 if __name__ == "__main__":

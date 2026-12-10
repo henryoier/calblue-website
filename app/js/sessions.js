@@ -755,8 +755,9 @@ export function createSessionService({ client, isCurrent = () => true, device = 
   // Database refusals, by the names migration 0006 raises.
   function refusal(error) {
     if (!error) return null;
-    // A name without an account on a list that is for registered players (the migration that
-    // follows 0011 raises it; until then the pages do not offer the button).
+    // A name without an account on a list that is for registered players. Migration 0013 raises
+    // it; the pages do not offer the button, so it is met only by a page that was open while a
+    // session's teams changed.
     if (error.message === "session_account_required") return "account_required";
     if (error.code === "42501") return "access_denied";
     if (error.code === "22023") return "invalid_session";
