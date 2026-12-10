@@ -2212,6 +2212,16 @@ def run_session(c):
         r.step("Finish the session: see who played and who is charged, then write it", b, finish, full=True)
 
     def attendance():
+        # Where the database holds names to other clubs' teams, both teams of this pickup were ticked as other
+        # clubs', and everybody on it would owe nothing. For the report one of them, White, is the club's own
+        # again, as if the organiser had unticked it: the report follows whose a team is now, so the page has
+        # players who owe for the session and players who do not. It is put back when the report has been read.
+        mixed = FEATURES["report_outside"] and FEATURES["names_db"]
+        if mixed:
+            c.sql(f"update public.session_teams set outside = false where game_id = '{pickup}' and name = 'White'")
+            r.note("in SQL, for this step: White is the club's own team again, Black stays another club's; the teams now: "
+                   + c.sql(f"select string_agg(name || case when outside then ' (another club''s)' else ' (the club''s own)' end, ', ' order by slot) "
+                           f"from public.session_teams where game_id = '{pickup}'"))
         nav(c, b, "#/admin/attendance")
         b.click('[data-report-form] button[type="submit"]')
         b.wait("return [...document.querySelectorAll('.app-sessions h2')].some((h) => h.textContent.trim() === 'By player')", 25, "the attendance tables")
@@ -2252,6 +2262,9 @@ def run_session(c):
                 r.note("the table's columns: " + ", ".join(columns) + " · each player's sessions in other clubs' teams and total played: "
                        + " / ".join(f"{name}: {away or '-'} of {total}" for name, away, total in shown))
                 r.check(("Other clubs' teams" in columns) == (away_total > 0), "the column for other clubs' teams should be there exactly when somebody played in one")
+                if mixed:
+                    r.check(any(own for own, _ in owed.values()) and any(away for _, away in owed.values()),
+                            "the report should have players on the club's own list and players in another club's team: " + json.dumps(owed))
                 if away_total:
                     note = b.text("[data-report-outside-note]") or ""
                     r.note("the page says: " + note)
@@ -2268,6 +2281,8 @@ def run_session(c):
             r.note("the fee list in the database after typing: " + still)
             r.check("pickup 8" in still, "a price typed on the Attendance page changed the fee list")
         act(c, b, lambda: b.click('[data-report-download="players"]'), "downloaded")
+        if mixed:
+            c.sql(f"update public.session_teams set outside = true where game_id = '{pickup}' and name = 'White'")
     r.step("Read the attendance report" + (": what each player owes, at the fee list's prices and at a typed price" if FEATURES["attendance_due"] else "") + " and download it", b, attendance, full=True)
 
     def to_finish():
