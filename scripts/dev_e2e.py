@@ -2815,7 +2815,12 @@ def switched_on(c):
         r.note("the first session of the list starts " + str(b.js("const e = document.querySelector('[data-session-row]');"
                " return e ? Math.round(e.getBoundingClientRect().top + window.scrollY) : null")) + " px down")
         if "sessions" in c.done:
-            r.check(len(rows) >= 2, "sessions are published but the list does not show them")
+            # The list had two sessions here: next week's pickup, and the training that was called off. Where a
+            # cancelled session can be deleted, the Weekly journey deleted that training, and one is left.
+            deleted = FEATURES["delete_cancelled"] and "weekly" in c.done
+            r.check(len(rows) >= (1 if deleted else 2), "sessions are published but the list does not show them")
+            if deleted:
+                r.check(not any("Tuesday training" in row for row in rows), "the training that was deleted is still on a visitor's list")
             fielded = [row for row in rows if "Fair Oaks Park Field 2" in row]
             r.check(fielded and not any("to be confirmed" in row for row in fielded),
                     "a session with a field label does not show it as the place: " + " / ".join(rows))
