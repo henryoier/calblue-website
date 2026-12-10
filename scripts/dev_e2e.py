@@ -110,6 +110,7 @@ FEATURES = {
     "profile_gate": _has("app/views/sessions.js", "data-session-profile-needed"),  # signing up asks for a finished player profile
     "outside_teams": _has("app/views/pickup.js", "data-team-outside"),  # a team of a session can be marked as another club's
     "account_lists": _has("app/config.js", "ACCOUNT_LISTS_ENABLED"),  # the club's own lists are for registered players
+    "opponent_address": _has("app/views/pickup.js", "PICKUP_SESSION_INPUTS"),  # a session's opponent and address
 }
 # The words of the list's link for someone with no name yet, in Chinese.
 GO_ZH = "报名" if FEATURES["sessions_first"] else "填上你的名字"
@@ -1327,7 +1328,7 @@ def local(day_offset, hour, minute):
     return f"{day.isoformat()}T{hour:02d}:{minute:02d}"
 
 
-def create_session(c, b, kind, title, day_offset, teams=(), field="Fair Oaks Park Field 2", kit=None, notes=None):
+def create_session(c, b, kind, title, day_offset, teams=(), field="Fair Oaks Park Field 2", kit=None, notes=None, opponent=None, address=None):
     b.click('[data-pickup-action="new"]')
     b.find("[data-pickup-form]")
     b.select('[data-pickup-form] [name="game_type"]', kind)
@@ -1381,6 +1382,11 @@ def create_session(c, b, kind, title, day_offset, teams=(), field="Fair Oaks Par
         b.type(form + '[name="kit_color"]', kit)
     if notes:
         b.type(form + '[name="notes"]', notes)
+    # Who the game is against, and an address for this one session: both under "More options".
+    if opponent:
+        b.type(form + '[name="opponent"]', opponent)
+    if address:
+        b.type(form + '[name="address"]', address)
     b.click('[data-pickup-form] button[type="submit"]')
     pickup_wait(c, b, "Draft saved")
 
@@ -4559,7 +4565,9 @@ def presets_journey(c):
         def visiting_team():
             b.get(APP + "?preview=sessions&lang=en#/manage/pickup")
             b.wait("return document.querySelector('.app-presets')?.getAttribute('aria-busy') === 'false'", 30, "Manage sessions")
-            create_session(c, b, "pickup", visiting, 12, teams=(("Blue", 2), ("Visitors", 2, True)))
+            typed = FEATURES["opponent_address"]
+            create_session(c, b, "pickup", visiting, 12, teams=(("Blue", 2), ("Visitors", 2, True)),
+                           opponent="Invented Rovers" if typed else None, address="12 Invented Road" if typed else None)
             line = b.js("const row = [...document.querySelectorAll('.app-pickup-row')].find((r) => r.querySelector('h3')?.textContent.trim() === arguments[0]);"
                         " return row?.querySelector('[data-pickup-teams-line]')?.textContent.trim() || ''", visiting)
             r.note("on Manage sessions the draft says: " + line)
@@ -4577,6 +4585,14 @@ def presets_journey(c):
             seen = b.js(teams_js)
             r.note("the session's page lists its teams: " + "; ".join(seen))
             r.check(seen == ["Blue (0 of 2)", "Visitors (0 of 2) | Another club's team"], "the page does not say which team is another club's")
+            if FEATURES["opponent_address"]:
+                listed = b.js("return Object.fromEntries([...document.querySelectorAll('[data-session-facts] dt')]"
+                              ".map((name) => [name.textContent.trim(), (name.nextElementSibling?.textContent || '').replace(/\\s+/g, ' ').trim()]))")
+                r.note("what the page lists: " + json.dumps(listed, ensure_ascii=False))
+                r.check(listed.get("Opponent") == "Invented Rovers", "the session's page does not list the opponent that was typed")
+                r.check(listed.get("Address") == "12 Invented Road", "the session's page does not list the address that was typed")
+                order = list(listed)
+                r.check(order.index("Opponent") < order.index("Where") < order.index("Address"), "the opponent, the place and the address are not in that order: " + ", ".join(order))
             b.shot(r.out / "outside-session.png", True)
             key = c.ids[visiting]
             b.get(APP + f"?preview=sessions&lang=zh#/sessions/{key}")
