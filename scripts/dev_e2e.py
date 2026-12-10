@@ -112,6 +112,7 @@ FEATURES = {
     "account_lists": _has("app/config.js", "ACCOUNT_LISTS_ENABLED"),  # the club's own lists are for registered players
     "opponent_address": _has("app/views/pickup.js", "PICKUP_SESSION_INPUTS"),  # a session's opponent and address
     "gather_first": _has("app/views/pickup.js", 'const PICKUP_FIRST_INPUTS = ["title", "field_label", "gather_time"'),  # when to be there stands with the kick-off
+    "names_db": _has("supabase/migrations/0013_names_outside.sql"),              # the database refuses a name without an account on the club's own lists
 }
 # The words of the list's link for someone with no name yet, in Chinese.
 GO_ZH = "报名" if FEATURES["sessions_first"] else "填上你的名字"
@@ -1640,7 +1641,11 @@ def organiser(c):
     r.step("Create a training session and publish it", b, training, full=True)
 
     def pickup():
-        create_session(c, b, "pickup", "Thursday pickup", 1, teams=(("Black", 2), ("White", 2)), kit="Black or white")
+        if FEATURES["names_db"]:
+            r.note("the database holds a name without an account to other clubs' teams: both teams of this pickup are ticked as another club's, "
+                   "so that the journeys about names run on it")
+        whose = (True,) if FEATURES["names_db"] else ()
+        create_session(c, b, "pickup", "Thursday pickup", 1, teams=(("Black", 2) + whose, ("White", 2) + whose), kit="Black or white")
         publish(c, b, "Thursday pickup")
     r.step("Create a pickup with two teams of two and publish it", b, pickup, full=True)
 
@@ -2026,14 +2031,37 @@ def guests(c):
         r.note("this phone's names on the game's page: " + " / ".join(lines))
         r.note("buttons for a new name: " + ", ".join(one.js("return [...document.querySelectorAll('[data-session-name-form] button')].map((x) => x.textContent.trim())")))
         alpha = c.ids.get("Guest Alpha")
-        if r.check(one.exists(f'[data-session-action="sign_up"][data-player-id="{alpha}"]'),
-                   "the phone does not offer its remembered name “Guest Alpha” a sign-up button on another session"):
+        if FEATURES["names_db"]:
+            # This copy of the app has the pages' rule switched off, so the page still offers the name a button.
+            # The database is asked, and refuses: a game is the club's own list.
+            before = people_on_page(one)
+            if r.check(one.exists(f'[data-session-action="sign_up"][data-player-id="{alpha}"]'),
+                       "with the pages' rule off, the phone does not offer its remembered name a sign-up button"):
+                fine, text = act(c, one, lambda: one.click(f'[data-session-action="sign_up"][data-player-id="{alpha}"]'))
+                r.check(not fine and text == "This list is for registered players. Sign in to sign up.",
+                        "the database did not refuse a name without an account on the game's list: " + text)
+            one.reload()
+            one.wait("return !(document.querySelector('[data-session-body]')?.getAttribute('aria-busy') === 'true') && Boolean(document.querySelector('#session-title'))", 20, "the game's page again")
+            after = people_on_page(one)
+            r.note("who's coming, before and after the refusal: " + json.dumps(before) + " / " + json.dumps(after))
+            r.check(before == after and not any("Guest Alpha" in name for names in after.values() for name in names), "the refused name is on the game's list")
+            # The member, who has an account, signs up for the game: its list is not empty in what follows.
+            member_phone = c.phone("member")
+            member_phone.get(APP + "?preview=sessions#/sessions")
+            member_phone.wait("return document.querySelectorAll('[data-session-row]').length", 30, "the list, for the member")
+            open_session(c, member_phone, c.ids["game"])
+            act(c, member_phone, lambda: member_phone.click('[data-session-action="sign_up"]'), "You're in")
+            r.note("who's coming, after the member signed up: " + json.dumps(people_on_page(member_phone)))
+        elif r.check(one.exists(f'[data-session-action="sign_up"][data-player-id="{alpha}"]'),
+                     "the phone does not offer its remembered name “Guest Alpha” a sign-up button on another session"):
             act(c, one, lambda: one.click(f'[data-session-action="sign_up"][data-player-id="{alpha}"]'), "Guest Alpha is in")
         else:
             add_name(c, one, "Guest Alpha", None, "Guest Alpha is in")
-        r.note("who's coming: " + json.dumps(people_on_page(one)))
+        if not FEATURES["names_db"]:
+            r.note("who's coming: " + json.dumps(people_on_page(one)))
         r.note("fee line: " + (one.js("return [...document.querySelectorAll('#app header p')].map((p) => p.textContent.trim()).find((t) => /fee/i.test(t)) || ''") or ""))
-    r.step("The first phone signs up for the weekend game: a plain list", one, game, full=True)
+    r.step("The weekend game is the club's own list: the database refuses the phone's remembered name, and the member signs up" if FEATURES["names_db"]
+           else "The first phone signs up for the weekend game: a plain list", one, game, full=True)
 
 
 CHECKIN_ID_JS = ("const row = [...document.querySelectorAll('[data-checkin-row]')].find((x) => x.querySelector('[data-checkin-line], p').textContent.includes(arguments[0]));"
@@ -4945,6 +4973,10 @@ def lists_journey(c):
     a name without an account is for another club's team."""
     r = c.report
     own, visiting = NEXT_PICKUP, "Pickup with visitors"
+    if FEATURES["names_db"]:
+        # Next week's pickup was copied from the pickup whose teams are both ticked as other clubs'. For this
+        # journey it is a pickup of the club's own teams again; the names on it stay where they are.
+        c.sql("update public.session_teams t set outside = false from public.games g where g.id = t.game_id and g.status = 'published' and g.title = '" + own + "'")
     rule = lists_rule(c, True)
     print("     (for this journey the first copy of the app has ACCOUNT_LISTS_ENABLED = " + rule + ", as the tree ships it)")
     # Two phones that open the app for the first time, after the switch: they read the shipped value.
@@ -5041,6 +5073,50 @@ def lists_journey(c):
         r.check(not left, "text of the page is still English for a Chinese reader: " + " / ".join(left[:6]))
         v.get(APP_LISTS + "?lang=en#/sessions")
     r.step("The two sentences in Chinese", v, in_chinese, full=True)
+
+    def asked_directly():
+        # Past the pages: the database's own answer to a visitor who asks it for a place by name.
+        key = c.facts["key"]
+        headers = {"apikey": key, "Authorization": "Bearer " + key}
+        device = "e" * 43
+        ids = dict(row.split("|") for row in c.sql(
+            "select g.title || ':' || coalesce(t.name, '') || '|' || coalesce(t.id::text, g.id::text) from public.games g"
+            " left join public.session_teams t on t.game_id = g.id where g.status = 'published' and g.title in ('" + own + "', '" + visiting + "')").splitlines())
+        sessions = dict(row.split("|") for row in c.sql(
+            "select title || '|' || id from public.games where status = 'published' and title in ('" + own + "', '" + visiting + "')").splitlines())
+        r.note("the sessions asked about: " + ", ".join(sorted(sessions)) + "; their teams: " + ", ".join(sorted(name for name in ids if not name.endswith(":"))))
+        count = lambda: c.sql("select count(*) from public.game_registrations r join public.session_guests g on g.player_id = r.player_id"
+                              " where r.status in ('registered','waitlisted')") + " | players " + c.sql("select count(*) from public.players")
+        before = count()
+
+        def ask(title, team, name):
+            player = c.sql("select gen_random_uuid()")
+            body = {"p_session": sessions[title], "p_device": device, "p_player": player, "p_name": name,
+                    "p_team": ids.get(f"{title}:{team}") if team else None}
+            status, answer = fetch(c.facts["api"] + "/rest/v1/rpc/sign_up_by_name", "POST", body, headers)
+            try:
+                answer = json.loads(answer)
+            except ValueError:
+                answer = {"text": str(answer)[:120]}
+            said = answer.get("message") or answer.get("status") or str(answer)[:120]
+            r.note(f"asked for “{name}” on “{title}”" + (f", team {team}" if team else ", no team named") + f": HTTP {status}, {said}")
+            return status, answer
+
+        for title, team in ((own, None), (own, "Black"), (visiting, "Blue")):
+            status, answer = ask(title, team, "Guest Direct")
+            r.check(status in (401, 403) and answer.get("message") == "session_account_required" and answer.get("code") == "42501",
+                    f"the database did not refuse a name on “{title}”" + (f", team {team}" if team else "") + ": " + str(answer)[:160])
+        r.check(count() == before, "a refused name left something behind: " + before + " -> " + count())
+        # Another club's team takes a name asked for this way too, and the name can be taken off again.
+        status, answer = ask(visiting, "Visitors", "Guest Direct")
+        r.check(status == 200 and answer.get("status") == "registered" and answer.get("team_id") == ids.get(f"{visiting}:Visitors"),
+                "the database did not give a name a place in another club's team: " + str(answer)[:160])
+        if status == 200:
+            status, answer = fetch(c.facts["api"] + "/rest/v1/rpc/cancel_sign_up_by_name", "POST",
+                                   {"p_session": sessions[visiting], "p_device": device, "p_player": answer.get("player_id")}, headers)
+            r.note(f"the name is taken off again: HTTP {status}")
+    if FEATURES["names_db"]:
+        r.step("Asked directly, past the pages, the database refuses a name on the club's own lists and takes it in another club's team", v, asked_directly, full=True)
     lists_rule(c, False)
 
 
