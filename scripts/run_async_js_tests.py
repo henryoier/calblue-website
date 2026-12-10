@@ -82,7 +82,7 @@ const sessions = { SESSION_LIMITS, createSessionPeopleService, createSessionServ
   sessionResultText, sessionSafeUrl, sessionStateText, sessionTypeLabel };
 sessionLogicTests(sessions, { test, assert, equal });
 sessionDataTests(sessions, { testAsync });
-leagueLogicTests({ LEAGUE_LIMITS, createLeagueService, leagueCleanLinks, leagueCleanLists, leagueRef }, { test, assert, equal, testAsync });
+leagueLogicTests({ LEAGUE_LIMITS, createLeagueService, leagueCleanLists, leagueRef }, { test, assert, equal, testAsync });
 presetLogicTests({ PRESET_LIMITS, createPresetService, presetClean, presetClockText, presetDraft, presetName, presetWeekday }, { test, assert, equal, testAsync });
 const fees = { FEE_LIMITS, FEE_TYPES, createFeeService, feeAmount, feeDate, feeDateText, feeInForce, feeText, feeUpcoming };
 feeLogicTests(fees, { test, assert, equal });

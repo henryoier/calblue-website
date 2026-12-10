@@ -170,7 +170,7 @@ CONTRACT_FUNCTIONS = ("list_sessions", "session_detail", "sign_up_for_session", 
                       "list_sessions_to_finish", "attendance_report", "mark_session_attendance", "add_session_player",
                       "move_session_player", "sign_up_by_name", "cancel_sign_up_by_name",
                       "preview_session_charges", "finalise_session", "list_managed_sessions", "pickup_game_options",
-                      "save_pickup_game", "league_links", "link_league_player", "unlink_league_player",
+                      "save_pickup_game", "link_league_player",
                       "list_session_presets", "save_session_preset", "delete_session_preset")
 CONTRACT_SIGNATURES = (
     "select replace(coalesce(json_object_agg(p.proname, coalesce(to_json(p.proargnames[1:p.pronargs]), '[]'::json)), "
@@ -321,14 +321,11 @@ def contract_calls(today):
                                   f"where id = '{race_id(32)}' and roles @> array[]::text[] and roles <@ array[]::text[] "
                                   f"returning id,display_name,email,roles) select '{CONTRACT_MARK}' || "
                                   f"replace(coalesce(json_agg(written), '[]'::json)::text, E'\\n', '') from written"),
-        # Linking to a league player: Sam links, another member sees it taken, an admin sees who
-        # holds it, the list carries the photo, and the admin removes the link.
-        ("league.links.before", 32, [], answer("public.league_links()")),
+        # A league player as a template: Sam's identity takes one, Kim's takes the same one (since
+        # migration 0015 that is not refused), and the list carries the league's photo for both.
         ("league.link", 32, [], answer("public.link_league_player('nccsf:12345','jpg')")),
-        ("league.links.member", 36, [], answer("public.league_links()")),
-        ("league.links.admin", 31, admin, answer("public.league_links()")),
+        ("league.link.second", 36, [], answer("public.link_league_player('nccsf:12345','jpg')")),
         ("league.detail", None, [], answer(f"public.session_detail('{teams}','{phone}')")),
-        ("league.unlink.admin", 31, admin, answer(f"public.unlink_league_player('{player(32)}')")),
         # Presets: an admin keeps the game with two teams under a name, reads the list, and deletes the preset.
         ("preset.none", 31, admin, answer("public.list_session_presets()")),
         ("preset.save", 31, admin, answer(f"public.save_session_preset('{teams}','Thursday pickup')")),

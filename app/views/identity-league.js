@@ -16,7 +16,7 @@ import { leaguePicker } from "./league-picker.js";
  *   hide()   nothing is shown: an identity exists, a form is open, or nothing is known.
  */
 export function identityLeague(root, { league, isCurrent = () => true, onPick = () => {} } = {}) {
-  const available = ["lists", "links"].every((name) => typeof league?.[name] === "function");
+  const available = typeof league?.lists === "function";
   let offered = false;
   let picker = null;
 

@@ -33,8 +33,9 @@ OUTSIDE = "0011_outside_teams.sql"
 OPPONENT = "0012_opponent_address.sql"
 NAMES = "0013_names_outside.sql"
 REPORT = "0014_report_outside.sql"
+TEMPLATE = "0015_league_template.sql"
 LANDED_TARGETS = (CORE, MONEY, POLICIES, VERIFICATION, PICKUP, SESSIONS, LEAGUE, PRESETS, BIRTH, DETAILS, OUTSIDE, OPPONENT, NAMES,
-                  REPORT)
+                  REPORT, TEMPLATE)
 CORE_TABLES = {
     "profiles", "players", "venues", "clubs", "teams", "competitions",
     "games", "role_grants", "competition_registrations", "game_registrations",
@@ -1162,6 +1163,60 @@ def report_checks(scan, problems):
         problems.append(f"{REPORT}: attendance_report(date,date) must write nothing")
 
 
+# 0015: a league player is a template any account may use. The unique index of 0007 is dropped and
+# the bodies of two released functions are replaced; nothing is created and no privilege changes.
+TEMPLATE_CONTRACT = {
+    "helpers": set(),
+    "invoker": set(),
+    "calls": set(),
+    "replaced": {"link_league_player(text,text)": "definer", "league_links()": "definer"},
+    "ddl": (
+        r"drop index public\.players_league_ref",
+    ),
+}
+
+
+def template_checks(scan, problems):
+    """What 0015 must hold to: picking a league player somebody else picked is not refused, the
+    caller's own identity alone is changed, and who holds what stays for admins."""
+    bodies = {}
+    for start, end, statement in statements(scan):
+        function = matches(FUNCTION, statement)
+        if function:
+            bodies[function_signature(function[1], function[2], declaration=True)] = re.sub(
+                r"\s+", " ", scan.comments_removed[start:end])
+    pick, read = "link_league_player(text,text)", "league_links()"
+    signed_in = "if auth.uid() is null then raise exception 'authentication_required' using errcode = '42501'; end if;"
+    rules = (
+        (pick, "league_player_taken", 0, "must not refuse a league player another identity was made from"),
+        (pick, "pl.league_ref = p_ref", 0, "must not look for who else holds the league player"),
+        (pick, signed_in, 1, "must stay for signed-in accounts"),
+        (pick, "if p_ref is null or p_ref !~ '^nccsf:[1-9][0-9]{0,8}$' or (p_extension is not null and p_extension not in ('jpg','jpeg','png')) then "
+               "raise exception 'league_player_invalid' using errcode = '22023'; end if;", 1,
+         "must still refuse what cannot be a league player or a photo's kind"),
+        (pick, "select pl.* into mine from public.players pl where pl.account_id = auth.uid() for update;", 1,
+         "must take the caller's own identity, and no other"),
+        (pick, "if mine.id is null then raise exception 'identity_required' using errcode = 'P0001'; end if;", 1,
+         "must still ask for an identity first"),
+        (pick, "update public.players pl set league_ref = p_ref, photo_url = photo where pl.id = mine.id;", 1,
+         "must write the caller's own identity alone"),
+        (pick, "photo := public.league_photo_url(p_ref, p_extension);", 1, "must take the photo's address from the league's own pattern"),
+        (read, signed_in, 1, "must stay for signed-in accounts"),
+        (read, "'taken', '[]'::jsonb,", 1, "must answer that no league player is taken"),
+        (read, "from public.players pl where pl.account_id = auth.uid()),", 1, "must answer the caller's own link"),
+        (read, "'links', case when public.is_admin() then", 1, "must keep who holds each league player for admins alone"),
+    )
+    for signature, needle, wanted, rule in rules:
+        if bodies.get(signature, "").count(needle) != wanted:
+            problems.append(f"{TEMPLATE}: {signature} {rule}")
+    if not re.search(r"\blanguage plpgsql stable security definer\b", bodies.get(read, "")):
+        problems.append(f"{TEMPLATE}: {read} must stay a function that only reads")
+    for signature, body in bodies.items():
+        writes = len(re.findall(r"\b(?:insert\s+into|update\s+public\.|delete\s+from)", body))
+        if writes != (1 if signature == pick else 0):
+            problems.append(f"{TEMPLATE}: {signature} must write nothing but the caller's own league record")
+
+
 def additive_checks(name, scan, problems, contract):
     """Bounded checks for a migration that adds functions for signed-in accounts to released tables.
 
@@ -1512,7 +1567,8 @@ def check_migrations(migrations, required_targets=LANDED_TARGETS):
                      else "outside teams" if target == OUTSIDE
                      else "opponent and address" if target == OPPONENT
                      else "names outside" if target == NAMES
-                     else "report outside" if target == REPORT else target)
+                     else "report outside" if target == REPORT
+                     else "league template" if target == TEMPLATE else target)
             problems.append(f"{target}: required {stage} migration is missing")
     seen, all_rls = set(), set()
     for name, sql in sorted(migrations.items()):
@@ -1579,6 +1635,9 @@ def check_migrations(migrations, required_targets=LANDED_TARGETS):
         if name == REPORT:
             additive_checks(name, scan, problems, REPORT_CONTRACT)
             report_checks(scan, problems)
+        if name == TEMPLATE:
+            additive_checks(name, scan, problems, TEMPLATE_CONTRACT)
+            template_checks(scan, problems)
     if POLICIES in migrations:
         for table in sorted(seen - all_rls):
             problems.append(f"{POLICIES}: public.{table} never has row-level security enabled")

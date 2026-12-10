@@ -7,7 +7,6 @@ import { sessionTestService, sessionTestSettle, sessionTestId, sessionTestSummar
   sessionTestProfiles, sessionNameForm, sessionSubmitName, sessionLine } from "./sessions.test.js";
 import { leagueTestService, leagueTestPhoto } from "./league-picker.test.js";
 
-const LEAGUE_TAKEN = "That league player is already linked to another account, so your photo was not added. If that is you, tell an organiser.";
 const LEAGUE_OTHER = "Your league photo could not be added. You can add it later in My identity.";
 const leagueSlot = (view) => view.main.querySelector("[data-session-league]");
 const leagueState = (view) => view.main.querySelector("[data-session-league] [data-league]")?.dataset.league || null;
@@ -36,7 +35,7 @@ testAsync("[session page] a member signing up for the first time is offered to f
     t.equal(sessionNameForm(view).dataset.sessionNameForm, "member");
     t.equal(leagueState(view), "closed");
     t.assert(sessionNameForm(view).contains(leagueSlot(view)), "inside the name form, under the note");
-    t.equal(league.calls.lists.length + league.calls.links.length, 0, "nothing is asked until the picker is opened");
+    t.equal(league.calls.lists.length, 0, "nothing is asked until the picker is opened");
   });
 });
 
@@ -108,8 +107,8 @@ testAsync("[session page] Not me takes the pick back: the typed name is used and
   });
 });
 
-testAsync("[session page] a league player that cannot be linked never stops the sign-up, and the page says why there is no photo", async (t) => {
-  for (const [code, sentence] of [["taken", LEAGUE_TAKEN], ["unconfirmed", LEAGUE_OTHER], ["access_denied", LEAGUE_OTHER]]) {
+testAsync("[session page] a league photo that cannot be put on record never stops the sign-up, and the page says there is no photo", async (t) => {
+  for (const [code, sentence] of [["unconfirmed", LEAGUE_OTHER], ["access_denied", LEAGUE_OTHER], ["load_failed", LEAGUE_OTHER]]) {
     const service = sessionTestService({ players: [] });
     const league = leagueTestService({ fail: { link: code } });
     const createProfile = sessionTestProfiles(service);

@@ -13,7 +13,7 @@ import { recordedText } from "./zh.recorder.js";
 export const ZH_SUITES = Object.freeze(["layout", "home", "sign-in", "sign-in code", "sign-in code app", "sessions list",
   "session page", "messages", "sessions app", "app", "identity view", "verification view", "pickup view", "pickup app",
   "pickup sessions", "manage sessions", "check-in", "run list", "attendance", "fees", "admins", "drafts", "league picker",
-  "identity league", "league links", "presets view", "avatar", "sign-in password", "password", "sign-in password app", "sign-in account",
+  "identity league", "presets view", "avatar", "sign-in password", "password", "sign-in password app", "sign-in account",
   "session share", "sign-in link", "sign-in link app", "(unnamed)"]);
 
 // Test data that stands on a screen by itself: invented people, sessions, fields and addresses.

@@ -246,10 +246,7 @@ export function createApp({ root = document, session = defaultSession, loadClien
     if (adminClient) { try { service = build({ client: adminClient, isCurrent: adminContext.isCurrent }); } catch { service = null; } }
     return view(mainEl, { service, context: adminContext, self: accountId, ...(extra ? extra(adminClient, adminContext) : {}) });
   }
-  // The Admins page also lists the links to league players, where those are on.
-  const renderAdmins = (_params, _query, context) => sessionAdminScreen(adminsView, createAdmins, context,
-    (adminClient, adminContext) => ({ league: leagueEnabled && adminClient
-      ? createLeague({ client: adminClient, isCurrent: adminContext.isCurrent }) : null }));
+  const renderAdmins = (_params, _query, context) => sessionAdminScreen(adminsView, createAdmins, context);
   // Attendance works out what each player owes: the fee list gives it the prices to start from.
   const renderAttendance = (_params, _query, context) => sessionAdminScreen(attendanceView, createSessions, context,
     (adminClient, adminContext) => {

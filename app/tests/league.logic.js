@@ -65,32 +65,6 @@ export function leagueLogicTests(league, t) {
     t.assert(league.leagueCleanLists(file()) !== null, "the unchanged file is accepted");
   });
 
-  t.test("[league] what the database says about links: one's own, the taken ones, and for an admin who holds each", () => {
-    const member = league.leagueCleanLinks({ mine: { player_id: me.toUpperCase(), league_ref: "nccsf:12345", photo_url: photo(12345) },
-      taken: ["nccsf:12345", "nccsf:7"], links: null });
-    t.equal(JSON.stringify(member), JSON.stringify({ mine: { playerId: me, ref: "nccsf:12345", photo: photo(12345) },
-      taken: ["nccsf:12345", "nccsf:7"], links: null }));
-    const unlinked = league.leagueCleanLinks({ mine: { player_id: me, league_ref: null, photo_url: null }, taken: [], links: null });
-    t.equal(JSON.stringify(unlinked.mine), JSON.stringify({ playerId: me, ref: null, photo: null }));
-    t.equal(league.leagueCleanLinks({ mine: null, taken: [], links: null }).mine, null, "an account with no identity");
-    const admin = league.leagueCleanLinks({ mine: null, taken: ["nccsf:7"],
-      links: [{ player_id: other, display_name: "Alex Example", league_ref: "nccsf:7" }] });
-    t.equal(JSON.stringify(admin.links), JSON.stringify([{ playerId: other, name: "Alex Example", ref: "nccsf:7" }]));
-    // A photo that is not one of the league's is not shown; the link itself stands.
-    t.equal(league.leagueCleanLinks({ mine: { player_id: me, league_ref: "nccsf:7", photo_url: "https://photos.example.invalid/me.jpg" },
-      taken: ["nccsf:7"], links: null }).mine.photo, null);
-    for (const [label, value] of Object.entries({
-      "not an object": null, "no taken list": { mine: null, links: null },
-      "a taken reference that is none": { mine: null, taken: ["nccsf:0"], links: null },
-      "an identity that is no id": { mine: { player_id: "me", league_ref: null, photo_url: null }, taken: [], links: null },
-      "a link that is no reference": { mine: { player_id: me, league_ref: "league:1", photo_url: null }, taken: [], links: null },
-      "links that are no list": { mine: null, taken: [], links: {} },
-      "a holder twice": { mine: null, taken: [], links: [{ player_id: other, display_name: "A", league_ref: "nccsf:7" },
-        { player_id: other, display_name: "A", league_ref: "nccsf:8" }] },
-      "a holder with no name": { mine: null, taken: [], links: [{ player_id: other, league_ref: "nccsf:7" }] },
-    })) t.equal(league.leagueCleanLinks(value), null, label);
-  });
-
   // A double of the Supabase client: records each call and answers with what the test gives it.
   function client(answers) {
     const calls = [];
@@ -123,15 +97,6 @@ export function leagueLogicTests(league, t) {
     a.equal(await refused(() => gone.lists()), "stale_request", "a page that is no longer shown asks for nothing");
   });
 
-  t.testAsync("[league] links are read with one call that takes no argument", async (a) => {
-    const { double, league: made } = service([{ data: { mine: null, taken: ["nccsf:7"], links: null }, error: null }]);
-    a.equal(JSON.stringify(await made.links()), JSON.stringify({ mine: null, taken: ["nccsf:7"], links: null }));
-    a.equal(JSON.stringify(double.calls), JSON.stringify([["league_links", {}]]));
-    a.equal(await refused(() => service([{ data: null, error: { code: "42501", message: "authentication_required" } }]).league.links()), "access_denied");
-    a.equal(await refused(() => service([{ data: { taken: "x" }, error: null }]).league.links()), "load_failed");
-    a.equal(await refused(() => service([() => Promise.reject(new Error("offline"))]).league.links()), "load_failed");
-  });
-
   t.testAsync("[league] linking sends the reference and the photo's kind, and answers with the link", async (a) => {
     const { double, league: made } = service([{ data: { player_id: me, league_ref: "nccsf:12345", photo_url: photo(12345) }, error: null }]);
     a.equal(JSON.stringify(await made.link("nccsf:12345", "jpg")), JSON.stringify({ playerId: me, ref: "nccsf:12345", photo: photo(12345) }));
@@ -147,19 +112,24 @@ export function leagueLogicTests(league, t) {
       a.equal(await refused(() => made.link(ref, extension)), "invalid_player", `${ref} ${extension}`);
       a.equal(double.calls.length, 0);
     }
-    const { double, league: made } = service([]);
-    a.equal(await refused(() => made.unlink("not an id")), "invalid_player");
-    a.equal(double.calls.length, 0);
   });
 
-  t.testAsync("[league] the database's refusals are named: taken, no identity yet, not signed in", async (a) => {
+  t.testAsync("[league] the database's refusals are named: no identity yet, not signed in, not a league player", async (a) => {
     const answer = (code, message) => [{ data: null, error: { code, message } }];
-    a.equal(await refused(() => service(answer("P0001", "league_player_taken")).league.link("nccsf:7", "jpg")), "taken");
     a.equal(await refused(() => service(answer("P0001", "identity_required")).league.link("nccsf:7", "jpg")), "no_identity");
     a.equal(await refused(() => service(answer("42501", "authentication_required")).league.link("nccsf:7", "jpg")), "access_denied");
+    a.equal(await refused(() => service(answer("42501", "player_league_link_forbidden")).league.link("nccsf:7", "jpg")), "access_denied");
     a.equal(await refused(() => service(answer("22023", "league_player_invalid")).league.link("nccsf:7", "jpg")), "invalid_player");
-    a.equal(await refused(() => service(answer("42501", "player_league_link_forbidden")).league.unlink(other)), "access_denied");
     a.equal(await refused(() => service(answer("P0001", "something else")).league.link("nccsf:7", "jpg")), "unconfirmed");
+    // A database from before migration 0015 refuses a league player somebody else picked. That has no
+    // name of its own any more: the photo is not put on record, like any write that was not confirmed.
+    a.equal(await refused(() => service(answer("P0001", "league_player_taken")).league.link("nccsf:7", "jpg")), "unconfirmed");
+  });
+
+  t.test("[league] the service has the league's lists and the one write, and nothing about who holds a league player", () => {
+    const { league: made } = service([]);
+    t.equal(Object.keys(made).sort().join(), "link,lists");
+    t.equal(league.leagueCleanLinks, undefined, "the answer about links is no longer read");
   });
 
   t.testAsync("[league] an answer that does not confirm the change leaves it unconfirmed", async (a) => {
@@ -167,30 +137,18 @@ export function leagueLogicTests(league, t) {
     a.equal(await refused(() => service(wrongPlayer).league.link("nccsf:7", "jpg")), "unconfirmed");
     a.equal(await refused(() => service([{ data: null, error: null }]).league.link("nccsf:7", "jpg")), "unconfirmed");
     a.equal(await refused(() => service([() => Promise.reject(new Error("lost"))]).league.link("nccsf:7", "jpg")), "unconfirmed");
-    const stillLinked = [{ data: { player_id: me, league_ref: "nccsf:7", photo_url: null }, error: null }];
-    a.equal(await refused(() => service(stillLinked).league.unlink()), "unconfirmed");
-  });
-
-  t.testAsync("[league] removing a link: one's own with no argument, and a named player's for an admin", async (a) => {
-    const done = { data: { player_id: me, league_ref: null, photo_url: null }, error: null };
-    const own = service([done]);
-    a.equal(JSON.stringify(await own.league.unlink()), JSON.stringify({ playerId: me, ref: null, photo: null }));
-    a.equal(JSON.stringify(own.double.calls), JSON.stringify([["unlink_league_player", { p_player: null }]]));
-    const named = service([{ data: { player_id: other, league_ref: null, photo_url: null }, error: null }]);
-    a.equal((await named.league.unlink(other.toUpperCase())).playerId, other);
-    a.equal(JSON.stringify(named.double.calls), JSON.stringify([["unlink_league_player", { p_player: other }]]));
   });
 
   t.testAsync("[league] one change at a time, and a page that is no longer shown changes nothing", async (a) => {
     let release;
     const waiting = new Promise((resolve) => { release = resolve; });
-    const { double, league: made } = service([() => waiting, { data: { player_id: me, league_ref: null, photo_url: null }, error: null }]);
+    const { double, league: made } = service([() => waiting, { data: { player_id: me, league_ref: "nccsf:8", photo_url: null }, error: null }]);
     const first = made.link("nccsf:7", "jpg");
-    a.equal(await refused(() => made.unlink()), "busy");
+    a.equal(await refused(() => made.link("nccsf:8", "jpg")), "busy");
     a.equal(double.calls.length, 1);
     release({ data: { player_id: me, league_ref: "nccsf:7", photo_url: null }, error: null });
     a.equal((await first).ref, "nccsf:7");
-    a.equal((await made.unlink()).ref, null, "the next change goes through");
+    a.equal((await made.link("nccsf:8", "jpg")).ref, "nccsf:8", "the next change goes through");
     const gone = service([], { isCurrent: () => false });
     a.equal(await refused(() => gone.league.link("nccsf:7", "jpg")), "stale_request");
     a.equal(gone.double.calls.length, 0);
