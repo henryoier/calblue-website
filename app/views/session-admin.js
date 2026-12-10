@@ -219,6 +219,8 @@ export function attendanceView(mainEl, { service, fees = null, finishing = true,
     const open = report.sessions.filter((session) => session.status !== "locked").length;
     // The club does not take roll. An absence or an excuse recorded in the database is shown when there is one.
     const marks = [...report.sessions, ...report.players].some((row) => row.absent > 0 || row.excused > 0);
+    // Sessions played in another club's team have a column of their own when there are any.
+    const others = [...report.sessions, ...report.players].some((row) => row.outside > 0);
     const sum = (read) => report.players.reduce((total, player) => total + read(player), 0);
     mount(body, html`
       <p data-report-summary>${feeDateText(report.from)} to ${feeDateText(report.to)}: ${report.sessions.length} ${
@@ -231,21 +233,25 @@ export function attendanceView(mainEl, { service, fees = null, finishing = true,
               data-report-price="${type}" value="${typed[type]}"></div>`)}</div>
         </fieldset>
         <p class="app-muted" data-report-prices-note>Amount due is the sessions played times these prices. They start from the Fees page. A price typed here is for this page only: it is not saved.</p>
+        ${others ? html`<p class="app-muted" data-report-outside-note>Sessions played in another club's team are counted under “Other clubs' teams” and are in no amount due: that club collects for them.</p>` : null}
       </form>
       <h2>By player</h2>
       ${report.players.length ? html`<div class="app-sessions-scroll"><table class="app-sessions-table" data-report-players>
         <thead><tr><th scope="col">Player</th><th scope="col">Amount due</th><th scope="col">Total played</th><th scope="col">Pickup</th>
-          <th scope="col">Training</th><th scope="col">Games</th>${marks ? html`<th scope="col">Absent</th><th scope="col">Excused</th>` : null}
+          <th scope="col">Training</th><th scope="col">Games</th>${others ? html`<th scope="col" data-report-outside-head>Other clubs' teams</th>` : null}${
+            marks ? html`<th scope="col">Absent</th><th scope="col">Excused</th>` : null}
           <th scope="col">Late cancels</th></tr></thead>
         <tbody>${report.players.map((player) => html`<tr><th scope="row">${player.display_name.trim() || "Unnamed player"}${
           player.has_account ? null : html` <span class="app-muted" data-report-no-account>(no account)</span>`}</th>
           <td data-report-amount="${player.player_id}"></td>
           <td data-report-total>${sessionPlayedTotal(player)}</td>
           <td>${player.pickup}</td><td>${player.training}</td><td>${player.games}</td>${
+            others ? html`<td data-report-outside>${player.outside}</td>` : null}${
             marks ? html`<td>${player.absent}</td><td>${player.excused}</td>` : null}
           <td>${player.late_cancels}</td></tr>`)}</tbody>
         <tfoot><tr data-report-sum><th scope="row">Total</th><td data-report-amount-total></td><td>${sum(sessionPlayedTotal)}</td>
           <td>${sum((player) => player.pickup)}</td><td>${sum((player) => player.training)}</td><td>${sum((player) => player.games)}</td>${
+            others ? html`<td>${sum((player) => player.outside)}</td>` : null}${
             marks ? html`<td>${sum((player) => player.absent)}</td><td>${sum((player) => player.excused)}</td>` : null}
           <td>${sum((player) => player.late_cancels)}</td></tr></tfoot>
         </table></div>
@@ -256,12 +262,13 @@ export function attendanceView(mainEl, { service, fees = null, finishing = true,
         <summary>By session (${report.sessions.length})</summary>
         ${report.sessions.length ? html`<div class="app-sessions-scroll"><table class="app-sessions-table" data-report-sessions>
           <thead><tr><th scope="col">Date</th><th scope="col">Session</th><th scope="col">Signed up</th><th scope="col">Played</th>
-            ${marks ? html`<th scope="col">Absent</th><th scope="col">Excused</th>` : null}</tr></thead>
+            ${others ? html`<th scope="col">Other clubs' teams</th>` : null}${marks ? html`<th scope="col">Absent</th><th scope="col">Excused</th>` : null}</tr></thead>
           <tbody>${report.sessions.map((session) => html`<tr><td>${feeDateText(session.game_date)}</td>
             <th scope="row">${session.title.trim() || "Untitled session"} (${sessionTypeLabel(session.game_type).toLowerCase()}${
               // Where sessions are not finished one by one, only a session still to come is marked.
               session.status === "locked" || (finishing !== true && session.started) ? "" : `, ${sessionReportState(session, finishing).toLowerCase()}`})</th>
             <td>${session.signed_up}</td><td>${session.played}</td>${
+              others ? html`<td data-report-session-outside>${session.outside}</td>` : null}${
               marks ? html`<td>${session.absent}</td><td>${session.excused}</td>` : null}
             </tr>`)}</tbody></table></div>
           <div class="app-sessions-actions">

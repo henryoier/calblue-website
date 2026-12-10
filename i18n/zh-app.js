@@ -439,6 +439,8 @@ window.CALBLUE_ZH = {
     "Player": "球员",
     "Total played": "参加总数",
     "Late cancels": "逾期取消",
+    "Other clubs' teams": "外队",
+    "Sessions played in another club's team are counted under “Other clubs' teams” and are in no amount due: that club collects for them.": "在外队参加的活动记在“外队”一栏，不计入应收金额：费用由那支球队自己收。",
     "Date": "日期",
     "Signed up": "已报名",
     "Played": "参加",

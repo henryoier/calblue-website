@@ -464,6 +464,19 @@ export function sessionLogicTests(sessions, t) {
     t.equal(clean.sessions[0].played, 14);
     t.equal(clean.players[0].training, 6);
     t.equal(sessions.sessionPlayedTotal(clean.players[0]), 17);
+    // Sessions played in another club's team (migration 0014). A database from before it does not say: none.
+    t.equal(`${clean.players[0].outside}|${clean.sessions[0].outside}`, "0|0");
+    const mixed = sessions.sessionCleanReport(reported({ sessions: [{ ...reported().sessions[0], outside: 3 }],
+      players: [{ ...reported().players[0], outside: 4 }] }));
+    t.equal(`${mixed.players[0].outside}|${mixed.sessions[0].outside}`, "4|3");
+    // They are part of what the player played, and of no amount due.
+    t.equal(sessions.sessionPlayedTotal(mixed.players[0]), 21);
+    t.equal(sessions.sessionAmountDue(mixed.players[0], { pickup: 8, training: 5, friendly: 10 }),
+      sessions.sessionAmountDue(clean.players[0], { pickup: 8, training: 5, friendly: 10 }));
+    // Someone who only ever played in another club's team owes nothing, whatever the prices, even with none set.
+    const visitor = { ...reported().players[0], pickup: 0, training: 0, games: 0, outside: 6 };
+    t.equal(sessions.sessionAmountDue(sessions.sessionCleanReport(reported({ players: [visitor] })).players[0], null), 0);
+    t.equal(sessions.sessionPlayedTotal(sessions.sessionCleanReport(reported({ players: [visitor] })).players[0]), 6);
     t.equal(sessions.sessionReportState(clean.sessions[0]), "Finished");
     // Where sessions are not finished one by one: played once it has kicked off, whatever its status.
     t.equal(sessions.sessionReportState(clean.sessions[0], false), "Played");
@@ -491,6 +504,10 @@ export function sessionLogicTests(sessions, t) {
       "count missing": reported({ players: [{ ...player, excused: undefined }] }),
       "player without id": reported({ players: [{ ...player, player_id: "x" }] }),
       "name not text": reported({ players: [{ ...player, display_name: null }] }),
+      "outside not a count": reported({ players: [{ ...player, outside: -1 }] }),
+      "outside as text": reported({ players: [{ ...player, outside: "2" }] }),
+      "more in other clubs' teams than played": reported({ sessions: [{ ...session, outside: 15 }] }),
+      "a session's outside not a count": reported({ sessions: [{ ...session, outside: null }] }),
     };
     for (const [label, value] of Object.entries(bad)) t.equal(sessions.sessionCleanReport(value), null, label);
   });
@@ -501,16 +518,20 @@ export function sessionLogicTests(sessions, t) {
       { player_id: child.id, display_name: "=HYPERLINK(1)", has_account: false, pickup: 1, training: 0, games: 0, absent: 0, excused: 0, late_cancels: 1 },
       { player_id: one, display_name: "-Dash", has_account: true, pickup: 0, training: 2, games: 0, absent: 0, excused: 1, late_cancels: 0 }] }));
     t.equal(sessions.sessionReportCsv(report, "players"), [
-      "Player,Account,Total played,Pickup sessions,Training sessions,Games,Absent,Excused,Late cancellations",
-      '"Sam ""Sammy"" Example, Jr",yes,18,9,6,3,1,0,0', "'=HYPERLINK(1),no,1,1,0,0,0,0,1", "'-Dash,yes,2,0,2,0,0,1,0", ""].join("\r\n"));
+      "Player,Account,Total played,Pickup sessions,Training sessions,Games,Absent,Excused,Late cancellations,Other clubs' teams",
+      '"Sam ""Sammy"" Example, Jr",yes,18,9,6,3,1,0,0,0', "'=HYPERLINK(1),no,1,1,0,0,0,0,1,0", "'-Dash,yes,2,0,2,0,0,1,0,0", ""].join("\r\n"));
     t.equal(sessions.sessionReportCsv(report, "sessions"), [
-      "Date,Session,Type,State,Signed up,Played,Absent,Excused,Late cancellations",
-      "2026-12-05,Saturday pickup,Pickup,Finished,16,14,1,1,2", ""].join("\r\n"));
+      "Date,Session,Type,State,Signed up,Played,Absent,Excused,Late cancellations,Other clubs' teams",
+      "2026-12-05,Saturday pickup,Pickup,Finished,16,14,1,1,2,0", ""].join("\r\n"));
     t.equal(sessions.sessionProblemText("invalid_range"), "Choose a start date and an end date, at most a year apart.");
     // With prices, the players' table ends with what each owes; the sessions' table is the same.
     t.equal(sessions.sessionReportCsv(report, "players", { pickup: 8, training: 5, friendly: null }), [
-      "Player,Account,Total played,Pickup sessions,Training sessions,Games,Absent,Excused,Late cancellations,Amount due",
-      '"Sam ""Sammy"" Example, Jr",yes,18,9,6,3,1,0,0,', "'=HYPERLINK(1),no,1,1,0,0,0,0,1,8.00", "'-Dash,yes,2,0,2,0,0,1,0,10.00", ""].join("\r\n"));
+      "Player,Account,Total played,Pickup sessions,Training sessions,Games,Absent,Excused,Late cancellations,Other clubs' teams,Amount due",
+      '"Sam ""Sammy"" Example, Jr",yes,18,9,6,3,1,0,0,0,', "'=HYPERLINK(1),no,1,1,0,0,0,0,1,0,8.00", "'-Dash,yes,2,0,2,0,0,1,0,0,10.00", ""].join("\r\n"));
+    // A player with sessions in another club's team: they are in the total and in their own column, and not in the amount.
+    const away = sessions.sessionCleanReport(reported({ players: [
+      { player_id: me.id, display_name: "Sam Example", has_account: true, pickup: 2, training: 0, games: 0, absent: 0, excused: 0, late_cancels: 0, outside: 3 }] }));
+    t.equal(sessions.sessionReportCsv(away, "players", { pickup: 8, training: 5, friendly: null }).split("\r\n")[1], "Sam Example,yes,5,2,0,0,0,0,0,3,16.00");
     t.equal(sessions.sessionReportCsv(report, "sessions", { pickup: 8, training: 5, friendly: null }), sessions.sessionReportCsv(report, "sessions"));
   });
 

@@ -419,9 +419,13 @@ export function sessionCleanReport(source) {
         || !["signed_up", "played", "present", "absent", "excused", "unmarked", "late_cancels"].every((key) => sessionCount(item[key]))
         // The list is the attendance: whoever is marked present played, and so did the unmarked once it started.
         || item.played !== item.present + (item.started ? item.unmarked : 0)) return null;
+    // Since migration 0014: of those who played, how many were in another club's team. A database
+    // from before it does not say.
+    const outside = item.outside === undefined ? 0 : item.outside;
+    if (!sessionCount(outside) || outside > item.played) return null;
     sessions.push({ id, title: title.value, game_type: item.game_type, game_date: item.game_date, status: item.status,
       started: item.started, signed_up: item.signed_up, played: item.played, present: item.present, absent: item.absent,
-      excused: item.excused, unmarked: item.unmarked, late_cancels: item.late_cancels });
+      excused: item.excused, unmarked: item.unmarked, late_cancels: item.late_cancels, outside });
   }
   const players = [];
   for (const item of source.players) {
@@ -430,9 +434,13 @@ export function sessionCleanReport(source) {
     if (!id || !name.ok
         || !sessionBoolean(item.has_account)
         || !["pickup", "training", "games", "absent", "excused", "late_cancels"].every((key) => sessionCount(item[key]))) return null;
+    // Since migration 0014: the sessions this player played in another club's team. They are in
+    // none of the three counts above, so they are in no amount due.
+    const outside = item.outside === undefined ? 0 : item.outside;
+    if (!sessionCount(outside)) return null;
     players.push({ player_id: id, display_name: name.value, has_account: item.has_account, pickup: item.pickup,
       training: item.training, games: item.games, absent: item.absent, excused: item.excused,
-      late_cancels: item.late_cancels });
+      late_cancels: item.late_cancels, outside });
   }
   return { from: source.from, to: source.to, sessions, players };
 }
@@ -444,12 +452,13 @@ function sessionCsvCell(value) {
   return /[",\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
-/** How many sessions a player of the report took part in. */
-export function sessionPlayedTotal(player) { return player.pickup + player.training + player.games; }
+/** How many sessions a player of the report took part in, on the club's own lists and in other clubs' teams. */
+export function sessionPlayedTotal(player) { return player.pickup + player.training + player.games + (player.outside || 0); }
 
 /**
- * What a player of the report owes, in dollars: the sessions they played of each type, times the
- * price of one session of that type. `prices` is { pickup, training, friendly }, each a number of
+ * What a player of the report owes, in dollars: the sessions they played on the club's own lists,
+ * of each type, times the price of one session of that type. A session played in another club's
+ * team is that club's to charge for: it is counted, and adds nothing. `prices` is { pickup, training, friendly }, each a number of
  * dollars or null for "no price yet". null when the player played a type that has no price.
  */
 export function sessionAmountDue(player, prices) {
@@ -483,13 +492,14 @@ export function sessionReportCsv(report, table, prices = null, finishing = true)
   // when a session they played has no price.
   const due = (player) => { const amount = sessionAmountDue(player, prices); return amount === null ? "" : amount.toFixed(2); };
   const rows = table === "sessions"
-    ? [["Date", "Session", "Type", "State", "Signed up", "Played", "Absent", "Excused", "Late cancellations"],
+    ? [["Date", "Session", "Type", "State", "Signed up", "Played", "Absent", "Excused", "Late cancellations", "Other clubs' teams"],
       ...report.sessions.map((session) => [session.game_date, session.title, sessionTypeLabel(session.game_type),
-        sessionReportState(session, finishing), session.signed_up, session.played, session.absent, session.excused, session.late_cancels])]
+        sessionReportState(session, finishing), session.signed_up, session.played, session.absent, session.excused, session.late_cancels,
+        session.outside || 0])]
     : [["Player", "Account", "Total played", "Pickup sessions", "Training sessions", "Games", "Absent", "Excused",
-      "Late cancellations", ...(prices ? ["Amount due"] : [])],
+      "Late cancellations", "Other clubs' teams", ...(prices ? ["Amount due"] : [])],
       ...report.players.map((player) => [player.display_name, player.has_account ? "yes" : "no", sessionPlayedTotal(player),
-        player.pickup, player.training, player.games, player.absent, player.excused, player.late_cancels,
+        player.pickup, player.training, player.games, player.absent, player.excused, player.late_cancels, player.outside || 0,
         ...(prices ? [due(player)] : [])])];
   return rows.map((row) => row.map(sessionCsvCell).join(",")).join("\r\n") + "\r\n";
 }

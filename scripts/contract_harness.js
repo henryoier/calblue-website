@@ -162,6 +162,9 @@ const { open, played, cancelled, sam, pat, lee, guest, from, to, teams, black, w
     "who played, by the rule": (report) => report.sessions.find((session) => session.id === played).played === 4
       && report.sessions.filter((session) => !session.started).every((session) => session.played === 0),
     "who has no account": (report) => report.players.filter((player) => !player.has_account).length === 1,
+    // Migration 0014: every row says how many sessions were played in another club's team. Here, none.
+    "nobody played in another club's team": (report) => report.players.every((player) => player.outside === 0)
+      && report.sessions.every((session) => session.outside === 0),
   });
   await accepted("managed", async (data) => {
     const service = createPickupService({ sessions: true,
