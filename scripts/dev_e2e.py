@@ -1389,6 +1389,8 @@ def create_session(c, b, kind, title, day_offset, teams=(), field="Fair Oaks Par
         b.type(form + '[name="opponent"]', opponent)
     if address:
         b.type(form + '[name="address"]', address)
+    if opponent or address:
+        b.shot(c.report.out / "opponent-form.png", True)       # the form with an opponent and an address typed, More options open
     b.click('[data-pickup-form] button[type="submit"]')
     pickup_wait(c, b, "Draft saved")
 
