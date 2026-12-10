@@ -45,7 +45,7 @@ testAsync("[identity league] nothing is shown until the page offers the league, 
     t.equal(view.root.querySelector('[data-league-action="open"]').textContent, "Find yourself in the league");
     t.equal(view.root.querySelector("h2, h3"), null, "no heading of its own: it stands inside Your player identity");
     await sessionTestSettle();
-    t.equal(view.league.calls.links.length + view.league.calls.lists.length, 0, "nothing is read for a closed picker");
+    t.equal(view.league.calls.lists.length, 0, "nothing is read for a closed picker");
     // Offered again while it is there, an open picker stays as it is.
     view.root.querySelector('[data-league-action="open"]').click(); await sessionTestSettle();
     t.equal(view.picker().dataset.league, "open");
@@ -66,12 +66,12 @@ testAsync("[identity league] tapping oneself tells the page who was picked, and 
     view.block.offer();
     await view.pick(701, "nccsf:12345");
     t.equal(JSON.stringify(picks), JSON.stringify([{ ref: "nccsf:12345", name: "Sam Example", photo: leagueTestPhoto(12345), extension: "jpg" }]));
-    t.equal(view.league.calls.link.length + view.league.calls.unlink.length, 0, "the block writes nothing");
+    t.equal(view.league.calls.link.length, 0, "the block writes nothing");
   });
 });
 
 testAsync("[identity league] without the league's lists nothing is offered; a page that was left is told nothing", async (t) => {
-  for (const league of [null, {}, { lists: async () => ({ teams: [] }) }]) {
+  for (const league of [null, {}, { link: async () => ({}) }]) {
     await withBlock({ league }, async (view) => {
       view.block.offer();
       t.equal(view.root.childNodes.length, 0);
@@ -152,7 +152,7 @@ const formFace = (main) => face(main.querySelector("[data-identity-picture-previ
 const pictureSays = (main) => main.querySelector("[data-identity-picture-status]").textContent;
 
 testAsync("[identity league] with no identity yet, My identity offers the league first and typing by hand second; with the option off, only typing", async (t) => {
-  const league = leagueTestService({ mine: null });
+  const league = leagueTestService();
   await withIdentityPage({ service: leaguePageService(), league }, async (main) => {
     const block = main.querySelector("[data-identity-league]");
     t.equal(block.closest("section").querySelector("h2").textContent, "Your player identity", "no section of its own");
@@ -161,7 +161,7 @@ testAsync("[identity league] with no identity yet, My identity offers the league
     const byHand = main.querySelector('[data-identity-action="create-self"]');
     t.equal(byHand.textContent, "Create my identity");
     t.assert(Boolean(block.compareDocumentPosition(byHand) & Node.DOCUMENT_POSITION_FOLLOWING), "the league comes first");
-    t.equal(league.calls.links.length + league.calls.lists.length, 0, "nothing is asked until the picker is opened");
+    t.equal(league.calls.lists.length, 0, "nothing is asked until the picker is opened");
     // The form that creates the identity by hand and the league's lists do not stand side by side.
     byHand.click();
     await sessionTestSettle();
@@ -179,7 +179,7 @@ testAsync("[identity league] with no identity yet, My identity offers the league
 });
 
 testAsync("[identity league] tapping oneself opens the form for a new identity, filled in with the league's name and photo; nothing is saved yet", async (t) => {
-  const league = leagueTestService({ mine: null });
+  const league = leagueTestService();
   const service = leaguePageService();
   await withIdentityPage({ service, league }, async (main) => {
     await pickOnPage(main, 701, "nccsf:12345");
@@ -205,7 +205,7 @@ testAsync("[identity league] tapping oneself opens the form for a new identity, 
 });
 
 testAsync("[identity league] saving that form creates the identity, then puts the league's photo on record: the card shows it, and the league is not shown again", async (t) => {
-  const league = leagueTestService({ mine: null });
+  const league = leagueTestService();
   const service = leaguePageService({ state: (double) => ({ id: double.own?.id || null, missing: [], leaguePhoto: league.calls.link.length > 0,
     photo: league.calls.link.length > 0 ? leagueTestPhoto(12345) : null }) });
   await withIdentityPage({ service, league }, async (main) => {
@@ -229,13 +229,12 @@ testAsync("[identity league] saving that form creates the identity, then puts th
     t.equal(main.querySelector("[data-identity-league]").childNodes.length, 0);
     t.equal(main.querySelector('[data-identity-action="create-self"]'), null);
     t.assert(!main.textContent.includes("Linked to"), "nothing is said about a link");
-    t.equal(league.calls.unlink.length, 0);
     t.equal(service.lists, 1, "the list is not read again: the answer is shown");
   });
 });
 
 testAsync("[identity league] the form is the person's own: a changed name is what is saved, and with a picture of their own nothing of the league is kept", async (t) => {
-  const league = leagueTestService({ mine: null });
+  const league = leagueTestService();
   const service = leaguePageService();
   await withIdentityPage({ service, league, makePicture: async () => TEST_PICTURES.B }, async (main) => {
     await pickOnPage(main, 701, "nccsf:12345");
@@ -264,7 +263,7 @@ testAsync("[identity league] the form is the person's own: a changed name is wha
 });
 
 testAsync("[identity league] where five things are asked for, the league's photo is the picture, and the other three are still asked for", async (t) => {
-  const league = leagueTestService({ mine: null });
+  const league = leagueTestService();
   const five = ["display_name", "avatar", "date_of_birth", "phone", "preferred_number"];
   const service = leaguePageService({ state: (double) => double.own
     ? { id: double.own.id, missing: [], leaguePhoto: true, photo: leagueTestPhoto(12345) } : { id: null, missing: five, leaguePhoto: false, photo: null } });
@@ -288,7 +287,7 @@ testAsync("[identity league] where five things are asked for, the league's photo
   });
   // Typed by hand, without the league: a picture is asked for.
   const byHand = leaguePageService({ state: { id: null, missing: five, leaguePhoto: false, photo: null } });
-  await withIdentityPage({ service: byHand, league: leagueTestService({ mine: null }), simple: true, required: true }, async (main) => {
+  await withIdentityPage({ service: byHand, league: leagueTestService(), simple: true, required: true }, async (main) => {
     main.querySelector('[data-identity-action="create-self"]').click();
     await sessionTestSettle();
     main.querySelector("#identity-display_name").value = "Demo Member";
@@ -299,7 +298,7 @@ testAsync("[identity league] where five things are asked for, the league's photo
 });
 
 testAsync("[identity league] a league photo that could not be put on record is said, and the identity exists; an identity that could not be created keeps the form", async (t) => {
-  const league = leagueTestService({ mine: null, fail: { link: "taken" } });
+  const league = leagueTestService({ fail: { link: "unconfirmed" } });
   const service = leaguePageService();
   await withIdentityPage({ service, league }, async (main) => {
     await pickOnPage(main, 701, "nccsf:12345");
@@ -313,7 +312,7 @@ testAsync("[identity league] a league photo that could not be put on record is s
     t.equal(document.activeElement, failure);
     t.equal(main.querySelector("[data-identity-status]").textContent, "");
   });
-  const refused = leagueTestService({ mine: null });
+  const refused = leagueTestService();
   const failing = leaguePageService({ createFails: "identity_exists" });
   await withIdentityPage({ service: failing, league: refused }, async (main) => {
     await pickOnPage(main, 701, "nccsf:12345");
@@ -333,7 +332,7 @@ testAsync("[identity league] an account that has an identity is not shown the le
   const service = leaguePageService({ own: leagueIdentityRow(), state: { id: IDENTITY_SELF, missing: [], leaguePhoto: true, photo } });
   await withIdentityPage({ service, league }, async (main) => {
     t.equal(main.querySelector("[data-identity-league]").childNodes.length, 0, "no league block");
-    t.equal(league.calls.links.length + league.calls.lists.length, 0, "and nothing is read from the league");
+    t.equal(league.calls.lists.length, 0, "and nothing is read from the league");
     t.equal(service.reads, 1);
     t.equal(cardFace(main), photo);
     main.querySelector('[data-identity-action="open"]').click();
@@ -375,7 +374,7 @@ testAsync("[identity league] an account that has an identity is not shown the le
 });
 
 testAsync("[identity league] leaving My identity clears the league's lists with the rest", async (t) => {
-  const league = leagueTestService({ mine: null });
+  const league = leagueTestService();
   const main = document.createElement("main"); main.className = "app-main"; document.body.append(main);
   const cleanup = identityView(main, { service: leaguePageService(), league });
   try {

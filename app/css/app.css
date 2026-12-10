@@ -634,10 +634,6 @@ body {
   border: 1px solid #cbd5e1; border-radius: 0.5rem; background: #fff; color: inherit; font: inherit; font-size: 0.85rem; line-height: 1.25;
   text-align: center; overflow-wrap: anywhere; cursor: pointer; }
 .app-league-face:hover, .app-league-face:focus-visible { border-color: var(--blue, #1268e8); outline: 2px solid var(--blue, #1268e8); outline-offset: 1px; }
-.app-league-face-taken { cursor: default; background: #f1f5f9; color: #475569; }
-.app-league-face-taken:hover { border-color: #cbd5e1; outline: none; }
-.app-league-face-taken .app-avatar { opacity: 0.55; }
-.app-league-taken { font-size: 0.75rem; }
 .app-league-picked { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
 /* My identity: the league link stands inside "Your player identity", under the card or the first sentence. */
 .app-identity-league { display: grid; gap: 0.6rem; margin: 0.75rem 0; min-width: 0; }
@@ -648,7 +644,6 @@ body {
 .app-identity-league .app-league-picked > .app-avatar { flex: none; }
 .app-identity-league .app-league-picked > span:not(.app-avatar) { flex: 1 1 auto; min-width: 0; }
 .app-identity-league:empty, [data-identity-league]:empty { display: none; }
-.app-league-links .app-avatar { flex: none; }
 /* Manage sessions: the presets. A preset's name, what it holds on one wrapping line, then its buttons. */
 .app-presets-list li { justify-content: space-between; gap: 0.5rem 1rem; padding-block: 0.6rem; }
 .app-presets-about { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.1rem 0.75rem; min-width: 0; flex: 1 1 14rem; }
@@ -667,9 +662,6 @@ body {
 .app-presets [data-presets-save] .app-sessions-field { flex: 1 1 100%; }
 .app-presets [data-presets-save] input { font: inherit; padding: 0.5rem 0.65rem; border: 1px solid #94a3b8; border-radius: 0.4rem;
   min-width: 0; width: min(22rem, 100%); }
-.app-league-links li > span:not(.app-avatar) { flex: 1 1 10rem; min-width: 0; }
-/* The question before removing a link has a line of its own, so its two answers stay side by side. */
-.app-league-links li > span[data-league-links-ask] { flex: 1 1 100%; }
 .app-avatar-0 { background: #071b3f; } .app-avatar-1 { background: #1d4ed8; } .app-avatar-2 { background: #0f766e; }
 .app-avatar-3 { background: #7c2d12; } .app-avatar-4 { background: #6d28d9; } .app-avatar-5 { background: #b45309; }
 .app-avatar-6 { background: #be123c; } .app-avatar-7 { background: #15803d; }

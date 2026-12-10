@@ -175,6 +175,10 @@ above.
 
 ## Boundaries
 
+- **Since migration 0015** ([its guide](0015-league-template.md)) a league player is no longer one
+  identity's alone: any number of identities can be made from one, `league_player_taken` is no
+  longer raised, and the app has no "League links" list. What this page says about "first come,
+  first served" and "Linked to another account" describes 0007 as it was released.
 - Nothing proves that a member is the league player they picked. A link is first come, first
   served. An admin removes a wrong one on the Admins page ("League links"), which calls
   `unlink_league_player(player)`.

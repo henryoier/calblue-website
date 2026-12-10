@@ -906,7 +906,7 @@ testAsync("[sessions app] with the profile rule off, finding yourself in the lea
         const { scope, league } = leagueFactory.made[leagueFactory.made.length - 1];
         t.equal(typeof scope.isCurrent, "function");
         t.assert(scope.client !== undefined && scope.client !== null, "the service is bound to the account's client");
-        t.equal(league.calls.lists.length + league.calls.links.length, 0, "nothing is asked until the member opens the picker");
+        t.equal(league.calls.lists.length, 0, "nothing is asked until the member opens the picker");
       }
     } finally { view.dispose(); }
   }
@@ -928,7 +928,7 @@ testAsync("[sessions app] My identity offers the league to an account with no id
       t.equal(view.main.querySelector("[data-identity-league]").closest("[data-identity-own]") !== null, true, "it stands inside Your player identity");
       t.assert(![...view.main.querySelectorAll("h2")].some((heading) => heading.textContent === "League photo"), "and has no heading of its own");
       t.equal(leagueFactory.made.length, shown ? 1 : 0);
-      if (shown) t.equal(leagueFactory.made[0].league.calls.links.length, 0, "nothing is read from the league until the picker is opened");
+      if (shown) t.equal(leagueFactory.made[0].league.calls.lists.length, 0, "nothing is read from the league until the picker is opened");
     } finally { view.dispose(); }
   }
   // An account that has an identity is not shown the league: the league is a template for a new one.
@@ -939,21 +939,21 @@ testAsync("[sessions app] My identity offers the league to an account with no id
     await view.app.start(); await sessionTestSettle(); await sessionTestSettle();
     t.equal(view.main.querySelector(".app-identity-card h3").textContent, "Demo Member");
     t.equal(view.main.querySelector("[data-identity-league]").childNodes.length, 0);
-    t.equal(leagueFactory.made[0].league.calls.links.length, 0);
+    t.equal(leagueFactory.made[0].league.calls.lists.length, 0);
   } finally { view.dispose(); }
 });
 
-testAsync("[sessions app] the Admins page lists the league links when finding yourself in the league is on", async (t) => {
-  for (const [leagueLink, shown] of [[true, true], [false, false], ["shipped", true]]) {
+testAsync("[sessions app] the Admins page has no league part, whether finding yourself in the league is on or off", async (t) => {
+  for (const leagueLink of [true, false, "shipped"]) {
     const leagueFactory = sessionAppLeague();
     const view = sessionAppFixture({ hash: "#/admin/admins", session: sessionAppSession({ authenticated: true, roles: ["admin"] }),
       adminFactory: () => adminTestService(), leagueFactory, leagueLink });
     try {
       await view.app.start(); await sessionTestSettle(); await sessionTestSettle();
       t.equal(view.main.querySelector("h1").textContent, "Admins");
-      t.equal(view.main.querySelector("#admins-league")?.textContent || null, shown ? "League links" : null, String(leagueLink));
-      t.equal(leagueFactory.made.length, shown ? 1 : 0);
-      if (shown) t.equal(typeof leagueFactory.made[0].scope.isCurrent, "function", "bound to the admin's own screen");
+      t.equal([...view.main.querySelectorAll("h2")].map((heading) => heading.textContent).join("|"), "Current admins|Make someone an admin", String(leagueLink));
+      t.equal(view.main.querySelector("#admins-league, [data-admins-league]"), null, String(leagueLink));
+      t.equal(leagueFactory.made.length, 0, "and no league service is made for it");
     } finally { view.dispose(); }
   }
 });

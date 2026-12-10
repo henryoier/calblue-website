@@ -69,7 +69,7 @@ class SessionArtifactTest(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(hashlib.sha256((ROOT / "supabase/migrations" / name).read_bytes()).hexdigest(), digest)
 
-    def test_generator_and_linter_agree_on_fourteen_migrations(self):
+    def test_generator_and_linter_agree_on_fifteen_migrations(self):
         generated = build_migrations.build()
         self.assertEqual(tuple(generated), check_sql.LANDED_TARGETS)
         self.assertEqual(generated[NAME], self.sql)

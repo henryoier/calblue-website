@@ -1,11 +1,13 @@
-// Linking a member's identity to the NCCSF league's record of them (migration 0007).
+// The NCCSF league's record of a player, as a template for a member's identity (migrations 0007
+// and 0015).
 //
 // The league's players are not in the database. The public site publishes them
 // (data/nccsf-league.json, built by scripts/sync_league.py): every team, and for each player the
-// league's id, their name and the address of their small photo. The database keeps only which
-// league player an identity is linked to, as "nccsf:<the league's id>", and lets one identity hold
-// each league player. Nothing proves that a member is the player they picked; an admin can remove
-// a link.
+// league's id, their name and the address of their small photo. A member who picks themselves gets
+// the league's name and photo filled in. The database keeps which league player an identity was
+// made from, as "nccsf:<the league's id>", so that the league's photo can stand on the lists.
+// Any number of identities can be made from one league player, and nothing proves that a member
+// is the player they picked.
 import { sessionId, sessionPhoto } from "./sessions.js";
 
 export const LEAGUE_LIMITS = Object.freeze({ teams: 60, players: 200, name: 80 });
@@ -68,38 +70,6 @@ export function leagueCleanLists(source) {
   return { updatedAt: updated, teams };
 }
 
-/** What the database says about links: the caller's own, the taken ones, and (for an admin) who holds each. */
-export function leagueCleanLinks(source) {
-  if (!leagueObject(source) || !Array.isArray(source.taken) || source.taken.length > 100000) return null;
-  const taken = [];
-  for (const item of source.taken) {
-    const ref = leagueRef(item);
-    if (!ref) return null;
-    taken.push(ref);
-  }
-  let mine = null;
-  if (source.mine !== null) {
-    const player = leagueObject(source.mine) ? sessionId(source.mine.player_id) : null;
-    const ref = player && source.mine.league_ref !== null ? leagueRef(source.mine.league_ref) : null;
-    if (!player || (source.mine.league_ref !== null && !ref)) return null;
-    mine = { playerId: player, ref, photo: sessionPhoto(source.mine.photo_url) };
-  }
-  let links = null;
-  if (source.links !== null && source.links !== undefined) {
-    if (!Array.isArray(source.links) || source.links.length > 100000) return null;
-    links = [];
-    const seen = new Set();
-    for (const item of source.links) {
-      const player = leagueObject(item) ? sessionId(item.player_id) : null;
-      const ref = player ? leagueRef(item.league_ref) : null;
-      if (!player || !ref || seen.has(player) || typeof item.display_name !== "string" || item.display_name.length > 400) return null;
-      seen.add(player);
-      links.push({ playerId: player, name: item.display_name, ref });
-    }
-  }
-  return { mine, taken, links };
-}
-
 function leagueCleanLink(source) {
   const player = leagueObject(source) ? sessionId(source.player_id) : null;
   if (!player || !(source.league_ref === null || leagueRef(source.league_ref))) return null;
@@ -110,7 +80,7 @@ function leagueCleanLink(source) {
  * `client` is the Supabase client of the signed-in account. `fetcher` is the browser's fetch and
  * `url` the address of the league's lists, relative to the app's page.
  * Errors carry a code: load_failed, unconfirmed, stale_request, busy, access_denied, invalid_player,
- * taken (another account is linked to that league player), no_identity.
+ * no_identity.
  */
 export function createLeagueService({ client, fetcher, url, isCurrent = () => true }) {
   if (!client || typeof client.rpc !== "function") throw leagueError("load_failed");
@@ -122,12 +92,13 @@ export function createLeagueService({ client, fetcher, url, isCurrent = () => tr
     if (!current) throw leagueError(sent ? "unconfirmed" : "stale_request");
   }
 
-  // Database refusals, by the names migration 0007 raises.
+  // Database refusals, by the names migration 0007 raises. (A database from before 0015 also refuses a
+  // league player somebody else picked; that has no name here, and the photo is then not put on record.)
   function refusal(error) {
     if (!error) return null;
     if (error.code === "42501") return "access_denied";
     if (error.code === "22023") return "invalid_player";
-    if (error.code === "P0001") return { league_player_taken: "taken", identity_required: "no_identity" }[error.message] || null;
+    if (error.code === "P0001") return error.message === "identity_required" ? "no_identity" : null;
     return null;
   }
 
@@ -139,7 +110,7 @@ export function createLeagueService({ client, fetcher, url, isCurrent = () => tr
       response = await (signal && typeof request?.abortSignal === "function" ? request.abortSignal(signal) : request);
     } catch {
       live(signal, write);
-      // A write that never answered may still have happened. Both writes are safe to repeat.
+      // A write that never answered may still have happened. It is safe to repeat.
       throw leagueError(write ? "unconfirmed" : "load_failed");
     }
     live(signal, write);
@@ -176,25 +147,11 @@ export function createLeagueService({ client, fetcher, url, isCurrent = () => tr
       return lists;
     },
 
-    /** The caller's own link, the league players that are taken and, for an admin, who holds each. */
-    async links({ signal } = {}) {
-      const links = leagueCleanLinks(await call("league_links", {}, signal, false));
-      if (!links) throw leagueError("load_failed");
-      return links;
-    },
-
-    /** Links the caller's own identity to a league player and takes the league's photo of them. */
+    /** Puts on record which league player the caller's own identity was made from, and takes the league's photo of them. */
     async link(ref, extension, { signal } = {}) {
       const wanted = leagueRef(ref);
       if (!wanted || !(extension === null || ["jpg", "jpeg", "png"].includes(extension))) throw leagueError("invalid_player");
       return change("link_league_player", { p_ref: wanted, p_extension: extension }, signal, wanted);
-    },
-
-    /** Removes a link: the caller's own with no argument, or (for an admin) the named player's. */
-    async unlink(playerId = null, { signal } = {}) {
-      const player = playerId === null ? null : sessionId(playerId);
-      if (playerId !== null && !player) throw leagueError("invalid_player");
-      return change("unlink_league_player", { p_player: player }, signal, null);
     },
   };
 }

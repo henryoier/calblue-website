@@ -15,36 +15,17 @@ export const LEAGUE_TEST_TEAMS = [
 export const LEAGUE_TEST_ME = "c0370000-0000-4000-8000-000000000604";
 
 /** A double of the league service: records each call; `fail` names a call and the error it ends with. */
-// `holders` is what an admin is told: [{ playerId, name, ref }]. Without it the answer is a member's.
-export function leagueTestService({ teams = LEAGUE_TEST_TEAMS, taken = [], mine = { playerId: LEAGUE_TEST_ME, ref: null, photo: null },
-  fail = {}, gates = {}, holders = null } = {}) {
-  const calls = { lists: [], links: [], link: [], unlink: [] };
-  const state = { mine, taken: [...taken], holders: holders ? holders.map((holder) => ({ ...holder })) : null };
+export function leagueTestService({ teams = LEAGUE_TEST_TEAMS, fail = {}, gates = {} } = {}) {
+  const calls = { lists: [], link: [] };
   const answer = async (name, value) => {
     if (gates[name]) await gates[name].promise;
     if (fail[name]) throw sessionTestError(fail[name]);
     return value();
   };
-  return { calls, state,
+  return { calls,
     lists: (...args) => { calls.lists.push(args); return answer("lists", () => ({ updatedAt: "2026-12-03T05:00:00+00:00", teams })); },
-    links: (...args) => { calls.links.push(args); return answer("links", () => ({ mine: state.mine, taken: [...state.taken],
-      links: state.holders ? state.holders.map((holder) => ({ ...holder })) : null })); },
-    link: (ref, extension, ...rest) => { calls.link.push([ref, extension, ...rest]); return answer("link", () => {
-      const number = Number(ref.slice(6));
-      state.mine = { playerId: LEAGUE_TEST_ME, ref, photo: extension ? leagueTestPhoto(number, extension) : null };
-      return { ...state.mine };
-    }); },
-    unlink: (...args) => { calls.unlink.push(args); return answer("unlink", () => {
-      const named = args[0];
-      if (named && state.holders) {
-        const held = state.holders.find((holder) => holder.playerId === named);
-        state.holders = state.holders.filter((holder) => holder.playerId !== named);
-        if (held) state.taken = state.taken.filter((ref) => ref !== held.ref);
-        return { playerId: named, ref: null, photo: null };
-      }
-      state.mine = { playerId: LEAGUE_TEST_ME, ref: null, photo: null };
-      return { ...state.mine };
-    }); },
+    link: (ref, extension, ...rest) => { calls.link.push([ref, extension, ...rest]); return answer("link", () => (
+      { playerId: LEAGUE_TEST_ME, ref, photo: extension ? leagueTestPhoto(Number(ref.slice(6)), extension) : null })); },
   };
 }
 
@@ -71,7 +52,7 @@ testAsync("[league picker] it starts closed, and asks for nothing until it is op
     t.equal(view.state(), "closed");
     t.assert(view.text().includes("Play in the NCCSF league?"), view.text());
     t.equal(view.button("open").textContent, "Find yourself in the league");
-    t.equal(view.league.calls.lists.length + view.league.calls.links.length, 0);
+    t.equal(view.league.calls.lists.length, 0);
     t.equal(view.picker.picked(), null);
   });
 });
@@ -81,7 +62,6 @@ testAsync("[league picker] opened, it lists the league's teams; a team's players
     await view.open();
     t.equal(view.state(), "open");
     t.equal(view.league.calls.lists.length, 1);
-    t.equal(view.league.calls.links.length, 1);
     t.equal([...view.team().options].map((option) => option.textContent).join("|"), "Choose a team|Invented Rovers|Invented United");
     t.equal(view.team().labels[0].textContent, "Your team in the league");
     t.equal(view.faces().length, 0, "no faces before a team is chosen");
@@ -131,30 +111,22 @@ testAsync("[league picker] tapping a face picks that player and tells the page; 
   });
 });
 
-testAsync("[league picker] a player another account is linked to is shown and cannot be picked", async (t) => {
-  const league = leagueTestService({ taken: ["nccsf:12345"] });
+testAsync("[league picker] every player can be picked: nobody is marked as somebody else's, and only the league's lists are asked for", async (t) => {
+  // A league service with the lists alone is enough for the picker: nothing is asked about who picked whom.
+  const asked = [];
+  const league = { lists: async (...args) => { asked.push(args); return { updatedAt: "2026-12-03T05:00:00+00:00", teams: LEAGUE_TEST_TEAMS }; } };
   await withPicker({ league }, async (view) => {
     await view.open();
-    await view.choose(701);
-    t.equal(view.face("nccsf:12345"), null, "no button for a taken player");
-    const taken = view.root.querySelector('[data-league-taken="nccsf:12345"]');
-    t.equal(taken.tagName, "DIV");
-    t.equal(taken.textContent.replace(/\s+/g, " ").trim(), "Sam ExampleLinked to another account");
-    taken.click();
     t.equal(view.state(), "open");
-    t.equal(view.picks.length, 0);
-    t.equal(view.face("nccsf:12301").tagName, "BUTTON", "the others can be picked");
-  });
-});
-
-testAsync("[league picker] the member's own link is theirs to pick again", async (t) => {
-  const league = leagueTestService({ taken: ["nccsf:12345", "nccsf:12301"],
-    mine: { playerId: LEAGUE_TEST_ME, ref: "nccsf:12345", photo: leagueTestPhoto(12345) } });
-  await withPicker({ league }, async (view) => {
-    await view.open();
-    await view.choose(701);
-    t.equal(view.face("nccsf:12345").tagName, "BUTTON");
-    t.equal(view.face("nccsf:12301"), null);
+    t.equal(asked.length, 1);
+    for (const team of LEAGUE_TEST_TEAMS) {
+      await view.choose(team.id);
+      t.equal(view.faces().length, team.players.length);
+      for (const player of team.players) t.equal(view.face(player.ref).tagName, "BUTTON", player.name);
+      t.equal(view.root.querySelectorAll(".app-league-faces li > :not(button)").length, 0, "every face is a button");
+    }
+    t.assert(!view.text().includes("Linked to"), view.text());
+    t.equal(view.root.querySelector("[data-league-taken]"), null);
   });
 });
 
@@ -172,11 +144,6 @@ testAsync("[league picker] lists that cannot be loaded say so, and Try again loa
     await view.open();
     t.equal(view.state(), "open");
     t.equal(league.calls.lists.length, 2);
-  });
-  const links = leagueTestService({ fail: { links: "access_denied" } });
-  await withPicker({ league: links }, async (view) => {
-    await view.open();
-    t.equal(view.state(), "failed", "without the list of taken players nothing is offered");
   });
 });
 
@@ -223,7 +190,7 @@ testAsync("[league picker] a page that is no longer shown gets nothing drawn int
 });
 
 testAsync("[league picker] without a league service there is no picker", async (t) => {
-  for (const league of [null, {}, { lists: () => Promise.resolve({}) }]) {
+  for (const league of [null, {}, { link: () => Promise.resolve({}) }]) {
     await withPicker({ league }, async (view) => {
       t.equal(view.root.childNodes.length, 0);
     });

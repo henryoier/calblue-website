@@ -60,6 +60,11 @@ Apply migrations in order, once each:
     Read the [report migration and test guide](0014-report-outside.md). The attendance report counts
     the sessions played in other clubs' teams apart from the club's own, per player and per session;
     needs 0011. It replaces the body of one released function, which stays for admins and only reads.
+15. [0015_league_template.sql](migrations/0015_league_template.sql): the owner's rule of 2026-12-09.
+    Read the [league template migration and test guide](0015-league-template.md). A league player is
+    a template any account may use: the unique index of 0007 is dropped and picking a league player
+    somebody else picked is no longer refused; needs 0007. It replaces the bodies of two released
+    functions and touches nobody's record.
 
 Migrations 0001–0004 have owner-reported scratch verification; PR #107 recorded the results and
 remaining manual coverage. Migration 0005 still needs its own owner-run execution checks. On a
@@ -119,8 +124,8 @@ python3 scripts/check_sql.py
 python3 -m unittest discover -s tests -v
 ```
 
-Default generation/checking now requires **0001 through 0014**. Sections 11 to 21 append
-forward-only verification, pickup, session, league-link, preset, date-of-birth, player-details, outside-team, opponent-and-address, names and report changes without rewriting released sections. Future files require explicit repeatable
+Default generation/checking now requires **0001 through 0015**. Sections 11 to 22 append
+forward-only verification, pickup, session, league-link, preset, date-of-birth, player-details, outside-team, opponent-and-address, names, report and league-template changes without rewriting released sections. Future files require explicit repeatable
 `--target` selections; they are not silently created as part of this issue. `--check` never writes
 files or creates directories and fails if a required file is missing or different.
 

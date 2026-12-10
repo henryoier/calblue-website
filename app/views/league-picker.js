@@ -12,23 +12,19 @@ import { avatarTemplate, avatarFallback } from "./avatar.js";
  * taken back. Returns { picked(), reset(), dispose() }.
  */
 export function leaguePicker(root, { league, onPick = () => {}, isCurrent = () => true } = {}) {
-  const available = typeof league?.lists === "function" && typeof league?.links === "function";
+  const available = typeof league?.lists === "function";
   let state = "closed";   // closed | loading | failed | empty | open | picked
   let teams = [];
-  let taken = new Set();
   let team = null;
   let picked = null;
   let generation = 0;
   let controller = null;
   const stopFallback = avatarFallback(root);
 
-  // A player another account is linked to is shown, so that the real player can see it, but cannot be picked.
-  const face = (player) => (taken.has(player.ref)
-    ? html`<li><div class="app-league-face app-league-face-taken" data-league-taken="${player.ref}">${
-      avatarTemplate(player.name, player.photo)}<span translate="no">${player.name}</span><span
-      class="app-league-taken">Linked to another account</span></div></li>`
-    : html`<li><button type="button" class="app-league-face" data-league-player="${player.ref}">${
-      avatarTemplate(player.name, player.photo)}<span translate="no">${player.name}</span></button></li>`);
+  // Every player can be picked, whoever picked them before: the league's record is a template, and
+  // any number of identities can be made from it.
+  const face = (player) => html`<li><button type="button" class="app-league-face" data-league-player="${player.ref}">${
+    avatarTemplate(player.name, player.photo)}<span translate="no">${player.name}</span></button></li>`;
 
   function draw() {
     if (!available) { mount(root, html``); return; }
@@ -71,12 +67,9 @@ export function leaguePicker(root, { league, onPick = () => {}, isCurrent = () =
     controller = new AbortController();
     state = "loading"; draw();
     try {
-      const [lists, links] = await Promise.all([league.lists({ signal: controller.signal }),
-        league.links({ signal: controller.signal })]);
+      const lists = await league.lists({ signal: controller.signal });
       if (ticket !== generation || !isCurrent()) return;
       teams = lists.teams;
-      // The member's own link is theirs to pick again.
-      taken = new Set(links.taken.filter((ref) => ref !== links.mine?.ref));
       state = teams.length ? "open" : "empty";
     } catch {
       if (ticket !== generation || !isCurrent()) return;
@@ -89,7 +82,7 @@ export function leaguePicker(root, { league, onPick = () => {}, isCurrent = () =
   function pick(ref) {
     const chosen = teams.find((item) => item.id === team);
     const player = chosen?.players.find((item) => item.ref === ref);
-    if (!player || taken.has(ref)) return;
+    if (!player) return;
     picked = { ...player, team: chosen.name };
     state = "picked"; draw();
     onPick(picked);

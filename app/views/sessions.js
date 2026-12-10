@@ -301,10 +301,7 @@ export function sessionsView(mainEl, { service, context = {}, signInHref = "#/si
 
 // What to say when a member's first sign-up stopped at saving their name (the identity service's failures).
 // When the league player a member picked could not be linked. The sign-up itself went through.
-const LEAGUE_PROBLEMS = {
-  taken: "That league player is already linked to another account, so your photo was not added. If that is you, tell an organiser.",
-  other: "Your league photo could not be added. You can add it later in My identity.",
-};
+const LEAGUE_PROBLEM = "Your league photo could not be added. You can add it later in My identity.";
 
 const PROFILE_PROBLEMS = {
   invalid_identity: "Type a name of 1 to 40 characters.",
@@ -596,7 +593,7 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
         leagueNote = "";
         if (wanted) {
           try { await league.link(wanted.ref, wanted.extension, { signal: controller.signal }); }
-          catch (error) { leagueNote = LEAGUE_PROBLEMS[error?.code === "taken" ? "taken" : "other"]; }
+          catch { leagueNote = LEAGUE_PROBLEM; }
           leaguePick = null;
           picker?.reset();
         }

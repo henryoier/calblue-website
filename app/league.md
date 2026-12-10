@@ -2,8 +2,9 @@
 
 A member who plays in the NCCSF league can pick their own record from the league's player lists.
 Their name is filled in from it, and the league's small photo of them shows beside their name on
-the session lists. The database side is migration 0007:
-[supabase/0007-league-link.md](../supabase/0007-league-link.md).
+the session lists. The database side is migrations 0007 and 0015:
+[supabase/0007-league-link.md](../supabase/0007-league-link.md),
+[supabase/0015-league-template.md](../supabase/0015-league-template.md).
 
 **Switched on** since December 3, 2026: `LEAGUE_LINK_ENABLED` in `config.js` is `true`, with the
 session screens. The wording was written without the owner's review and is being read in the
@@ -26,10 +27,10 @@ like any other, and My identity shows nothing about the league.
   saved with the league's photo still as the picture, the page asks the database to put the
   photo's address on record (`link_league_player` of 0007, which also records which league
   player it is). Saved with a picture of their own, nothing of the league's is kept.
-- **Still as before, until the database is changed:** one league player can be taken by one
-  account only (the picker greys the others, "Linked to another account"), and the Admins page
-  keeps its list, where an admin frees a league player that the wrong person took. The words
-  "link" and "linked" remain there and in the database's names.
+- **One league player, any number of identities** (since December 10, 2026, with migration
+  0015). The picker offers every player, whoever picked them before, and asks the database
+  nothing. The Admins page has no "League links" list: there is nothing to free. The words
+  "link" and "linked" remain in the database's names.
 
 ## Where it shows
 
@@ -38,11 +39,10 @@ like any other, and My identity shows nothing about the league.
 | A session's page, in the name form | Only with the profile rule off (`PROFILE_REQUIRED_ENABLED`; it ships on): a signed-in member with no identity yet, signing up for the first time. As shipped, such a member is sent to My identity, where the league is | `views/sessions.js`, `views/league-picker.js` |
 | My identity, inside "Your player identity" | A member with no identity yet: picking themselves opens the form for a new identity, filled in with the league's name and photo. A member with an identity: nothing | `views/identity-league.js`, `views/identity.js`, `views/league-picker.js` |
 | Every session's list of names | Everyone: the avatar of a player made from a league record is their league photo, unless they have a picture of their own (My identity) | `views/avatar.js` |
-| The Admins page, the "League links" block | Admins: which identity was made from which league player, and "Remove the link" | `views/league-admin.js` |
 
 | Module | What it talks to |
 |---|---|
-| `js/league.js` | The three league functions of 0007, and the league's lists that the site publishes |
+| `js/league.js` | `link_league_player` of 0007, and the league's lists that the site publishes |
 
 ## How it goes
 
@@ -52,11 +52,9 @@ is filled with the league's name and can still be changed. Signing up then does 
 order: saves the identity, links it to the league player, signs them up. A link that fails never
 stops the sign-up; the page says in one line why there is no photo.
 
-A league player taken by one account cannot be picked by another: the face stays in the list,
-greyed, with "Linked to another account". In My identity a member with no identity yet picks
-themselves and gets the form for a new identity, filled in with the league's name and photo (see
-"A template, not a link"). The picker has no section of its own: it stands inside "Your player
-identity".
+In My identity a member with no identity yet picks themselves and gets the form for a new
+identity, filled in with the league's name and photo (see "A template, not a link"). The picker
+has no section of its own: it stands inside "Your player identity".
 
 ## Where the players come from
 
@@ -80,13 +78,13 @@ Team and player names are the league's and are not translated (`translate="no"`)
 
 ## Behaviour worth knowing
 
-- Nothing proves that a member is the player they picked. First come, first served. An admin
-  removes a wrong link on the Admins page: the "League links" block lists every link with the
-  member's name and the league player's name and team, and asks before removing one. The member
-  keeps their identity and their sign-ups; the league photo leaves the lists, and the league
-  player can be picked again.
-- The picker asks for nothing until it is opened. Opening it fetches the league's lists and asks
-  the database which players are taken.
+- Nothing proves that a member is the player they picked. It costs the real player nothing:
+  they pick their own record all the same, and both identities then show the league's photo
+  until one of them chooses a picture of their own.
+- The picker asks for nothing until it is opened. Opening it fetches the league's lists from the
+  site, and nothing from the database.
+- On a database from before 0015, picking a player somebody else holds is refused there: the
+  identity is made without the league's photo, and the page says so.
 - The league's name can be longer than the 40 characters a list name may have. The name field
   takes its first 40.
 - A member who already has an identity is not offered the picker, on a session's page or in My
@@ -98,11 +96,10 @@ Team and player names are the league's and are not translated (`translate="no"`)
 | File | What it covers |
 |---|---|
 | `tests/league.logic.js` | What is accepted from the league file and from the database, what is sent, the refusals by name (also run from the command line) |
-| `tests/league-picker.test.js` | The picker: closed, teams, faces, a taken player, lists that fail or are empty, a late answer; the avatar with a photo |
+| `tests/league-picker.test.js` | The picker: closed, teams, faces, every player there to pick, lists that fail or are empty, a late answer; the avatar with a photo |
 | `tests/sessions.league.test.js` | A first sign-up with a pick: the order of the three steps, a link that fails, a profile that cannot be saved; photos on the list |
 | `tests/identity-league.test.js` | My identity: the picker for an account with no identity; the form filled in from the league; saving it, with the league's photo or a picture of their own; the photo that could not be put on record; an account with an identity is not shown the league |
-| `tests/league-admin.test.js` | The admins' block: the links with both names, a league player the lists no longer have, asking before removing, each refusal in words |
-| `tests/sessions.app.test.js` | On as shipped and in a preview, off with the switch off, never for a signed-out visitor; My identity and the Admins page have their league parts only when the league is on |
+| `tests/sessions.app.test.js` | On as shipped and in a preview, off with the switch off, never for a signed-out visitor; My identity has its league part only when the league is on; the Admins page has none |
 
 The test page refuses pictures from other sites (its Content-Security-Policy), so no test fetches
 a photo from the league. A list drawn with photos is checked in a document that loads nothing.
