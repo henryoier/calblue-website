@@ -262,14 +262,15 @@ def contract_calls(today):
                                      "returning id, display_name")),
         # A game with two teams of two, and names added from a phone with no account.
         ("team.join", 32, [], answer(f"public.sign_up_for_session('{teams}','{player(32)}','{CONTRACT_BLACK}')")),
-        ("name.add", None, [], answer(f"public.sign_up_by_name('{teams}','{phone}','{name_1}','Guest One','{CONTRACT_BLACK}')")),
-        ("name.again", None, [], answer(f"public.sign_up_by_name('{teams}','{phone}','{name_1}','Guest One','{CONTRACT_BLACK}')")),
+        # Since migration 0013 a name takes a place only in another club's team: White.
+        ("name.add", None, [], answer(f"public.sign_up_by_name('{teams}','{phone}','{name_1}','Guest One','{CONTRACT_WHITE}')")),
+        ("name.again", None, [], answer(f"public.sign_up_by_name('{teams}','{phone}','{name_1}','Guest One','{CONTRACT_WHITE}')")),
         ("name.second", None, [], answer(f"public.sign_up_by_name('{teams}','{phone}','{name_2}','Guest Two',null)")),
         ("team.detail", None, [], answer(f"public.session_detail('{teams}','{phone}')")),
         ("team.list", None, [], answer(f"public.list_sessions(0,'{phone}')")),
         ("name.cancel", None, [], answer(f"public.cancel_sign_up_by_name('{teams}','{phone}','{name_2}')")),
         ("team.move", 31, admin, answer(f"public.move_session_player('{teams}','{player(32)}','{CONTRACT_WHITE}')")),
-        ("team.add", 31, admin, answer(f"public.add_session_player('{teams}','{player(36)}','{CONTRACT_WHITE}',false)")),
+        ("team.add", 31, admin, answer(f"public.add_session_player('{teams}','{player(36)}','{CONTRACT_BLACK}',false)")),
         ("team.roster", 31, admin, answer(f"public.session_detail('{teams}',null)")),
         # The Admins page reads and changes account rows directly, under the released rules.
         ("admins.list", 31, admin, rows("select id,display_name,email,roles from public.profiles "

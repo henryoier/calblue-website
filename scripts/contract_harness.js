@@ -208,17 +208,17 @@ const { open, played, cancelled, sam, pat, lee, guest, from, to, teams, black, w
     "a place in the chosen team": (result) => result.status === "registered" && result.teamId === black,
   });
   for (const sample of ["name.add", "name.again"]) {
-    await accepted(sample, (data) => onPhone("sign_up_by_name", data).signUpByName(teams, { player: name_1, team: black }), {
-      "the name has the second place in that team": (result) => result.status === "registered" && result.teamId === black
+    await accepted(sample, (data) => onPhone("sign_up_by_name", data).signUpByName(teams, { player: name_1, team: white }), {
+      "the name has a place in the other club's team": (result) => result.status === "registered" && result.teamId === white
         && result.playerId === name_1,
     });
   }
   await accepted("name.second", (data) => onPhone("sign_up_by_name", data).signUpByName(teams, { player: name_2 }), {
-    "with no team named, the other team": (result) => result.status === "registered" && result.teamId === white,
+    "with no team named, the other club's team, never the club's own": (result) => result.status === "registered" && result.teamId === white,
   });
   await accepted("team.detail", (data) => onPhone("session_detail", data).detail(teams), {
     "a game with two teams": (detail) => detail.session.game_type === "friendly" && detail.session.teams.length === 2
-      && detail.session.teams[0].taken === 2 && detail.session.teams[1].taken === 1 && detail.session.capacity === 4,
+      && detail.session.teams[0].taken === 1 && detail.session.teams[1].taken === 2 && detail.session.capacity === 4,
     // Migration 0012: everyone who reads a session reads its opponent and its address.
     "the game's opponent and address": (detail) => detail.session.opponent === "Example FC" && detail.session.address === "1 Example Road, Example City",
     // Migration 0011: everyone who reads a session reads whose each team is.
@@ -227,7 +227,7 @@ const { open, played, cancelled, sam, pat, lee, guest, from, to, teams, black, w
       && detail.players.every((player) => player.by_name && player.can_sign_up && !player.is_self)
       && detail.signUps.length === 2 && detail.signUps.every((signUp) => signUp.team_id !== null),
     "the names by team, for a signed-out visitor": (detail) => detail.viewer.signedIn === false && detail.roster === null
-      && detail.attendees.length === 3 && detail.attendees.filter((entry) => entry.team_id === black).length === 2,
+      && detail.attendees.length === 3 && detail.attendees.filter((entry) => entry.team_id === white).length === 2,
   });
   await accepted("team.list", (data) => onPhone("list_sessions", data).list(), {
     "the phone's names in the list": (list) => list.players.length === 2 && list.signedIn === false,
@@ -238,10 +238,11 @@ const { open, played, cancelled, sam, pat, lee, guest, from, to, teams, black, w
     "the name is off the list": (result) => result.status === "cancelled" && result.teamId === null,
   });
   await accepted("team.move", (data) => sessions("move_session_player", data).move(teams, sam, white), {
-    "the player is in the other team": (counts) => counts.teams[0].taken === 1 && counts.teams[1].taken === 1 && counts.capacity === 4,
+    "the player is in the other team": (counts) => counts.teams[0].taken === 0 && counts.teams[1].taken === 2 && counts.capacity === 4,
   });
-  await accepted("team.add", (data) => sessions("add_session_player", data).addPlayer(teams, kim, { team: white }), {
-    "added to a team, not marked present": (counts) => counts.signed_up === 3 && counts.present === 0 && counts.teams[1].taken === 2,
+  await accepted("team.add", (data) => sessions("add_session_player", data).addPlayer(teams, kim, { team: black }), {
+    "added to a team, not marked present": (counts) => counts.signed_up === 3 && counts.present === 0 && counts.teams[0].taken === 1
+      && counts.teams[1].taken === 2,
   });
   await accepted("team.roster", (data) => sessions("session_detail", data).detail(teams), {
     "the roster with each player's team": (detail) => detail.roster.filter((row) => row.status === "registered").length === 3
