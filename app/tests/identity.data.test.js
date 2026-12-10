@@ -486,7 +486,7 @@ export function identityDataTests(identity, t) {
   t.testAsync("[identity] profileState reads the caller's own row once and says what it lacks of the five", async (a) => {
     const client = database({ data: state({ claim_code: "PROVIDER SECRET", medical_notes: "PRIVATE MEDICAL" }), error: null });
     const whole = await service(client).profileState();
-    a.equal(JSON.stringify(whole), JSON.stringify({ id: playerA, missing: [], leaguePhoto: false }), "nothing of the row itself is handed on");
+    a.equal(JSON.stringify(whole), JSON.stringify({ id: playerA, missing: [], leaguePhoto: false, photo: null }), "nothing of the row itself is handed on");
     a.equal(client.calls.length, 1);
     a.equal(client.calls[0].table, "players");
     a.equal(step(client.calls[0], "select")[0], "id,account_id,display_name,avatar,photo_url,date_of_birth,phone,preferred_number");
@@ -496,16 +496,19 @@ export function identityDataTests(identity, t) {
     // An account with no player record lacks all five.
     const none = await service(database({ data: null, error: null })).profileState();
     a.equal(JSON.stringify(none), JSON.stringify({ id: null,
-      missing: ["display_name", "avatar", "date_of_birth", "phone", "preferred_number"], leaguePhoto: false }));
+      missing: ["display_name", "avatar", "date_of_birth", "phone", "preferred_number"], leaguePhoto: false, photo: null }));
     // What is missing, in the order the form asks for it.
     const bare = await service(database({ data: state({ avatar: null, date_of_birth: null, phone: null, preferred_number: null }), error: null })).profileState();
     a.equal(bare.missing.join(","), "avatar,date_of_birth,phone,preferred_number");
-    // The league's small photo of the player stands in for a picture; another address does not.
-    const league = await service(database({ data: state({ avatar: null,
-      photo_url: "https://nccsf.org/en/img/player/photo/123/thumb-12345.jpg" }), error: null })).profileState();
-    a.equal(JSON.stringify(league), JSON.stringify({ id: playerA, missing: [], leaguePhoto: true }));
+    // The league's small photo of the player stands in for a picture, and its address is handed
+    // on, so that My identity can show it; another address does not count and is not handed on.
+    const address = "https://nccsf.org/en/img/player/photo/123/thumb-12345.jpg";
+    const league = await service(database({ data: state({ avatar: null, photo_url: address }), error: null })).profileState();
+    a.equal(JSON.stringify(league), JSON.stringify({ id: playerA, missing: [], leaguePhoto: true, photo: address }));
+    const both = await service(database({ data: state({ photo_url: address }), error: null })).profileState();
+    a.equal(JSON.stringify(both), JSON.stringify({ id: playerA, missing: [], leaguePhoto: true, photo: address }), "beside a picture of their own too");
     const other = await service(database({ data: state({ avatar: null, photo_url: "https://example.invalid/photo.jpg" }), error: null })).profileState();
-    a.equal(JSON.stringify(other), JSON.stringify({ id: playerA, missing: ["avatar"], leaguePhoto: false }));
+    a.equal(JSON.stringify(other), JSON.stringify({ id: playerA, missing: ["avatar"], leaguePhoto: false, photo: null }));
   });
 
   t.testAsync("[identity] profileState fails closed on a row that is not the caller's, on malformed values and on a failed read", async (a) => {

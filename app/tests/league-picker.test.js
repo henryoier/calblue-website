@@ -89,7 +89,7 @@ testAsync("[league picker] opened, it lists the league's teams; a team's players
     await view.choose(702);
     t.equal(view.team().value, "702");
     t.equal(view.faces().map((face) => face.textContent.replace(/\s+/g, " ").trim()).join("|"), "Robin Example|Alex Example");
-    t.assert(view.root.querySelector("[data-league-hint]").textContent.startsWith("Tap yourself."), "the hint says whose record to tap");
+    t.assert(view.root.querySelector("[data-league-hint]").textContent.startsWith("Tap yourself:"), "the hint says whose record to tap");
     await view.choose(701);
     t.equal(view.faces().map((face) => face.textContent.replace(/\s+/g, " ").trim()).join("|"), "Kim Example|Sam Example");
     await view.choose("");

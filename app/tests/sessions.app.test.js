@@ -692,7 +692,7 @@ testAsync("[sessions app] as shipped, My identity asks every registered player f
       const what = `${profileRequired} ${enabled}`;
       t.equal(view.main.querySelector("h1").textContent, "My identity");
       t.equal(view.main.querySelector("[data-identity-missing]").hidden, !asked, what);
-      t.equal(reads.length, asked ? 1 : 0, what);
+      t.equal(reads.length, 1, "the record is read once either way: its league photo shows on the card");
       if (asked) t.equal(view.main.querySelector("[data-identity-missing] li").textContent, "A phone number");
     } finally { view.dispose(); }
   }
@@ -792,14 +792,14 @@ testAsync("[sessions app] finding yourself in the league is on as shipped and in
   }
 });
 
-testAsync("[sessions app] My identity has the league link, inside Your player identity, when finding yourself in the league is on", async (t) => {
+testAsync("[sessions app] My identity offers the league to an account with no identity, inside Your player identity, when finding yourself in the league is on", async (t) => {
   const own = { id: sessionTestId(978), account_id: SESSION_APP_ACCOUNT_A, guardian_account_id: null, display_name: "Demo Member",
     verification_status: "pending", is_public: false, default_positions: [], preferred_number: null };
-  const identityFactory = () => ({ list: async () => ({ own, children: [] }), load: async () => { throw new Error("not used"); },
+  const identityFactory = (mine) => () => ({ list: async () => ({ own: mine, children: [] }), load: async () => { throw new Error("not used"); },
     create: async () => { throw new Error("not used"); }, update: async () => { throw new Error("not used"); } });
   for (const [leagueLink, shown] of [[true, true], [false, false], ["shipped", true]]) {
     const leagueFactory = sessionAppLeague();
-    const view = sessionAppFixture({ hash: "#/identity", session: sessionAppSession({ authenticated: true }), identityFactory,
+    const view = sessionAppFixture({ hash: "#/identity", session: sessionAppSession({ authenticated: true }), identityFactory: identityFactory(null),
       leagueFactory, leagueLink });
     try {
       await view.app.start(); await sessionTestSettle(); await sessionTestSettle();
@@ -808,9 +808,19 @@ testAsync("[sessions app] My identity has the league link, inside Your player id
       t.equal(view.main.querySelector("[data-identity-league]").closest("[data-identity-own]") !== null, true, "it stands inside Your player identity");
       t.assert(![...view.main.querySelectorAll("h2")].some((heading) => heading.textContent === "League photo"), "and has no heading of its own");
       t.equal(leagueFactory.made.length, shown ? 1 : 0);
-      if (shown) t.equal(leagueFactory.made[0].league.calls.links.length, 1, "the member's own link is read");
+      if (shown) t.equal(leagueFactory.made[0].league.calls.links.length, 0, "nothing is read from the league until the picker is opened");
     } finally { view.dispose(); }
   }
+  // An account that has an identity is not shown the league: the league is a template for a new one.
+  const leagueFactory = sessionAppLeague();
+  const view = sessionAppFixture({ hash: "#/identity", session: sessionAppSession({ authenticated: true }), identityFactory: identityFactory(own),
+    leagueFactory, leagueLink: true });
+  try {
+    await view.app.start(); await sessionTestSettle(); await sessionTestSettle();
+    t.equal(view.main.querySelector(".app-identity-card h3").textContent, "Demo Member");
+    t.equal(view.main.querySelector("[data-identity-league]").childNodes.length, 0);
+    t.equal(leagueFactory.made[0].league.calls.links.length, 0);
+  } finally { view.dispose(); }
 });
 
 testAsync("[sessions app] the Admins page lists the league links when finding yourself in the league is on", async (t) => {

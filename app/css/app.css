@@ -394,6 +394,7 @@ body {
 /* An identity's card: its picture, its name and its Chinese name. */
 .app-identity-who { display: flex; align-items: center; gap: 0.75rem; min-width: 0; }
 .app-identity-who > div { min-width: 0; }
+.app-identity-face { display: contents; }   /* the avatar's own place in the row; drawn again when the photo is known */
 .app-identity-who h3 { margin: 0; }
 .app-identity-who .app-avatar { flex: none; }
 .app-identity-card .app-identity-alias { margin: 0.1rem 0 0; color: var(--app-muted); }

@@ -58,7 +58,7 @@ session screens are on.
 - **Saving without one of them is refused**, with a sentence under each field that is missing
   ("Enter your date of birth."). The page checks the form as it stands, because a change sends only
   what was changed. A date of birth under 18 is still refused, as before.
-- **The league's photo counts as a picture.** A player linked to their league record is not asked
+- **The league's photo counts as a picture.** A player whose identity was made from their league record is not asked
   for another one. While the page does not know what is on record (the read failed), it asks for
   no picture.
 - **An identity saved before this, or made from the league's record, is not changed.** The page
