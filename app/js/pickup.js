@@ -507,8 +507,9 @@ export const PICKUP_SESSION_TYPES = Object.freeze(["pickup", "training", "friend
 export const PICKUP_TEAM_LIMITS = Object.freeze({ teams: 20, name: 60, capacity: 200 });
 
 /**
- * The teams of the form, checked: [{ id: an existing team or null, name, capacity }], or null when
- * a name is missing or repeated or a limit is not 1 to 200. An empty list is one plain list.
+ * The teams of the form, checked: [{ id: an existing team or null, name, capacity, outside }], or
+ * null when a name is missing or repeated or a limit is not 1 to 200. An empty list is one plain
+ * list. `outside` says the team is another club's (migration 0011); left out, it is the club's own.
  */
 export function pickupTeams(teams) {
   if (!Array.isArray(teams) || teams.length > PICKUP_TEAM_LIMITS.teams) return null;
@@ -525,10 +526,11 @@ export function pickupTeams(teams) {
     if ((!blank && !id) || !name || pickupLength(name) > PICKUP_TEAM_LIMITS.name
         || /[\u0000-\u001f\u007f-\u009f]/.test(name) || pickupHasBrokenCharacter(name)
         || !Number.isInteger(capacity) || capacity < 1 || capacity > PICKUP_TEAM_LIMITS.capacity
-        || names.has(name.toLowerCase()) || (id && ids.has(id))) return null;
+        || names.has(name.toLowerCase()) || (id && ids.has(id))
+        || (item.outside !== undefined && typeof item.outside !== "boolean")) return null;
     names.add(name.toLowerCase());
     if (id) ids.add(id);
-    clean.push({ id, name, capacity });
+    clean.push({ id, name, capacity, outside: item.outside === true });
   }
   return clean;
 }
@@ -542,9 +544,11 @@ function pickupReadRowTeams(source) {
     const id = pickupIsObject(item) ? pickupId(item.id) : null;
     if (!id || seen.has(id) || typeof item.name !== "string" || pickupLength(item.name) > PICKUP_TEAM_LIMITS.name
         || !Number.isInteger(item.capacity) || item.capacity < 1 || item.capacity > 1000
-        || !Number.isInteger(item.taken) || item.taken < 0) return null;
+        || !Number.isInteger(item.taken) || item.taken < 0
+        || (item.outside !== undefined && typeof item.outside !== "boolean")) return null;
     seen.add(id);
-    clean.push({ id, name: item.name, capacity: item.capacity, taken: item.taken });
+    // A database from before migration 0011 says nothing: every team is then the club's own.
+    clean.push({ id, name: item.name, capacity: item.capacity, taken: item.taken, outside: item.outside === true });
   }
   return clean;
 }
@@ -700,7 +704,7 @@ export function createPickupService({ client, isCurrent = () => true, sessions =
       if (!PICKUP_SESSION_TYPES.includes(kind)) checked.errors._form = "Choose pickup, training or game.";
       // Teams are part of the form. With none given, an existing session keeps the teams it has.
       const squads = !sessions ? null
-        : pickupTeams(teams ?? (Array.isArray(row?.teams) ? row.teams : []).map(({ id, name, capacity }) => ({ id, name, capacity })));
+        : pickupTeams(teams ?? (Array.isArray(row?.teams) ? row.teams : []).map(({ id, name, capacity, outside }) => ({ id, name, capacity, outside })));
       if (sessions && !squads) checked.errors.teams = "Give each team a name and a limit from 1 to 200. Names must differ.";
       if (pickupHas(details || {}, "fee_override") && !available?.can_override_fee) {
         checked.errors.fee_override = "Reload your access before changing a fee override.";

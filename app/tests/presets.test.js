@@ -376,7 +376,8 @@ testAsync("[manage sessions] a draft from a preset opens the form filled in, and
     t.equal(saves.length, 1);
     t.equal(saves[0].request.row, null, "a new draft, not an edit");
     t.equal(saves[0].request.type, "pickup");
-    t.equal(JSON.stringify(saves[0].request.teams), JSON.stringify([{ id: null, name: "Black", capacity: 11 }, { id: null, name: "White", capacity: 11 }]));
+    t.equal(JSON.stringify(saves[0].request.teams),
+      JSON.stringify([{ id: null, name: "Black", capacity: 11, outside: false }, { id: null, name: "White", capacity: 11, outside: false }]));
     t.equal(saves[0].details.title, "Thursday pickup");
     t.equal(view.preset("start", id(1)).disabled, false, "after saving, another draft can be started");
   });

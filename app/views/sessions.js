@@ -449,6 +449,7 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
         : teams.map((team) => {
           const members = attendees.filter((entry) => entry.team_id === team.id);
           return html`<h3 data-session-team="${team.id}">${team.name} (${members.length} of ${team.capacity})</h3>
+            ${team.outside ? html`<p class="app-muted app-sessions-team-note" data-session-team-outside="${team.id}">Another club's team</p>` : null}
             ${members.length ? numbered(members) : html`<p class="app-muted">Nobody yet.</p>`}`;
         })}
       ${teams.length && loose.length ? html`<h3 data-session-team="">No team yet (${loose.length})</h3>${numbered(loose)}` : null}

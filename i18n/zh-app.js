@@ -603,6 +603,8 @@ window.CALBLUE_ZH = {
     "Limit": "上限",
     "Remove": "删除",
     "Add a team": "添加一个队",
+    "Another club's team": "外队",
+    "Tick “Another club's team” for a team that another club brings and collects the fees for.": "别的球队带来、并由他们自己收费的队，请勾选“外队”。",
     "Give each team a name and a limit from 1 to 200. Names must differ.": "请给每个队起名，并设置 1 到 200 的上限。队名不能重复。",
     "Check the teams before continuing.": "请先检查分队再继续。",
     "Game fee override (optional, administrator only)": "本场费用（可选，仅管理员）",

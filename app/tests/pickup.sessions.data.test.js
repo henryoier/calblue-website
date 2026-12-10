@@ -111,8 +111,12 @@ export function pickupSessionDataTests(pickup, t) {
   t.testAsync("[pickup sessions] teams are checked, sent with the form, and set the session's limit", async (a) => {
     const black = team.replace(/c/g, "e");
     a.equal(JSON.stringify(pickup.pickupTeams([{ name: " Black ", capacity: "11" }, { id: black, name: "White", capacity: 9 }])),
-      JSON.stringify([{ id: null, name: "Black", capacity: 11 }, { id: black, name: "White", capacity: 9 }]));
+      JSON.stringify([{ id: null, name: "Black", capacity: 11, outside: false }, { id: black, name: "White", capacity: 9, outside: false }]));
     a.equal(JSON.stringify(pickup.pickupTeams([])), "[]");
+    // Whose a team is: the club's own unless the form says it is another club's. Only true and false say so.
+    a.equal(JSON.stringify(pickup.pickupTeams([{ name: "Visitors", capacity: 11, outside: true }, { name: "Black", capacity: 11, outside: false }])),
+      JSON.stringify([{ id: null, name: "Visitors", capacity: 11, outside: true }, { id: null, name: "Black", capacity: 11, outside: false }]));
+    for (const odd of ["yes", 1, null, "true"]) a.equal(pickup.pickupTeams([{ name: "A", capacity: 11, outside: odd }]), null, `outside: ${JSON.stringify(odd)}`);
     for (const bad of [null, "x", [{ name: "", capacity: 11 }], [{ name: "A", capacity: 0 }], [{ name: "A", capacity: 201 }],
       [{ name: "A", capacity: "1.5" }], [{ name: "A", capacity: 11 }, { name: "a", capacity: 11 }], [{ id: "x", name: "A", capacity: 11 }],
       [{ id: black, name: "A", capacity: 11 }, { id: black, name: "B", capacity: 11 }], [{ name: "n".repeat(61), capacity: 11 }],
@@ -127,8 +131,15 @@ export function pickupSessionDataTests(pickup, t) {
       teams: [{ name: "Black", capacity: 11 }, { name: "White", capacity: 11 }] });
     a.equal(created.calls[1].parameters.p_details.capacity, 22, "the limit sent is the sum of the team limits");
     a.equal(JSON.stringify(created.calls[1].parameters.p_details.teams),
-      JSON.stringify([{ id: null, name: "Black", capacity: 11 }, { id: null, name: "White", capacity: 11 }]));
+      JSON.stringify([{ id: null, name: "Black", capacity: 11, outside: false }, { id: null, name: "White", capacity: 11, outside: false }]));
     a.equal(saved.capacity, 22);
+
+    // Another club's team is sent as such, and every team says which it is: the database keeps the
+    // flag of a team that is sent without one, so leaving it out could not clear it.
+    const mixed = database(result(options), result([row({ capacity: 22 })]));
+    await (await ready(mixed, true)).save(details(), { row: null, type: "pickup",
+      teams: [{ name: "Black", capacity: 11, outside: false }, { name: "Visitors", capacity: 11, outside: true }] });
+    a.equal(JSON.stringify(mixed.calls[1].parameters.p_details.teams.map((each) => `${each.name}:${each.outside}`)), '["Black:false","Visitors:true"]');
 
     const idle = database(result(options));
     const checker = await ready(idle, true);
@@ -144,8 +155,14 @@ export function pickupSessionDataTests(pickup, t) {
     const edited = database(result(options), result([row({ capacity: 11, updated_at: changed })]));
     const service = await ready(edited, true);
     await service.save(details(), { row: row({ game_type: "pickup", capacity: 11, teams: [black] }) });
-    a.equal(JSON.stringify(edited.calls[1].parameters.p_details.teams), JSON.stringify([{ id: black.id, name: "Black", capacity: 11 }]));
+    a.equal(JSON.stringify(edited.calls[1].parameters.p_details.teams), JSON.stringify([{ id: black.id, name: "Black", capacity: 11, outside: false }]));
     a.equal(edited.calls[1].parameters.p_details.capacity, 11);
+    // The teams it keeps stay whose they were: another club's team is not made the club's own.
+    const visitors = { id: team.replace(/c/g, "d"), name: "Visitors", capacity: 11, taken: 2, outside: true };
+    const kept = database(result(options), result([row({ capacity: 22, updated_at: changed })]));
+    await (await ready(kept, true)).save(details(), { row: row({ game_type: "pickup", capacity: 22, teams: [{ ...black, outside: false }, visitors] }) });
+    a.equal(JSON.stringify(kept.calls[1].parameters.p_details.teams),
+      JSON.stringify([{ id: black.id, name: "Black", capacity: 11, outside: false }, { id: visitors.id, name: "Visitors", capacity: 11, outside: true }]));
 
     const refusing = database(result(options), { data: null, error: { code: "22023", message: "pickup_capacity_conflict" } });
     const refused = await ready(refusing, true);

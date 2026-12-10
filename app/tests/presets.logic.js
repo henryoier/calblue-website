@@ -34,7 +34,12 @@ export function presetLogicTests(presets, t) {
     t.equal(JSON.stringify(clean), JSON.stringify({ id: id(1), name: "Thursday pickup", game_type: "pickup", team_id: id(301),
       venue_id: null, title: "Thursday pickup", field_label: "Invented Park, Field 2", timezone: "America/Los_Angeles", weekday: 4,
       start_clock: "19:05", gather_minutes: 20, duration_minutes: 95, opens_minutes: 8640, closes_minutes: 120, capacity: 22,
-      kit_color: "Black or white", notes: "Bring both shirts", teams: [{ name: "Black", capacity: 11 }, { name: "White", capacity: 11 }] }));
+      kit_color: "Black or white", notes: "Bring both shirts",
+      teams: [{ name: "Black", capacity: 11, outside: false }, { name: "White", capacity: 11, outside: false }] }));
+    // Whose a team is (migration 0011): kept as the database says it. A preset from before says nothing.
+    t.equal(JSON.stringify(presets.presetClean(row({ teams: [{ name: "Black", capacity: 11, outside: false }, { name: "Visitors", capacity: 11, outside: true }] })).teams),
+      JSON.stringify([{ name: "Black", capacity: 11, outside: false }, { name: "Visitors", capacity: 11, outside: true }]));
+    for (const odd of ["yes", 1, null]) t.equal(presets.presetClean(row({ teams: [{ name: "Black", capacity: 11, outside: odd }] })), null, `outside: ${JSON.stringify(odd)}`);
     const bare = presets.presetClean(row({ team_id: null, field_label: null, gather_minutes: null, duration_minutes: null,
       opens_minutes: null, closes_minutes: null, capacity: null, kit_color: null, notes: null, teams: [], game_type: "training" }));
     t.equal(bare.teams.length, 0);
@@ -72,7 +77,12 @@ export function presetLogicTests(presets, t) {
     t.equal(draft.end_time, "2026-12-11T04:40:00Z");
     t.equal(draft.registration_opens_at, "2026-12-05T03:05:00Z");
     t.equal(draft.registration_closes_at, "2026-12-11T01:05:00Z");
-    t.equal(JSON.stringify(draft.teams), JSON.stringify([{ id: null, name: "Black", capacity: 11 }, { id: null, name: "White", capacity: 11 }]));
+    t.equal(JSON.stringify(draft.teams),
+      JSON.stringify([{ id: null, name: "Black", capacity: 11, outside: false }, { id: null, name: "White", capacity: 11, outside: false }]));
+    // A draft from a preset with another club's team starts with that team marked.
+    const visiting = presets.presetDraft(presets.presetClean(row({ teams: [{ name: "Black", capacity: 11 }, { name: "Visitors", capacity: 11, outside: true }] })),
+      Date.parse("2026-12-07T18:00:00Z"));
+    t.equal(visiting.teams.map((each) => `${each.name}:${each.outside}`).join(), "Black:false,Visitors:true");
     t.equal([draft.id, draft.fee_override].join(), ",", "a draft from a preset has no id and no fee");
     t.equal(`${draft.game_type}|${draft.team_id}|${draft.venue_id}|${draft.title}|${draft.field_label}|${draft.timezone}|${draft.capacity}|${draft.kit_color}|${draft.notes}`,
       `pickup|${id(301)}|null|Thursday pickup|Invented Park, Field 2|America/Los_Angeles|22|Black or white|Bring both shirts`);

@@ -245,6 +245,29 @@ be there, the end, when sign-up opens and closes, the kit, a fee of its own, the
 - A problem in a folded field opens the part before the keyboard is put in the field.
 - Nothing about saving changed: the same fields are sent, whether they were looked at or not.
 
+## Teams of other clubs
+
+The admins' rule of 2026-12-09: whoever collects the money keeps the list. A pickup's teams are of
+two kinds: the club's own, and teams that other clubs bring, who collect their own fees. Since
+migration 0011 a team says which it is (`outside`), and the app sets and shows it:
+
+- **The session form** has a tick in each team's row, **Another club's team**
+  (`input[data-team-outside]` in `views/pickup.js`). A new team is the club's own. The form sends
+  the flag with every team: the database keeps the flag of a team that is sent without one, so
+  leaving it out could not clear it. A copy, and a draft from a preset, start with the teams as
+  they were.
+- **A session's page** says **Another club's team** under such a team's name
+  (`p[data-session-team-outside]` in `views/sessions.js`). The club's own teams say nothing.
+- **Presets** keep the flag (`presetClean` and `presetDraft` in `js/presets.js`). A preset kept
+  before migration 0011 says nothing of its teams: they are the club's own until it is saved again.
+
+Nothing else acts on the flag yet: a typed name still joins any team, and the attendance report
+counts everyone alike. Those rules come with the migrations that follow.
+
+**The database must have migration 0011 before this app is deployed.** A database without it
+refuses a team that carries a key it does not know, so no session with teams could be saved
+([the migration's guide](../supabase/0011-outside-teams.md)).
+
 ## Attendance: what each player owes
 
 The owner's request of 2026-12-08 names the third thing the app is for: the season's attendance,

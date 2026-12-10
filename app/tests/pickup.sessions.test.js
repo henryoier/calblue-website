@@ -304,7 +304,7 @@ testAsync("[manage sessions] teams are added in the form and set the session's l
     await pickupTestSettle();
     t.equal(saves.length, 1);
     t.equal(JSON.stringify(saves[0].request.teams),
-      JSON.stringify([{ id: null, name: "Team 1", capacity: 11 }, { id: null, name: "White", capacity: 9 }]));
+      JSON.stringify([{ id: null, name: "Team 1", capacity: 11, outside: false }, { id: null, name: "White", capacity: 9, outside: false }]));
     t.equal(saves[0].details.capacity, null, "the service works the limit out from the teams");
     t.equal(saves[0].request.type, "pickup");
   });
@@ -332,7 +332,7 @@ testAsync("[manage sessions] a team without a name is refused in the form, and a
     t.equal(view.field("capacity").value, "11");
     pickupTestSubmit(view.form());
     await pickupTestSettle();
-    t.equal(JSON.stringify(saves[0].request.teams), JSON.stringify([{ id: BLACK, name: "Black", capacity: 11 }]));
+    t.equal(JSON.stringify(saves[0].request.teams), JSON.stringify([{ id: BLACK, name: "Black", capacity: 11, outside: false }]));
     t.equal(saves[0].request.row.id, source.id);
   });
 });
@@ -357,6 +357,83 @@ testAsync("[manage sessions] a copy takes the teams' names and limits as new tea
     await pickupTestSettle();
     t.equal(saves[0].request.type, "friendly");
     t.equal(JSON.stringify(saves[0].request.teams),
-      JSON.stringify([{ id: null, name: "Black", capacity: 11 }, { id: null, name: "White", capacity: 11 }]));
+      JSON.stringify([{ id: null, name: "Black", capacity: 11, outside: false }, { id: null, name: "White", capacity: 11, outside: false }]));
+  });
+});
+
+// Whose a team is (migration 0011): the club's own, or another club's, which collects its own fees.
+const teamTicks = (view) => [...view.main.querySelectorAll("[data-pickup-team]")].map((row) => (
+  `${row.querySelector("[data-team-name]").value}:${row.querySelector("[data-team-outside]").checked}`)).join("|");
+
+testAsync("[manage sessions] a team can be marked as another club's: a new team is not, and the tick is sent with the team", async (t) => {
+  const saves = [];
+  const service = pickupTestService([], { save: async (details, request) => {
+    saves.push({ details, request });
+    return typed(904, request.type, { ...details, updated_at: "2030-06-01T11:00:00.123457Z" });
+  } });
+  await withManage({ service, sessions: true }, async (view) => {
+    view.button("new").click();
+    t.equal(view.main.querySelector("[data-pickup-teams-outside-help]").textContent,
+      "Tick “Another club's team” for a team that another club brings and collects the fees for.");
+    view.button("team-add").click(); view.button("team-add").click();
+    t.equal(teamTicks(view), "Team 1:false|Team 2:false", "a new team is the club's own");
+    const second = view.main.querySelectorAll("[data-pickup-team]")[1];
+    const tick = second.querySelector("[data-team-outside]");
+    t.equal(tick.type, "checkbox");
+    t.equal(tick.closest("label").textContent.trim(), "Another club's team", "the words are the box's label");
+    second.querySelector("[data-team-name]").value = "Visitors";
+    tick.click();
+    t.equal(teamTicks(view), "Team 1:false|Visitors:true");
+    t.equal(view.field("capacity").value, "22", "the tick does not change the limit");
+    view.field("title").value = "Invented Thursday pickup";
+    view.field("start_time").value = "2030-06-20T19:45";
+    pickupTestSubmit(view.form());
+    await pickupTestSettle();
+    t.equal(saves.length, 1);
+    t.equal(JSON.stringify(saves[0].request.teams),
+      JSON.stringify([{ id: null, name: "Team 1", capacity: 11, outside: false }, { id: null, name: "Visitors", capacity: 11, outside: true }]));
+  });
+});
+
+testAsync("[manage sessions] a session's teams open as they are kept: another club's team is ticked, can be unticked, and a copy keeps the tick", async (t) => {
+  const saves = [];
+  const visitors = BLACK.replace(/801$/, "803");
+  const source = typed(1, "pickup", { status: "published", capacity: 22,
+    teams: [{ id: BLACK, name: "Black", capacity: 11, taken: 3, outside: false }, { id: visitors, name: "Visitors", capacity: 11, taken: 2, outside: true }] });
+  const service = pickupTestService([source], { save: async (details, request) => {
+    saves.push({ details, request });
+    return typed(request.row ? 1 : 905, "pickup", { ...details, status: request.row ? "published" : "draft", updated_at: "2030-06-01T11:00:00.123457Z" });
+  } });
+  await withManage({ service, sessions: true }, async (view) => {
+    t.equal(view.main.querySelector("[data-pickup-teams-line]").textContent, "Teams: Black 3/11 · Visitors 2/11", "the list of sessions is as it was");
+    view.button("open", source.id).click();
+    t.equal(teamTicks(view), "Black:false|Visitors:true");
+    // Unticked and saved: both teams are sent, each saying which it is, so the database clears the flag.
+    view.main.querySelectorAll("[data-team-outside]")[1].click();
+    pickupTestSubmit(view.form());
+    await pickupTestSettle();
+    t.equal(JSON.stringify(saves[0].request.teams),
+      JSON.stringify([{ id: BLACK, name: "Black", capacity: 11, outside: false }, { id: visitors, name: "Visitors", capacity: 11, outside: false }]));
+    await pickupTestSettle();
+    // A copy starts with the teams as the session has them, as new teams.
+    view.button("copy", source.id).click();
+    t.equal(teamTicks(view), "Black:false|Visitors:true");
+    pickupTestSubmit(view.form());
+    await pickupTestSettle();
+    t.equal(JSON.stringify(saves[1].request.teams),
+      JSON.stringify([{ id: null, name: "Black", capacity: 11, outside: false }, { id: null, name: "Visitors", capacity: 11, outside: true }]));
+  });
+});
+
+testAsync("[manage sessions] at 360px a team's row fits, and its tick is a full touch target", async (t) => {
+  await withManage({ service: pickupTestService([]), sessions: true }, async (view) => {
+    view.main.style.width = "360px";
+    view.button("new").click(); view.button("team-add").click();
+    t.assert(view.main.scrollWidth <= 360, `the form overflowed: ${view.main.scrollWidth}px`);
+    const label = view.main.querySelector("[data-team-outside]").closest("label");
+    t.assert(label.getBoundingClientRect().height >= 44, `the tick's label is ${label.getBoundingClientRect().height}px high`);
+    t.assert(label.getBoundingClientRect().right <= view.main.getBoundingClientRect().right + 0.5, "the label stays inside the page");
+    const box = view.main.querySelector("[data-team-outside]").getBoundingClientRect();
+    t.assert(box.width >= 18 && box.height >= 18, `the box is ${box.width} by ${box.height}`);
   });
 });

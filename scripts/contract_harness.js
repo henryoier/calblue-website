@@ -172,6 +172,9 @@ const { open, played, cancelled, sam, pat, lee, guest, from, to, teams, black, w
     "four sessions with their types and teams": (page) => page.rows.length === 4
       && page.rows.filter((row) => row.game_type === "training").length === 1
       && page.rows.filter((row) => row.game_type === "friendly" && row.teams.length === 2).length === 1,
+    // Migration 0011: an organiser reads whose each team is.
+    "the game's second team is another club's": (page) => page.rows.filter((row) => row.game_type === "friendly")
+      .every((row) => row.teams.map((team) => team.outside).join() === "false,true"),
   });
   await accepted("fees", (data) => createFeeService({ client: answering({}, { fee_schedules: data }) }).list(), {
     "the pickup fee": (rows) => rows.length === 1 && rows[0].game_type === "pickup" && rows[0].amount === 5,
@@ -212,6 +215,8 @@ const { open, played, cancelled, sam, pat, lee, guest, from, to, teams, black, w
   await accepted("team.detail", (data) => onPhone("session_detail", data).detail(teams), {
     "a game with two teams": (detail) => detail.session.game_type === "friendly" && detail.session.teams.length === 2
       && detail.session.teams[0].taken === 2 && detail.session.teams[1].taken === 1 && detail.session.capacity === 4,
+    // Migration 0011: everyone who reads a session reads whose each team is.
+    "the second team is another club's": (detail) => detail.session.teams.map((team) => team.outside).join() === "false,true",
     "the phone's two names, and their sign-ups": (detail) => detail.players.length === 2
       && detail.players.every((player) => player.by_name && player.can_sign_up && !player.is_self)
       && detail.signUps.length === 2 && detail.signUps.every((signUp) => signUp.team_id !== null),
@@ -316,6 +321,9 @@ const { open, played, cancelled, sam, pat, lee, guest, from, to, teams, black, w
   await accepted("preset.save", (data) => presetsFor("save_session_preset", data).saveFrom(teams, "Thursday pickup"), {
     "the preset has the name and the two teams, each with a limit": (preset) => preset.name === "Thursday pickup"
       && preset.teams.map((team) => team.name).join() === "Black,White" && preset.teams.every((team) => team.capacity >= 2),
+    // Migration 0011: a preset keeps whose each team is, and a draft made from it starts that way.
+    "the preset keeps whose each team is": (preset) => preset.teams.map((team) => team.outside).join() === "false,true"
+      && presetDraft(preset, FACTS.now_ms).teams.map((team) => team.outside).join() === "false,true",
     "a draft made from it is for a day still to come, with the same teams": (preset) => {
       const draft = presetDraft(preset, FACTS.now_ms);
       return Boolean(draft) && Date.parse(draft.start_time) > FACTS.now_ms && draft.teams.length === 2
