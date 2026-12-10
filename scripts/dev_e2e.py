@@ -59,6 +59,7 @@ TEMPLATES = {
 ORGANISER, MEMBER, WENDY = "organiser@example.com", "member@example.com", "wendy@example.com"
 NEWCOMER, CASEY, DEVON = "newcomer@example.com", "casey@example.com", "devon@example.com"
 JORDAN = "jordan@example.com"   # an invented address: the account that creates its identity from the league on My identity
+CASEY_TWO = "casey.two@example.com"   # an invented address: an account that picks a league player another account was made from
 NEXT_PICKUP = "Thursday pickup, next week"
 
 
@@ -114,6 +115,7 @@ FEATURES = {
     "gather_first": _has("app/views/pickup.js", 'const PICKUP_FIRST_INPUTS = ["title", "field_label", "gather_time"'),  # when to be there stands with the kick-off
     "names_db": _has("supabase/migrations/0013_names_outside.sql"),              # the database refuses a name without an account on the club's own lists
     "report_outside": _has("app/views/session-admin.js", "data-report-outside"),  # Attendance counts the sessions played in other clubs' teams apart
+    "league_shared": _has("supabase/migrations/0015_league_template.sql"),        # a league player can be picked by any number of accounts
 }
 # The words of the list's link for someone with no name yet, in Chinese.
 GO_ZH = "报名" if FEATURES["sessions_first"] else "填上你的名字"
@@ -3363,6 +3365,9 @@ def league(c):
     # The league's record of a player is a template for a new identity and nothing more (the owner's rule of 2026-12-09):
     # My identity then shows no link, and the steps from there on are about an identity that is the member's own.
     TEMPLATE = FEATURES["league_template"]
+    # A league player can be picked by any number of accounts (migration 0015): nobody is marked as taken, and the Admins
+    # page has no list of who holds which league player.
+    SHARED = FEATURES["league_shared"]
     # Signing up asks for a finished profile: a new account is sent to My identity, finds itself in the league there,
     # adds the rest, and goes back to the session to join a team.
     GATE = FEATURES["profile_gate"]
@@ -3481,9 +3486,15 @@ def league(c):
         _, seen = open_picker(two)
         r.note("players shown to the second account: " + json.dumps(seen))
         held = next((player for player in seen if player["name"] == "Casey Example"), None)
+        if SHARED:
+            r.check(held and held["canPick"] and not held["note"], "the player the first account picked is not there to pick, or is marked")
+            r.check(len(seen) == 6 and all(player["canPick"] and not player["note"] for player in seen), "all six players should be there to pick, none of them marked")
+            r.check("Linked to" not in (two.text("[data-identity-league], [data-session-league]") or ""), "the picker still says that somebody is linked")
+            return
         r.check(held and not held["canPick"] and held["note"] == "Linked to another account", "the player the first account linked can still be picked")
         r.check(sum(1 for player in seen if player["canPick"]) == 5, "the other five players should be there to pick")
-    r.step("Another new account sees that player as linked to another account", two, taken, full=True)
+    r.step("Another new account sees every player there to pick, the one the first account picked too" if SHARED
+           else "Another new account sees that player as linked to another account", two, taken, full=True)
 
     def second():
         if GATE:
@@ -3758,8 +3769,65 @@ def league(c):
             r.check(stored == "nccsf:90102 | league photo kept: true | own picture: false", "removing the picture should leave the league link as it was")
         r.step("Remove the picture: the league photo is back, on My identity and on the list", two, league_again, full=True)
 
-    if FEATURES["league_admin"]:
+    if SHARED:
+        four = c.phone("league 4")
+
+        def same_player():
+            before = c.sql(made_sql)
+            sign_in_with_code(c, four, CASEY_TWO)
+            nav(c, four, "#/identity")
+            four.wait(league_offered_js, 25, "My identity, offering to find yourself in the league")
+            open_picker(four)
+            four.click('[data-league-player="nccsf:90101"]')
+            four.find("#identity-display_name")
+            photos_settled(four, "[data-identity-picture-preview]")
+            held = four.js("return document.querySelector('#identity-display_name').value")
+            preview = four.js(form_face_js)
+            r.note(f"before, the identities made from a league player: {before} · the form opened with the name “{held}”")
+            r.check(held == "Casey Example" and preview and preview["src"] == casey and preview["loaded"],
+                    "the form was not filled in with the name and photo of the league player the first account picked")
+            fill_rest(four, "1992-04-05", "+1 (650) 555-0107", 23)
+            four.click('[data-identity-action="save"]')
+            name = four.wait("return (document.querySelector('.app-identity-card h3')?.textContent || '').trim()", 30, "the identity to be created")
+            said = four.wait("const s = document.querySelector('[data-identity-status]'), e = document.querySelector('[data-identity-error]');"
+                             " const t = ((e && !e.hidden ? e.textContent : '') || (s ? s.textContent : '')).trim(); return t && !t.endsWith('...') ? t : ''",
+                             15, "the page to say what happened")
+            four.wait("return Boolean(document.querySelector('.app-identity-card .app-avatar img'))", 20, "the league's photo on the card")
+            photos_settled(four, "[data-identity-own]")
+            card = four.js(card_face_js)
+            r.note(f"the identity now shown: {name} · the page says: {said}")
+            r.check(name == "Casey Example" and said.startswith("The player identity was created."),
+                    "the identity was not created, or the page says that the league's photo could not be added: " + said)
+            r.check(card and card["src"] == casey and card["loaded"], "the new identity's card does not show the league's photo")
+            after = c.sql("select coalesce(string_agg(display_name || ' ' || league_ref || ' photo:' || (photo_url is not null), ', ' order by display_name), 'nobody') "
+                          "from public.players where league_ref = 'nccsf:90101'")
+            r.note("in the database, made from league player 90101: " + after)
+            r.check(after == "Casey Example nccsf:90101 photo:true, KC Example nccsf:90101 photo:true",
+                    "the database should hold two identities made from the one league player, each with the league's photo")
+        r.step("Another account picks the league player the first account was made from: its own identity is made, and the first keeps the photo",
+               four, same_player, full=True)
+
+    if FEATURES["league_admin"] or SHARED:
         boss = c.phone("organiser")
+
+        def admin_plain_zh():
+            boss.get(APP + "?preview=sessions&lang=zh#/admin/admins")
+            boss.wait("return (document.querySelector('#app h1')?.textContent || '').trim() === '管理员'"
+                      " && Boolean(document.querySelector('[data-admins-list] li, [data-admins-list] p'))", 30, "the Admins page in Chinese, with its list")
+            parts = boss.js("return [...document.querySelectorAll('#app h2')].map((h) => h.textContent.trim())")
+            r.note("the page's parts: " + " / ".join(parts))
+            r.check(parts == ["现任管理员", "任命管理员"], "the Admins page in Chinese should have its two parts and no other")
+            r.check(not boss.exists("[data-admins-league]") and "联赛" not in (boss.text("#app") or ""), "the Admins page still has something about the league")
+
+        def admin_plain():
+            boss.get(APP + "?preview=sessions&lang=en#/admin/admins")
+            boss.wait("return document.documentElement.lang === 'en' && (document.querySelector('#app h1')?.textContent || '').trim() === 'Admins'"
+                      " && Boolean(document.querySelector('[data-admins-list] li, [data-admins-list] p'))", 30, "the Admins page in English, with its list")
+            parts = boss.js("return [...document.querySelectorAll('#app h2')].map((h) => h.textContent.trim())")
+            r.note("the page's parts: " + " / ".join(parts))
+            r.check(parts == ["Current admins", "Make someone an admin"], "the Admins page should have its two parts and no other")
+            r.check(not boss.exists("[data-admins-league]") and "League" not in (boss.text("#app") or ""), "the Admins page still has something about the league")
+            r.note("in the database, the identities made from a league player: " + c.sql(made_sql))
 
         def admin_links_zh():
             boss.get(APP + "?preview=sessions&lang=zh#/admin/admins")
@@ -3769,7 +3837,10 @@ def league(c):
             r.note("the block in Chinese: " + block)
             r.check("联赛关联" in block and "解除关联" in block, "the league links are not in Chinese")
             r.check("Devon Example" in block and "Invented Rovers" in block, "the league's names should stay as the league writes them")
-        r.step("The Admins page in Chinese: the league links, with the league's names as written", boss, admin_links_zh, full=True)
+        if FEATURES["league_admin"]:
+            r.step("The Admins page in Chinese: the league links, with the league's names as written", boss, admin_links_zh, full=True)
+        else:
+            r.step("The Admins page in Chinese: its two parts, and nothing about the league", boss, admin_plain_zh, full=True)
 
         if FEATURES["manage_menu"]:
             def manage_zh():
@@ -3820,8 +3891,12 @@ def league(c):
             r.check(len(rows) == 1 and "Devon Example" in rows[0]["text"] and "Linked to Devon Example, Invented Rovers" in rows[0]["text"],
                     "the Admins page should list the one link that is left, with the league player's name and team")
             r.check(bool(rows) and rows[0]["loaded"], "the linked player's photo did not load on the Admins page")
-        r.step("An admin sees which identity was made from which league player" if TEMPLATE
-               else "An admin sees who is linked to which league player", boss, admin_links, full=True)
+        if FEATURES["league_admin"]:
+            r.step("An admin sees which identity was made from which league player" if TEMPLATE
+                   else "An admin sees who is linked to which league player", boss, admin_links, full=True)
+        else:
+            # The organiser's phone goes back to English here, as it did when the admin's list was read.
+            r.step("The Admins page in English: the same two parts, and no list of who holds which league player", boss, admin_plain, full=True)
 
         def admin_asks():
             if TEMPLATE:
@@ -3844,7 +3919,8 @@ def league(c):
             r.note("the page asks: " + asked + " · buttons: " + " / ".join(buttons))
             r.check(asked == "Remove this link?" and buttons == ["Yes, remove", "Keep"], "removing a link should ask first, with Yes, remove and Keep")
             r.check(c.sql("select count(*) from public.players where league_ref is not null") == "1", "asking must not remove anything")
-        r.step("“Remove the link” asks first", boss, admin_asks, full=True)
+        if FEATURES["league_admin"]:
+            r.step("“Remove the link” asks first", boss, admin_asks, full=True)
 
         def admin_removes():
             if TEMPLATE:
@@ -3885,8 +3961,9 @@ def league(c):
             r.note("the member's My identity now says: " + re.sub(r"\s+", " ", two.text("[data-identity-league]") or ""))
             outside = [path for path in PHOTO_HITS if not LEAGUE_PHOTO.match(path)]
             r.check(not outside, "the browsers asked the league's server for something other than a player's small photo: " + ", ".join(outside[:4]))
-        r.step("The admin removes it: the member's card shows the name's characters, and the profile asks for a picture" if TEMPLATE
-               else "The admin removes the link; the member can link again", boss, admin_removes, full=True)
+        if FEATURES["league_admin"]:
+            r.step("The admin removes it: the member's card shows the name's characters, and the profile asks for a picture" if TEMPLATE
+                   else "The admin removes the link; the member can link again", boss, admin_removes, full=True)
 
     if FEATURES["identity_from_league"]:
         three = c.phone("league 3")
