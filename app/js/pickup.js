@@ -654,7 +654,7 @@ export function createPickupService({ client, isCurrent = () => true, sessions =
    * Everything else (no answer, an answer that cannot be read, a game that is not as asked) leaves
    * the change unconfirmed.
    */
-  async function change(name, parameters, asAsked, signal) {
+  async function change(name, parameters, asAsked, signal, read = null) {
     mayChange(signal);
     writing = true;
     writeCount += 1;
@@ -668,6 +668,13 @@ export function createPickupService({ client, isCurrent = () => true, sessions =
       const refusal = pickupRefusal(response?.error);
       if (refusal) throw refusal;
       if (!response || response.error || !pickupHas(response, "data")) throw pickupError("save_unconfirmed");
+      // An answer that is not a game (a deletion answers with the game's id) is read by `read`.
+      if (read) {
+        const value = read(response.data);
+        if (value === null || !asAsked(value)) throw pickupError("save_unconfirmed");
+        stillWanted(signal, true);
+        return value;
+      }
       const rows = readRows(response.data, "save_unconfirmed", 1);
       if (rows.length !== 1 || !asAsked(rows[0])) throw pickupError("save_unconfirmed");
       stillWanted(signal, true);
@@ -772,6 +779,22 @@ export function createPickupService({ client, isCurrent = () => true, sessions =
       }, (game) => pickupMovedAsAsked(game, original, expected), signal);
       if (sessions && PICKUP_SESSION_TYPES.includes(row?.game_type)) saved.game_type = row.game_type;
       return saved;
+    },
+
+    /**
+     * Deletes a cancelled game for good, with its sign-up list and its teams (migration 0016), and
+     * answers { id } once the database has confirmed that game's id. Only a cancelled game is
+     * sent: one that is not cancelled is refused here, and the database refuses it as well.
+     */
+    async remove(row, { signal } = {}) {
+      mayChange(signal);
+      const original = pickupReadRow(row);
+      if (!original || original.status !== "cancelled") {
+        throw pickupError("invalid_pickup", { _form: "Only a cancelled game can be deleted. Reload the games and check its state." });
+      }
+      const id = await change("delete_cancelled_session", { p_game_id: original.id, p_expected_updated_at: original.updated_at },
+        (deleted) => deleted === pickupId(original.id), signal, (data) => (typeof data === "string" ? pickupId(data) : null));
+      return { id };
     },
   };
 }

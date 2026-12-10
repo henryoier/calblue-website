@@ -520,6 +520,7 @@ window.CALBLUE_ZH = {
     "Close registration": "截止报名",
     "Cancel game": "取消活动",
     "Copy to a new date": "复制到新日期",
+    "Delete game": "删除活动",
     // Presets on Manage sessions (app/views/presets.js)
     "Presets": "预设",
     "A preset keeps what you type again every week: the type, the place, the clock times, the limit, the kit, the notes and the teams. Start a draft from one, and only the date is left to check.": "预设把每周都要重填的内容存下来：类型、地点、时间、人数上限、球衣、备注和分队。从预设开始一份草稿，只需要再核对日期。",
@@ -626,6 +627,11 @@ window.CALBLUE_ZH = {
     "Cancellation reason (required)": "取消原因（必填）",
     "This reason appears on the game. Do not include private personal information.": "这个原因会显示在活动上。请不要写个人隐私信息。",
     "Confirm cancellation": "确认取消",
+    "This removes the game and its sign-up list for good. It cannot be undone. Players and their accounts are not touched.": "删除后，这场活动和它的报名名单会被永久移除，无法恢复。球员资料和账号不受影响。",
+    "Confirm deletion": "确认删除",
+    "Deleting the game…": "正在删除…",
+    "Game deleted.": "活动已删除。",
+    "Only a cancelled game can be deleted. Reload the games and check its state.": "只有已取消的活动可以删除。请重新载入，核对它的状态。",
     "Go back without changing the game": "返回，不修改活动",
     "Not recorded": "未记录",
     "Enter a cancellation reason before confirming.": "确认前请填写取消原因。",
@@ -974,6 +980,7 @@ window.CALBLUE_ZH = {
     { "match": "^Publish game: (.+)$", "zh": "发布活动：$1" },
     { "match": "^Close registration: (.+)$", "zh": "截止报名：$1" },
     { "match": "^Cancel game: (.+)$", "zh": "取消活动：$1" },
+    { "match": "^Delete game: (.+)$", "zh": "删除活动：$1" },
     { "match": "^Past sessions \\((\\d+)\\)$", "zh": "已结束的活动（$1）" },
     { "match": "^Cancellation reason: (.+)$", "zh": "取消原因：{t:$1}" },
     // My identity and verifying players

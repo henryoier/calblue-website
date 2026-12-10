@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate supabase/migrations/*.sql from docs/design/schema.sql.
 
-    python3 scripts/build_migrations.py           # write landed migrations 0001 through 0015
+    python3 scripts/build_migrations.py           # write landed migrations 0001 through 0016
     python3 scripts/build_migrations.py --check   # fail if any is missing or has drifted
     python3 scripts/build_migrations.py --target 0003_rls.sql  # explicitly select one migration
 
@@ -30,6 +30,7 @@ as one idea:
     0013_names_outside  a name without an account is for another club's team
     0014_report_outside  the attendance report counts other clubs' teams apart
     0015_league_template  a league player is a template any account may use
+    0016_delete_cancelled  a cancelled session can be deleted
 
 Phase-2 sections (9 hosted tournaments, 10 push/notifications) are not emitted yet; their later
 migration numbers will be assigned when those milestones land. Generation is reproducible; executing a generated
@@ -63,11 +64,13 @@ PLAN = {
     "0013_names_outside.sql": ("a name without an account is for another club's team", [20]),
     "0014_report_outside.sql": ("the attendance report counts other clubs' teams apart", [21]),
     "0015_league_template.sql": ("a league player is a template any account may use", [22]),
+    "0016_delete_cancelled.sql": ("a cancelled session can be deleted", [23]),
 }
 LANDED_TARGETS = ("0001_core.sql", "0002_money.sql", "0003_rls.sql", "0004_player_verification.sql", "0005_pickup_games.sql",
                   "0006_sessions.sql", "0007_league_link.sql", "0008_session_presets.sql", "0009_date_of_birth.sql",
                   "0010_player_details.sql", "0011_outside_teams.sql", "0012_opponent_address.sql",
-                  "0013_names_outside.sql", "0014_report_outside.sql", "0015_league_template.sql")
+                  "0013_names_outside.sql", "0014_report_outside.sql", "0015_league_template.sql",
+                  "0016_delete_cancelled.sql")
 
 BANNER = re.compile(r"^--[ \t]+(\d+)\.[ \t]+\S.*$")
 NUMBERED_COMMENT = re.compile(r"^--[ \t]*\d+(?:\.|[ \t]|$)")

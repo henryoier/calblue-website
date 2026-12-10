@@ -65,6 +65,11 @@ Apply migrations in order, once each:
     a template any account may use: the unique index of 0007 is dropped and picking a league player
     somebody else picked is no longer refused; needs 0007. It replaces the bodies of two released
     functions and touches nobody's record.
+16. [0016_delete_cancelled.sql](migrations/0016_delete_cancelled.sql): the owner's ask of 2026-12-10.
+    Read the [delete migration and test guide](0016-delete-cancelled.md). A cancelled session can be
+    deleted, with its sign-ups and its teams, by whoever may cancel it; needs 0006. It adds one
+    function and replaces nothing. No player, account or name is deleted, and the audit log keeps
+    what was deleted and by whom.
 
 Migrations 0001–0004 have owner-reported scratch verification; PR #107 recorded the results and
 remaining manual coverage. Migration 0005 still needs its own owner-run execution checks. On a
@@ -124,8 +129,8 @@ python3 scripts/check_sql.py
 python3 -m unittest discover -s tests -v
 ```
 
-Default generation/checking now requires **0001 through 0015**. Sections 11 to 22 append
-forward-only verification, pickup, session, league-link, preset, date-of-birth, player-details, outside-team, opponent-and-address, names, report and league-template changes without rewriting released sections. Future files require explicit repeatable
+Default generation/checking now requires **0001 through 0016**. Sections 11 to 23 append
+forward-only verification, pickup, session, league-link, preset, date-of-birth, player-details, outside-team, opponent-and-address, names, report, league-template and delete changes without rewriting released sections. Future files require explicit repeatable
 `--target` selections; they are not silently created as part of this issue. `--check` never writes
 files or creates directories and fails if a required file is missing or different.
 

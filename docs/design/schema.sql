@@ -6129,3 +6129,74 @@ begin
                 order by pl.display_name, pl.id), '[]'::jsonb)
          from public.players pl where pl.league_ref is not null) end);
 end $$;
+
+-- =====================================================================
+-- 23. A CANCELLED SESSION CAN BE DELETED  (the owner's ask of 2026-12-10 — additive after 0015)
+-- =====================================================================
+
+-- A cancelled session stayed on Manage sessions for ever: nothing could take
+-- it away, so the sessions made to try the app out would have stood there
+-- beside the real ones. This section adds the one way a session is deleted.
+--
+--   * Only a cancelled session, of the three types served here. To delete a
+--     draft or a published session, cancel it first.
+--   * By whoever may cancel it: an admin, or the organiser of its team.
+--   * Only as the caller last saw it (its updated_at), like every other
+--     change to a session.
+--   * Never one that has a charge, or whose attendance was locked. The
+--     released guards also refuse one inside a closed billing period.
+--
+-- With the session go its sign-ups and its teams (and, by the released
+-- cascade, a role that was granted for that one session). No player, no
+-- account and no name is deleted: someone who was on its list is no longer
+-- on it, and that is all. What was deleted, and by whom, is written to the
+-- audit log.
+--
+-- The sign-ups and the teams are deleted here, in that order, before the
+-- session itself, so that nothing depends on the order in which the
+-- database would cascade. A sign-up that leaves a cancelled session moves no
+-- waitlist (promote_from_waitlist does nothing for one).
+-- Errors: pickup_forbidden 42501, pickup_invalid 22023, pickup_conflict P0001.
+create function public.delete_cancelled_session(p_game_id uuid, p_expected_updated_at timestamptz)
+returns uuid
+language plpgsql security definer set search_path = '' as $$
+declare previous public.games; affected integer;
+begin
+  if auth.uid() is null or not (public.is_admin() or exists (
+      select 1 from public.teams t where public.can_manage_pickup_team(t.id))) then
+    raise exception 'pickup_forbidden' using errcode = '42501';
+  end if;
+  if p_game_id is null or p_expected_updated_at is null or not isfinite(p_expected_updated_at)
+     or extract(year from p_expected_updated_at at time zone 'UTC') not between 1 and 9999 then
+    raise exception 'pickup_invalid' using errcode = '22023';
+  end if;
+  perform public.lock_billing();
+  if not exists (select 1 from public.profiles p where p.id = auth.uid()) then
+    raise exception 'pickup_forbidden' using errcode = '42501';
+  end if;
+  select g.* into previous from public.games g where g.id = p_game_id for update;
+  if not found or previous.game_type not in ('pickup','training','friendly') then
+    raise exception 'pickup_conflict' using errcode = 'P0001';
+  end if;
+  if public.can_manage_pickup_team(previous.team_id) is not true then
+    raise exception 'pickup_forbidden' using errcode = '42501';
+  end if;
+  if previous.status <> 'cancelled'
+     or previous.updated_at is distinct from p_expected_updated_at
+     or previous.attendance_locked_at is not null
+     or exists (select 1 from public.charges c where c.game_id = p_game_id) then
+    raise exception 'pickup_conflict' using errcode = 'P0001';
+  end if;
+  insert into public.audit_log (actor_id, action, table_name, row_id, before, after)
+  values (auth.uid(), 'delete', 'games', previous.id::text, to_jsonb(previous), null);
+  delete from public.game_registrations r where r.game_id = p_game_id;
+  delete from public.session_teams t where t.game_id = p_game_id;
+  delete from public.games g
+   where g.id = p_game_id and g.status = 'cancelled' and g.updated_at = p_expected_updated_at;
+  get diagnostics affected = row_count;
+  if affected <> 1 then raise exception 'pickup_conflict' using errcode = 'P0001'; end if;
+  return p_game_id;
+end $$;
+
+revoke all on function public.delete_cancelled_session(uuid, timestamptz) from public, anon, authenticated;
+grant execute on function public.delete_cancelled_session(uuid, timestamptz) to authenticated;

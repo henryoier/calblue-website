@@ -367,6 +367,47 @@ export function pickupDataTests(pickup, t) {
     }
   });
 
+  t.testAsync("[pickup] deleting a cancelled game sends its id and the version last seen, and answers with that id", async (a) => {
+    const cancelled = row({ status: "cancelled", cancellation_reason: "Field closed" });
+    const client = database(result(id));
+    a.equal(JSON.stringify(await service(client).remove(cancelled)), JSON.stringify({ id }));
+    a.equal(client.calls.length, 1);
+    a.equal(client.calls[0].name, "delete_cancelled_session");
+    a.equal(JSON.stringify(client.calls[0].parameters), JSON.stringify({ p_game_id: id, p_expected_updated_at: timestamp }));
+    // The same id written in capitals is the same game.
+    a.equal((await service(database(result(id.toUpperCase()))).remove(cancelled)).id, id);
+  });
+
+  t.testAsync("[pickup] only a cancelled game is sent to be deleted", async (a) => {
+    const client = database();
+    const api = service(client);
+    for (const status of ["draft", "published", "reg_closed", "completed", "locked"]) {
+      await rejects(api.remove(row({ status })), "invalid_pickup", a);
+    }
+    for (const bad of [null, undefined, {}, { id, status: "cancelled" }, "cancelled"]) await rejects(api.remove(bad), "invalid_pickup", a);
+    a.equal(client.calls.length, 0);
+  });
+
+  t.testAsync("[pickup] a deletion the database refuses is certain; any other answer leaves it unconfirmed until the list is read", async (a) => {
+    const cancelled = row({ status: "cancelled", cancellation_reason: "Field closed" });
+    for (const [answer, code] of [[failure("42501", "pickup_forbidden"), "access_denied"], [failure("P0001", "pickup_conflict"), "pickup_conflict"],
+      [failure("22023", "pickup_invalid"), "invalid_pickup"], [failure("23514", "billing_history_closed"), "invalid_pickup"]]) {
+      // Refused: nothing was deleted, and the next change may be sent at once.
+      const client = database(answer, result(id));
+      const api = service(client);
+      await rejects(api.remove(cancelled), code, a);
+      a.equal((await api.remove(cancelled)).id, id, code);
+    }
+    // Another game's id, nothing, a game's row, a number, an unknown failure, no answer at all.
+    for (const answer of [result(other), result(null), result([cancelled]), result(7), result("deleted"), failure("XX000"), new Error("PROVIDER SECRET")]) {
+      const client = database(answer, result(id), result([]), result(id));
+      const api = service(client);
+      await rejects(api.remove(cancelled), "save_unconfirmed", a);
+      await rejects(api.remove(cancelled), "save_unconfirmed", a);
+      a.equal(client.calls.length, 1, "nothing more is sent until the list has been read");
+    }
+  });
+
   t.testAsync("[pickup] an uncertain write blocks both write methods until a successful new list read", async (a) => {
     const client = database(new Error("PROVIDER SECRET"), result(opts()), failure("XX000"), result([row()]), result([row({ status: "published", updated_at: changed })]));
     const api = service(client);

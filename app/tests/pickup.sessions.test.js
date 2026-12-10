@@ -91,6 +91,10 @@ testAsync("[manage sessions] the page is its heading, the way to create a sessio
     t.equal(more(later), "Close registration|Cancel game|Copy to a new date");
     t.equal(first(old), "View details");
     t.equal(more(old), "Copy to a new date");
+    // A cancelled session can be deleted; that button is the last one under More, and no other session has it.
+    t.equal(first(older), "View details");
+    t.equal(more(older), "Copy to a new date|Delete game");
+    t.equal(view.main.querySelectorAll('[data-pickup-action="delete"]').length, 1);
     // Reload stands after the list, with the page buttons.
     t.equal([...view.main.querySelectorAll('nav[aria-label="Session pages"] button')].map((control) => control.textContent).join("|"),
       "Previous page|Next page|Reload games");
@@ -494,5 +498,78 @@ testAsync("[manage sessions] at 360px a team's row fits, and its tick is a full 
     t.assert(label.getBoundingClientRect().right <= view.main.getBoundingClientRect().right + 0.5, "the label stays inside the page");
     const box = view.main.querySelector("[data-team-outside]").getBoundingClientRect();
     t.assert(box.width >= 18 && box.height >= 18, `the box is ${box.width} by ${box.height}`);
+  });
+});
+
+testAsync("[manage sessions] a cancelled session is deleted after a confirmation step that says what goes and what stays", async (t) => {
+  const kept = typed(1, "training", { title: "Invented training", status: "published" });
+  const gone = typed(2, "pickup", { title: "Invented pickup 2", status: "cancelled", cancellation_reason: "Field closed" });
+  const service = pickupTestService([kept, gone]);
+  await withManage({ service, sessions: true }, async (view) => {
+    const panel = view.main.querySelector("[data-pickup-editor]");
+    const titles = () => [...view.main.querySelectorAll(".app-pickup-row h3")].map((heading) => heading.textContent).sort().join("|");
+    t.equal(titles(), "Invented pickup 2|Invented training");
+    t.equal(view.button("delete", kept.id), null, "a session that is not cancelled has no Delete button");
+    const control = view.button("delete", gone.id);
+    t.equal(control.textContent, "Delete game");
+    t.equal(control.closest("[data-pickup-more]") !== null, true, "under More");
+    control.click();
+    // The step: which session, what deleting does, and two buttons. No reason is asked for.
+    t.equal(panel.hidden, false);
+    t.equal(panel.querySelector("h2").textContent, "Delete game: Invented pickup 2");
+    t.assert(panel.textContent.includes("This removes the game and its sign-up list for good. It cannot be undone. Players and their accounts are not touched."),
+      panel.textContent);
+    t.equal([...panel.querySelectorAll("form fieldset button")].map((button) => button.textContent.trim()).join("|"),
+      "Confirm deletion|Go back without changing the game");
+    t.equal(panel.querySelector("[data-pickup-recovery]").hidden, true, "the reload is not offered until something is uncertain");
+    t.equal(panel.querySelector('[name="reason"]'), null);
+    t.equal(service.calls.remove.length, 0, "nothing is deleted by opening the step");
+    // Going back deletes nothing.
+    view.button("discard").click();
+    t.equal(panel.hidden, true);
+    t.equal(service.calls.remove.length, 0);
+    t.equal(view.status().textContent, "Closed without changing the game.");
+    // Confirming deletes that session, and the list is read again without it.
+    view.button("delete", gone.id).click();
+    const lists = service.calls.list.length;
+    pickupTestSubmit(panel.querySelector("[data-pickup-transition]"));
+    t.equal(view.status().textContent, "Deleting the game…");
+    await pickupTestSettle();
+    t.equal(service.calls.remove.length, 1);
+    t.equal(service.calls.remove[0][0].id, gone.id);
+    t.equal(service.calls.remove[0][0].updated_at, gone.updated_at, "with the version the list showed");
+    t.equal(service.calls.transition.length + service.calls.save.length, 0);
+    t.equal(service.calls.list.length, lists + 1);
+    t.equal(view.status().textContent, "Game deleted.");
+    t.equal(titles(), "Invented training");
+    t.equal(panel.hidden, true);
+  });
+});
+
+testAsync("[manage sessions] a deletion that is refused or not confirmed deletes nothing on the page and offers to reload", async (t) => {
+  const gone = typed(2, "pickup", { title: "Invented pickup 2", status: "cancelled", cancellation_reason: "Field closed" });
+  for (const [code, sentence] of [
+    ["pickup_conflict", "This game changed after you opened it. Reload and review its current details before trying again."],
+    ["save_unconfirmed", "We could not confirm whether the change was saved. Reload and check the game before retrying. For a new draft, look for it in the list to avoid creating a duplicate."],
+  ]) {
+    const service = pickupTestService([gone], { remove: async () => { throw Object.assign(new Error(code), { code }); } });
+    await withManage({ service, sessions: true }, async (view) => {
+      const panel = view.main.querySelector("[data-pickup-editor]");
+      view.button("delete", gone.id).click();
+      pickupTestSubmit(panel.querySelector("[data-pickup-transition]"));
+      await pickupTestSettle();
+      t.equal(service.calls.remove.length, 1, code);
+      t.equal(view.main.querySelector("[data-pickup-error]").textContent, sentence, code);
+      t.equal(panel.querySelector("[data-pickup-recovery]").hidden, false, "the reload is offered");
+      t.equal(view.main.querySelectorAll(".app-pickup-row").length, 1, "the session is still on the page");
+      // A second press sends nothing more.
+      pickupTestSubmit(panel.querySelector("[data-pickup-transition]"));
+      await pickupTestSettle();
+      t.equal(service.calls.remove.length, 1);
+    });
+  }
+  // With the session screens off, the old list has no such button, and the step cannot be opened.
+  await withManage({ service: pickupTestService([gone]) }, async (view) => {
+    t.equal(view.button("delete"), null);
   });
 });

@@ -177,6 +177,25 @@ newest created first: six sessions were 5000 pixels on a phone.
   Save as a preset are under **More** (`details[data-pickup-more]`).
 - Without the session screens (`sessions: false`) the page is the pickup page it was.
 
+## Deleting a cancelled session
+
+A cancelled session stayed on Manage sessions for ever. Since December 10, 2026 (the owner's ask,
+while trying the app out) its card has **Delete game**, the last button under More
+(`pickupSessionRowTemplate` in `views/pickup.js`). Only a cancelled session has it: to delete a
+draft or a published session, cancel it first. Cancelling asks for a reason and is the step that
+tells people the session is off; deleting is the clean-up after it.
+
+The button opens the same confirmation step the three state changes use. It says what goes and
+what stays: the game and its sign-up list are removed for good, and players and their accounts
+are not touched. No reason is asked for. Confirming calls `remove()` of `js/pickup.js`, which
+sends the session's id and the version the list showed to `delete_cancelled_session`
+([migration 0016](../supabase/0016-delete-cancelled.md)) and counts the deletion as done only
+when the database answers with that id. The list is then read again.
+
+Whoever may cancel a session may delete it. The database refuses a session that is not
+cancelled, one that changed since the list was read, and one that has a charge. A deleted
+session's page says "This session is not available. It may have been removed."
+
 ## My identity: the short page
 
 With the session screens on, My identity (`views/identity.js`, option `simple`) is the short page
