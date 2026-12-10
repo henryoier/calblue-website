@@ -66,8 +66,13 @@ session screens are on.
   profile**, which opens the form. `profileState()` of `js/identity.js` reads that: one read of
   the account's own row; it writes nothing.
 - **A child's identity is not asked for them**: its form is as it was.
-- The database does not enforce this yet. Signing up for a session does not check it either; that
-  is the next step.
+- **Signing up for a session asks for it** ([sessions.md](sessions.md), "Signing up, two ways").
+  A sign-up that finds something missing sends the person here, to
+  `#/identity?finish=1&returnTo=<the page they came from>`: the form of their own identity then
+  opens by itself, and once nothing is missing the page says "Your profile is complete." with
+  **Back to sign up**. The address to go back to is checked the way a sign-in's is
+  (`safeReturnTo`): one that leads out of the app is replaced by the app's first page.
+- The database does not enforce this yet.
 
 ## Picture, Chinese name and contact
 

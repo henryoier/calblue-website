@@ -1080,3 +1080,72 @@ testAsync("[identity view] five things are asked for: at 360px the list of what 
     t.assert(view.main.scrollWidth <= 360, `with the form open the page overflowed: ${view.main.scrollWidth}px`);
   });
 });
+
+// ---- Sent here by a sign-up that asked for a finished profile ---------------------------------------
+
+testAsync("[identity view] sent here to finish the profile: the person's own form opens by itself while something is missing, and a finished profile leads back", async (t) => {
+  const opened = [];
+  const service = identityAsked((asked) => ({ id: SELF_ID, missing: asked === 1 ? ["phone"] : [], leaguePhoto: false, photo: null }),
+    { load: async (id) => { opened.push(id); return identityRow(id, { avatar: identityPictureOf("A") }); } });
+  await withIdentity({ service, simple: true, required: true, finish: true, returnTo: "#/sessions/an-invented-session" }, async (view) => {
+    await settleIdentity();
+    t.assert(Boolean(view.form()), "the form is open without a tap");
+    t.equal(opened.join(), SELF_ID, "the person's own identity, once");
+    const done = view.main.querySelector("[data-identity-done]");
+    t.equal(done.hidden, true, "nothing leads back while something is missing");
+    view.input("phone").value = "650 555 0100";
+    submitIdentity(view.form()); await settleIdentity(); await settleIdentity();
+    t.equal(service.calls.update.length, 1);
+    t.equal(done.hidden, false);
+    t.equal(done.getAttribute("role"), "status");
+    t.equal(done.querySelector("p").textContent, "Your profile is complete.");
+    const back = done.querySelector("[data-identity-back]");
+    t.equal(back.textContent, "Back to sign up");
+    t.equal(back.getAttribute("href"), "#/sessions/an-invented-session");
+    // It is a link drawn as the filled button: its words must not take a link's colour, which is the button's own.
+    t.equal(getComputedStyle(back).color, "rgb(255, 255, 255)", "white words on the filled button");
+    t.assert(getComputedStyle(back).backgroundColor !== "rgb(255, 255, 255)", "on a filled ground");
+    t.assert(parseFloat(getComputedStyle(back).minHeight) >= 44, "a full touch target");
+    t.equal(opened.length, 1, "the form does not open by itself a second time");
+    t.equal(view.form(), null);
+    // While a form is open the way back steps aside: an unsaved form is not left by accident.
+    view.button("open").click(); await settleIdentity();
+    t.equal(opened.length, 2);
+    t.equal(done.hidden, true);
+    view.button("cancel").click(); await settleIdentity();
+    t.equal(done.hidden, false);
+  });
+  // Nothing missing on arrival: the way back is there at once, and no form opens.
+  const whole = identityAsked({ id: SELF_ID, missing: [], leaguePhoto: false, photo: null });
+  await withIdentity({ service: whole, simple: true, required: true, finish: true, returnTo: "#/sessions" }, async (view) => {
+    await settleIdentity();
+    t.equal(view.form(), null);
+    t.equal(view.main.querySelector("[data-identity-back]").getAttribute("href"), "#/sessions");
+  });
+  // An account with no identity chooses how to make one: nothing opens by itself, and nothing leads back yet.
+  const none = identityAsked({ id: null, missing: ["display_name", "avatar", "date_of_birth", "phone", "preferred_number"], leaguePhoto: false, photo: null },
+    { list: async () => ({ own: null, children: [] }) });
+  await withIdentity({ service: none, simple: true, required: true, finish: true, returnTo: "#/sessions" }, async (view) => {
+    await settleIdentity();
+    t.equal(view.form(), null);
+    t.assert(Boolean(view.button("create-self")));
+    t.equal(view.main.querySelector("[data-identity-done]").hidden, true);
+  });
+});
+
+testAsync("[identity view] not sent here, or sent with an address outside the app: nothing opens by itself and nothing leads away", async (t) => {
+  for (const [options, opens] of [[{}, false], [{ returnTo: "#/sessions" }, false], [{ finish: "1", returnTo: "#/sessions" }, false],
+    [{ finish: true }, true], [{ finish: true, returnTo: "https://example.invalid/" }, true], [{ finish: true, returnTo: "//example.invalid" }, true],
+    [{ finish: true, returnTo: 7 }, true]]) {
+    for (const missing of [["phone"], []]) {
+      const service = identityAsked({ id: SELF_ID, missing, leaguePhoto: false, photo: null });
+      await withIdentity({ service, simple: true, required: true, ...options }, async (view) => {
+        await settleIdentity();
+        const what = `${JSON.stringify(options)} ${missing.length}`;
+        t.equal(Boolean(view.form()), opens && missing.length > 0, what);
+        t.equal(view.main.querySelector("[data-identity-done]").hidden, true, what);
+        t.equal(view.main.querySelector("[data-identity-back]"), null, what);
+      });
+    }
+  }
+});

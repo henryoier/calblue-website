@@ -1019,5 +1019,163 @@ testAsync("[session page] a long list of avatars fits a phone's width", async (t
   });
 });
 
+// ---- Signing up asks for a finished player profile (the club's rule of 2026-12-09) ----------------
+
+// What the app hands the pages: where My identity is, and what the account's profile lacks.
+// `state` is the answer, a function that makes it, or an error to fail with.
+function sessionProfile(state, href = "#/identity?finish=1&returnTo=%23%2Fsessions") {
+  const profile = { href, reads: 0,
+    state: async () => { profile.reads += 1; if (state instanceof Error) throw state; return typeof state === "function" ? state() : state; } };
+  return profile;
+}
+const sessionProfileNotice = (view) => view.main.querySelector("[data-session-profile-needed]");
+const SESSION_PROFILE_FIVE = ["display_name", "avatar", "date_of_birth", "phone", "preferred_number"];
+
+testAsync("[session page] an account whose profile lacks something gets what is missing and the way to My identity, in the place of its sign-up button", async (t) => {
+  const profile = sessionProfile({ id: SESSION_TEST_ME.id, missing: ["date_of_birth", "phone"], leaguePhoto: false, photo: null });
+  await withDetail({ profile }, async (view) => {
+    t.equal(view.action("sign_up", SESSION_TEST_ME.id), null, "a button that would be refused is not drawn");
+    const notice = sessionProfileNotice(view);
+    t.equal(notice.querySelector("p").textContent, "To sign up, finish your player profile first. It still needs:");
+    t.equal([...notice.querySelectorAll("li")].map((item) => `${item.dataset.sessionProfileMissing}=${item.textContent}`).join(" | "),
+      "date_of_birth=Your date of birth | phone=A phone number");
+    const go = notice.querySelector("[data-session-profile-go]");
+    t.equal(go.textContent, "Complete my profile");
+    t.equal(go.getAttribute("href"), profile.href);
+    t.assert(notice.closest('[aria-labelledby="session-sign-up-title"]'), "it stands in the Sign-up part");
+    t.equal(profile.reads, 1, "read once, before the page is drawn");
+    t.equal(view.service.calls.signUp.length, 0);
+    // A typed name is for someone else: its form is folded away, as for any account that has its player.
+    t.assert(Boolean(sessionNameForm(view).closest("details[data-session-another]")), "the form for other names is folded away");
+  });
+  // A session with teams: no team can be joined either.
+  await withDetail({ service: sessionTestService({ sessions: [withTeams(2, 1)] }), profile }, async (view) => {
+    t.equal(view.main.querySelectorAll('[data-session-action="join_team"]').length, 0);
+    t.assert(Boolean(sessionProfileNotice(view)));
+  });
+  // Someone else the account signs up keeps their button: the profile asked for is the person's own.
+  await withDetail({ service: sessionTestService({ players: [SESSION_TEST_ME, SESSION_TEST_CHILD] }), profile }, async (view) => {
+    t.equal(view.action("sign_up", SESSION_TEST_ME.id), null);
+    t.assert(Boolean(view.action("sign_up", SESSION_TEST_CHILD.id)), "the child's button stays");
+  });
+});
+
+testAsync("[session page] an account with no player profile is sent to create one: the profile is not made on this page", async (t) => {
+  const profile = sessionProfile({ id: null, missing: SESSION_PROFILE_FIVE, leaguePhoto: false, photo: null });
+  await withDetail({ service: sessionTestService({ players: [] }), profile }, async (view) => {
+    const notice = sessionProfileNotice(view);
+    t.equal(notice.querySelector("p").textContent, "To sign up, create your player profile first.");
+    t.equal(notice.querySelector("ul"), null, "nothing is listed for a profile that does not exist");
+    t.equal(notice.querySelector("[data-session-profile-go]").textContent, "Create my profile");
+    t.equal(notice.querySelector("[data-session-profile-go]").getAttribute("href"), profile.href);
+    t.assert(!view.text().includes("first add your player profile in My identity"), "said once, in one way");
+    t.equal(view.main.querySelector('[data-session-name-form="member"]'), null, "no form that makes the profile from a name alone");
+    t.equal(view.main.querySelector("[data-session-league]"), null);
+    t.equal(sessionNameForm(view).dataset.sessionNameForm, "name");
+    t.assert(Boolean(sessionNameForm(view).closest("details[data-session-another]")), "a typed name is for someone else, and folded away");
+  });
+});
+
+testAsync("[session page] a finished profile, a visitor, a read that fails and an odd answer are stopped by nothing", async (t) => {
+  // Nothing missing: the one-tap button, and the sign-up goes through.
+  const whole = sessionProfile({ id: SESSION_TEST_ME.id, missing: [], leaguePhoto: false, photo: null });
+  await withDetail({ profile: whole }, async (view) => {
+    t.equal(sessionProfileNotice(view), null);
+    view.action("sign_up", SESSION_TEST_ME.id).click();
+    await sessionTestSettle();
+    t.equal(view.service.calls.signUp.length, 1);
+  });
+  // What the profile lacks could not be read: nobody is stopped by a failure.
+  const failing = sessionProfile(new Error("offline"));
+  await withDetail({ profile: failing }, async (view) => {
+    t.equal(failing.reads, 1);
+    t.equal(sessionProfileNotice(view), null);
+    t.assert(Boolean(view.action("sign_up", SESSION_TEST_ME.id)));
+  });
+  // A visitor has no profile to finish: nothing is read, and their own name is asked for in the open.
+  const visitor = sessionProfile({ id: null, missing: SESSION_PROFILE_FIVE });
+  await withDetail({ service: sessionTestService({ players: [], signedIn: false }), profile: visitor }, async (view) => {
+    t.equal(visitor.reads, 0);
+    t.equal(sessionProfileNotice(view), null);
+    t.equal(sessionNameForm(view).closest("details"), null);
+    t.equal(sessionNameForm(view).querySelector("label").textContent, "Your name");
+  });
+  // An answer that is not a list of the five things lists nothing and stops nobody.
+  for (const odd of [null, {}, { id: SESSION_TEST_ME.id, missing: "phone" }, { id: 7, missing: ["medical_notes", "<img src=x onerror=alert(1)>"] }]) {
+    await withDetail({ profile: sessionProfile(odd) }, async (view) => {
+      t.equal(sessionProfileNotice(view), null, JSON.stringify(odd));
+      t.assert(Boolean(view.action("sign_up", SESSION_TEST_ME.id)), JSON.stringify(odd));
+    });
+  }
+  // Without a way to My identity nothing is said either.
+  await withDetail({ profile: { state: async () => ({ id: SESSION_TEST_ME.id, missing: ["phone"] }) } }, async (view) => {
+    t.equal(sessionProfileNotice(view), null);
+  });
+});
+
+testAsync("[session page] someone already on the list keeps their place and can leave it, whatever their profile lacks", async (t) => {
+  const service = sessionTestService();
+  await withDetail({ service }, async (view) => { view.action("sign_up", SESSION_TEST_ME.id).click(); await sessionTestSettle(); });
+  await withDetail({ service, profile: sessionProfile({ id: SESSION_TEST_ME.id, missing: ["phone"] }) }, async (view) => {
+    t.equal(sessionProfileNotice(view), null, "they are on the list: nothing is asked of them here");
+    t.assert(sessionLine(view, SESSION_TEST_ME.id).includes("You're in"), sessionLine(view, SESSION_TEST_ME.id));
+    t.assert(Boolean(view.action("cancel", SESSION_TEST_ME.id)), "leaving the list is still offered");
+    view.action("cancel", SESSION_TEST_ME.id).click();
+    await sessionTestSettle();
+    t.equal(service.calls.cancel.length, 1);
+    t.assert(Boolean(sessionProfileNotice(view)), "off the list again, signing up asks for the profile");
+    t.equal(view.action("sign_up", SESSION_TEST_ME.id), null);
+  });
+});
+
+testAsync("[session page] at 360px the request for a profile fits, and its link is a full touch target", async (t) => {
+  const profile = sessionProfile({ id: SESSION_TEST_ME.id, missing: ["avatar", "date_of_birth", "phone", "preferred_number"] });
+  await withDetail({ profile }, async (view) => {
+    view.main.style.width = "360px";
+    t.assert(view.main.scrollWidth <= 360, `the page overflowed: ${view.main.scrollWidth}px`);
+    t.equal(sessionProfileNotice(view).querySelectorAll("li").length, 4);
+    const link = sessionProfileNotice(view).querySelector("a");
+    t.assert(parseFloat(getComputedStyle(link).minHeight) >= 44, "the link is a full touch target");
+    t.equal(getComputedStyle(link).color, "rgb(255, 255, 255)", "white words on the filled button");
+    t.assert(getComputedStyle(link).backgroundColor !== "rgb(255, 255, 255)", "on a filled ground");
+  });
+});
+
+testAsync("[sessions list] an account whose profile lacks something is told so once, above the list, and its rows have no sign-up button", async (t) => {
+  const profile = sessionProfile({ id: SESSION_TEST_ME.id, missing: ["avatar"], leaguePhoto: false, photo: null });
+  await withList({ profile }, async (view) => {
+    t.assert(view.rows().length > 0, "the sessions are listed all the same");
+    const notice = view.main.querySelector("[data-sessions-hint] [data-session-profile-needed]");
+    t.equal([...notice.querySelectorAll("li")].map((item) => item.textContent).join(), "A picture");
+    t.equal(notice.querySelector("[data-session-profile-go]").getAttribute("href"), profile.href);
+    t.equal(view.main.querySelectorAll("[data-session-profile-needed]").length, 1, "said once, not on every row");
+    t.equal(view.main.querySelectorAll("[data-session-action]").length, 0);
+    t.equal(profile.reads, 1);
+  });
+  // No profile at all: sent to create one, and no row offers to sign up.
+  await withList({ service: sessionTestService({ players: [] }), profile: sessionProfile({ id: null, missing: SESSION_PROFILE_FIVE }) }, async (view) => {
+    t.equal(view.main.querySelector("[data-session-profile-go]").textContent, "Create my profile");
+    t.equal(view.main.querySelector("[data-session-go]"), null);
+    t.assert(!view.text().includes("first add your player profile in My identity"), view.text());
+  });
+  // A finished profile: one tap, as before.
+  await withList({ profile: sessionProfile({ id: SESSION_TEST_ME.id, missing: [] }) }, async (view) => {
+    t.equal(view.main.querySelector("[data-session-profile-needed]"), null);
+    t.equal(view.action("sign_up").textContent, "Sign up");
+  });
+  // A visitor is asked for nothing: each open session has its way in.
+  const visitor = sessionProfile({ id: null, missing: SESSION_PROFILE_FIVE });
+  await withList({ service: sessionTestService({ players: [], signedIn: false }), profile: visitor }, async (view) => {
+    t.equal(visitor.reads, 0);
+    t.equal(view.main.querySelector("[data-session-profile-needed]"), null);
+    t.assert(Boolean(view.rows()[0].querySelector("[data-session-go]")));
+  });
+  // A read that fails stops nobody.
+  await withList({ profile: sessionProfile(new Error("offline")) }, async (view) => {
+    t.equal(view.main.querySelector("[data-session-profile-needed]"), null);
+    t.assert(Boolean(view.action("sign_up")));
+  });
+});
+
 // For the suites in other files that draw a session's page (sessions.league.test.js).
 export { withDetail as sessionTestWithDetail, sessionTestProfiles, sessionNameForm, sessionSubmitName, sessionLine };

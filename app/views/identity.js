@@ -93,7 +93,7 @@ function field(name, type = "text", hint = "", needed = false) {
 // account's address. With it, the page has a block to set one (views/password.js).
 // `makePicture(file)` turns a chosen photo into the small picture an identity keeps (views/picture.js).
 export function identityView(mainEl, { service, context = {}, sessions = false, league = null, setPassword = null,
-  email = "", makePicture = pictureFromFile, simple = false, required = false } = {}) {
+  email = "", makePicture = pictureFromFile, simple = false, required = false, finish = false, returnTo = "" } = {}) {
   // `simple` is the page of the first version (the owner's request of 2026-12-08): the heading, the
   // person's own identity with its picture and names, and a short form: the name, the Chinese
   // name, the picture, the WeChat ID and the phone number. Everything else the form has is under
@@ -142,6 +142,7 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
       <p data-identity-status role="status" aria-live="polite" aria-atomic="true" tabindex="-1"></p>
       <div class="app-error" data-identity-error role="alert" tabindex="-1" hidden></div>
       <div class="app-identity-missing" data-identity-missing role="status" hidden></div>
+      <div class="app-identity-missing app-identity-done" data-identity-done role="status" hidden></div>
       <div data-identity-list aria-busy="true"><p role="status">Loading your identities...</p></div>
       ${short ? null : html`<div data-identity-password></div>`}
       <section class="app-state app-identity-detail" data-identity-detail aria-label="Private identity details" tabindex="-1"></section>
@@ -156,6 +157,12 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
   const notice = section.querySelector("[data-identity-status]");
   const failure = section.querySelector("[data-identity-error]");
   const missingBox = section.querySelector("[data-identity-missing]");
+  // `finish`: the person came here from a sign-up that asked for a finished profile. The form of
+  // their own identity then opens by itself while something is missing, and once nothing is, the
+  // page says so and leads back to `returnTo`, the page they came from.
+  const doneBox = section.querySelector("[data-identity-done]");
+  const backTo = finish === true && typeof returnTo === "string" && returnTo.startsWith("#/") ? returnTo : "";
+  let finishOpened = false;
   // What this account's record still lacks. Null while it is not known, and when the five are not
   // asked for: then nothing is listed, and the form asks for no picture.
   let profile = null;
@@ -203,6 +210,14 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
       <button type="button" class="app-button app-identity-primary" data-identity-action="open" data-identity-id="${own.id}">Complete my profile</button>` : html``);
   }
 
+  function drawDone() {
+    const done = Boolean(backTo && profile && rows?.own && !editor && !listBusy && profile.missing.length === 0);
+    if (done === !doneBox.hidden) return;
+    doneBox.hidden = !done;
+    mount(doneBox, done ? html`<p>Your profile is complete.</p>
+      <p><a class="app-button app-identity-primary" href="${backTo}" data-identity-back>Back to sign up</a></p>` : html``);
+  }
+
   // Reads what the account's own record lacks, and the league's photo it holds. A failure leaves
   // both unknown: nothing is asked for, and the card shows the name's characters.
   async function refreshProfile() {
@@ -215,6 +230,11 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
       ? { missing: state.missing.filter((name) => Object.prototype.hasOwnProperty.call(MISSING, name)) } : null;
     ownPhoto = state && typeof state.photo === "string" ? state.photo : null;
     drawOwnFace();
+    // Sent here to finish the profile: the form opens by itself, once.
+    if (finish === true && !finishOpened && rows?.own && profile && profile.missing.length && !editor && !listBusy) {
+      finishOpened = true;
+      void openDetail(rows.own.id);
+    }
     // A form of the person's own that is open shows the same photo.
     if (editor && editor.kind === "self" && !editor.creating) {
       const said = detail.querySelector("[data-identity-picture-status]")?.textContent || "";
@@ -252,6 +272,7 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
       if (!leagueRoot.contains(button)) button.disabled = listBusy || Boolean(editor);
     }
     drawMissing();
+    drawDone();
     syncLeague();
   }
 
@@ -653,6 +674,8 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
         }
         photoLost = !kept;
         ownPhoto = typeof kept === "string" ? kept : null;
+        // What went wrong is said on the page: the form does not open by itself over it.
+        if (photoLost) finishOpened = true;
       }
       if (state.kind === "self") rows.own = savedSummary;
       else rows.children = [...rows.children.filter((row) => row.id !== saved.id), savedSummary];

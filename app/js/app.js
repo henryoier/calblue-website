@@ -103,7 +103,7 @@ export function createApp({ root = document, session = defaultSession, loadClien
       && activeIdentity.accountId === session.getSession()?.user?.id);
   }
 
-  function renderIdentity(_params, _query, context) {
+  function renderIdentity(_params, query, context) {
     const accountId = session.getSession()?.user?.id;
     const identityClient = client;
     activeIdentity = { accountId, client: identityClient, context };
@@ -121,6 +121,8 @@ export function createApp({ root = document, session = defaultSession, loadClien
     return identityView(mainEl, { service, context, sessions: sessionsEnabled === true, simple: sessionsEnabled === true, league, setPassword,
       // What every registered player is asked for: asked on the short page, where the switch is on.
       required: sessionsEnabled === true && profileRequired === true,
+      // "#/identity?finish=1&returnTo=…": sent here by a sign-up that asked for a finished profile.
+      finish: query?.finish === "1", returnTo: query?.returnTo ? safeReturnTo(query.returnTo) : "",
       email: session.getSession()?.user?.email || "" });
   }
 
@@ -198,10 +200,19 @@ export function createApp({ root = document, session = defaultSession, loadClien
       const profiles = createIdentity({ client: sessionsClient, accountId, isCurrent: sessionsContext.isCurrent });
       return (await profiles.create("self", { display_name: name }, { signal })).id;
     };
-    // For that first sign-up too: picking oneself from the league's players.
-    const league = leagueEnabled && sessionsClient && accountId
+    // Where every registered player is asked for five things (app/config.js), signing up asks for a
+    // finished profile: the session pages are told what the account's profile lacks, and send the
+    // person to My identity, which sends them back. The profile is then made there, not here.
+    const gated = profileRequired === true && Boolean(sessionsClient && accountId);
+    // For that first sign-up too, where the profile is made here: picking oneself from the league's players.
+    const league = !gated && leagueEnabled && sessionsClient && accountId
       ? createLeague({ client: sessionsClient, isCurrent: sessionsContext.isCurrent }) : null;
-    return view(mainEl, { service, context: sessionsContext, signInHref: signInHref(), createProfile, league, ...options });
+    const profile = gated ? {
+      href: buildHash("/identity", {}, { finish: "1", returnTo: safeReturnTo(window.location.hash) }),
+      state: (options) => createIdentity({ client: sessionsClient, accountId, isCurrent: sessionsContext.isCurrent }).profileState(options),
+    } : null;
+    return view(mainEl, { service, context: sessionsContext, signInHref: signInHref(),
+      createProfile: gated ? null : createProfile, league, profile, ...options });
   }
   const renderSessions = (_params, _query, context) => sessionScreen(sessionsView, {}, context);
   // A session's page has a Share button: the text for a chat and the address that opens the session.
