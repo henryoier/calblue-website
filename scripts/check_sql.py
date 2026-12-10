@@ -34,8 +34,9 @@ OPPONENT = "0012_opponent_address.sql"
 NAMES = "0013_names_outside.sql"
 REPORT = "0014_report_outside.sql"
 TEMPLATE = "0015_league_template.sql"
+DELETED = "0016_delete_cancelled.sql"
 LANDED_TARGETS = (CORE, MONEY, POLICIES, VERIFICATION, PICKUP, SESSIONS, LEAGUE, PRESETS, BIRTH, DETAILS, OUTSIDE, OPPONENT, NAMES,
-                  REPORT, TEMPLATE)
+                  REPORT, TEMPLATE, DELETED)
 CORE_TABLES = {
     "profiles", "players", "venues", "clubs", "teams", "competitions",
     "games", "role_grants", "competition_registrations", "game_registrations",
@@ -1217,6 +1218,67 @@ def template_checks(scan, problems):
             problems.append(f"{TEMPLATE}: {signature} must write nothing but the caller's own league record")
 
 
+# 0016: one new call, which deletes a cancelled session with its sign-ups and its teams. Nothing
+# released is replaced, and nothing else is created.
+DELETE_CONTRACT = {
+    "helpers": set(),
+    "invoker": set(),
+    "calls": {"delete_cancelled_session(uuid,timestamptz)"},
+    "replaced": {},
+    "ddl": (),
+}
+
+
+def delete_checks(scan, problems):
+    """What 0016 must hold to: only a cancelled session is deleted, by whoever may cancel it, as
+    they last saw it, never one with a charge; and nothing but that session's own rows goes."""
+    signature, body = "delete_cancelled_session(uuid,timestamptz)", ""
+    for start, end, statement in statements(scan):
+        function = matches(FUNCTION, statement)
+        if function and function_signature(function[1], function[2], declaration=True) == signature:
+            body = re.sub(r"\s+", " ", scan.comments_removed[start:end])
+    refused = "then raise exception 'pickup_forbidden' using errcode = '42501'; end if;"
+    conflict = "then raise exception 'pickup_conflict' using errcode = 'P0001'; end if;"
+    sign_ups = "delete from public.game_registrations r where r.game_id = p_game_id;"
+    teams = "delete from public.session_teams t where t.game_id = p_game_id;"
+    session = "delete from public.games g where g.id = p_game_id and g.status = 'cancelled' and g.updated_at = p_expected_updated_at;"
+    record = ("insert into public.audit_log (actor_id, action, table_name, row_id, before, after) "
+              "values (auth.uid(), 'delete', 'games', previous.id::text, to_jsonb(previous), null);")
+    state = ("if previous.status <> 'cancelled' or previous.updated_at is distinct from p_expected_updated_at "
+             "or previous.attendance_locked_at is not null "
+             "or exists (select 1 from public.charges c where c.game_id = p_game_id) " + conflict)
+    rules = (
+        ("if auth.uid() is null or not (public.is_admin() or exists ( select 1 from public.teams t "
+         "where public.can_manage_pickup_team(t.id))) " + refused, "must be for signed-in admins and organisers"),
+        ("if not exists (select 1 from public.profiles p where p.id = auth.uid()) " + refused, "must ask for the caller's own account"),
+        ("if public.can_manage_pickup_team(previous.team_id) is not true " + refused, "must ask for the right to manage the session's own team"),
+        ("perform public.lock_billing();", "must take the billing lock, as every change to a session does"),
+        ("select g.* into previous from public.games g where g.id = p_game_id for update;", "must lock the session it reads"),
+        ("if not found or previous.game_type not in ('pickup','training','friendly') " + conflict,
+         "must refuse what is not a pickup, a training or a game"),
+        (state, "must delete only a cancelled session, as the caller last saw it, with no charge and no locked attendance"),
+        (record, "must write what was deleted, and by whom, to the audit log"),
+        (sign_ups, "must delete that session's sign-ups, and no other"),
+        (teams, "must delete that session's teams, and no other"),
+        (session, "must delete that one session, still cancelled and still as the caller saw it"),
+        ("get diagnostics affected = row_count; if affected <> 1 " + conflict, "must fail when it deleted no session"),
+        ("return p_game_id;", "must answer with the session it deleted"),
+    )
+    for needle, rule in rules:
+        if body.count(needle) != 1:
+            problems.append(f"{DELETED}: {signature} {rule}")
+    # The session's state is checked before anything is written, and its own rows go before it does.
+    order = [body.find(needle) for needle in (state, record, sign_ups, teams, session)]
+    if -1 not in order and order != sorted(order):
+        problems.append(f"{DELETED}: {signature} must check the session first, then delete its sign-ups, its teams and the session, in that order")
+    # Its writes are the audit entry and the three deletes above, each bound to the one session.
+    if len(re.findall(r"\bdelete\s+from\b", body)) != 3 or len(re.findall(r"\binsert\s+into\b", body)) != 1 \
+            or re.search(r"\bupdate\s+public\.|\btruncate\b", body):
+        problems.append(f"{DELETED}: {signature} must write nothing but the audit entry and the three deletes: no player, account or money row")
+    if not re.search(r"\blanguage plpgsql security definer set search_path = ''", body):
+        problems.append(f"{DELETED}: {signature} must run as its owner with an empty search path")
+
+
 def additive_checks(name, scan, problems, contract):
     """Bounded checks for a migration that adds functions for signed-in accounts to released tables.
 
@@ -1568,7 +1630,8 @@ def check_migrations(migrations, required_targets=LANDED_TARGETS):
                      else "opponent and address" if target == OPPONENT
                      else "names outside" if target == NAMES
                      else "report outside" if target == REPORT
-                     else "league template" if target == TEMPLATE else target)
+                     else "league template" if target == TEMPLATE
+                     else "delete cancelled" if target == DELETED else target)
             problems.append(f"{target}: required {stage} migration is missing")
     seen, all_rls = set(), set()
     for name, sql in sorted(migrations.items()):
@@ -1638,6 +1701,9 @@ def check_migrations(migrations, required_targets=LANDED_TARGETS):
         if name == TEMPLATE:
             additive_checks(name, scan, problems, TEMPLATE_CONTRACT)
             template_checks(scan, problems)
+        if name == DELETED:
+            additive_checks(name, scan, problems, DELETE_CONTRACT)
+            delete_checks(scan, problems)
     if POLICIES in migrations:
         for table in sorted(seen - all_rls):
             problems.append(f"{POLICIES}: public.{table} never has row-level security enabled")

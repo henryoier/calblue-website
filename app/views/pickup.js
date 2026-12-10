@@ -51,7 +51,8 @@ const PICKUP_SESSION_INPUTS = [["opponent", "Opponent (optional)", "text", 100],
 // When to be there stands with the kick-off (the owner's request of 2026-12-10: a session needs no
 // end; what players need is when to be there and when it starts). The end stays under More options.
 const PICKUP_FIRST_INPUTS = ["title", "field_label", "gather_time", "start_time", "capacity"];
-// The three changes of a game's state, with the words of each one's confirmation step.
+// The three changes of a game's state, and deleting a cancelled one, with the words of each one's
+// confirmation step.
 const PICKUP_STEPS = {
   publish: { heading: "Publish game", confirm: "publication", done: "Game published.",
     effect: "This makes the game visible to members and public game readers. Check the venue and local times before confirming." },
@@ -59,6 +60,8 @@ const PICKUP_STEPS = {
     effect: "This stops new registrations. Existing registrations are kept." },
   cancel: { heading: "Cancel game", confirm: "cancellation", done: "Game cancelled. Existing registrations were kept.",
     effect: "Cancellation keeps existing registrations for the record. A cancelled game cannot be finalized or generate attendance charges. This screen cannot reopen it." },
+  delete: { heading: "Delete game", confirm: "deletion", done: "Game deleted.", busy: "Deleting the game…",
+    effect: "This removes the game and its sign-up list for good. It cannot be undone. Players and their accounts are not touched." },
 };
 
 const pickupText = (value) => typeof value === "string" ? value : "";
@@ -205,6 +208,7 @@ function pickupSessionRowTemplate(row, venues, presets = false) {
               ${pickupEditable(row) ? act("cancel", "Cancel game") : null}
               ${act("copy", "Copy to a new date")}
               ${presets ? act("preset", "Save as a preset") : null}
+              ${row.status === "cancelled" ? act("delete", "Delete game") : null}
             </div>
           </details>
         </div>
@@ -659,7 +663,9 @@ export function pickupView(mainEl, { service, context = {}, sessions = false, pr
   // ---- The editor: confirming a change of state
 
   function openTransition(row, action) {
-    if (!current() || editor || !ready || loading || checkingAccess || recoveryRequired || !pickupEditable(row)) return;
+    if (!current() || editor || !ready || loading || checkingAccess || recoveryRequired) return;
+    // A cancelled game can only be deleted, and only a cancelled game can be: that is the session screens' button.
+    if (action === "delete" ? !sessions || row.status !== "cancelled" : !pickupEditable(row)) return;
     if ((action === "publish" && row.status !== "draft") || (action === "close" && row.status !== "published")) return;
     // The database publishes a game only before its kick-off, and answers a late attempt the way it
     // answers a game that someone else changed. Said here, the reason is the true one.
@@ -745,7 +751,8 @@ export function pickupView(mainEl, { service, context = {}, sessions = false, pr
 
     const controller = new AbortController(); writeController = controller;
     const ticket = generation;
-    state.busy = true; panel.setAttribute("aria-busy", "true"); controls(); announce("Saving the game…");
+    state.busy = true; panel.setAttribute("aria-busy", "true"); controls();
+    announce((state.kind === "transition" && PICKUP_STEPS[state.action].busy) || "Saving the game…");
     // The answer counts only while this editor is still the one on show.
     const active = () => current() && editor === state && ticket === generation && !controller.signal.aborted;
     try {
@@ -753,13 +760,14 @@ export function pickupView(mainEl, { service, context = {}, sessions = false, pr
         ? await service.save(data, { row: state.row, signal: controller.signal,
           // With sessions: the teams, and for a new draft the type chosen on the form.
           ...(sessions ? { teams, ...(state.row ? {} : { type: form.elements.namedItem("game_type")?.value }) } : {}) })
-        : await service.transition(state.row, state.action, reason, { signal: controller.signal });
+        : state.action === "delete" ? await service.remove(state.row, { signal: controller.signal })
+          : await service.transition(state.row, state.action, reason, { signal: controller.signal });
       if (!active()) return;
       if (!saved || typeof saved.id !== "string" || (state.row && saved.id !== state.row.id)) throw { code: "save_unconfirmed" };
       let confirmation = state.kind === "details"
         ? (state.row ? "Game details saved." : "Draft saved. Open Review publication when you are ready to publish it.")
         : PICKUP_STEPS[state.action].done;
-      if (state.kind === "transition" && saved.timezone !== state.row.timezone) {
+      if (state.kind === "transition" && state.action !== "delete" && saved.timezone !== state.row.timezone) {
         confirmation += " The saved venue's current timezone was applied; existing game times kept their instants.";
       }
       emptyEditor(); loading = false; void loadPage(0, confirmation);
@@ -806,7 +814,7 @@ export function pickupView(mainEl, { service, context = {}, sessions = false, pr
     else if (action === "new") openEditor();
     else if (action === "previous" && offset > 0) void loadPage(Math.max(0, offset - PICKUP_LIMITS.page));
     else if (action === "next" && hasMore) void loadPage(offset + PICKUP_LIMITS.page);
-    else if (["open", "publish", "close", "cancel", "copy", "preset"].includes(action)) {
+    else if (["open", "publish", "close", "cancel", "copy", "preset", "delete"].includes(action)) {
       const row = rows.find((item) => item.id === control.dataset.pickupId);
       if (row) {
         if (action === "open") openEditor(row);

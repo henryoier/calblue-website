@@ -35,7 +35,7 @@ export function pickupTestRow(index = 1, overrides = {}) {
 }
 export function pickupTestService(initialRows = [pickupTestRow()], overrides = {}) {
   let records = [...initialRows];
-  const calls = { options: [], list: [], save: [], transition: [] };
+  const calls = { options: [], list: [], save: [], transition: [], remove: [] };
   const implementations = {
     options: async () => pickupTestOptions(),
     list: async ({ offset }) => ({ rows: records.slice(offset, offset + PICKUP_LIMITS.page),
@@ -51,6 +51,10 @@ export function pickupTestService(initialRows = [pickupTestRow()], overrides = {
         cancellation_reason: reason, updated_at: "2030-06-01T11:00:00.123457Z" };
       records = records.map((record) => record.id === row.id ? saved : record);
       return saved;
+    },
+    remove: async (row) => {
+      records = records.filter((record) => record.id !== row.id);
+      return { id: row.id };
     },
     ...overrides,
   };
