@@ -4544,7 +4544,7 @@ def presets_journey(c):
     r.step("Delete the preset: the draft made from it stays", b, confirm_delete, full=True)
 
     if FEATURES["outside_teams"]:
-        visiting = "Pickup with a visiting team"
+        visiting = "Pickup with visitors"
         # Each team's heading on a session's page, with the note that stands under it.
         teams_js = ("return [...document.querySelectorAll('h3[data-session-team]')].map((h) => h.textContent.trim()"
                     " + (h.nextElementSibling?.matches('[data-session-team-outside]') ? ' | ' + h.nextElementSibling.textContent.trim() : ''))")
