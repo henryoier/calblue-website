@@ -32,7 +32,9 @@ DETAILS = "0010_player_details.sql"
 OUTSIDE = "0011_outside_teams.sql"
 OPPONENT = "0012_opponent_address.sql"
 NAMES = "0013_names_outside.sql"
-LANDED_TARGETS = (CORE, MONEY, POLICIES, VERIFICATION, PICKUP, SESSIONS, LEAGUE, PRESETS, BIRTH, DETAILS, OUTSIDE, OPPONENT, NAMES)
+REPORT = "0014_report_outside.sql"
+LANDED_TARGETS = (CORE, MONEY, POLICIES, VERIFICATION, PICKUP, SESSIONS, LEAGUE, PRESETS, BIRTH, DETAILS, OUTSIDE, OPPONENT, NAMES,
+                  REPORT)
 CORE_TABLES = {
     "profiles", "players", "venues", "clubs", "teams", "competitions",
     "games", "role_grants", "competition_registrations", "game_registrations",
@@ -1110,6 +1112,56 @@ def names_checks(scan, problems):
             problems.append(f"{NAMES}: {signature} must not take a player off a list or touch what anyone owes")
 
 
+# 0014: the body of the attendance report, and nothing else. The report counts the sessions played
+# in other clubs' teams apart from the club's own; it stays for admins, and it only reads.
+REPORT_CONTRACT = {
+    "helpers": set(),
+    "invoker": set(),
+    "calls": set(),
+    "replaced": {"attendance_report(date,date)": "definer"},
+    "ddl": (),
+}
+
+
+def report_checks(scan, problems):
+    """What 0014 must hold to: a session played is in exactly one of a player's four counts, the
+    report stays for admins, and it writes nothing."""
+    body = ""
+    for start, end, statement in statements(scan):
+        function = matches(FUNCTION, statement)
+        if function and function_signature(function[1], function[2], declaration=True) == "attendance_report(date,date)":
+            body = re.sub(r"\s+", " ", scan.comments_removed[start:end])
+    played = "r.status = 'registered' and (r.attendance = 'present' or (r.attendance = 'unknown' and g.start_time <= now()))"
+    rules = (
+        (f"count(*) filter (where {played} and g.game_type = 'pickup' and not coalesce(st.outside, false)) as pickup,", 1,
+         "must count a pickup played on the club's own list, and not one in another club's team"),
+        (f"count(*) filter (where {played} and g.game_type = 'training' and not coalesce(st.outside, false)) as training,", 1,
+         "must count a training played on the club's own list only"),
+        (f"count(*) filter (where {played} and g.game_type = 'friendly' and not coalesce(st.outside, false)) as games,", 1,
+         "must count a game played on the club's own list only"),
+        (f"count(*) filter (where {played} and coalesce(st.outside, false)) as outside", 2,
+         "must count the sessions played in another club's team, per player and per session"),
+        ("left join public.session_teams st on st.id = r.session_team_id", 2,
+         "must read whose a team is from the player's own team, and keep players who have no team"),
+        ("'outside', t.outside)", 1, "must return a player's count"),
+        ("'outside', s.outside)", 1, "must return a session's count"),
+        ("where t.pickup + t.training + t.games + t.outside + t.absent + t.excused + t.late_cancels > 0;", 1,
+         "must list a player who only played in another club's team"),
+        ("if auth.uid() is null or public.is_admin() is not true then raise exception 'session_forbidden' using errcode = '42501'; end if;", 1,
+         "must stay for admins"),
+        ("or p_to < p_from or p_to - p_from > 366 then", 1, "must keep the limit on its dates"),
+        ("if jsonb_array_length(sessions_json) > 2000 or jsonb_array_length(players_json) > 5000 then", 1,
+         "must keep the limit on its size"),
+    )
+    for needle, wanted, rule in rules:
+        if body.count(needle) != wanted:
+            problems.append(f"{REPORT}: attendance_report(date,date) {rule}")
+    if not re.search(r"\blanguage plpgsql stable security definer\b", body):
+        problems.append(f"{REPORT}: attendance_report(date,date) must stay a function that only reads")
+    if re.search(r"\b(insert\s+into|update\s+public\.|delete\s+from|perform\s+public\.)", body):
+        problems.append(f"{REPORT}: attendance_report(date,date) must write nothing")
+
+
 def additive_checks(name, scan, problems, contract):
     """Bounded checks for a migration that adds functions for signed-in accounts to released tables.
 
@@ -1459,7 +1511,8 @@ def check_migrations(migrations, required_targets=LANDED_TARGETS):
                      else "player details" if target == DETAILS
                      else "outside teams" if target == OUTSIDE
                      else "opponent and address" if target == OPPONENT
-                     else "names outside" if target == NAMES else target)
+                     else "names outside" if target == NAMES
+                     else "report outside" if target == REPORT else target)
             problems.append(f"{target}: required {stage} migration is missing")
     seen, all_rls = set(), set()
     for name, sql in sorted(migrations.items()):
@@ -1523,6 +1576,9 @@ def check_migrations(migrations, required_targets=LANDED_TARGETS):
         if name == NAMES:
             additive_checks(name, scan, problems, NAMES_CONTRACT)
             names_checks(scan, problems)
+        if name == REPORT:
+            additive_checks(name, scan, problems, REPORT_CONTRACT)
+            report_checks(scan, problems)
     if POLICIES in migrations:
         for table in sorted(seen - all_rls):
             problems.append(f"{POLICIES}: public.{table} never has row-level security enabled")

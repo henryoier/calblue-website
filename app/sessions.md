@@ -394,6 +394,24 @@ was on a list is taken off it.
 The finished profile is the pages' rule only: the database accepts a sign-up from any account that
 has a player. An admin can still add anyone to any list from the session's roster.
 
+## Attendance: other clubs' teams apart
+
+A session played in a team that another club brings is that club's to charge for. Since migration
+0014 ([its guide](../supabase/0014-report-outside.md)) the attendance report says so, and the
+Attendance page (`views/session-admin.js`) follows it:
+
+- A player's **Pickup**, **Training** and **Games** count the sessions played on the club's own
+  lists. **Other clubs' teams** counts the rest. **Total played** is all four.
+- **Amount due** is worked out from the first three alone (`sessionAmountDue`), so a session in
+  another club's team adds nothing, and somebody who only played there owes $0.00.
+- The column, and the sentence that explains it, are on the page only when somebody has such a
+  session. Both downloads always have the column.
+- The report follows where a player is now: an admin who moves a player into one of the club's own
+  teams makes that session the club's to charge for.
+
+On a database without 0014 the report has no such count: the page reads it as none, and the
+sessions are counted with the club's own, as before.
+
 ## Sharing a session
 
 A session's page has a **Share** button under its details (not for a cancelled session). It opens

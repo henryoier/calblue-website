@@ -324,6 +324,7 @@ class PickupMigrationPresenceTest(unittest.TestCase):
             "0011_outside_teams.sql: required outside teams migration is missing",
             "0012_opponent_address.sql: required opponent and address migration is missing",
             "0013_names_outside.sql: required names outside migration is missing",
+            "0014_report_outside.sql: required report outside migration is missing",
         ])
 
     def test_explicit_historic_target_set_does_not_require_pickup(self):

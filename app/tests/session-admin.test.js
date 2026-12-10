@@ -205,6 +205,36 @@ testAsync("[attendance] the club does not take roll: with no absence or excuse o
   });
 });
 
+testAsync("[attendance] sessions played in another club's team have a column of their own and are in no amount due", async (t) => {
+  const fees = feeTestService([feeRow("pickup", 8, "2026-01-01")]);
+  const service = reportTestService({ report: async (from, to) => ({ from, to,
+    sessions: [{ id: sessionTestId(1), title: "Invented pickup", game_type: "pickup", game_date: "2026-12-05", status: "published",
+      started: true, signed_up: 5, played: 5, present: 0, absent: 0, excused: 0, unmarked: 5, late_cancels: 0, outside: 3 }],
+    players: [
+      { player_id: sessionTestId(911), display_name: "Sam Example", has_account: true, pickup: 2, training: 0, games: 0, absent: 0, excused: 0, late_cancels: 0, outside: 1 },
+      { player_id: sessionTestId(912), display_name: "Guest One", has_account: false, pickup: 0, training: 0, games: 0, absent: 0, excused: 0, late_cancels: 0, outside: 2 }] }) });
+  await withAdmin(attendanceView, { service, fees, finishing: false }, async (view) => {
+    await sessionTestSettle();
+    const heads = (table) => [...view.main.querySelectorAll(`[data-report-${table}] thead th`)].map((cell) => cell.textContent).join(",");
+    const rows = (table) => [...view.main.querySelectorAll(`[data-report-${table}] tbody tr`)].map((row) => (
+      [...row.children].map((cell) => cell.textContent.replace(/\s+/g, " ").trim()).join(","))).join("|");
+    t.equal(heads("players"), "Player,Amount due,Total played,Pickup,Training,Games,Other clubs' teams,Late cancels");
+    // Sam: two of the club's own at $8, and one in another club's team that adds nothing. The guest owes nothing.
+    t.equal(rows("players"), "Sam Example,$16.00,3,2,0,0,1,0|Guest One (no account),$0.00,2,0,0,0,2,0");
+    t.equal([...view.main.querySelectorAll("[data-report-sum] > *")].map((cell) => cell.textContent.trim()).join(","), "Total,$16.00,5,2,0,0,3,0");
+    t.equal(view.main.querySelector("[data-report-outside-note]").textContent,
+      "Sessions played in another club's team are counted under “Other clubs' teams” and are in no amount due: that club collects for them.");
+    t.equal(heads("sessions"), "Date,Session,Signed up,Played,Other clubs' teams");
+    t.equal(rows("sessions"), "Dec 5, 2026,Invented pickup (pickup),5,5,3");
+  });
+  // With nobody in another club's team, the page has neither the column nor the sentence.
+  await withAdmin(attendanceView, { service: reportTestService() }, async (view) => {
+    t.equal(view.main.querySelector("[data-report-outside-head]"), null);
+    t.equal(view.main.querySelector("[data-report-outside-note]"), null);
+    t.equal(view.main.querySelector("[data-report-outside]"), null);
+  });
+});
+
 testAsync("[attendance] other dates are read on Show, and both tables download as CSV", async (t) => {
   const service = reportTestService();
   const saved = [];
@@ -219,10 +249,10 @@ testAsync("[attendance] other dates are read on Show, and both tables download a
     view.main.querySelector('[data-report-download="sessions"]').click();
     t.equal(saved.length, 2);
     t.equal(saved[0][0], "calblue-attendance-players-2026-07-01-to-2026-09-30.csv");
-    t.assert(saved[0][1].startsWith("Player,Account,Total played,Pickup sessions,Training sessions,Games,Absent,Excused,Late cancellations,Amount due\r\nSam Example,yes,18,9,6,3,1,0,0,\r\n"), saved[0][1]);
+    t.assert(saved[0][1].startsWith("Player,Account,Total played,Pickup sessions,Training sessions,Games,Absent,Excused,Late cancellations,Other clubs' teams,Amount due\r\nSam Example,yes,18,9,6,3,1,0,0,0,\r\n"), saved[0][1]);
     t.equal(saved[1][0], "calblue-attendance-sessions-2026-07-01-to-2026-09-30.csv");
-    t.assert(saved[1][1].includes("2026-12-05,Invented pickup,Pickup,Finished,16,14,1,1,2"), saved[1][1]);
-    t.assert(saved[1][1].includes("2026-12-06,Invented training,Training,Not finished,9,8,1,0,0"), saved[1][1]);
+    t.assert(saved[1][1].includes("2026-12-05,Invented pickup,Pickup,Finished,16,14,1,1,2,0"), saved[1][1]);
+    t.assert(saved[1][1].includes("2026-12-06,Invented training,Training,Not finished,9,8,1,0,0,0"), saved[1][1]);
     t.equal(view.status().textContent, "The sessions table was downloaded.");
   });
 });
@@ -269,7 +299,7 @@ testAsync("[attendance] what each player owes: the prices start from the fee lis
     t.equal(view.service.calls.report.length, 1, "and reads nothing again");
     // The download has what each player owes.
     view.main.querySelector('[data-report-download="players"]').click();
-    t.assert(saved[0][1].includes("Sam Example,yes,18,9,6,3,1,0,0,133.50\r\nLee Example,no,15,4,11,0,0,2,2,87.00\r\n"), saved[0][1]);
+    t.assert(saved[0][1].includes("Sam Example,yes,18,9,6,3,1,0,0,0,133.50\r\nLee Example,no,15,4,11,0,0,2,2,0,87.00\r\n"), saved[0][1]);
     // Other dates: a price that was typed is kept, the others start from the fee list again, which is read once.
     type(price("pickup"), "12");
     const dates = view.main.querySelector("[data-report-form]");
