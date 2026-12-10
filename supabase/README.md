@@ -45,6 +45,12 @@ Apply migrations in order, once each:
     and replaces the bodies of four released functions that read or write a session's teams. It changes
     nobody's rights: who may sign up, and what anyone owes, is as it was. Apply it to production
     **before** the app that sends the flag.
+12. [0012_opponent_address.sql](migrations/0012_opponent_address.sql): the admins' feedback of 2026-12-08.
+    Read the [opponent and address migration and test guide](0012-opponent-address.md). A session's
+    details carry who the game is against and an address typed for it; needs 0011. It adds one column
+    to `games` and one to `session_presets`, replaces the bodies of five released functions and makes
+    the organisers' list again with two more columns. It changes nobody's rights. Apply it to
+    production **before** the app that sends the two.
 
 Migrations 0001–0004 have owner-reported scratch verification; PR #107 recorded the results and
 remaining manual coverage. Migration 0005 still needs its own owner-run execution checks. On a
@@ -104,8 +110,8 @@ python3 scripts/check_sql.py
 python3 -m unittest discover -s tests -v
 ```
 
-Default generation/checking now requires **0001 through 0011**. Sections 11 to 18 append
-forward-only verification, pickup, session, league-link, preset, date-of-birth, player-details and outside-team changes without rewriting released sections. Future files require explicit repeatable
+Default generation/checking now requires **0001 through 0012**. Sections 11 to 19 append
+forward-only verification, pickup, session, league-link, preset, date-of-birth, player-details, outside-team and opponent-and-address changes without rewriting released sections. Future files require explicit repeatable
 `--target` selections; they are not silently created as part of this issue. `--check` never writes
 files or creates directories and fails if a required file is missing or different.
 

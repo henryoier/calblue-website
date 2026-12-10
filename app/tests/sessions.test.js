@@ -1376,5 +1376,30 @@ testAsync("[sessions list] a name this phone remembers has no one-tap sign-up on
   });
 });
 
+testAsync("[session page] a game's opponent has a line of its own, and an address typed for the session stands in the place of the venue's", async (t) => {
+  const names = (view) => [...view.main.querySelectorAll("[data-session-facts] dt")].map((name) => name.textContent).join(" | ");
+  const game = sessionTestSummary(1, { game_type: "friendly", title: "Invented game", opponent: "Invented Rovers", address: "12 Invented Road" });
+  await withDetail({ service: sessionTestService({ sessions: [game], players: [], signedIn: false }) }, async (view) => {
+    t.equal(names(view), "When | Be there | Ends | Opponent | Where | Address | Kit | Fee");
+    const opponent = view.main.querySelector("[data-session-opponent]");
+    t.equal(opponent.textContent, "Invented Rovers");
+    t.equal(opponent.getAttribute("translate"), "no", "what an organiser typed is never translated");
+    const address = view.main.querySelector("[data-session-address]");
+    t.equal(address.textContent, "12 Invented Road", "the typed address, not the saved venue's");
+    t.equal(address.getAttribute("translate"), "no");
+    t.equal(view.main.querySelectorAll("[data-session-address]").length, 1, "one address");
+  });
+  // A typed address on a session with no saved venue; and neither: the saved venue's address, as before.
+  const bare = sessionTestSummary(1, { venue: null, address: "7 Invented Road" });
+  await withDetail({ service: sessionTestService({ sessions: [bare], players: [], signedIn: false }) }, async (view) => {
+    t.equal(view.main.querySelector("[data-session-address]").textContent, "7 Invented Road");
+    t.equal(view.main.querySelector("[data-session-opponent]"), null, "no opponent, no line");
+  });
+  await withDetail({ service: sessionTestService({ sessions: [sessionTestSummary(1)], players: [], signedIn: false }) }, async (view) => {
+    t.equal(names(view), "When | Be there | Ends | Where | Address | Kit | Fee");
+    t.equal(view.main.querySelector("[data-session-address]").textContent, "1 Invented Road");
+  });
+});
+
 // For the suites in other files that draw a session's page (sessions.league.test.js).
 export { withDetail as sessionTestWithDetail, sessionTestProfiles, sessionNameForm, sessionSubmitName, sessionLine };

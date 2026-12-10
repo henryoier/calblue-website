@@ -19,7 +19,7 @@
 
 export const PICKUP_LIMITS = Object.freeze({
   page: 20, title: 200, field_label: 200, kit_color: 100, notes: 4000,
-  reason: 2000, capacity: 10000, fee: 99999999.99, options: 1000,
+  reason: 2000, capacity: 10000, fee: 99999999.99, options: 1000, opponent: 100, address: 200,
 });
 
 const PICKUP_TEXT_FIELDS = ["title", "field_label", "kit_color", "notes"];
@@ -30,6 +30,10 @@ const PICKUP_DETAIL_FIELDS = [
   "start_time", "end_time", "capacity", "registration_opens_at",
   "registration_closes_at", "kit_color", "notes",
 ];
+// What a session carries beside those details since migration 0012: who the game is against, and an
+// address typed for this one session. They are sent with the details when the caller has them, are
+// not in the database's answer to a save, and are read from the organisers' list.
+const PICKUP_EXTRA_FIELDS = ["opponent", "address"];
 // Everything a row from the database carries, in the order the screen keeps it.
 const PICKUP_ROW_FIELDS = [
   "id", "team_id", "venue_id", "title", "field_label", "timezone", "gather_time",
@@ -304,6 +308,11 @@ function pickupCheckDetails(values, { from, options = null, originalRow = null }
     if (from !== "row") data[field] = pickupTypedText(source[field], field, errors, field === "title");
     else if (pickupStoredTextIsFine(source[field], field, field !== "title")) data[field] = source[field];
     else errors[field] = "Reload the game details.";
+  }
+
+  // The opponent and the address are part of the details only when the caller put them there.
+  for (const field of PICKUP_EXTRA_FIELDS) {
+    if (from !== "row" && pickupHas(source, field)) data[field] = pickupTypedText(source[field], field, errors);
   }
 
   for (const field of ["team_id", "venue_id"]) {
@@ -606,6 +615,12 @@ export function createPickupService({ client, isCurrent = () => true, sessions =
         if (!PICKUP_SESSION_TYPES.includes(source.game_type) || !teams) throw pickupError(code);
         row.game_type = source.game_type;
         row.teams = teams;
+        // Since migration 0012 a row carries the session's opponent and address; before it, neither.
+        for (const field of PICKUP_EXTRA_FIELDS) {
+          const value = source[field] === undefined ? null : source[field];
+          if (!pickupStoredTextIsFine(value, field)) throw pickupError(code);
+          row[field] = value;
+        }
       }
       seen.add(row.id);
       return row;
@@ -711,14 +726,26 @@ export function createPickupService({ client, isCurrent = () => true, sessions =
       }
       if (Object.keys(checked.errors).length) throw pickupError("invalid_pickup", checked.errors);
       const data = checked.data;
+      // The opponent and the address travel with a session's details, and are not in the database's
+      // answer: they are taken out of what the answer is compared with.
+      const extras = {};
+      for (const field of PICKUP_EXTRA_FIELDS) {
+        if (!pickupHas(data, field)) continue;
+        if (sessions) extras[field] = data[field];
+        delete data[field];
+      }
       // With teams, the session's limit is the sum of the team limits; the database sets the same.
       if (squads?.length) data.capacity = squads.reduce((sum, team) => sum + team.capacity, 0);
       // "As I last saw it": the database saves only if the game's updated_at is still this one.
       const parameters = { p_game_id: original?.id || null, p_expected_updated_at: original?.updated_at || null,
-        p_details: !sessions ? data : { ...data, ...(original ? {} : { game_type: kind }), teams: squads } };
+        p_details: !sessions ? data : { ...data, ...extras, ...(original ? {} : { game_type: kind }), teams: squads } };
       const saved = await change("save_pickup_game", parameters, (game) => pickupSavedAsAsked(game, data, original), signal);
       // The database's answer does not carry the type; it is the one that was sent, or the row's.
-      if (sessions) saved.game_type = kind;
+      // Nor the opponent and the address: what was sent is what the session has, the rest is the row's.
+      if (sessions) {
+        saved.game_type = kind;
+        for (const field of PICKUP_EXTRA_FIELDS) saved[field] = pickupHas(extras, field) ? extras[field] : (row?.[field] ?? null);
+      }
       return saved;
     },
 

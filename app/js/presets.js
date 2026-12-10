@@ -48,7 +48,10 @@ export function presetClean(source) {
   const team = presetOptionalId(source.team_id);
   const venue = presetOptionalId(source.venue_id);
   const minutes = ["gather_minutes", "duration_minutes", "opens_minutes", "closes_minutes"].map((key) => presetOptionalMinutes(source[key]));
-  if (!id || !name || name !== source.name || !title || !timezone || !PICKUP_SESSION_TYPES.includes(source.game_type)
+  // Since migration 0012 a preset remembers the session's address; one kept before it has none.
+  const address = source.address === undefined || source.address === null ? null : presetText(source.address, 200);
+  if (!id || !name || name !== source.name || (source.address != null && address === null)
+      || !title || !timezone || !PICKUP_SESSION_TYPES.includes(source.game_type)
       || !Number.isInteger(source.weekday) || source.weekday < 1 || source.weekday > 7
       || typeof source.start_clock !== "string" || !PRESET_CLOCK.test(source.start_clock)
       || (source.field_label !== null && fieldLabel === null) || (source.kit_color !== null && kit === null)
@@ -66,7 +69,7 @@ export function presetClean(source) {
   }
   return { id, name, game_type: source.game_type, team_id: team, venue_id: venue, title, field_label: fieldLabel, timezone,
     weekday: source.weekday, start_clock: source.start_clock, gather_minutes: minutes[0], duration_minutes: minutes[1],
-    opens_minutes: minutes[2], closes_minutes: minutes[3], capacity: source.capacity, kit_color: kit, notes, teams };
+    opens_minutes: minutes[2], closes_minutes: minutes[3], capacity: source.capacity, kit_color: kit, notes, teams, address };
 }
 
 const PRESET_WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -110,7 +113,7 @@ export function presetDraft(preset, now = Date.now()) {
     const from = (minutes, sign) => (minutes === null ? null : presetInstantText(start + sign * minutes * 60000));
     return { id: null, day: text, game_type: clean.game_type, team_id: clean.team_id, venue_id: clean.venue_id,
       title: clean.title, field_label: clean.field_label, timezone: clean.timezone, capacity: clean.capacity,
-      kit_color: clean.kit_color, notes: clean.notes, fee_override: null,
+      kit_color: clean.kit_color, notes: clean.notes, fee_override: null, address: clean.address,
       gather_time: from(clean.gather_minutes, -1), start_time: presetInstantText(start), end_time: from(clean.duration_minutes, 1),
       registration_opens_at: from(clean.opens_minutes, -1), registration_closes_at: from(clean.closes_minutes, -1),
       teams: clean.teams.map((team) => ({ id: null, name: team.name, capacity: team.capacity, outside: team.outside })) };

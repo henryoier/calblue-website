@@ -64,6 +64,55 @@ export function pickupSessionDataTests(pickup, t) {
     }
   });
 
+  t.testAsync("[pickup sessions] a session's opponent and address travel with its details, and are read from the list", async (a) => {
+    // Sent trimmed, with the details. The database's answer has no such columns: the saved row carries what was sent.
+    const created = database(result(options), result([row()]));
+    const saved = await (await ready(created, true)).save({ ...details(), opponent: "  Invented Rovers ", address: " 12 Invented Road " },
+      { row: null, type: "friendly" });
+    const sent = created.calls[1].parameters.p_details;
+    a.equal(`${sent.opponent}|${sent.address}`, "Invented Rovers|12 Invented Road");
+    a.equal(`${saved.opponent}|${saved.address}`, "Invented Rovers|12 Invented Road");
+    // Left out by the caller: not sent, so the database keeps what the session has, and so does the saved row.
+    const kept = database(result(options), result([row({ updated_at: changed })]));
+    const again = await (await ready(kept, true)).save(details(), { row: row({ game_type: "friendly", teams: [], opponent: "Invented Rovers", address: null }) });
+    a.equal("opponent" in kept.calls[1].parameters.p_details || "address" in kept.calls[1].parameters.p_details, false);
+    a.equal(`${again.opponent}|${again.address}`, "Invented Rovers|null");
+    // Emptied in the form: sent as nothing, which clears them.
+    const cleared = database(result(options), result([row({ updated_at: changed })]));
+    const emptied = await (await ready(cleared, true)).save({ ...details(), opponent: "", address: "   " },
+      { row: row({ game_type: "friendly", teams: [], opponent: "Invented Rovers", address: "12 Invented Road" }) });
+    a.equal(JSON.stringify([cleared.calls[1].parameters.p_details.opponent, cleared.calls[1].parameters.p_details.address]), "[null,null]");
+    a.equal(`${emptied.opponent}|${emptied.address}`, "null|null");
+    // Too long, or more than one line, or not text: said under the field, and nothing is sent.
+    for (const [field, value] of [["opponent", "x".repeat(101)], ["address", "x".repeat(201)], ["opponent", "two\nlines"], ["address", 7]]) {
+      const idle = database(result(options));
+      let caught = null;
+      try { await (await ready(idle, true)).save({ ...details(), [field]: value }, { row: null, type: "friendly" }); } catch (error) { caught = error; }
+      a.equal(caught?.code, "invalid_pickup", `${field}: ${String(value).slice(0, 12)}`);
+      a.assert(Boolean(caught?.fields?.[field]), `${field} is named: ${JSON.stringify(caught?.fields)}`);
+      a.equal(idle.calls.length, 1, "nothing was sent");
+    }
+    // The longest that is accepted.
+    const long = database(result(options), result([row()]));
+    await (await ready(long, true)).save({ ...details(), opponent: "x".repeat(100), address: "y".repeat(200) }, { row: null, type: "friendly" });
+    a.equal(long.calls[1].parameters.p_details.opponent.length + long.calls[1].parameters.p_details.address.length, 300);
+    // Without the session screens the two are never sent: the pickup-only save is as it was.
+    const plain = database(result(options), result([row()]));
+    const old = await (await ready(plain, false)).save({ ...details(), opponent: "Invented Rovers", address: "12 Invented Road" }, { row: null });
+    a.equal("opponent" in plain.calls[1].parameters.p_details || "address" in plain.calls[1].parameters.p_details, false);
+    a.equal(old.opponent, undefined);
+    // The organisers' list: each row carries the two; a database from before migration 0012 sends neither.
+    const listed = database(result(options), result([row({ game_type: "friendly", teams: [], opponent: "Invented Rovers", address: "12 Invented Road" }),
+      row({ id: id.replace(/a/g, "b"), game_type: "training", teams: [], opponent: null, address: null }),
+      row({ id: id.replace(/a/g, "d"), game_type: "pickup", teams: [] })]));
+    const page = await (await ready(listed, true)).list();
+    a.equal(page.rows.map((entry) => `${entry.opponent}|${entry.address}`).join(" / "), "Invented Rovers|12 Invented Road / null|null / null|null");
+    for (const bad of [row({ game_type: "friendly", teams: [], opponent: 7 }), row({ game_type: "friendly", teams: [], address: "x".repeat(201) }),
+      row({ game_type: "friendly", teams: [], opponent: "two\nlines" })]) {
+      a.equal(await code((await ready(database(result(options), result([bad])), true)).list()), "load_failed");
+    }
+  });
+
   t.testAsync("[pickup sessions] without the switch the list and the save are exactly the pickup ones", async (a) => {
     const client = database(result(options), result([row()]), result([row({ updated_at: changed })]));
     const service = await ready(client, false);

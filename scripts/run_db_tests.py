@@ -158,6 +158,8 @@ insert into public.games(id,team_id,game_type,title,timezone,gather_time,start_t
   ('{CONTRACT_TEAMS}','{race_id(3201)}','friendly','League game vs Example FC','America/Los_Angeles',
    {CONTRACT_KICK_OFF} + interval '2 days' - interval '30 minutes',{CONTRACT_KICK_OFF} + interval '2 days',4,
    'White','Arrive 30 minutes early','published');
+-- The game has an opponent and an address of its own (migration 0012).
+update public.games set opponent = 'Example FC', address = '1 Example Road, Example City' where id = '{CONTRACT_TEAMS}';
 -- Black is the club's own team; White is another club's (migration 0011).
 insert into public.session_teams(id,game_id,slot,name,capacity,outside) values
   ('{CONTRACT_BLACK}','{CONTRACT_TEAMS}',1,'Black',2,false),('{CONTRACT_WHITE}','{CONTRACT_TEAMS}',2,'White',2,true);

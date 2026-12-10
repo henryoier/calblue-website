@@ -429,9 +429,12 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
       ["When", html`<dd data-session-when>${sessionDayText(session)} · ${sessionClockText(session.start_time, zone, true)}</dd>`],
       session.gather_time ? ["Be there", html`<dd data-session-gather>${sessionClockText(session.gather_time, zone)}</dd>`] : null,
       session.end_time ? ["Ends", html`<dd data-session-end>${sessionClockText(session.end_time, zone)}</dd>`] : null,
+      session.opponent ? ["Opponent", html`<dd data-session-opponent translate="no">${session.opponent}</dd>`] : null,
       ["Where", html`<dd data-session-place>${place ? html`<span translate="no">${place}</span>` : "Place to be confirmed"}${
         session.venue?.map_url ? html` (<a href="${session.venue.map_url}" rel="noopener noreferrer">map</a>)` : null}</dd>`],
-      session.venue?.address ? ["Address", html`<dd data-session-address translate="no">${session.venue.address}</dd>`] : null,
+      // An address typed for this session stands in the place of the saved venue's.
+      session.address || session.venue?.address
+        ? ["Address", html`<dd data-session-address translate="no">${session.address || session.venue.address}</dd>`] : null,
       session.kit_color ? ["Kit", html`<dd data-session-kit translate="no">${session.kit_color}</dd>`] : null,
       session.fee > 0 ? ["Fee", html`<dd data-session-fee>${sessionFeeText(session.fee)}</dd>`] : null,
     ].filter(Boolean);

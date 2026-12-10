@@ -245,6 +245,28 @@ be there, the end, when sign-up opens and closes, the kit, a fee of its own, the
 - A problem in a folded field opens the part before the keyboard is put in the field.
 - Nothing about saving changed: the same fields are sent, whether they were looked at or not.
 
+## A session's opponent and address
+
+The admins' feedback of 2026-12-08 asked for a session's page to list, among the rest, who a game
+is against and the address. Since migration 0012 a session's details carry both:
+
+- **The session form** has **Opponent (optional)** and **Address (optional)** under More options
+  (`PICKUP_SESSION_INPUTS` in `views/pickup.js`). Each is one line: 100 and 200 characters. The part
+  opens by itself for a session that has either.
+- **A session's page** lists **Opponent** after the times, and **Address** after the place
+  (`facts()` in `views/sessions.js`). An address typed for the session stands in the place of the
+  saved venue's; with neither, the line is not there.
+- A copy starts with both. A preset, and next week's suggested draft, keep the address and not the
+  opponent.
+
+The database's answer to a save does not carry the two: the service sends them with the details
+and takes them out of what the answer is compared with (`PICKUP_EXTRA_FIELDS` in `js/pickup.js`).
+They are read from the organisers' list. A caller that leaves them out sends neither, and the
+database then keeps what the session has.
+
+**The database must have migration 0012 before this app is deployed**
+([the migration's guide](../supabase/0012-opponent-address.md)).
+
 ## Teams of other clubs
 
 The admins' rule of 2026-12-09: whoever collects the money keeps the list. A pickup's teams are of
