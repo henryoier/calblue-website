@@ -35,7 +35,7 @@ like any other, and My identity shows nothing about the league.
 
 | Where | For | File |
 |---|---|---|
-| A session's page, in the name form | A signed-in member with no identity yet, signing up for the first time | `views/sessions.js`, `views/league-picker.js` |
+| A session's page, in the name form | Only with the profile rule off (`PROFILE_REQUIRED_ENABLED`; it ships on): a signed-in member with no identity yet, signing up for the first time. As shipped, such a member is sent to My identity, where the league is | `views/sessions.js`, `views/league-picker.js` |
 | My identity, inside "Your player identity" | A member with no identity yet: picking themselves opens the form for a new identity, filled in with the league's name and photo. A member with an identity: nothing | `views/identity-league.js`, `views/identity.js`, `views/league-picker.js` |
 | Every session's list of names | Everyone: the avatar of a player made from a league record is their league photo, unless they have a picture of their own (My identity) | `views/avatar.js` |
 | The Admins page, the "League links" block | Admins: which identity was made from which league player, and "Remove the link" | `views/league-admin.js` |

@@ -46,7 +46,7 @@ function sessionAppFactory() {
 function sessionAppFixture({ hash = "#/sessions", session = sessionAppSession(), factory = sessionAppFactory(),
   client = {}, enabled = true, peopleFactory = null, feeFactory = null, pickupFactory = null, preview = null,
   adminFactory = null, loadFixtures = null, identityFactory = null, leagueFactory = null, leagueLink = false,
-  presetFactory = null, sessionPresets = false, shareTools = "shipped", sessionFinish = true, profileRequired = "shipped" } = {}) {
+  presetFactory = null, sessionPresets = false, shareTools = "shipped", sessionFinish = true, profileRequired = false } = {}) {
   const originalUrl = location.href; const originalTitle = document.title; const previousFocus = document.activeElement;
   history.replaceState(null, "", hash);
   const root = document.createElement("div");
@@ -76,6 +76,9 @@ function sessionAppFixture({ hash = "#/sessions", session = sessionAppSession(),
   // Most of these tests run with finishing on, as it was built; "shipped" leaves the switch out,
   // which proves what app/config.js does on its own.
   if (sessionFinish !== "shipped") options.sessionFinish = sessionFinish;
+  // Most of these tests run with the profile rule off, where a first sign-up makes the profile on
+  // the session's page, as it was built; "shipped" leaves the switch out, which proves what
+  // app/config.js does on its own.
   if (profileRequired !== "shipped") options.profileRequired = profileRequired;
   // The tests never fetch the public site's schedule files.
   options.loadFixtures = loadFixtures || (async () => ({ fixtures: [], failed: [] }));
@@ -698,6 +701,86 @@ testAsync("[sessions app] as shipped, My identity asks every registered player f
   }
 });
 
+testAsync("[sessions app] as shipped, signing up asks for a finished profile: the session's page sends the account to My identity, which leads back", async (t) => {
+  const five = ["display_name", "avatar", "date_of_birth", "phone", "preferred_number"];
+  const page = `#/sessions/${sessionTestId(1)}`;
+  const own = { id: sessionTestId(978), account_id: SESSION_APP_ACCOUNT_A, guardian_account_id: null, display_name: "Demo Member",
+    verification_status: "pending", is_public: false, default_positions: [], preferred_number: 9 };
+  // `state` is what the account's profile lacks; `mine` its identity on My identity.
+  const identities = (state, mine = null) => {
+    const factory = (scope) => { factory.scopes.push(scope); return { profileState: async () => state,
+      list: async () => ({ own: mine, children: [] }), load: async () => { throw new Error("not used"); },
+      create: async () => { throw new Error("not used"); }, update: async () => { throw new Error("not used"); } }; };
+    factory.scopes = [];
+    return factory;
+  };
+  const member = () => sessionAppSession({ authenticated: true });
+  // An account with no player profile: the page asks for one and says where, and makes nothing itself.
+  const none = identities({ id: null, missing: five, leaguePhoto: false, photo: null });
+  const leagueFactory = sessionAppLeague();
+  const first = sessionAppFixture({ hash: page, session: member(), factory: sessionAppFirstTimer(), identityFactory: none, leagueFactory,
+    leagueLink: true, profileRequired: "shipped" });
+  let href = "";
+  try {
+    await first.app.start(); await sessionTestSettle(); await sessionTestSettle();
+    const notice = first.main.querySelector("[data-session-profile-needed]");
+    t.equal(notice.querySelector("p").textContent, "To sign up, create your player profile first.");
+    href = notice.querySelector("[data-session-profile-go]").getAttribute("href");
+    t.equal(href, `#/identity?finish=1&returnTo=${encodeURIComponent(page)}`);
+    t.equal(none.scopes[0].accountId, SESSION_APP_ACCOUNT_A, "what is missing is read for the account that is signed in");
+    t.equal(first.main.querySelector('[data-session-name-form="member"]'), null, "the profile is not made on this page");
+    t.equal(first.main.querySelector("[data-session-league]"), null, "and the league is not offered here: it is on My identity");
+    t.equal(leagueFactory.made.length, 0);
+  } finally { first.dispose(); }
+  // That address is My identity, which leads back to the session once nothing is missing.
+  const whole = identities({ id: own.id, missing: [], leaguePhoto: false, photo: null }, own);
+  const identity = sessionAppFixture({ hash: href, session: member(), identityFactory: whole, profileRequired: "shipped" });
+  try {
+    await identity.app.start(); await sessionTestSettle(); await sessionTestSettle();
+    t.equal(identity.main.querySelector("h1").textContent, "My identity");
+    const back = identity.main.querySelector("[data-identity-back]");
+    t.equal(back.textContent, "Back to sign up");
+    t.equal(back.getAttribute("href"), page);
+  } finally { identity.dispose(); }
+  // An address that leads out of the app is not followed: the way back is the app's first page.
+  const outside = sessionAppFixture({ hash: "#/identity?finish=1&returnTo=https%3A%2F%2Fexample.invalid%2F", session: member(), identityFactory: whole,
+    profileRequired: "shipped" });
+  try {
+    await outside.app.start(); await sessionTestSettle(); await sessionTestSettle();
+    t.equal(outside.main.querySelector("[data-identity-back]").getAttribute("href"), "#/");
+  } finally { outside.dispose(); }
+  // A finished profile signs up with one tap; a profile that lacks something is told what; and on the list too.
+  for (const [state, blocked] of [[{ id: sessionTestId(901), missing: [], leaguePhoto: false, photo: null }, false],
+    [{ id: sessionTestId(901), missing: ["phone"], leaguePhoto: false, photo: null }, true]]) {
+    for (const hash of [page, "#/sessions"]) {
+      const view = sessionAppFixture({ hash, session: member(), identityFactory: identities(state), profileRequired: "shipped" });
+      try {
+        await view.app.start(); await sessionTestSettle(); await sessionTestSettle();
+        t.equal(view.main.querySelector("[data-session-profile-needed]") !== null, blocked, `${hash} ${blocked}`);
+        t.equal(view.main.querySelector('[data-session-action="sign_up"]') === null, blocked, `${hash} ${blocked}`);
+        if (blocked) {
+          t.equal(view.main.querySelector("[data-session-profile-go]").getAttribute("href"), `#/identity?finish=1&returnTo=${encodeURIComponent(hash)}`);
+        }
+      } finally { view.dispose(); }
+    }
+  }
+  // A visitor is asked for nothing; with the rule off, the first sign-up makes the profile on the page, as before.
+  const visitor = identities({ id: null, missing: five });
+  const signedOut = sessionAppFixture({ hash: page, identityFactory: visitor, profileRequired: "shipped" });
+  try {
+    await signedOut.app.start(); await sessionTestSettle(); await sessionTestSettle();
+    t.equal(signedOut.main.querySelector("[data-session-profile-needed]"), null);
+    t.equal(visitor.scopes.length, 0);
+  } finally { signedOut.dispose(); }
+  const off = sessionAppFixture({ hash: page, session: member(), factory: sessionAppFirstTimer(), identityFactory: identities({ id: null, missing: five }),
+    profileRequired: false });
+  try {
+    await off.app.start(); await sessionTestSettle(); await sessionTestSettle();
+    t.equal(off.main.querySelector("[data-session-profile-needed]"), null);
+    t.equal(off.main.querySelector("[data-session-name-form]").dataset.sessionNameForm, "member");
+  } finally { off.dispose(); }
+});
+
 testAsync("[sessions app] a signed-in member with no player profile signs up with one field, as themselves", async (t) => {
   const factory = (scope) => { const service = sessionTestService({ players: [] }); factory.instances.push({ scope, service }); return service; };
   factory.instances = [];
@@ -764,7 +847,9 @@ function sessionAppLeague() {
   return factory;
 }
 
-testAsync("[sessions app] finding yourself in the league is on as shipped and in a preview, and off when it is switched off", async (t) => {
+// (With the profile rule on, which is how the app ships, the session's page does not offer the
+// league: the test "as shipped, signing up asks for a finished profile" has that.)
+testAsync("[sessions app] with the profile rule off, finding yourself in the league is on as shipped and in a preview, and off when it is switched off", async (t) => {
   const page = { hash: `#/sessions/${sessionTestId(1)}` };
   const member = () => sessionAppSession({ authenticated: true });
   for (const [label, setup, shown] of [

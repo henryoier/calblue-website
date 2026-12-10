@@ -286,9 +286,17 @@ those two kinds (`sessionPhoto`).
 ## Signing up, two ways
 
 - **With an account.** The person signs in once and stays signed in. One tap signs them up as
-  themselves; the button names the team in a session with teams. The first time, the session page
-  asks once for the name to show on the list, saves it as their player profile, and signs them up;
-  the rest of the profile (My identity) can wait.
+  themselves; the button names the team in a session with teams.
+  **Signing up asks for a finished player profile** (since 2026-12-09, with
+  `PROFILE_REQUIRED_ENABLED` on, which is how the app ships): a name, a picture, a date of birth,
+  a phone number and a shirt number ([identity.md](identity.md)). An account whose profile lacks
+  something, or that has none, gets no sign-up button. In its place the page says what is missing
+  ("To sign up, finish your player profile first. It still needs: …") with **Complete my
+  profile** (or **Create my profile**), which opens My identity; once nothing is missing, My
+  identity offers **Back to sign up**. The list says the same once, above the sessions. Leaving a
+  list one is already on is never stopped, and a read that fails stops nobody.
+  With the rule off, the first sign-up asks once on the session page for the name to show on the
+  list, saves it as the player profile, and signs the person up; the rest of the profile can wait.
 - **By name, without an account.** The session page has a name field. The first time, the browser
   makes a random secret and keeps it (`calblue.sessions.device` in its storage). The database
   stores only a hash of it. From then on that browser gets its names back, signs them up with one
@@ -303,6 +311,10 @@ those two kinds (`sessionPhoto`).
 
 Clearing the browser's storage loses the secret: the names stay on their lists, and only an
 admin can take them off. A name added this way has no account, so its fee reaches nobody's bill.
+
+The rule about the profile is the pages' rule for now. The database still accepts a sign-up from
+any account that has a player, and a typed name on any list; its own rules (an account for the
+club's own lists, a typed name for other teams at pickup) come with the next database change.
 
 ## Sharing a session
 

@@ -25,7 +25,9 @@ const roomIn = (team) => team.taken < team.capacity;
 // One line per identity the viewer acts for (their account's players and the names added from
 // this phone): where it stands, and what it can do. `teams` offers a session's teams to join or
 // to change to, which the session's own page does; the list links to that page instead.
-function playerLines(session, players, signUps, { buttons, teams = false }) {
+// `blocked`: the signed-in person's own profile is not finished, so their own line has no button
+// that signs them up (what takes them off a list stays).
+function playerLines(session, players, signUps, { buttons, teams = false, blocked = false }) {
   return players.map((player) => {
     const choice = sessionChoice(session, player, signUps);
     const mine = signUps.find((signUp) => signUp.player_id === player.id) || null;
@@ -34,7 +36,9 @@ function playerLines(session, players, signUps, { buttons, teams = false }) {
     const text = choice.state === "in" && team && session.status !== "cancelled"
       ? (player.is_self ? `You're in: ${team.name}.` : `${name} is in: ${team.name}.`) + (session.started ? " The list is locked." : "")
       : sessionStateText(choice, player, session);
-    if (!text && !choice.action) return null;
+    // Their own sign-up waits for a finished profile: the button is not drawn (leaving a list is).
+    const stopped = blocked && player.is_self && Boolean(choice.action) && !["cancel", "leave_waitlist"].includes(choice.action);
+    if (!text && (!choice.action || stopped)) return null;
     const pick = teamsOf(session).length > 0 && choice.action === "sign_up";
     const others = buttons && teams && choice.state === "in" && choice.action && session.sign_up_open
       ? teamsOf(session).filter((other) => other.id !== mine.team_id && roomIn(other)) : [];
@@ -46,7 +50,7 @@ function playerLines(session, players, signUps, { buttons, teams = false }) {
       data-team-id="${teamId}">${label}</button>`;
     return html`<div class="app-sessions-player" data-player-line="${player.id}">
       ${text ? html`<p>${text}</p>` : null}
-      ${!buttons || !choice.action ? null
+      ${!buttons || !choice.action || stopped ? null
         : !pick ? button(choice.action, sessionActionLabel(choice.action, player))
         : teams ? teamsOf(session).filter(roomIn).map((open) => button("join_team",
           player.is_self ? `Join ${open.name}` : `Add ${name} to ${open.name}`, open.id))
@@ -54,6 +58,34 @@ function playerLines(session, players, signUps, { buttons, teams = false }) {
       ${others.map((other) => button("join_team", `Move to ${other.name}`, other.id, false))}
     </div>`;
   });
+}
+
+// What a player profile can lack of the five things every registered player is asked for
+// (js/identity.js, IDENTITY_REQUIRED), as these pages say it.
+const PROFILE_MISSING = { display_name: "Your name", avatar: "A picture", date_of_birth: "Your date of birth",
+  phone: "A phone number", preferred_number: "Your shirt number" };
+
+// Where a finished profile is asked for before signing up: what the signed-in account's player
+// profile still lacks, as { id, missing }, or null when nothing is missing. `profile` is
+// { state({ signal }), href }, from the app. A read that fails blocks nobody: the answer is null.
+async function profileNeeds(profile, signal) {
+  if (typeof profile?.state !== "function" || typeof profile.href !== "string") return null;
+  try {
+    const state = await profile.state({ signal });
+    const missing = Array.isArray(state?.missing)
+      ? state.missing.filter((name) => Object.prototype.hasOwnProperty.call(PROFILE_MISSING, name)) : [];
+    return missing.length ? { id: typeof state.id === "string" && state.id ? state.id : null, missing } : null;
+  } catch { return null; }
+}
+
+// What stands in the place of the sign-up button for such an account: what is missing, and the way to My identity.
+function profileNotice(needs, href) {
+  return html`<div class="app-sessions-ask app-sessions-profile" data-session-profile-needed>
+    ${needs.id ? html`<p>To sign up, finish your player profile first. It still needs:</p>
+      <ul>${needs.missing.map((name) => html`<li data-session-profile-missing="${name}">${PROFILE_MISSING[name]}</li>`)}</ul>`
+      : html`<p>To sign up, create your player profile first.</p>`}
+    <p><a class="app-button app-sessions-primary" href="${href}" data-session-profile-go>${needs.id ? "Complete my profile" : "Create my profile"}</a></p>
+  </div>`;
 }
 
 // Shared by both screens: one status line, one error box, and a guard against stale work.
@@ -105,7 +137,10 @@ async function change(service, button, players, reload, view, controllers) {
 
 // `createProfile` is given when a signed-in member's first sign-up can make their player profile
 // (see sessionDetailView). The list then says so, where it used to send them to My identity first.
-export function sessionsView(mainEl, { service, context = {}, signInHref = "#/sign-in", createProfile = null } = {}) {
+// `profile` is given where signing up asks for a finished player profile (the club's rule of
+// 2026-12-09): { state({ signal }), href }. An account whose profile lacks something is told so
+// above the list, and its rows have no sign-up button.
+export function sessionsView(mainEl, { service, context = {}, signInHref = "#/sign-in", createProfile = null, profile = null } = {}) {
   mount(mainEl, html`
     <section class="app-sessions" aria-labelledby="sessions-title">
       <header class="app-sessions-head">
@@ -131,6 +166,7 @@ export function sessionsView(mainEl, { service, context = {}, signInHref = "#/si
   const controllers = { read: null, write: null };
   const available = ["list", "signUp", "cancel"].every((key) => typeof service?.[key] === "function");
   let data = null;
+  let needs = null;   // what the signed-in account's profile lacks, where that stops a sign-up
   let offset = 0;
   let generation = 0;
   let busy = false;
@@ -147,9 +183,10 @@ export function sessionsView(mainEl, { service, context = {}, signInHref = "#/si
   function render() {
     // The list needs no introduction: each row that can be signed up for has its button. Only an
     // account that can neither sign up with one tap nor make its profile here is told where to go.
-    mount(hint, data && data.players.length === 0 && data.signedIn && typeof createProfile !== "function"
-      ? html`<p>To sign up with your account, first add your player profile in <a href="#/identity">My identity</a>. Or open a session and add your name.</p>`
-      : null);
+    mount(hint, data && needs ? profileNotice(needs, profile.href)
+      : data && data.players.length === 0 && data.signedIn && typeof createProfile !== "function"
+        ? html`<p>To sign up with your account, first add your player profile in <a href="#/identity">My identity</a>. Or open a session and add your name.</p>`
+        : null);
     if (!data) { mount(list, null); return; }
     if (data.sessions.length === 0) {
       mount(list, html`<p>${offset === 0 ? "No sessions are open for sign-up right now." : "No more sessions."}</p>`);
@@ -175,12 +212,12 @@ export function sessionsView(mainEl, { service, context = {}, signInHref = "#/si
             : html`<p>${sessionPlacesText(session)}${session.fee > 0 ? ` · ${sessionFeeText(session.fee)}` : ""}</p>`}
           ${playerLines(session, single ? data.players
             : data.players.filter((player) => session.my_sign_ups.some((signUp) => signUp.player_id === player.id)),
-            session.my_sign_ups, { buttons: single })}
+            session.my_sign_ups, { buttons: single, blocked: Boolean(needs) })}
           ${data.players.length > 1 && session.status !== "cancelled"
             ? html`<p><a class="app-button" href="${sessionHref(session)}">Choose who to sign up</a></p>`
             // Nobody to sign up with one tap yet (a visitor, or an account's first time): the
             // session's page asks for the name.
-            : data.players.length === 0 && session.sign_up_open
+            : data.players.length === 0 && session.sign_up_open && !needs
               ? html`<p><a class="app-button app-sessions-primary" href="${sessionHref(session)}" data-session-go>Sign up</a></p>` : null}
         </li>`)}</ul>`));
   }
@@ -208,14 +245,17 @@ export function sessionsView(mainEl, { service, context = {}, signInHref = "#/si
     try {
       const loaded = await service.list({ offset: nextOffset, signal: controller.signal });
       if (ticket !== generation || !view.current()) return;
-      data = loaded; offset = nextOffset;
+      // Read before the list is drawn, so that a button that would be refused is never shown.
+      const lacking = loaded.signedIn ? await profileNeeds(profile, controller.signal) : null;
+      if (ticket !== generation || !view.current()) return;
+      data = loaded; offset = nextOffset; needs = lacking;
       render();
       view.say("");
       if (loaded.signedIn) void loadDue(ticket, controller.signal);
       else mount(due, null);
     } catch (error) {
       if (ticket !== generation || !view.current()) return;
-      data = null; render();
+      data = null; needs = null; render();
       view.say(sessionProblemText(error?.code, true), true);
     } finally {
       if (ticket === generation) { busy = false; if (view.current()) controls(); }
@@ -270,8 +310,11 @@ const PROFILE_PROBLEMS = {
 // translate(text), clipboard, legacyCopy(), send(data), setTitle(text), setCard(card), and for the
 // picture picture(details), sendPicture(dataUrl) and download. Without it the page has no Share
 // button and leaves the page's title and card alone.
+// `profile` is given where signing up asks for a finished player profile: { state({ signal }), href }.
+// An account whose profile lacks something gets, in place of its sign-up button, what is missing
+// and the way to My identity. (The app then gives no `createProfile`: the profile is made there.)
 export function sessionDetailView(mainEl, { service, context = {}, session: requested, signInHref = "#/sign-in",
-  createProfile = null, league = null, share = null } = {}) {
+  createProfile = null, league = null, share = null, profile = null } = {}) {
   mount(mainEl, html`
     <section class="app-sessions app-sessions-detail" aria-labelledby="session-title">
       <p class="app-sessions-back"><a href="#/sessions">All sessions</a></p>
@@ -292,6 +335,7 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
   const stopPhotos = avatarFallback(section);
   const leagueOn = typeof league?.link === "function";
   let data = null;
+  let needs = null;   // what the signed-in account's profile lacks, where that stops a sign-up
   let generation = 0;
   let busy = false;
   // The league picker keeps what it shows while the page around it is drawn again.
@@ -426,7 +470,9 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
     const full = session.capacity !== null && session.places_taken >= session.capacity;
     if (full && !session.waitlist_enabled) return null;
     const open = full ? [] : teamsOf(session).filter(roomIn);
-    const first = players.length === 0;
+    // Where a finished profile is asked for, a signed-in account signs up as itself, with its
+    // profile: the form for typed names is then for other people, and folded away.
+    const first = players.length === 0 && !(profile && data.viewer.signedIn);
     // The name picked from the league is offered; else the one name this phone already uses, unless
     // that name is on this list already.
     const known = member && leaguePick ? leaguePick.name.slice(0, 40)
@@ -542,9 +588,11 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
       </header>
       <section class="app-state app-sessions-act" aria-labelledby="session-sign-up-title">
         <h2 id="session-sign-up-title">Sign-up</h2>
-        ${playerLines(session, players, signUps, { buttons: true, teams: true })}
-        ${viewer.signedIn && !firstTime() && !players.some((player) => !player.by_name)
-          ? html`<p>To sign up with your account, first add your player profile in <a href="#/identity">My identity</a>.</p>` : null}
+        ${playerLines(session, players, signUps, { buttons: true, teams: true, blocked: Boolean(needs) })}
+        ${needs ? (session.sign_up_open && !signUps.some((signUp) => players.some((player) => player.is_self && player.id === signUp.player_id))
+            ? profileNotice(needs, profile.href) : null)
+          : viewer.signedIn && !firstTime() && !players.some((player) => !player.by_name)
+            ? html`<p>To sign up with your account, first add your player profile in <a href="#/identity">My identity</a>.</p>` : null}
         ${nameForm()}
         ${leagueNote ? html`<p class="app-muted" data-session-league-note>${leagueNote}</p>` : null}
         ${!viewer.signedIn ? html`<p data-session-sign-in>Have an account? <a href="${signInHref}">Sign in</a> to sign up with it.</p>` : null}
@@ -571,7 +619,10 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
     try {
       const loaded = await service.detail(key, { signal: controller.signal });
       if (ticket !== generation || !view.current()) return;
-      data = loaded;
+      // Read before the page is drawn, so that a button that would be refused is never shown.
+      const lacking = loaded.viewer?.signedIn ? await profileNeeds(profile, controller.signal) : null;
+      if (ticket !== generation || !view.current()) return;
+      data = loaded; needs = lacking;
       render();
       // The page's title and its card say which session this is: a phone's share menu reads them
       // from the open page. The card is not page text, so its wording is put into the page's language here.
