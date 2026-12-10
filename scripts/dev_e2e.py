@@ -117,6 +117,7 @@ FEATURES = {
     "report_outside": _has("app/views/session-admin.js", "data-report-outside"),  # Attendance counts the sessions played in other clubs' teams apart
     "league_shared": _has("supabase/migrations/0015_league_template.sql"),        # a league player can be picked by any number of accounts
     "text_links": _has("app/js/sessions.js", "sessionTextParts"),                 # a web address typed as the address or in the notes is a link
+    "delete_cancelled": _has("app/views/pickup.js", 'act("delete", "Delete game")'),   # a cancelled session can be deleted
 }
 # The words of the list's link for someone with no name yet, in Chinese.
 GO_ZH = "报名" if FEATURES["sessions_first"] else "填上你的名字"
@@ -2535,6 +2536,14 @@ def weekly(c):
         b.type('[data-pickup-transition] [name="reason"]', "Field closed after the rain")
         b.click('[data-pickup-transition] button[type="submit"]')
         pickup_wait(c, b, "Game cancelled")
+        # What can be done with a cancelled session: its card, with "More" opened.
+        more = b.js("const row = document.querySelector(`[data-pickup-row=\"${arguments[0]}\"]`); const d = row ? row.querySelector('[data-pickup-more]') : null;"
+                    " if (!d) return null; for (let x = d; x; x = x.parentElement ? x.parentElement.closest('details') : null) x.open = true;"
+                    " row.scrollIntoView({ block: 'center' }); return [...d.querySelectorAll('button')].map((x) => x.textContent.trim())", c.ids["Tuesday training"])
+        r.note("under More on the cancelled session's card: " + (" / ".join(more) if more else "the card has no More"))
+        if FEATURES["delete_cancelled"]:
+            r.check(bool(more) and more[-1] == "Delete game", "a cancelled session's card does not end its More with Delete game")
+        b.shot(r.out / "cancelled-more.png")
     r.step("Call the training off, with a reason", b, call_off, full=True)
 
     def sees_cancelled():
@@ -2556,6 +2565,63 @@ def weekly(c):
         r.note("sign-up part: " + part)
         r.check("You're in" not in part and "had a place" in part, "the page of a cancelled session still tells a signed-up member “You're in”")
     r.step("The member sees the training is cancelled, with the reason, and nothing to press", m, sees_cancelled, full=True)
+
+    if FEATURES["delete_cancelled"]:
+        training = c.ids["Tuesday training"]
+        state_sql = ("select (select count(*) from public.games where id = '{0}') || ' session | ' || "
+                     "(select count(*) from public.game_registrations where game_id = '{0}') || ' sign-ups | ' || "
+                     "(select count(*) from public.session_teams where game_id = '{0}') || ' teams | ' || "
+                     "(select count(*) from public.players) || ' players in all'").format(training)
+
+        def delete_cancelled():
+            nav(c, b, "#/manage/pickup")
+            before = c.sql(state_sql)
+            b.click(row_button(b, "Tuesday training", "delete", training, 20, "the cancelled “Tuesday training” with a Delete button"))
+            b.find("[data-pickup-transition]")
+            step = b.js("const p = document.querySelector('[data-pickup-editor]'); return { heading: (p.querySelector('h2')?.textContent || '').trim(),"
+                        " text: p.innerText.replace(/\\s+/g, ' ').trim(),"
+                        " buttons: [...p.querySelectorAll('form fieldset button')].map((x) => x.textContent.trim()),"
+                        " reason: Boolean(p.querySelector('[name=\"reason\"]')) }")
+            r.note("before, in the database: " + before + " · the step: " + step["heading"] + " · its buttons: " + " / ".join(step["buttons"]))
+            r.check(before.startswith("1 session | ") and int(before.split(" | ")[1].split()[0]) >= 1,
+                    "the cancelled training should still be there with the member's sign-up before it is deleted")
+            r.check(step["heading"] == "Delete game: Tuesday training", "the step does not name the session it deletes")
+            r.check("This removes the game and its sign-up list for good. It cannot be undone. Players and their accounts are not touched." in step["text"],
+                    "the step does not say what deleting does: " + step["text"][:200])
+            r.check(step["buttons"] == ["Confirm deletion", "Go back without changing the game"] and not step["reason"],
+                    "the step should have Confirm deletion and Go back, and ask for no reason")
+            r.check(c.sql(state_sql) == before, "opening the step changed something in the database")
+            b.shot(r.out / "delete-step.png")
+            b.click('[data-pickup-transition] button[type="submit"]')
+            pickup_wait(c, b, "Game deleted")
+            b.wait("return !document.querySelector(`[data-pickup-row=\"${arguments[0]}\"]`)", 20, "the cancelled session's card to be gone", args=(training,))
+            after = c.sql(state_sql)
+            r.note("after, in the database: " + after)
+            r.check(after.startswith("0 session | 0 sign-ups | 0 teams | ") and after.split(" | ")[-1] == before.split(" | ")[-1],
+                    "the session, its sign-ups and its teams should be gone, and every player still there")
+            logged = c.sql("select count(*) || ' | by the organiser: ' || coalesce(bool_and(a.actor_id = (select u.id from auth.users u where u.email = '" + ORGANISER + "'))::text, 'nobody')"
+                           " || ' | ' || coalesce(max(a.before ->> 'title'), '-') || ' | ' || coalesce(max(a.before ->> 'status'), '-')"
+                           " from public.audit_log a where a.table_name = 'games' and a.action = 'delete' and a.row_id = '" + training + "'")
+            r.note("the audit log, for that session: " + logged)
+            r.check(logged == "1 | by the organiser: true | Tuesday training | cancelled", "the audit log should hold one entry: who deleted the session, and what it was")
+            b.shot(r.out / "delete-done.png")
+        r.step("Delete the cancelled training: the step says what goes and what stays; the card, its sign-ups and its teams are gone, the players are not",
+               b, delete_cancelled, full=True)
+
+        def member_after_delete():
+            nav(c, m, "#/sessions")
+            m.wait("return document.querySelector('[data-sessions-list]')?.getAttribute('aria-busy') === 'false'", 20, "the list")
+            rows = m.js("return [...document.querySelectorAll('[data-session-row]')].map((x) => x.innerText.replace(/\\s+/g, ' ').trim())")
+            r.note("the member's list now has: " + (" / ".join(row[:60] for row in rows) or "no session"))
+            r.check(not any("Tuesday training" in row for row in rows), "the deleted training is still on the member's list")
+            m.get(APP + f"#/sessions/{training}")
+            said = m.wait("const e = document.querySelector('.app-sessions [data-sessions-error]:not([hidden])'); return e ? e.textContent.trim() : ''", 20,
+                          "the page to say that the session is not there")
+            r.note("the deleted session's page says: " + said)
+            r.check(said == "This session is not available. It may have been removed.", "the page of a deleted session does not say that it is not available")
+            r.check(not m.exists("[data-session-facts]") and not m.exists('[aria-labelledby="session-sign-up-title"] button'),
+                    "the page of a deleted session still shows the session or a button")
+        r.step("The member no longer finds the training: it is off their list, and its page says it is not available", m, member_after_delete, full=True)
 
 
 FIELD_JS = ("const f = document.querySelector(arguments[0]); return { keyboard: document.activeElement === f, text: f.value, off: f.disabled,"
