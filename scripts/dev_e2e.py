@@ -1426,6 +1426,19 @@ FOLDED_JS = ("const out = []; for (let d = arguments[0].closest('details'); d; d
              " { if (!d.open) out.unshift(d.querySelector(':scope > summary')); } return out;")
 
 
+def scroll_settled(b, timeout=4):
+    """Wait until the page has stopped scrolling: the app moves smoothly to what it puts the keyboard in,
+    and a picture taken meanwhile shows the page half-way. Returns where the page stands."""
+    last, deadline = None, time.time() + timeout
+    while time.time() < deadline:
+        now = b.js("return Math.round(window.scrollY)")
+        if now == last:
+            return now
+        last = now
+        time.sleep(0.3)
+    return last
+
+
 def row_button(b, title, action, key=None, timeout=15, label=""):
     """A row's button on Manage sessions, ready to be pressed: what is not the first thing to do with
     a session is under "More", and past sessions are folded away, so those are opened first, as a
@@ -2539,7 +2552,8 @@ def weekly(c):
         # What can be done with a cancelled session: its card, with "More" opened.
         more = b.js("const row = document.querySelector(`[data-pickup-row=\"${arguments[0]}\"]`); const d = row ? row.querySelector('[data-pickup-more]') : null;"
                     " if (!d) return null; for (let x = d; x; x = x.parentElement ? x.parentElement.closest('details') : null) x.open = true;"
-                    " row.scrollIntoView({ block: 'center' }); return [...d.querySelectorAll('button')].map((x) => x.textContent.trim())", c.ids["Tuesday training"])
+                    " row.scrollIntoView({ block: 'center', behavior: 'instant' }); return [...d.querySelectorAll('button')].map((x) => x.textContent.trim())", c.ids["Tuesday training"])
+        scroll_settled(b)
         r.note("under More on the cancelled session's card: " + (" / ".join(more) if more else "the card has no More"))
         if FEATURES["delete_cancelled"]:
             r.check(bool(more) and more[-1] == "Delete game", "a cancelled session's card does not end its More with Delete game")
@@ -2578,6 +2592,15 @@ def weekly(c):
             before = c.sql(state_sql)
             b.click(row_button(b, "Tuesday training", "delete", training, 20, "the cancelled “Tuesday training” with a Delete button"))
             b.find("[data-pickup-transition]")
+            # The step opens above the list, and the button that was pressed is further down. The app puts the keyboard
+            # in the step, which brings it on the screen: a person who pressed the button must see the question.
+            scroll_settled(b)
+            where = b.js("const p = document.querySelector('[data-pickup-editor]').getBoundingClientRect();"
+                         " const f = document.querySelector('[data-pickup-transition] button[type=\"submit\"]').getBoundingClientRect();"
+                         " return { top: Math.round(p.top), confirm: Math.round(f.bottom), screen: innerHeight }")
+            r.note(f"after pressing Delete game the step's top is {where['top']} px down the screen and its Confirm button ends at {where['confirm']} px, of {where['screen']}")
+            r.check(0 <= where["top"] < where["screen"] and 0 < where["confirm"] <= where["screen"],
+                    "pressing Delete game opened the step, but its heading and its Confirm button are not both on the screen")
             step = b.js("const p = document.querySelector('[data-pickup-editor]'); return { heading: (p.querySelector('h2')?.textContent || '').trim(),"
                         " text: p.innerText.replace(/\\s+/g, ' ').trim(),"
                         " buttons: [...p.querySelectorAll('form fieldset button')].map((x) => x.textContent.trim()),"
@@ -2604,6 +2627,7 @@ def weekly(c):
                            " from public.audit_log a where a.table_name = 'games' and a.action = 'delete' and a.row_id = '" + training + "'")
             r.note("the audit log, for that session: " + logged)
             r.check(logged == "1 | by the organiser: true | Tuesday training | cancelled", "the audit log should hold one entry: who deleted the session, and what it was")
+            scroll_settled(b)
             b.shot(r.out / "delete-done.png")
         r.step("Delete the cancelled training: the step says what goes and what stays; the card, its sign-ups and its teams are gone, the players are not",
                b, delete_cancelled, full=True)
