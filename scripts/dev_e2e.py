@@ -111,6 +111,7 @@ FEATURES = {
     "outside_teams": _has("app/views/pickup.js", "data-team-outside"),  # a team of a session can be marked as another club's
     "account_lists": _has("app/config.js", "ACCOUNT_LISTS_ENABLED"),  # the club's own lists are for registered players
     "opponent_address": _has("app/views/pickup.js", "PICKUP_SESSION_INPUTS"),  # a session's opponent and address
+    "gather_first": _has("app/views/pickup.js", 'const PICKUP_FIRST_INPUTS = ["title", "field_label", "gather_time"'),  # when to be there stands with the kick-off
 }
 # The words of the list's link for someone with no name yet, in Chinese.
 GO_ZH = "报名" if FEATURES["sessions_first"] else "填上你的名字"
@@ -1339,7 +1340,8 @@ def create_session(c, b, kind, title, day_offset, teams=(), field="Fair Oaks Par
         if not c.ids.get("form-noted"):
             c.ids["form-noted"] = "yes"
             c.report.note("a new session's form shows: " + ", ".join(shown) + "; the rest is under “More options”")
-            c.report.check(shown == ["game_type", "title", "field_label", "start_time", "capacity"], "a new session's form does not start with its five fields")
+            first = ["game_type", "title", "field_label"] + (["gather_time"] if FEATURES["gather_first"] else []) + ["start_time", "capacity"]
+            c.report.check(shown == first, "a new session's form does not start with its first fields (" + ", ".join(first) + ")")
             closed = b.js("return Math.round(document.querySelector('[data-pickup-editor]').getBoundingClientRect().height)")
             b.shot(c.report.out / "form-new-page.png", True)       # the form of a new session, as it opens
             b.click("[data-pickup-options] > summary")
