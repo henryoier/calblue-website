@@ -2922,7 +2922,13 @@ def newcomer(c):
         r.note("My identity shows: " + name)
         r.check(name == "Robin Newcomer", "the name typed at sign-up is not the member's identity")
         there = b.exists('[data-identity-league] [data-league], [data-identity-league="unlink"], [data-identity-league] h2')
-        if FEATURES["league_shipped"]:
+        if FEATURES["league_template"]:
+            # The league's record is a template for a new identity: an account that has one is not shown the league.
+            time.sleep(1.5)   # give a block that should not come the time to come
+            there = b.exists('[data-identity-league] [data-league], [data-identity-league="unlink"], [data-identity-league] h2')
+            r.note("the league on My identity, for an account that has an identity: " + ("SHOWN" if there else "not shown"))
+            r.check(not there, "an account that has an identity is still offered the league on My identity")
+        elif FEATURES["league_shipped"]:
             b.wait("return Boolean(document.querySelector('[data-identity-league] [data-league]'))", 20, "the offer to link the identity to the league")
             r.note("the league part of My identity: " + re.sub(r"\s+", " ", b.text("[data-identity-league]") or ""))
         else:
