@@ -107,6 +107,7 @@ FEATURES = {
     "profile_five": _has("app/config.js", "PROFILE_REQUIRED_ENABLED"),           # My identity asks every registered player for five things
     "league_template": _has("app/views/identity.js", "data-identity-template"),  # the league's record is a template for a new identity, not a link
     "profile_gate": _has("app/views/sessions.js", "data-session-profile-needed"),  # signing up asks for a finished player profile
+    "outside_teams": _has("app/views/pickup.js", "data-team-outside"),  # a team of a session can be marked as another club's
 }
 # The words of the list's link for someone with no name yet, in Chinese.
 GO_ZH = "报名" if FEATURES["sessions_first"] else "填上你的名字"
@@ -1353,12 +1354,22 @@ def create_session(c, b, kind, title, day_offset, teams=(), field="Fair Oaks Par
     b.set_value(form + '[name="gather_time"]', local(day_offset, 19, 40))
     b.set_value(form + '[name="start_time"]', local(day_offset, 19, 55))
     b.set_value(form + '[name="end_time"]', local(day_offset, 21, 30))
-    for name, limit in teams:
+    # A team is (name, limit), or (name, limit, True) for another club's team.
+    for name, limit, *whose in teams:
         b.click('[data-pickup-action="team-add"]')
         row_name = b.js("return [...document.querySelectorAll('[data-team-name]')].pop()")
         row_limit = b.js("return [...document.querySelectorAll('[data-team-capacity]')].pop()")
         b.type(row_name, name)
         b.type(row_limit, str(limit))
+        if whose and whose[0]:
+            b.click(b.js("return [...document.querySelectorAll('[data-team-outside]')].pop()"))
+    if any(len(team) > 2 and team[2] for team in teams):
+        c.report.note("the teams in the form: " + b.js(
+            "return [...document.querySelectorAll('[data-pickup-team]')].map((row) => row.querySelector('[data-team-name]').value + ' ' + row.querySelector('[data-team-capacity]').value"
+            " + (row.querySelector('[data-team-outside]').checked ? ', ticked “' + row.querySelector('[data-team-outside]').closest('label').textContent.trim() + '”' : '')).join(' | ')"))
+        c.report.note("under the teams the form says: " + (b.text("[data-pickup-teams-outside-help]") or ""))
+        b.js("document.querySelector('[data-pickup-teams]').scrollIntoView({ block: 'center', behavior: 'instant' })")
+        b.shot(c.report.out / "outside-form.png")
     if kit:
         b.type(form + '[name="kit_color"]', kit)
     if notes:
@@ -4531,6 +4542,42 @@ def presets_journey(c):
         r.note("in the database: presets and the draft made from one: " + left)
         r.check(left == "0|1", "deleting the preset should leave no preset, and leave the draft that was made from it")
     r.step("Delete the preset: the draft made from it stays", b, confirm_delete, full=True)
+
+    if FEATURES["outside_teams"]:
+        visiting = "Pickup with a visiting team"
+        # Each team's heading on a session's page, with the note that stands under it.
+        teams_js = ("return [...document.querySelectorAll('h3[data-session-team]')].map((h) => h.textContent.trim()"
+                    " + (h.nextElementSibling?.matches('[data-session-team-outside]') ? ' | ' + h.nextElementSibling.textContent.trim() : ''))")
+
+        def visiting_team():
+            b.get(APP + "?preview=sessions&lang=en#/manage/pickup")
+            b.wait("return document.querySelector('.app-presets')?.getAttribute('aria-busy') === 'false'", 30, "Manage sessions")
+            create_session(c, b, "pickup", visiting, 12, teams=(("Blue", 2), ("Visitors", 2, True)))
+            line = b.js("const row = [...document.querySelectorAll('.app-pickup-row')].find((r) => r.querySelector('h3')?.textContent.trim() === arguments[0]);"
+                        " return row?.querySelector('[data-pickup-teams-line]')?.textContent.trim() || ''", visiting)
+            r.note("on Manage sessions the draft says: " + line)
+            r.check(line == "Teams: Blue 0/2 · Visitors 0/2", "the draft does not list its two teams")
+            # Opened again, the form shows the teams as they were saved.
+            b.click(row_button(b, visiting, "open", label=f"“{visiting}” with an Open button"))
+            b.find("[data-pickup-team]")
+            kept = b.js("return [...document.querySelectorAll('[data-pickup-team]')].map((row) => row.querySelector('[data-team-name]').value + ':' + row.querySelector('[data-team-outside]').checked).join()")
+            r.note("opened again, the form's teams and their ticks: " + kept)
+            r.check(kept == "Blue:false,Visitors:true", "the tick was not kept by the database")
+            b.click('[data-pickup-action="discard"]')
+            publish(c, b, visiting)
+            nav(c, b, "#/sessions")
+            open_session(c, b, visiting)
+            seen = b.js(teams_js)
+            r.note("the session's page lists its teams: " + "; ".join(seen))
+            r.check(seen == ["Blue (0 of 2)", "Visitors (0 of 2) | Another club's team"], "the page does not say which team is another club's")
+            b.shot(r.out / "outside-session.png", True)
+            key = c.ids[visiting]
+            b.get(APP + f"?preview=sessions&lang=zh#/sessions/{key}")
+            b.wait("return document.querySelector('[data-session-team-outside]')?.textContent.trim() === '外队'", 20, "the note in Chinese")
+            r.note("in Chinese the page lists its teams: " + "; ".join(b.js(teams_js)))
+            b.get(APP + f"?preview=sessions&lang=en#/sessions/{key}")
+            b.wait("return document.querySelector('#session-title')?.textContent.trim() === arguments[0]", 20, "the session's page in English", args=(visiting,))
+        r.step("A pickup with a visiting team: the form has a tick for it, and the session's page says which team is another club's", b, visiting_team, full=True)
 
 
 # (code, title, what it does, what it needs from earlier journeys, what it leaves behind)
