@@ -1,0 +1,52 @@
+name: Import gallery photos
+
+# A photographer hands over a shared Google Drive folder on an album's page of the members app.
+# This puts the folder's photos into the album (supabase/0022-gallery-imports.md).
+#
+# Every ten minutes it asks the database whether an import waits, as any visitor could ask. Only
+# when one does, it installs what reads pictures and runs scripts/import_gallery_photos.py with
+# the two secrets the importer needs. No step can fail the run: a failed run emails the owner,
+# and an import that was not finished is taken up again by a later run.
+
+on:
+  schedule:
+    # Runs only after this workflow is merged into the default branch. GitHub starts scheduled
+    # runs late when it is busy: every ten minutes is the best case.
+    - cron: '4-59/10 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  import:
+    # Forks must not send scheduled requests to the club's database.
+    if: github.repository == 'henryoier/calblue-website'
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+        continue-on-error: true
+        with:
+          persist-credentials: false
+      - name: Ask whether an import waits
+        id: waiting
+        run: |
+          answer=$(python3 -B scripts/import_gallery_photos.py --waiting 2>/dev/null | grep -x 'waiting=true' || true)
+          echo "waiting=${answer:+true}" >> "$GITHUB_OUTPUT"
+      - name: Set up Python for the importer
+        if: steps.waiting.outputs.waiting == 'true'
+        uses: actions/setup-python@v5
+        continue-on-error: true
+        with:
+          python-version: '3.12'
+      - name: Install what reads pictures
+        if: steps.waiting.outputs.waiting == 'true'
+        run: python3 -m pip install --quiet --disable-pip-version-check 'pillow==11.3.0' 'pillow-heif==1.1.1' || echo "::warning::Pillow could not be installed, so nothing is imported this time."
+      - name: Import
+        if: steps.waiting.outputs.waiting == 'true'
+        env:
+          GALLERY_IMPORT_TOKEN: ${{ secrets.GALLERY_IMPORT_TOKEN }}
+          GOOGLE_DRIVE_API_KEY: ${{ secrets.GOOGLE_DRIVE_API_KEY }}
+        run: python3 -B scripts/import_gallery_photos.py || echo "::warning::An import did not finish. A later run takes it up again."
