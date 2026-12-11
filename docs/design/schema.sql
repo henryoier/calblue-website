@@ -6930,3 +6930,250 @@ create trigger audit_gallery_albums after update on public.gallery_albums
   execute function public.audit_row();
 create trigger audit_gallery_albums_deleted after delete on public.gallery_albums
   for each row execute function public.audit_row();
+
+-- =====================================================================
+-- 27. GALLERY UPLOADS  (the owner's ask of 2026-12-10 — additive after 0019)
+-- =====================================================================
+
+-- A photographer's browser puts a photo straight into the club's media
+-- bucket. The database does not hold the photo and does not pass it on: it
+-- hands out links. A link is good for one thing (put this one object, of
+-- exactly this size, as a JPEG), for fifteen minutes, and is signed with
+-- the bucket's key the way the bucket's own S3 interface asks: a presigned
+-- URL, AWS Signature Version 4.
+--
+-- Where the bucket is, and the key's id, are the one row of
+-- gallery_storage. The key's secret is in the project's Vault, under the
+-- name 'calblue_gallery_storage_secret'. Neither is in this file, no API
+-- role can read either, and no function hands the secret out. Until both
+-- are set, asking for a link fails with gallery_storage_missing, and
+-- nothing else changes.
+--
+-- The rules (the owner's decisions of 2026-12-10):
+--   * a photographer adds photos to every published album and to the
+--     drafts they may change; an admin to every album;
+--   * a photo keeps the size it has. It is kept twice: a full-size copy of
+--     up to 40 MB and a small copy of up to 2 MB, both JPEG;
+--   * a photo's number is given once. A number that was given out for a
+--     photo that never arrived is given up, and not given again.
+--
+-- Uploading takes three steps. reserve_gallery_photos gives numbers and
+-- links. The browser puts each object. confirm_gallery_photos says which
+-- arrived: those are shown from then on.
+create table public.gallery_storage (
+  only_row      boolean primary key default true check (only_row),
+  endpoint      text not null check (endpoint ~ '^https?://[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?$'),
+  bucket        text not null check (bucket ~ '^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$'),
+  region        text not null default 'auto' check (region ~ '^[a-z0-9-]{1,32}$'),
+  access_key_id text not null check (access_key_id ~ '^[A-Za-z0-9]{8,128}$'),
+  updated_at    timestamptz not null default now()
+);
+alter table public.gallery_storage enable row level security;
+revoke all on table public.gallery_storage from public, anon, authenticated;
+
+-- HMAC-SHA256 (RFC 2104), from the database's own sha256: it needs no
+-- extension, wherever one is installed.
+create function public.gallery_hmac(p_key bytea, p_message bytea) returns bytea
+language sql immutable security definer set search_path = '' as $$
+  with fitted as (
+    select case when length(p_key) > 64 then sha256(p_key) else p_key end as key
+  ), block as (
+    select fitted.key || decode(repeat('00', 64 - length(fitted.key)), 'hex') as key from fitted
+  )
+  select sha256(
+      (select decode(string_agg(lpad(to_hex(get_byte(block.key, place.at) # 92), 2, '0'), '' order by place.at), 'hex')
+         from generate_series(0, 63) as place(at))
+   || sha256(
+      (select decode(string_agg(lpad(to_hex(get_byte(block.key, place.at) # 54), 2, '0'), '' order by place.at), 'hex')
+         from generate_series(0, 63) as place(at))
+   || p_message))
+    from block
+$$;
+
+-- Where a photo is kept in the bucket: gallery/<slug>/<thumb|full>/007.jpg.
+-- Three digits, as the albums of before have; four from photo 1000 on.
+create function public.gallery_object(p_slug text, p_number integer, p_kind text) returns text
+language sql immutable security definer set search_path = '' as $$
+  select 'gallery/' || p_slug || '/' || p_kind || '/'
+      || case when p_number < 1000 then lpad(p_number::text, 3, '0') else p_number::text end || '.jpg'
+$$;
+
+-- Whether uploading is set up: the bucket is named and its key is in the Vault.
+create function public.gallery_storage_ready() returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.gallery_storage)
+     and exists (select 1 from vault.decrypted_secrets v
+                  where v.name = 'calblue_gallery_storage_secret' and char_length(v.decrypted_secret) > 0)
+$$;
+
+-- A link that puts one object into the bucket, signed at p_at and good for
+-- p_seconds. The object's size and its type, image/jpeg, are signed with
+-- it: the bucket refuses anything else through this link.
+create function public.gallery_signed_url(p_object text, p_bytes bigint, p_seconds integer, p_at timestamptz)
+returns text
+language plpgsql stable security definer set search_path = '' as $$
+declare settings public.gallery_storage; secret text; stamp text; day text; scope text; path text; query text;
+  canonical text; to_sign text; signing bytea; line text := chr(10);
+begin
+  select s.* into settings from public.gallery_storage s;
+  select v.decrypted_secret into secret from vault.decrypted_secrets v where v.name = 'calblue_gallery_storage_secret';
+  if settings.endpoint is null or secret is null or secret = '' then
+    raise exception 'gallery_storage_missing' using errcode = 'P0001';
+  end if;
+  if p_object is null or p_object !~ '^gallery/[a-z0-9]+(-[a-z0-9]+)*/(thumb|full)/[0-9]{3,4}[.]jpg$'
+     or p_bytes is null or p_bytes not between 1 and 41943040
+     or p_seconds is null or p_seconds not between 1 and 3600 or p_at is null or not isfinite(p_at) then
+    raise exception 'gallery_invalid' using errcode = '22023';
+  end if;
+  stamp := to_char(p_at at time zone 'UTC', 'YYYYMMDD"T"HH24MISS"Z"');
+  day := left(stamp, 8);
+  scope := day || '/' || settings.region || '/s3/aws4_request';
+  path := '/' || settings.bucket || '/' || p_object;
+  query := 'X-Amz-Algorithm=AWS4-HMAC-SHA256'
+        || '&X-Amz-Credential=' || settings.access_key_id || '%2F' || replace(scope, '/', '%2F')
+        || '&X-Amz-Date=' || stamp
+        || '&X-Amz-Expires=' || p_seconds
+        || '&X-Amz-SignedHeaders=content-length%3Bcontent-type%3Bhost';
+  canonical := 'PUT' || line || path || line || query || line
+        || 'content-length:' || p_bytes || line
+        || 'content-type:image/jpeg' || line
+        || 'host:' || regexp_replace(settings.endpoint, '^https?://', '') || line
+        || line || 'content-length;content-type;host' || line || 'UNSIGNED-PAYLOAD';
+  to_sign := 'AWS4-HMAC-SHA256' || line || stamp || line || scope || line
+        || encode(sha256(convert_to(canonical, 'UTF8')), 'hex');
+  signing := public.gallery_hmac(convert_to('AWS4' || secret, 'UTF8'), convert_to(day, 'UTF8'));
+  signing := public.gallery_hmac(signing, convert_to(settings.region, 'UTF8'));
+  signing := public.gallery_hmac(signing, convert_to('s3', 'UTF8'));
+  signing := public.gallery_hmac(signing, convert_to('aws4_request', 'UTF8'));
+  return settings.endpoint || path || '?' || query || '&X-Amz-Signature='
+      || encode(public.gallery_hmac(signing, convert_to(to_sign, 'UTF8')), 'hex');
+end $$;
+
+-- For photographers: numbers and links for up to twenty photos of one
+-- album. p_photos: [{"full": bytes, "thumb": bytes}, ...], the sizes of
+-- the two copies of each photo. A photographer may have sixty photos on
+-- their way at a time.
+create function public.reserve_gallery_photos(p_album uuid, p_photos jsonb) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare album public.gallery_albums; wanted integer; first_number integer; moment timestamptz := clock_timestamp();
+begin
+  if auth.uid() is null or public.is_photographer() is not true then
+    raise exception 'gallery_forbidden' using errcode = '42501';
+  end if;
+  if p_album is null or p_photos is null or jsonb_typeof(p_photos) <> 'array'
+     or jsonb_array_length(p_photos) not between 1 and 20
+     or exists (select 1 from jsonb_array_elements(p_photos) as photo(item)
+                 where jsonb_typeof(photo.item) <> 'object'
+                    or exists (select 1 from jsonb_object_keys(photo.item) as given(name) where given.name not in ('full','thumb'))
+                    or jsonb_typeof(photo.item -> 'full') is distinct from 'number'
+                    or jsonb_typeof(photo.item -> 'thumb') is distinct from 'number'
+                    or (photo.item ->> 'full') !~ '^[1-9][0-9]{0,8}$' or (photo.item ->> 'thumb') !~ '^[1-9][0-9]{0,8}$'
+                    or (photo.item ->> 'full')::bigint > 41943040 or (photo.item ->> 'thumb')::bigint > 2097152) then
+    raise exception 'gallery_invalid' using errcode = '22023';
+  end if;
+  select a.* into album from public.gallery_albums a where a.id = p_album for update;
+  if not found then
+    raise exception 'gallery_conflict' using errcode = 'P0001';
+  end if;
+  -- Photos are added to a published album, and to a draft by whoever may change it.
+  if album.published_at is null and public.gallery_editor(album.created_by) is not true then
+    raise exception 'gallery_forbidden' using errcode = '42501';
+  end if;
+  -- Numbers given out long ago for photos that never arrived are given up. They are not given again.
+  delete from public.gallery_photos p
+   where p.album_id = p_album and p.status = 'pending' and p.created_at < now() - interval '1 hour';
+  wanted := jsonb_array_length(p_photos);
+  if album.next_number + wanted - 1 > 9999 then
+    raise exception 'gallery_full' using errcode = 'P0001';
+  end if;
+  if (select count(*) from public.gallery_photos p
+       where p.uploaded_by = auth.uid() and p.status = 'pending') + wanted > 60 then
+    raise exception 'gallery_too_many_uploads' using errcode = 'P0001';
+  end if;
+  first_number := album.next_number;
+  update public.gallery_albums a set next_number = first_number + wanted where a.id = p_album;
+  insert into public.gallery_photos (album_id, number, status, uploaded_by)
+  select p_album, first_number + photo.place::integer - 1, 'pending', auth.uid()
+    from jsonb_array_elements(p_photos) with ordinality as photo(item, place);
+  return jsonb_build_object('album', public.gallery_album_managed(p_album), 'seconds', 900,
+    'photos', (select jsonb_agg(jsonb_build_object('number', first_number + photo.place::integer - 1,
+        'full', public.gallery_signed_url(public.gallery_object(album.slug, first_number + photo.place::integer - 1, 'full'),
+                  (photo.item ->> 'full')::bigint, 900, moment),
+        'thumb', public.gallery_signed_url(public.gallery_object(album.slug, first_number + photo.place::integer - 1, 'thumb'),
+                  (photo.item ->> 'thumb')::bigint, 900, moment)) order by photo.place)
+      from jsonb_array_elements(p_photos) with ordinality as photo(item, place)));
+end $$;
+
+-- Say what became of numbers that were given out: p_arrived are shown from
+-- now on, p_failed are given up. A photo is confirmed by whoever was given
+-- its number. A number is given up by them, or by an admin.
+create function public.confirm_gallery_photos(p_album uuid, p_arrived integer[], p_failed integer[]) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare named integer[];
+begin
+  if auth.uid() is null or public.is_photographer() is not true then
+    raise exception 'gallery_forbidden' using errcode = '42501';
+  end if;
+  if p_album is null or p_arrived is null or p_failed is null
+     or coalesce(array_ndims(p_arrived), 1) <> 1 or coalesce(array_ndims(p_failed), 1) <> 1 then
+    raise exception 'gallery_invalid' using errcode = '22023';
+  end if;
+  named := p_arrived || p_failed;
+  if cardinality(named) not between 1 and 20
+     or exists (select 1 from unnest(named) as given(number) where given.number is null or given.number not between 1 and 9999)
+     or (select count(distinct given.number) from unnest(named) as given(number)) <> cardinality(named) then
+    raise exception 'gallery_invalid' using errcode = '22023';
+  end if;
+  if (select count(*) from public.gallery_photos p
+       where p.album_id = p_album and p.status = 'pending'
+         and ((p.number = any(p_arrived) and p.uploaded_by = auth.uid())
+           or (p.number = any(p_failed) and public.gallery_editor(p.uploaded_by)))) <> cardinality(named) then
+    raise exception 'gallery_conflict' using errcode = 'P0001';
+  end if;
+  update public.gallery_photos p set status = 'ready'
+   where p.album_id = p_album and p.number = any(p_arrived) and p.status = 'pending' and p.uploaded_by = auth.uid();
+  delete from public.gallery_photos p
+   where p.album_id = p_album and p.number = any(p_failed) and p.status = 'pending' and public.gallery_editor(p.uploaded_by);
+  return jsonb_build_object('album', public.gallery_album_managed(p_album),
+    'arrived', coalesce((select jsonb_agg(given.number order by given.number) from unnest(p_arrived) as given(number)), '[]'::jsonb));
+end $$;
+
+-- For photographers: the photos of one album they may add to. 'uploading'
+-- says whether uploading is set up. 'unfinished' are the numbers that were
+-- given out more than twenty minutes ago, never arrived, and that the
+-- caller may give up.
+create function public.list_gallery_photos(p_album uuid) returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare album public.gallery_albums;
+begin
+  if auth.uid() is null or public.is_photographer() is not true then
+    raise exception 'gallery_forbidden' using errcode = '42501';
+  end if;
+  if p_album is null then
+    raise exception 'gallery_invalid' using errcode = '22023';
+  end if;
+  select a.* into album from public.gallery_albums a where a.id = p_album;
+  -- Somebody else's draft is, for the caller, no album at all.
+  if not found or (album.published_at is null and public.gallery_editor(album.created_by) is not true) then
+    raise exception 'gallery_conflict' using errcode = 'P0001';
+  end if;
+  return jsonb_build_object('album', public.gallery_album_managed(p_album), 'uploading', public.gallery_storage_ready(),
+    'photos', coalesce((select jsonb_agg(jsonb_build_object('number', p.number,
+          'mine', coalesce(p.uploaded_by = auth.uid(), false)) order by p.number)
+        from public.gallery_photos p where p.album_id = p_album and p.status = 'ready'), '[]'::jsonb),
+    'unfinished', coalesce((select jsonb_agg(p.number order by p.number)
+        from public.gallery_photos p
+       where p.album_id = p_album and p.status = 'pending' and p.created_at < now() - interval '20 minutes'
+         and public.gallery_editor(p.uploaded_by)), '[]'::jsonb));
+end $$;
+
+revoke all on function public.gallery_hmac(bytea, bytea) from public, anon, authenticated;
+revoke all on function public.gallery_object(text, integer, text) from public, anon, authenticated;
+revoke all on function public.gallery_storage_ready() from public, anon, authenticated;
+revoke all on function public.gallery_signed_url(text, bigint, integer, timestamptz) from public, anon, authenticated;
+revoke all on function public.reserve_gallery_photos(uuid, jsonb) from public, anon, authenticated;
+revoke all on function public.confirm_gallery_photos(uuid, integer[], integer[]) from public, anon, authenticated;
+revoke all on function public.list_gallery_photos(uuid) from public, anon, authenticated;
+grant execute on function public.reserve_gallery_photos(uuid, jsonb) to authenticated;
+grant execute on function public.confirm_gallery_photos(uuid, integer[], integer[]) to authenticated;
+grant execute on function public.list_gallery_photos(uuid) to authenticated;

@@ -330,6 +330,7 @@ class PickupMigrationPresenceTest(unittest.TestCase):
             "0017_archived_sessions.sql: required archived sessions migration is missing",
             "0018_photographers.sql: required photographers migration is missing",
             "0019_gallery_albums.sql: required gallery albums migration is missing",
+            "0020_gallery_uploads.sql: required gallery uploads migration is missing",
         ])
 
     def test_explicit_historic_target_set_does_not_require_pickup(self):
