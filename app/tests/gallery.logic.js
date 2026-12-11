@@ -473,18 +473,18 @@ export function galleryLogicTests(gallery, t) {
     a.equal("credit" in cover.calls[0][1].p_details, false);
     a.equal([chosen.cover, chosen.creditWritten].join("|"), "2|Invented Studio");
   });
-  t.testAsync("[gallery] the club's recent games, for the form of a new album: the last five weeks, the latest first", async (a) => {
+  t.testAsync("[gallery] the club's games, for the form of a new album: every game up to today, the latest first", async (a) => {
     const game = (id, date, home, away, values = {}) => ({ id, date, home: { name: home }, away: { name: away }, competition: "League", ...values });
     const swpl = { label: "SWPL", data: {
       results: [game("s1", "2026-12-06", "CalBlue FC", "Invented United"),
         game("s2", "2026-11-22", "Invented Rovers", "CalBlue FC", { competition: "Invented Cup Group Stage" }),
-        game("s0", "2026-11-04", "CalBlue FC", "Invented Albion")],                  // a day more than five weeks ago
+        game("s0", "2026-08-30", "CalBlue FC", "Invented Albion")],                  // months ago: offered too
       fixtures: [game("s3", "2026-12-10", "Invented City", "CALBLUE FC"),            // today, still listed as to come
         game("s1", "2026-12-06", "CalBlue FC", "Invented United"),                   // listed twice
         game("s4", "2026-12-11", "CalBlue FC", "Invented Athletic")] } };            // tomorrow
     const nccsf = { label: "NCCSF", data: {
       results: [game("n1", "2026-12-06", "Invented Wanderers", "CalBlue", { competition: "2026 Invented Fall League" }),
-        game("n2", "2026-11-05", "Cal Blue", "  Invented   Town ", { competition: "" })],   // the first day of the five weeks
+        game("n2", "2026-11-05", "Cal Blue", "  Invented   Town ", { competition: "" })],
       fixtures: "none" } };
     const games = gallery.galleryGames([swpl, nccsf], "2026-12-10");
     a.equal(JSON.stringify(games), JSON.stringify([
@@ -498,7 +498,12 @@ export function galleryLogicTests(gallery, t) {
         label: "2026-11-22 · CalBlue vs Invented Rovers" },
       { id: "NCCSF:n2", day: "2026-11-05", opponent: "Invented Town", title: "CalBlue vs Invented Town", competition: "",
         label: "2026-11-05 · CalBlue vs Invented Town" },
+      { id: "SWPL:s0", day: "2026-08-30", opponent: "Invented Albion", title: "CalBlue vs Invented Albion", competition: "2026 SWPL Pacific Premier League",
+        label: "2026-08-30 · CalBlue vs Invented Albion" },
     ]));
+    // A game is offered on its own day, and not before it.
+    a.equal(gallery.galleryGames([swpl, nccsf], "2026-12-11").map((one) => one.id)[0], "SWPL:s4");
+    a.equal(gallery.galleryGames([swpl, nccsf], "2026-12-09").map((one) => one.id)[0], "NCCSF:n1");
     // What a game is filled into the form with can be sent as it is.
     for (const one of games) {
       a.equal(typeof gallery.galleryDetails({ title: one.title, played_on: one.day, competition: one.competition }, "2026-12-10").details, "object", one.id);
@@ -522,11 +527,12 @@ export function galleryLogicTests(gallery, t) {
     for (const bad of [null, undefined, "SWPL", {}]) a.equal(gallery.galleryGames(bad, "2026-12-10").length, 0, JSON.stringify(bad));
     for (const bad of ["soon", "", null, 20261210]) a.equal(gallery.galleryGames([swpl], bad).length, 0, JSON.stringify(bad));
     a.equal(Array.isArray(gallery.galleryGames([swpl])), true, "today is read from the clock when it is not given");
-    // At most twelve: the latest.
-    const many = { label: "NCCSF", data: { results: Array.from({ length: 20 }, (_, index) => game(`m${index}`, `2026-11-${String(10 + index).padStart(2, "0")}`, "CalBlue", `Invented Team ${index}`)) } };
+    // At most sixty, which is more than a season holds: the latest.
+    const dayOf = (index) => new Date(Date.UTC(2026, 8, 1 + index)).toISOString().slice(0, 10);   // September 1 and the days after it
+    const many = { label: "NCCSF", data: { results: Array.from({ length: 70 }, (_, index) => game(`m${index}`, dayOf(index), "CalBlue", `Invented Team ${index}`)) } };
     const offered = gallery.galleryGames([many], "2026-12-10");
-    a.equal(offered.length, 12);
-    a.equal([offered[0].day, offered[11].day].join(" to "), "2026-11-29 to 2026-11-18");
+    a.equal(offered.length, 60);
+    a.equal([offered[0].day, offered[59].day].join(" to "), "2026-11-09 to 2026-09-11");
     // The year in a league game's competition is the game's own.
     a.equal(gallery.galleryGames([{ label: "SWPL", data: { results: [game("y", "2027-01-03", "CalBlue FC", "Invented United")] } }], "2027-01-05")[0].competition,
       "2027 SWPL Pacific Premier League");

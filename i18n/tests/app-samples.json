@@ -315,7 +315,10 @@
     ["The name is the one the person shows on the sign-up lists, or their Chinese name. Results appear as you type.", "名字指的是对方在报名名单上显示的名字，也可以是中文名。边输入边显示结果。"],
     ["Type at least two letters of the name or email, or one Chinese character.", "请至少输入名字或邮箱的两个字母，或一个汉字。"],
     ["Game (optional)", "比赛（可选）"],
-    ["Choose a recent game to fill in the title, the day and the competition.", "选一场最近的比赛，标题、日期和赛事会自动填好。"],
+    ["Choose a game: its title, day and competition are filled in for you.", "选一场比赛，标题、日期和赛事会自动填好。"],
+    ["Change the details", "修改这些信息"],
+    ["This game already has an album.", "这场比赛已经有相册了。"],
+    ["Open that album", "打开那本相册"],
     ["Type the details yourself", "自己填写"],
     ["A published album keeps at least one photo. Take the album down first, on the Photos page.", "已发布的相册至少要保留一张照片。请先在“照片”页面把相册下架。"]
   ],

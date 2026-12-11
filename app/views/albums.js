@@ -2,8 +2,9 @@
 // of the site. A photographer creates an album, changes its details, publishes it, takes it down
 // again, and deletes one that has no photos. Photos are added on an album's own page
 // (views/album.js). The database decides who may do what.
-// The form of a new album offers the club's recent games: choosing one fills in the title, the
-// day and the competition, written as the albums of before are.
+// The form of a new album offers the club's games: choosing one fills in the title, the day and
+// the competition, written as the albums of before are, and folds those three fields into one
+// line, so that a photographer chooses the game and creates the album.
 // All wording here is new copy.
 import { html, mount } from "../js/dom.js";
 import { GALLERY_LIMITS, galleryDayText, galleryDetails, galleryPhotoPath, galleryToday } from "../js/gallery.js";
@@ -85,9 +86,10 @@ export function albumsPanel(host, { service, say = () => {}, context = {}, media
     && (typeof context.isCurrent !== "function" || context.isCurrent());
   const signal = () => { const controller = new AbortController(); controllers.add(controller); return controller.signal; };
   const find = (id) => (albums || []).find((album) => album.id === id) || null;
-  // The club's recent games ([{ id, day, title, competition, label }]). They are read once, when
-  // the panel starts. Without them, or until they are there, the form is as it is without them.
+  // The club's games ([{ id, day, opponent, title, competition, label }]). They are read once,
+  // when the panel starts. Without them, or until they are there, the form is as it is without them.
   let games = [];
+  const text = (value) => typeof value === "string";
 
   // The field that offers the games, in the form of a new album. It is drawn into its own place,
   // so that what was typed into the form stays when the games arrive after the form was opened.
@@ -96,13 +98,47 @@ export function albumsPanel(host, { service, say = () => {}, context = {}, media
     if (!place) return;
     mount(place, games.length ? html`
       <div class="app-sessions-field"><label for="album-game">Game (optional)</label>
-        <p id="album-game-help" class="app-muted">Choose a recent game to fill in the title, the day and the competition.</p>
+        <p id="album-game-help" class="app-muted">Choose a game: its title, day and competition are filled in for you.</p>
         <select id="album-game" name="game" aria-describedby="album-game-help">
           <option value="">Type the details yourself</option>
           ${games.map((game) => html`<option value="${game.id}" translate="no">${game.label}</option>`)}
-        </select></div>` : null);
+        </select></div>
+      <div class="app-albums-game" data-album-game-summary>
+        <p><strong translate="no" data-album-game-title></strong></p>
+        <p class="app-muted"><span data-album-game-day></span> <span class="app-albums-competition" translate="no" data-album-game-competition></span></p>
+        <p data-album-game-existing><span>This game already has an album.</span> <a href="#/photos">Open that album</a></p>
+        <button type="button" class="app-button" data-album-action="details">Change the details</button>
+      </div>` : null);
     const select = place.querySelector("select");
-    if (select) select.disabled = busy || !available;
+    if (select) {
+      select.disabled = busy || !available;
+      if (form?.game && games.some((game) => game.id === form.game)) select.value = form.game;
+    }
+    showDetails();
+  }
+
+  // What the form of a new album shows of the title, the day and the competition: the three
+  // fields, or, once a game is chosen, one line that says what was filled in.
+  function showDetails() {
+    const details = editor.querySelector("[data-album-details]");
+    if (!details) return;
+    const summary = editor.querySelector("[data-album-game-summary]");
+    const game = form?.mode === "new" ? games.find((one) => one.id === form.game) || null : null;
+    const folded = Boolean(game && summary && !form.details);
+    details.hidden = folded;
+    if (!summary) return;
+    summary.hidden = !folded;
+    if (!folded) return;
+    summary.querySelector("[data-album-game-title]").textContent = game.title;
+    summary.querySelector("[data-album-game-day]").textContent = galleryDayText(game.day);
+    const competition = summary.querySelector("[data-album-game-competition]");
+    competition.textContent = game.competition;
+    competition.hidden = !game.competition;
+    // An album of that day that names the other team: photos of the same game belong into it.
+    const there = (albums || []).find((album) => album.playedOn === game.day && album.title.toLowerCase().includes(game.opponent.toLowerCase())) || null;
+    const note = summary.querySelector("[data-album-game-existing]");
+    note.hidden = !there;
+    if (there) note.querySelector("a").setAttribute("href", `#/photos/${there.id}`);
   }
 
   function controls() {
@@ -160,16 +196,18 @@ export function albumsPanel(host, { service, say = () => {}, context = {}, media
       <form data-album-form="${form.mode}" class="app-albums-form" novalidate>
         <h3>${album ? "Change the album" : "New album"}</h3>
         ${album ? null : html`<div data-album-games></div>`}
-        <div class="app-sessions-field"><label for="album-title">Title</label>
-          <p id="album-title-help" class="app-muted">For a game, name both teams.</p>
-          <input id="album-title" name="title" type="text" autocomplete="off" maxlength="${GALLERY_LIMITS.title}"
-            aria-describedby="album-title-help" value="${album ? album.title : ""}"></div>
-        <div class="app-sessions-field"><label for="album-day">Day</label>
-          <input id="album-day" name="played_on" type="date" min="${GALLERY_LIMITS.firstYear}-01-01" max="${last}"
-            value="${album ? album.playedOn : ""}"></div>
-        <div class="app-sessions-field"><label for="album-competition">Competition (optional)</label>
-          <input id="album-competition" name="competition" type="text" autocomplete="off" maxlength="${GALLERY_LIMITS.competition}"
-            value="${album ? album.competition : ""}"></div>
+        <div data-album-details>
+          <div class="app-sessions-field"><label for="album-title">Title</label>
+            <p id="album-title-help" class="app-muted">For a game, name both teams.</p>
+            <input id="album-title" name="title" type="text" autocomplete="off" maxlength="${GALLERY_LIMITS.title}"
+              aria-describedby="album-title-help" value="${album ? album.title : ""}"></div>
+          <div class="app-sessions-field"><label for="album-day">Day</label>
+            <input id="album-day" name="played_on" type="date" min="${GALLERY_LIMITS.firstYear}-01-01" max="${last}"
+              value="${album ? album.playedOn : ""}"></div>
+          <div class="app-sessions-field"><label for="album-competition">Competition (optional)</label>
+            <input id="album-competition" name="competition" type="text" autocomplete="off" maxlength="${GALLERY_LIMITS.competition}"
+              value="${album ? album.competition : ""}"></div>
+        </div>
         <div class="app-sessions-field"><label for="album-credit">Photo credit (optional)</label>
           <p id="album-credit-help" class="app-muted">Who took the photos. Leave it empty to name whoever uploads them.</p>
           <input id="album-credit" name="credit" type="text" autocomplete="off" maxlength="${GALLERY_LIMITS.credit}"
@@ -255,7 +293,11 @@ export function albumsPanel(host, { service, say = () => {}, context = {}, media
     const id = button.closest("[data-album]")?.dataset.album || null;
     const album = id ? find(id) : null;
     if (action === "new") {
-      form = { mode: "new" }; asking = null; render();
+      form = { mode: "new", game: "", details: true }; asking = null; render();
+      // With games to choose from, the list of games is the first thing to do; without, the title.
+      (editor.querySelector('select[name="game"]') || editor.querySelector('[name="title"]')).focus();
+    } else if (action === "details" && form?.mode === "new") {
+      form.details = true; showDetails();
       editor.querySelector('[name="title"]').focus();
     } else if (action === "cancel") {
       form = null; render();
@@ -287,17 +329,22 @@ export function albumsPanel(host, { service, say = () => {}, context = {}, media
     if (event.target.matches?.("[data-album-form] input")) event.target.removeAttribute("aria-invalid");
   });
 
-  // A game is chosen: its title, day and competition are written into the form, to be changed or sent.
+  // A game is chosen: its title, day and competition are written into the form, and the three
+  // fields are folded into one line. "Type the details yourself" shows them again, as they are.
   panel.addEventListener("change", (event) => {
-    if (!event.target.matches?.('[data-album-form="new"] select[name="game"]')) return;
-    const game = games.find((one) => one.id === event.target.value);
-    if (!game) return;
-    const fields = event.target.form.elements;
-    for (const [name, value] of [["title", game.title], ["played_on", game.day], ["competition", game.competition]]) {
-      const field = fields.namedItem(name);
-      field.value = value;
-      field.removeAttribute("aria-invalid");
+    if (form?.mode !== "new" || !event.target.matches?.('[data-album-form="new"] select[name="game"]')) return;
+    const game = games.find((one) => one.id === event.target.value) || null;
+    form.game = game ? game.id : "";
+    form.details = !game;
+    if (game) {
+      const fields = event.target.form.elements;
+      for (const [name, value] of [["title", game.title], ["played_on", game.day], ["competition", game.competition]]) {
+        const field = fields.namedItem(name);
+        field.value = value;
+        field.removeAttribute("aria-invalid");
+      }
     }
+    showDetails();
   });
 
   panel.addEventListener("submit", (event) => {
@@ -310,6 +357,8 @@ export function albumsPanel(host, { service, say = () => {}, context = {}, media
     const ready = galleryDetails(typed, today());
     if (!ready.details) {
       const field = fields.namedItem(FIELD_NAMES[ready.problem]);
+      // A field that is folded away is shown before it is named as wrong.
+      if (form.mode === "new" && !form.details) { form.details = true; showDetails(); }
       field.setAttribute("aria-invalid", "true");
       say(FIELD_PROBLEMS[ready.problem], true);
       field.focus();
@@ -331,7 +380,7 @@ export function albumsPanel(host, { service, say = () => {}, context = {}, media
   if (available && typeof loadGames === "function") {
     Promise.resolve().then(() => loadGames({ signal: signal() })).then((found) => {
       if (disposed || !Array.isArray(found)) return;
-      games = found.filter((game) => game && typeof game.id === "string" && typeof game.label === "string");
+      games = found.filter((game) => game && [game.id, game.label, game.title, game.day, game.competition, game.opponent].every(text) && game.opponent);
       renderGames();
     }, () => { /* without the games the form is as it is without them */ });
   }

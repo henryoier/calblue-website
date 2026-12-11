@@ -713,6 +713,10 @@ body {
 .app-albums-form input, .app-albums-form select { width: 100%; box-sizing: border-box; }
 .app-albums-form input[type="date"] { width: auto; min-width: 11rem; }
 .app-albums-form input[aria-invalid="true"] { border-color: #b91c1c; outline: 2px solid #fecaca; }
+/* A chosen game, in place of the three fields it filled in. */
+.app-albums-game { padding: 0.6rem 0.75rem; border: 1px solid #cbd5e1; border-radius: 0.4rem; background: #fff; margin-bottom: 0.75rem; }
+.app-albums-game p { margin: 0 0 0.35rem; overflow-wrap: anywhere; }
+.app-albums-game .app-button { margin-top: 0.25rem; }
 .app-albums-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.6rem; }
 .app-albums-row { display: flex; gap: 0.8rem; align-items: flex-start; min-width: 0; padding: 0.75rem; border: 1px solid #e5e7eb;
   border-radius: 0.5rem; background: #fff; }
