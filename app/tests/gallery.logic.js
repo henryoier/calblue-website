@@ -257,4 +257,113 @@ export function galleryLogicTests(gallery, t) {
     const leaving = { rpc() { current = false; return Promise.resolve(result(album(1))); } };
     await rejects(made(leaving, { isCurrent: () => current }).create(details()), "unconfirmed", a);
   });
+
+  // ---- Photos and uploading (migration 0020) ----------------------------------------------------
+  const HOST = "https://store.example.invalid/invented-bucket";
+  const link = (slug, number, kind, signature = "a".repeat(64)) => `${HOST}/gallery/${slug}/${kind}/${String(number).padStart(3, "0")}.jpg`
+    + `?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Expires=900&X-Amz-Signature=${signature}`;
+  const given = (number, slug = "2026-12-05-invented-album-1") => ({ number, full: link(slug, number, "full"), thumb: link(slug, number, "thumb") });
+
+  t.testAsync("[gallery service] an album's photos: what is asked, what is accepted, what is refused", async (a) => {
+    const answer = (values = {}) => result({ album: album(1, { photos: 2, cover: 1 }), uploading: true,
+      photos: [{ number: 1, mine: true }, { number: 3, mine: false }], unfinished: [4, 5], ...values });
+    const double = client({ list_gallery_photos: () => answer() });
+    const read = await made(double).photos(gallery.galleryCleanAlbum(album(1)));
+    a.equal(JSON.stringify(double.calls), JSON.stringify([["list_gallery_photos", { p_album: id(1) }]]));
+    a.equal(JSON.stringify(read.photos), JSON.stringify([{ number: 1, mine: true }, { number: 3, mine: false }]));
+    a.equal([read.uploading, read.unfinished.join(","), read.album.photos, read.album.cover].join("|"), "true|4,5|2|1");
+    // The page's address carries the album's id: that opens it too.
+    a.equal((await made(client({ list_gallery_photos: () => answer() })).photos(id(1).toUpperCase())).album.id, id(1));
+    const empty = await made(client({ list_gallery_photos: () => result({ album: album(1), uploading: false, photos: [], unfinished: [] }) })).photos(id(1));
+    a.equal([empty.uploading, empty.photos.length, empty.unfinished.length].join("|"), "false|0|0");
+    for (const [label, data] of [["another album", answer({ album: album(2, { photos: 2, cover: 1 }) })], ["no album", answer({ album: null })],
+      ["a count that is not the photos'", answer({ album: album(1, { photos: 3, cover: 1 }) })], ["photos out of order", answer({ photos: [{ number: 3, mine: false }, { number: 1, mine: true }] })],
+      ["a photo twice", answer({ photos: [{ number: 1, mine: true }, { number: 1, mine: true }] })], ["a photo without a number", answer({ photos: [{ mine: true }, { number: 3, mine: false }] })],
+      ["a photo that does not say whose it is", answer({ photos: [{ number: 1 }, { number: 3, mine: false }] })], ["no word on uploading", answer({ uploading: "yes" })],
+      ["unfinished numbers that are no numbers", answer({ unfinished: ["4"] })], ["an unfinished number twice", answer({ unfinished: [4, 4] })],
+      ["a photo that is also unfinished", answer({ unfinished: [3] })], ["no list", answer({ photos: null })], ["nothing", result(null)]]) {
+      await rejects(made(client({ list_gallery_photos: () => data })).photos(id(1)), "load_failed", a, label);
+    }
+    const silent = client({ list_gallery_photos: () => answer() });
+    for (const bad of [null, undefined, "one", {}, { id: "one" }, 7]) await rejects(made(silent).photos(bad), "invalid", a, JSON.stringify(bad));
+    a.equal(silent.calls.length, 0);
+    for (const [error, code] of [[failure("42501", "gallery_forbidden"), "access_denied"], [failure("P0001", "gallery_conflict"), "conflict"],
+      [failure("22023", "gallery_invalid"), "invalid"], [failure("XX000"), "load_failed"]]) {
+      await rejects(made(client({ list_gallery_photos: () => error })).photos(id(1)), code, a, JSON.stringify(error));
+    }
+    await rejects(made(offline).photos(id(1)), "load_failed", a, "a read that fails is a failed read, not an unconfirmed change");
+  });
+
+  t.testAsync("[gallery service] asking for numbers and links: what is sent, and what a link must be", async (a) => {
+    const held = gallery.galleryCleanAlbum(album(1));
+    const answer = (photos = [given(1), given(2)], values = {}) => result({ album: album(1), seconds: 900, photos, ...values });
+    const double = client({ reserve_gallery_photos: () => answer() });
+    const got = await made(double).reserve(held, [{ full: 4567890, thumb: 98765, name: "a.jpg" }, { full: 3000000, thumb: 54321 }]);
+    a.equal(JSON.stringify(double.calls), JSON.stringify([["reserve_gallery_photos", { p_album: id(1),
+      p_photos: [{ full: 4567890, thumb: 98765 }, { full: 3000000, thumb: 54321 }] }]]), "the two sizes of each photo, and nothing else about it");
+    a.equal([got.seconds, got.photos.length, got.photos[0].number, got.photos[1].number].join("|"), "900|2|1|2");
+    a.equal(got.photos[1].thumb, link("2026-12-05-invented-album-1", 2, "thumb"));
+    const silent = client({ reserve_gallery_photos: () => answer() });
+    const twentyOne = Array.from({ length: 21 }, () => ({ full: 1000, thumb: 100 }));
+    for (const [label, sizes] of [["no photos", []], ["twenty-one photos", twentyOne], ["not a list", { full: 1, thumb: 1 }], ["no full size", [{ thumb: 100 }]],
+      ["no small size", [{ full: 1000 }]], ["nothing in it", [{ full: 0, thumb: 100 }]], ["half a byte", [{ full: 1000.5, thumb: 100 }]],
+      ["a size in letters", [{ full: "1000", thumb: 100 }]], ["over 40 MB", [{ full: 41943041, thumb: 100 }]], ["a small copy over 2 MB", [{ full: 1000, thumb: 2097153 }]],
+      ["one of two is wrong", [{ full: 1000, thumb: 100 }, null]]]) {
+      await rejects(made(silent).reserve(held, sizes), "invalid", a, label);
+    }
+    await rejects(made(silent).reserve(null, [{ full: 1000, thumb: 100 }]), "invalid", a);
+    a.equal(silent.calls.length, 0);
+    a.equal((await made(client({ reserve_gallery_photos: () => answer([given(1)]) })).reserve(held, [{ full: 41943040, thumb: 2097152 }])).photos.length, 1, "the limits themselves are allowed");
+    // The answer: as many photos as were asked, numbered one after the other, each link naming its own object and signed.
+    const two = [{ full: 1000, thumb: 100 }, { full: 1000, thumb: 100 }];
+    for (const [label, wrong] of [["fewer than asked", answer([given(1)])], ["numbers that skip", answer([given(1), given(3)])],
+      ["a link for another photo", answer([given(1), { ...given(2), full: link("2026-12-05-invented-album-1", 7, "full") }])],
+      ["a link for another album", answer([given(1), { ...given(2), thumb: link("tiger", 2, "thumb") }])],
+      ["the two links swapped", answer([given(1), { number: 2, full: given(2).thumb, thumb: given(2).full }])],
+      ["a link without a signature", answer([given(1), { ...given(2), full: given(2).full.replace(/&X-Amz-Signature=.*/, "") }])],
+      ["a link that is no address", answer([given(1), { ...given(2), full: "javascript:alert(1)" }])],
+      ["a link with a space", answer([given(1), { ...given(2), full: given(2).full.replace("store.", "store .") }])],
+      ["no number", answer([given(1), { full: given(2).full, thumb: given(2).thumb }])], ["another album", answer(undefined, { album: album(2) })],
+      ["no time", answer(undefined, { seconds: 0 })], ["a day", answer(undefined, { seconds: 86400 })], ["nothing", result(null)]]) {
+      await rejects(made(client({ reserve_gallery_photos: () => wrong })).reserve(held, two), "unconfirmed", a, label);
+    }
+    for (const [error, code] of [[failure("P0001", "gallery_storage_missing"), "not_set_up"], [failure("P0001", "gallery_full"), "full"],
+      [failure("P0001", "gallery_too_many_uploads"), "too_many"], [failure("P0001", "gallery_conflict"), "conflict"],
+      [failure("42501", "gallery_forbidden"), "access_denied"], [failure("22023", "gallery_invalid"), "invalid"], [failure("XX000"), "unconfirmed"]]) {
+      await rejects(made(client({ reserve_gallery_photos: () => error })).reserve(held, two), code, a, JSON.stringify(error));
+    }
+    await rejects(made(offline).reserve(held, two), "unconfirmed", a, "numbers may have been given out");
+    // An album of before: photo 136 of the album with 135, under its own folder.
+    const before = gallery.galleryCleanAlbum(album(3, { slug: "tiger", legacy: true, published: true, mine: false, can_edit: false, photos: 135, cover: 127 }));
+    const old = client({ reserve_gallery_photos: () => result({ album: album(3, { slug: "tiger", legacy: true, published: true, mine: false, can_edit: false, photos: 135, cover: 127 }),
+      seconds: 900, photos: [given(136, "tiger")] }) });
+    a.equal((await made(old).reserve(before, [{ full: 1000, thumb: 100 }])).photos[0].number, 136);
+  });
+
+  t.testAsync("[gallery service] saying which photos arrived", async (a) => {
+    const held = gallery.galleryCleanAlbum(album(1));
+    const answer = (arrived, values = {}) => result({ album: album(1, { photos: arrived.length, cover: arrived.length ? arrived[0] : null, ...values }), arrived });
+    const double = client({ confirm_gallery_photos: () => answer([1, 3]) });
+    const after = await made(double).confirm(held, [3, 1], [2]);
+    a.equal(JSON.stringify(double.calls), JSON.stringify([["confirm_gallery_photos", { p_album: id(1), p_arrived: [3, 1], p_failed: [2] }]]));
+    a.equal([after.photos, after.cover].join("|"), "2|1", "the album as it is now");
+    a.equal((await made(client({ confirm_gallery_photos: () => answer([]) })).confirm(held, [], [2])).photos, 0, "giving a number up alone");
+    const silent = client({ confirm_gallery_photos: () => answer([1]) });
+    for (const [label, arrived, failed] of [["nothing at all", [], []], ["a number in both", [1], [1]], ["a number twice", [1, 1], []], ["no number", [0], []],
+      ["a number in letters", ["1"], []], ["not lists", 1, 2], ["twenty-one numbers", Array.from({ length: 21 }, (_, index) => index + 1), []], ["over 9999", [10000], []]]) {
+      await rejects(made(silent).confirm(held, arrived, failed), "invalid", a, label);
+    }
+    await rejects(made(silent).confirm({ id: "one" }, [1], []), "invalid", a);
+    a.equal(silent.calls.length, 0);
+    for (const [label, wrong] of [["other numbers arrived", answer([2])], ["fewer arrived", answer([1])], ["another album", result({ album: album(2, { photos: 2, cover: 1 }), arrived: [1, 3] })],
+      ["no word on what arrived", result({ album: album(1, { photos: 2, cover: 1 }) })], ["nothing", result(null)]]) {
+      await rejects(made(client({ confirm_gallery_photos: () => wrong })).confirm(held, [1, 3], []), "unconfirmed", a, label);
+    }
+    for (const [error, code] of [[failure("P0001", "gallery_conflict"), "conflict"], [failure("42501", "gallery_forbidden"), "access_denied"],
+      [failure("22023", "gallery_invalid"), "invalid"]]) {
+      await rejects(made(client({ confirm_gallery_photos: () => error })).confirm(held, [1], []), code, a, JSON.stringify(error));
+    }
+    await rejects(made(offline).confirm(held, [1], []), "unconfirmed", a);
+    a.equal([gallery.GALLERY_LIMITS.full, gallery.GALLERY_LIMITS.thumb, gallery.GALLERY_LIMITS.batch].join("|"), "41943040|2097152|20", "the limits are the database's");
+  });
 }

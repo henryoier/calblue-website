@@ -11,6 +11,7 @@ import { adminTestService } from "./admins.test.js";
 import { photoTestService } from "./photos.test.js";
 import { photographerTestService } from "./photographers.test.js";
 import { galleryTestAlbum, galleryTestService } from "./albums.test.js";
+import { albumTestService } from "./album.test.js";
 import { draftTestService } from "./session-drafts.test.js";
 import { leagueTestService } from "./league-picker.test.js";
 import { presetTestService } from "./presets.test.js";
@@ -76,6 +77,8 @@ function sessionAppFixture({ hash = "#/sessions", session = sessionAppSession(),
   // The albums of the Photos page: an in-memory service without albums unless a test brings its own. No test asks for a picture.
   options.createGallery = galleryFactory || (() => galleryTestService([]));
   options.mediaBase = "";
+  // No test of the app decodes a picture or sends one: files are made ready and put by stand-ins.
+  options.albumTools = { prepare: async (file) => ({ full: { size: file.size }, thumb: { size: 10 } }), put: async () => {} };
   // Most of these tests run without the photographers' pages; "shipped" leaves the switch out,
   // which proves what app/config.js does on its own.
   if (photographers !== "shipped") options.photographers = photographers;
@@ -1143,4 +1146,52 @@ testAsync("[sessions app] switched on, the Photos page of a photographer holds t
     t.equal(member.main.querySelector("[data-albums]"), null);
     t.equal(built[built.length - 1].service.calls.list.length, 0, "nothing is asked about albums for a member");
   } finally { member.dispose(); }
+});
+
+testAsync("[sessions app] switched on, an album has a page of its own under Photos, reached from the album's card; switched off there is none", async (t) => {
+  const album = galleryTestAlbum(1);
+  const built = [];
+  const galleryFactory = (scope) => {
+    const service = { ...galleryTestService([album]), ...albumTestService({ photos: [{ number: 1, mine: true }] }) };
+    built.push({ scope, service });
+    return service;
+  };
+  const photographer = (hash) => sessionAppFixture({ hash, photographers: true, galleryFactory,
+    photographerFactory: () => photoTestService({ photographer: true, allowed: true }),
+    session: sessionAppSession({ authenticated: true, roles: ["photographer"] }) });
+  // The Photos page: each album leads to its page, and the page says so.
+  const list = photographer("#/photos");
+  try {
+    await list.app.start(); await sessionTestSettle(); await sessionTestSettle();
+    t.equal(list.main.querySelector("[data-album-open]").getAttribute("href"), `#/photos/${album.id}`);
+    t.equal(list.main.querySelector("[data-photos-how]").textContent, "To add photos, open an album below.");
+  } finally { list.dispose(); }
+  const page = photographer(`#/photos/${album.id}`);
+  try {
+    await page.app.start(); await sessionTestSettle(); await sessionTestSettle();
+    t.equal(page.main.querySelector("h1").textContent, "Invented Album 1");
+    t.equal(document.title.startsWith("Album"), true, document.title);
+    t.equal(page.main.querySelectorAll("[data-album-photos] [data-photo]").length, 1);
+    t.equal(page.main.querySelector('[data-album-action="choose"]').textContent, "Add photos");
+    t.equal(page.root.querySelector('#app-nav a[href="#/photos"]').getAttribute("aria-current"), "true", "the page belongs to Photos");
+    const made = built[built.length - 1];
+    t.equal(made.service.calls.photos[0][0], album.id, "the album in the address is the one that is asked for");
+    t.equal(made.scope.isCurrent(), true);
+    page.session.set({ accountId: SESSION_APP_ACCOUNT_B });
+    t.equal(made.scope.isCurrent(), false, "another account is not served by this page's service");
+  } finally { page.dispose(); }
+  // A visitor is asked to sign in; with the switch off, as shipped, there is no such page.
+  const visitor = sessionAppFixture({ hash: `#/photos/${album.id}`, photographers: true, galleryFactory });
+  const before = built.length;
+  try {
+    await visitor.app.start(); await sessionTestSettle();
+    t.equal(visitor.main.querySelector("h1").textContent, "Sign in required");
+    t.equal(built.length, before);
+  } finally { visitor.dispose(); }
+  const shipped = sessionAppFixture({ hash: `#/photos/${album.id}`, photographers: "shipped", galleryFactory,
+    session: sessionAppSession({ authenticated: true, roles: ["photographer"] }) });
+  try {
+    await shipped.app.start(); await sessionTestSettle();
+    t.equal(shipped.main.querySelector("h1").textContent, "Page not found");
+  } finally { shipped.dispose(); }
 });

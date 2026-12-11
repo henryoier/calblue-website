@@ -8,7 +8,9 @@
 // No imports: the command-line test runner loads this file on its own.
 const GALLERY_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const GALLERY_SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-export const GALLERY_LIMITS = Object.freeze({ title: 120, competition: 120, albums: 1000, photos: 9999, firstYear: 1990 });
+export const GALLERY_LIMITS = Object.freeze({ title: 120, competition: 120, albums: 1000, photos: 9999, firstYear: 1990,
+  // Uploading (migration 0020): a photo's two copies in bytes, how many photos one request names, how long a link is good.
+  full: 41943040, thumb: 2097152, batch: 20, seconds: 3600 });
 
 function galleryError(code) {
   const error = new Error(code);
@@ -113,13 +115,27 @@ export function galleryCleanAlbum(source) {
     canEdit: source.can_edit, updatedAt };
 }
 
+// A link for putting one copy of one photo: an address of the bucket that names that object and is signed.
+function galleryLink(value, slug, number, kind) {
+  const object = galleryPhotoPath(slug, number, kind);
+  return typeof value === "string" && value.length <= 2000 && /^https?:\/\/[^\s"'<>\\]+$/.test(value) && object !== ""
+    && value.includes(`/${object}?`) && /[?&]X-Amz-Signature=[0-9a-f]{64}$/.test(value) ? value : null;
+}
+// Numbers of photos: whole, from 1 to 9999, each once. Null when they are not.
+function galleryNumbers(value) {
+  if (!Array.isArray(value) || !value.every(galleryNumber) || new Set(value).size !== value.length) return null;
+  return [...value];
+}
+
 /**
- * The gallery's albums, for photographers and admins. Failures carry a code: access_denied (not
- * signed in, or neither a photographer nor an admin, or not the caller's album), invalid (not
- * details that can be sent), conflict (the album changed meanwhile, or is gone: read again),
- * empty (an album without a photo cannot be published), not_empty (an album with photos cannot
- * be deleted), limit (too many drafts), busy, load_failed, stale_request, unconfirmed (no answer
- * to a change: read again before trying once more).
+ * The gallery's albums and their photos, for photographers and admins. Failures carry a code:
+ * access_denied (not signed in, or neither a photographer nor an admin, or not the caller's
+ * album), invalid (not details or photos that can be sent), conflict (the album changed
+ * meanwhile, or is gone, or is not the caller's to see: read again), empty (an album without a
+ * photo cannot be published), not_empty (an album with photos cannot be deleted), limit (too
+ * many drafts), not_set_up (uploading is not set up), full (the album has its 9999 photos),
+ * too_many (too many photos on their way: confirm some first), busy, load_failed,
+ * stale_request, unconfirmed (no answer to a change: read again before trying once more).
  */
 export function createGalleryService({ client, isCurrent = () => true }) {
   if (!client || typeof client.rpc !== "function") throw galleryError("load_failed");
@@ -131,19 +147,22 @@ export function createGalleryService({ client, isCurrent = () => true }) {
     if (!current) throw galleryError(sent ? "unconfirmed" : "stale_request");
   }
 
-  // Database refusals, by the names migration 0019 raises. Only a change is refused as not
-  // valid or as overtaken: the list takes no parameters.
-  function refusal(error, write) {
+  // Database refusals, by the names migrations 0019 and 0020 raise. Only a call that takes
+  // parameters is refused as not valid or as overtaken: the list of albums takes none.
+  function refusal(error, named) {
     if (!error) return null;
     if (error.code === "42501") return "access_denied";
-    if (write && error.code === "22023") return "invalid";
-    if (write && error.code === "P0001") {
-      return { gallery_conflict: "conflict", gallery_empty: "empty", gallery_not_empty: "not_empty", gallery_limit: "limit" }[error.message] || null;
+    if (named && error.code === "22023") return "invalid";
+    if (named && error.code === "P0001") {
+      return { gallery_conflict: "conflict", gallery_empty: "empty", gallery_not_empty: "not_empty", gallery_limit: "limit",
+        gallery_storage_missing: "not_set_up", gallery_full: "full", gallery_too_many_uploads: "too_many" }[error.message] || null;
     }
     return null;
   }
 
-  async function call(name, parameters, signal, write) {
+  // `write`: a change, whose lost answer is "unconfirmed". `named`: the call takes parameters,
+  // so the database may refuse it as not valid or as overtaken.
+  async function call(name, parameters, signal, write, named = write) {
     live(signal);
     let response;
     try {
@@ -154,7 +173,7 @@ export function createGalleryService({ client, isCurrent = () => true }) {
       throw galleryError(write ? "unconfirmed" : "load_failed");
     }
     live(signal, write);
-    const refused = refusal(response?.error, write);
+    const refused = refusal(response?.error, named);
     if (refused) throw galleryError(refused);
     if (!response || response.error || !Object.prototype.hasOwnProperty.call(response, "data")) {
       throw galleryError(write ? "unconfirmed" : "load_failed");
@@ -241,6 +260,78 @@ export function createGalleryService({ client, isCurrent = () => true }) {
           { p_album: about.id, p_expected_updated_at: about.updatedAt, p_published: published }, signal, true), about.id);
         if (saved.published !== published) throw galleryError("unconfirmed");
         return saved;
+      });
+    },
+
+    /**
+     * The photos of one album the caller may add to, by the album or its id:
+     * { album, uploading, photos, unfinished }. `photos` are [{ number, mine }] in order;
+     * `uploading` says whether uploading is set up; `unfinished` are numbers that were given out,
+     * never arrived, and that the caller may give up.
+     */
+    async photos(album, { signal } = {}) {
+      live(signal);
+      const id = galleryId(typeof album === "string" ? album : album?.id);
+      if (!id) throw galleryError("invalid");
+      const data = await call("list_gallery_photos", { p_album: id }, signal, false, true);
+      const about = galleryObject(data) ? galleryCleanAlbum(data.album) : null;
+      const unfinished = galleryObject(data) ? galleryNumbers(data.unfinished) : null;
+      if (!about || about.id !== id || typeof data.uploading !== "boolean" || !Array.isArray(data.photos) || !unfinished
+          || data.photos.length !== about.photos
+          || !data.photos.every((photo, index) => galleryObject(photo) && galleryNumber(photo.number) && typeof photo.mine === "boolean"
+            && (index === 0 || photo.number > data.photos[index - 1].number))
+          || unfinished.some((number) => data.photos.some((photo) => photo.number === number))) throw galleryError("load_failed");
+      return { album: about, uploading: data.uploading, photos: data.photos.map((photo) => ({ number: photo.number, mine: photo.mine })), unfinished };
+    },
+
+    /**
+     * Ask for numbers and links for 1 to 20 photos of an album. `sizes` are [{ full, thumb }]:
+     * the bytes of each photo's two copies. Answers { album, seconds, photos }, `photos` being
+     * [{ number, full, thumb }] in the order asked, each with the two links to put its copies to.
+     */
+    async reserve(album, sizes, { signal } = {}) {
+      live(signal);
+      const id = galleryId(album?.id);
+      const whole = (value, most) => Number.isInteger(value) && value >= 1 && value <= most;
+      if (!id || !Array.isArray(sizes) || sizes.length < 1 || sizes.length > GALLERY_LIMITS.batch
+          || !sizes.every((size) => whole(size?.full, GALLERY_LIMITS.full) && whole(size?.thumb, GALLERY_LIMITS.thumb))) throw galleryError("invalid");
+      const asked = sizes.map((size) => ({ full: size.full, thumb: size.thumb }));
+      return change(async () => {
+        const data = await call("reserve_gallery_photos", { p_album: id, p_photos: asked }, signal, true);
+        const about = galleryObject(data) ? galleryCleanAlbum(data.album) : null;
+        // Numbers were given out: an answer that cannot be read leaves them on their way.
+        if (!about || about.id !== id || !whole(data.seconds, GALLERY_LIMITS.seconds) || !Array.isArray(data.photos)
+            || data.photos.length !== asked.length) throw galleryError("unconfirmed");
+        const photos = data.photos.map((photo, index) => {
+          const number = galleryObject(photo) && galleryNumber(photo.number) ? photo.number : null;
+          const full = number ? galleryLink(photo.full, about.slug, number, "full") : null;
+          const thumb = number ? galleryLink(photo.thumb, about.slug, number, "thumb") : null;
+          return full && thumb && (index === 0 || number === data.photos[index - 1].number + 1) ? { number, full, thumb } : null;
+        });
+        if (photos.includes(null)) throw galleryError("unconfirmed");
+        return { album: about, seconds: data.seconds, photos };
+      });
+    },
+
+    /**
+     * Say what became of numbers that were given out: `arrived` are shown from now on, `failed`
+     * are given up. Answers the album as it is then.
+     */
+    async confirm(album, arrived, failed, { signal } = {}) {
+      live(signal);
+      const id = galleryId(album?.id);
+      const came = galleryNumbers(arrived);
+      const lost = galleryNumbers(failed);
+      if (!id || !came || !lost || came.length + lost.length < 1 || came.length + lost.length > GALLERY_LIMITS.batch
+          || came.some((number) => lost.includes(number))) throw galleryError("invalid");
+      return change(async () => {
+        const data = await call("confirm_gallery_photos", { p_album: id, p_arrived: came, p_failed: lost }, signal, true);
+        const about = galleryObject(data) ? galleryCleanAlbum(data.album) : null;
+        const said = galleryObject(data) ? galleryNumbers(data.arrived) : null;
+        if (!about || about.id !== id || !said || said.length !== came.length || !came.every((number) => said.includes(number))) {
+          throw galleryError("unconfirmed");
+        }
+        return about;
       });
     },
 

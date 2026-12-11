@@ -5,9 +5,11 @@ themselves. Until now the owner was sent a shared folder and had each album adde
 request (see [R2_MEDIA.md](../R2_MEDIA.md)).
 
 This is being built in steps. **Step 1: who is a photographer. Step 2: the gallery's albums in
-the database** ([migration 0019](../supabase/0019-gallery-albums.md)). **Step 3, here: the albums
-on the Photos page.** Uploading comes next, and then the public gallery reads its albums from
-the database.
+the database** ([migration 0019](../supabase/0019-gallery-albums.md)). **Step 3: the albums on
+the Photos page. Step 4: links for putting photos into the media bucket**
+([migration 0020](../supabase/0020-gallery-uploads.md)). **Step 5, here: an album's own page,
+where photos are uploaded.** Removing photos and choosing a cover come next, and then the public
+gallery reads its albums from the database.
 
 ## The switch
 
@@ -38,6 +40,7 @@ of any page, after signing in again, or within the hour.
 | Address | For | What it shows |
 |---|---|---|
 | `#/photos` | Every signed-in account | Where the account stands. Not asked yet: what photographers do, a line for the admins (optional, 300 characters), **Ask to be a photographer**. Waiting: "Your request is waiting for an admin." and the day it was asked. Declined: that an admin can still decide. A photographer, or an admin: that they may, and under it **the albums** (below) |
+| `#/photos/<album>` | Photographers and admins | One album: its photos, and **Add photos** (below) |
 | `#/admin/photographers` | Admins | **Requests**, the longest waiting first, each with the person's name, what they wrote and when, and Approve / Decline. **Current photographers**, with Remove photographer. **Make someone a photographer**: the account search of the Admins page |
 
 Ways in: Photos is in the menu of a photographer and of an admin. Any other member reaches it
@@ -51,8 +54,10 @@ For a photographer and for an admin the Photos page holds the albums, in two lis
 - **Yours to change**: the albums the account may change, drafts first. For a photographer these
   are the albums they created; for an admin, every album a photographer created.
 - **On the site**: the other published albums. They are listed because photos can be added to
-  them (with the next step). The 19 albums from before the database are here for everyone: their
-  pages are part of the site's code, and they are not changed on this page.
+  them. The 19 albums from before the database are here for everyone: their pages are part of
+  the site's code, and their details are not changed on this page.
+
+Every album has **Open album**, which leads to the album's own page.
 
 | Button | What it does |
 |---|---|
@@ -69,6 +74,46 @@ so. A change that was confirmed is put on the page without reading the list agai
 An album's cover is drawn from `MEDIA_BASE_URL` in `config.js`: the media bucket, as the public
 site reads it.
 
+## An album's page: adding photos
+
+The page shows the album's title, day, competition, whether it is a draft, and its photos as a
+grid of small copies, each with its number. A photographer opens every published album and their
+own drafts; an admin opens every album.
+
+**Add photos** opens the device's file chooser (several files at once; photos can also be
+dropped onto the page). Then, for each photo:
+
+1. **It is made ready in the browser.** A JPEG keeps its picture data byte for byte: the same
+   pixels, the same quality, the same size. What is beside the picture is left out: where and
+   when it was taken, the camera and its owner, comments, a preview, and anything a phone appends
+   after the picture. Two things beside the picture are kept, because the picture is wrong
+   without them: which way up it is, and its colour profile. A picture of another kind (a PNG)
+   is saved as a JPEG of the same size. A small copy is drawn for the pages that show many
+   photos: its longer side is at most 1200.
+2. **The database gives it a number and two links** (migration 0020).
+3. **The browser puts the two copies straight into the media bucket**, the small one first.
+4. **The database is told that it arrived.** The photo joins the page.
+
+Photos go three at a time. Each file has a line in the list: waiting, getting ready, uploading
+with its progress, added as photo N, or why it was not added. A file that was not added can be
+tried again or taken off the list. **The page must stay open until the photos are added**; the
+browser asks before the window is closed in the middle.
+
+| The page says | When |
+|---|---|
+| This is not a photo this browser can read | The file is not a picture, or a kind this browser does not read (on most browsers: HEIC). Save it as a JPEG |
+| This photo is over 40 MB | The bucket takes up to 40 MB a photo |
+| This picture is too large to convert here | A picture that is not a JPEG and has more than 16 million pixels |
+| The upload did not get through | The connection failed twice. Try again |
+| Uploading is not switched on yet | The database has no bucket and no key. Nothing is offered |
+| Photos that were started here and never arrived | Numbers given out more than twenty minutes ago whose photos never came. **Clear them** gives the numbers up |
+
+A photo's number is never given twice. A photo that was not added leaves its number unused.
+
+**The bucket must allow it.** A browser may put a photo into the bucket only if the bucket's CORS
+rule allows `PUT` with the header `content-type` from the app's address. The production bucket
+has that rule since 2026-12-11.
+
 ## Code
 
 - `js/photographers.js`: the service (`status`, `request`, `list`, `set`, `decline`). It calls
@@ -76,9 +121,16 @@ site reads it.
   command-line runner loads it on its own.
 - `views/photos.js`, `views/photographers.js`: the two pages. The second takes the Admins
   page's service as `accounts`, for its search.
-- `js/gallery.js`: the album service (`list`, `create`, `save`, `publish`, `remove`). It calls
-  four functions of migration 0019 and reads each answer strictly. It sends an album's version
-  back as the database wrote it. No imports.
+- `js/gallery.js`: the album service (`list`, `create`, `save`, `publish`, `remove`, and for an
+  album's photos `photos`, `reserve`, `confirm`). It calls four functions of migration 0019 and
+  three of migration 0020, and reads each answer strictly: a link is accepted only if it names
+  the photo it was asked for and is signed. It sends an album's version back as the database
+  wrote it. No imports.
+- `js/photo-files.js`: a chosen file made ready. `photoJpeg` reads a JPEG's bytes and says which
+  to keep; `photoPrepare` gives the two copies. The first half needs no browser.
+- `js/photo-upload.js`: the queue. It asks for numbers, puts the copies, confirms, and keeps each
+  file's state. No imports.
+- `views/album.js`: an album's page.
 - `views/albums.js`: the albums, drawn into the Photos page for whoever may do what
   photographers do.
 - `js/layout.js`: `PHOTOS_NAV_ITEM`, in the menu when `photographersEnabled`.
@@ -99,10 +151,20 @@ site reads it.
 - `scripts/run_db_tests.py contract`: six calls for the albums: a photographer reads the list,
   creates an album, changes it, asks to take the draft down, reads the list again, deletes it.
   Publishing needs a photo, so its real answer joins the contract with the upload.
+- `tests/photo-files.logic.js` (shared with the command line): invented JPEGs, built byte by
+  byte: what is kept, what is left out, which way up, and what is no JPEG at all.
+  `tests/album.test.js` makes real pictures in the browser and has them made ready.
+- `tests/photo-upload.logic.js` (shared): the queue: the order of its calls, a file that cannot
+  be made ready, a copy that does not arrive, a refusal of the database, a confirmation that
+  does not come.
+- `tests/album.test.js`: the album's page in every state.
+- `scripts/run_db_tests.py contract`: four calls for an album's photos: a photographer reads the
+  photos of an album of before, is given a number and two links, says that the photo arrived,
+  and reads the photos again. The links are signed for an invented bucket; nothing is sent.
 - `supabase/tests/0018_photographers_smoke.sql`: who may do what, on a real database.
 
 ## Not in this step
 
-Uploading and removing photos, and choosing an album's cover (the service can; the page has no
-button for it until an album's photos are shown). A member is not told by email when their
-request is answered: they see it on the Photos page.
+Removing a photo and choosing an album's cover (the next step). HEIC photos, video, importing
+from a shared folder, captions and reordering. A member is not told by email when their request
+is answered: they see it on the Photos page.

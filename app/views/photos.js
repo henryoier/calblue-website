@@ -59,8 +59,7 @@ export function photosView(mainEl, { service, gallery = null, mediaBase = "", co
         <p data-photos-state="${status.photographer ? "photographer" : "admin"}"><strong>${status.photographer
           ? "You are a photographer." : "As an admin you can do what photographers do."}</strong></p>
         <p>${WHAT}</p>
-        <p class="app-muted" data-photos-soon>${gallery ? "Uploading photos is not on this page yet. It is being built."
-          : "Creating albums and uploading are not on this page yet. They are being built."}</p>
+        ${gallery ? html`<p class="app-muted" data-photos-how>To add photos, open an album below.</p>` : null}
         ${status.admin ? html`<p><a href="#/admin/photographers" data-photos-admin>Photographers: who asked, and who is one</a></p>` : null}`);
     } else if (status.request === "pending") {
       mount(standing, html`

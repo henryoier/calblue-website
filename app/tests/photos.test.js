@@ -86,7 +86,7 @@ testAsync("[photos] a waiting request shows the day it was made and nothing to p
 testAsync("[photos] a photographer and an admin read that they may; only an admin gets the link to the admins' page", async (t) => {
   await withPhotos({ service: photoTestService({ photographer: true, allowed: true }) }, async (view) => {
     t.equal(view.state(), "photographer");
-    t.equal(view.text(), `You are a photographer. ${WHAT} Creating albums and uploading are not on this page yet. They are being built.`);
+    t.equal(view.text(), `You are a photographer. ${WHAT}`);
     t.equal(view.main.querySelector("[data-photos-admin]"), null);
     t.equal(view.main.querySelector("[data-photos-ask]"), null);
   });

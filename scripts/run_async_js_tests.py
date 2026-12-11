@@ -48,6 +48,10 @@ SOURCES = [
     "app/tests/photographers.logic.js",
     "app/js/gallery.js",
     "app/tests/gallery.logic.js",
+    "app/js/photo-files.js",
+    "app/tests/photo-files.logic.js",
+    "app/js/photo-upload.js",
+    "app/tests/photo-upload.logic.js",
     "app/js/fees.js",
     "app/tests/fees.logic.js",
     "app/tests/fees.data.test.js",
@@ -94,6 +98,8 @@ feeDataTests(fees, { testAsync });
 adminDataTests({ adminSearchPattern, adminShownName, createAdminService }, { testAsync });
 photographerLogicTests({ PHOTOGRAPHER_LIMITS, createPhotographerService, photographerCleanPerson, photographerCleanStatus, photographerDayText, photographerNote, photographerShownName }, { testAsync });
 galleryLogicTests({ GALLERY_LIMITS, createGalleryService, galleryCleanAlbum, galleryDay, galleryDayText, galleryDetails, galleryPhotoPath, galleryToday }, { testAsync });
+photoFileLogicTests({ PHOTO_LIMITS, photoJpeg, photoSizeText, photoSmallSize }, { testAsync });
+photoUploadLogicTests({ UPLOAD_LIMITS, createPhotoUploader, uploadPut }, { testAsync });
 (async () => {
   const records = [];
   for (const item of tests) {
