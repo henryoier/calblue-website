@@ -956,6 +956,24 @@ def serve_handler(handler, port):
     return started
 
 
+DRIVE_STARTED = []
+
+
+def drive_stand_in():
+    """The stand-in for the Drive API, started once in a run: the addresses it listens on."""
+    if not DRIVE_STARTED:
+        DRIVE_STARTED.extend(serve_handler(DriveStandIn, 9002) or ["nowhere"])
+    return DRIVE_STARTED
+
+
+def run_importer(c, secret, *arguments):
+    """The importer as its workflow runs it, pointed at this run's database and at the stand-in: (exit code, what it printed)."""
+    done = subprocess.run([sys.executable, "-B", "scripts/import_gallery_photos.py", "--database", c.facts["api"], "--database-key", c.facts["key"],
+                           "--drive", "http://127.0.0.1:9002/drive/v3", *arguments], cwd=str(ROOT), capture_output=True, text=True, timeout=300,
+                          env={**os.environ, "GALLERY_IMPORT_TOKEN": secret, "GOOGLE_DRIVE_API_KEY": DRIVE_KEY})
+    return done.returncode, (done.stdout + done.stderr).strip()
+
+
 def start_store(facts):
     """Find a store that takes signed links as S3 does, put the bucket's two addresses in front of
     it, and give the database the bucket and its key."""
@@ -6032,6 +6050,57 @@ def tutorial_journey(c):
         r.note("the album's address: " + v.js("return location.pathname + location.search"))
     r.step("In Chinese: the album on the public gallery, and its own page", v, on_the_site, full=True)
 
+    if FEATURES["imports_new_album"] and FEATURES["importer"]:
+        def from_drive():
+            # A second album, from a folder's link in the form of a new album. Its details are typed: the game of the
+            # tutorial's first album has its album already. The folder holds three invented photos.
+            files = upload_files(r.out.parent / "e2e-work" / "upload-tutorial")[:3]
+            folder, played = "E2EFOLDER_tutorial_0007", day + datetime.timedelta(days=1)
+            DRIVE_FOLDERS[folder] = [{"id": f"E2EFILE_t_photo_{index:05d}", "name": file["name"], "mimeType": "image/png" if file["name"].endswith(".png") else "image/jpeg",
+                                      "bytes": file["bytes"]} for index, file in enumerate(files, 1)]
+            drive_stand_in()
+            secret = "e2e-importer-token-" + os.urandom(18).hex()
+            c.sql(f"insert into public.gallery_importer (token_hash) values (encode(sha256(convert_to('{secret}', 'UTF8')), 'hex'))")
+            m.get(APP + "?lang=zh#/photos")
+            m.reload()
+            m.wait("return Boolean(document.querySelector('[data-album-action=\"new\"]')) && document.querySelector('[data-albums-body]')?.getAttribute('aria-busy') === 'false'", 30,
+                   "the Photos page with its albums")
+            time.sleep(1)
+            m.click('[data-album-action="new"]')
+            m.wait("return Boolean(document.querySelector('[data-album-form=\"new\"] [name=\"drive\"]'))", 20, "the form of a new album, with the field for a Drive folder")
+            m.type("#album-title", "CalBlue vs Invented Rovers")
+            m.set_value("#album-day", str(played))
+            m.type('[data-album-form] [name="drive"]', f"https://drive.google.com/drive/folders/{folder}?usp=sharing")
+            chinese(m, m.js("return document.querySelector('[data-album-form]').innerText"))
+            picture(m, "21-drive-form", "[data-album-details]")
+            m.click('[data-album-form] button[type="submit"]')
+            where = m.wait("return /^#\\/photos\\/[0-9a-f-]{36}$/.test(location.hash) && document.querySelector('[data-album-drive-state]')?.dataset.albumDriveState === 'queued'"
+                           " ? location.hash : ''", 30, "the new album's own page, saying that its photos are waiting to start")
+            second = where.rsplit("/", 1)[1]
+            chinese(m, m.js("return document.querySelector('#app').innerText"))
+            picture(m, "22-drive-waiting")
+            code, said = run_importer(c, secret)
+            r.check(code == 0, "the importer should end without an error: " + said[-200:])
+            m.js("document.querySelector('[data-album-action=\"drive-refresh\"]')?.click()")
+            m.wait("return document.querySelector('[data-album-drive-state]')?.dataset.albumDriveState === 'done'"
+                   " && [...document.querySelectorAll('[data-album-photos] img')].length === 3 && [...document.querySelectorAll('[data-album-photos] img')].every((i) => i.complete && i.naturalWidth > 0)",
+                   40, "the album with the folder's three photos")
+            said = m.js("return [...document.querySelectorAll('[data-album-drive-line]')].map((p) => p.textContent).join(' / ')")
+            r.note("the album's page says: " + said)
+            r.check(said == "从 Google Drive 导入：完成，已添加 3 张照片。", "the Chinese page should say that the three photos were added")
+            chinese(m, m.js("return document.querySelector('#app').innerText"))
+            clear_bar(c, m)
+            picture(m, "23-drive-done", "[data-album-add]")
+            # The second album goes again, with its photos, and importing is switched off as it was.
+            folder_of = c.sql(f"select slug from public.gallery_albums where id = '{second}'")
+            for name in store_names(f"gallery/{folder_of}/"):
+                store_ask("DELETE", f"/{STORE['bucket']}/{name}")
+            c.sql(f"delete from public.gallery_photos where album_id = '{second}'; delete from public.gallery_albums where id = '{second}'; delete from public.gallery_importer;")
+            left = c.sql("select (select count(*) from public.gallery_imports) || ' imports, ' || (select count(*) from public.gallery_importer) || ' token'")
+            r.check(left == "0 imports, 0 token" and not store_names(f"gallery/{folder_of}/"), "the second album should leave nothing behind: " + left)
+            m.get(APP + "?lang=zh#/photos")
+        r.step("In Chinese: a new album from a Google Drive folder's link; its page says the photos are coming, and then has them", m, from_drive, full=True)
+
     def as_before():
         # The tutorial leaves nothing behind: the album, its photos and files, the role and the request go, and the phones read English again.
         for name in store_names(f"gallery/{slug}/"):
@@ -6502,7 +6571,7 @@ def photographers_journey(c):
                     if not token:
                         raise RuntimeError("the photographer's session was not found in the browser's storage")
                     kit.update(mine={"apikey": key, "Authorization": "Bearer " + token}, api=c.facts["api"] + "/rest/v1/rpc/", files=uploaded["files"],
-                               secret="e2e-importer-token-" + os.urandom(18).hex(), outputs=[], started=serve_handler(DriveStandIn, 9002))
+                               secret="e2e-importer-token-" + os.urandom(18).hex(), outputs=[], started=drive_stand_in())
                     return kit
 
                 def drive_folder(folder, tag):
@@ -6521,12 +6590,9 @@ def photographers_journey(c):
                 def importer(*arguments):
                     """The importer as its workflow runs it, pointed at this run's database and at the stand-in."""
                     k = import_kit()
-                    done = subprocess.run([sys.executable, "-B", "scripts/import_gallery_photos.py", "--database", c.facts["api"], "--database-key", key,
-                                           "--drive", "http://127.0.0.1:9002/drive/v3", *arguments], cwd=str(ROOT), capture_output=True, text=True, timeout=300,
-                                          env={**os.environ, "GALLERY_IMPORT_TOKEN": k["secret"], "GOOGLE_DRIVE_API_KEY": DRIVE_KEY})
-                    said = (done.stdout + done.stderr).strip()
+                    code, said = run_importer(c, k["secret"], *arguments)
                     k["outputs"].append(said)
-                    return done.returncode, said
+                    return code, said
 
                 def ask(name, body, who=None):
                     k = import_kit()
