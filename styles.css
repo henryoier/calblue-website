@@ -351,6 +351,14 @@ footer { padding: 72px 0 24px; color: white; background: #04112a; }
 .album-hero-swpl-legends-sc h1,
 .album-hero-abronzino-south-san-francisco-ac h1,
 .album-hero-nccsf-hunters h1 { font-size: clamp(50px, 7vw, 100px); }
+/* The page of an album a photographer added: its title is typed, and may be long. */
+.album-hero-any h1 { font-size: clamp(40px, 6.4vw, 88px); line-height: .95; overflow-wrap: anywhere; }
+.album-credit[hidden], .album-message[hidden] { display: none; }
+.album-message { margin: 0 0 24px; color: var(--muted); font-size: 17px; line-height: 1.6; }
+/* A page with no album to show says why, and does not speak of photos. */
+[data-album-state="missing"] .gallery-heading, [data-album-state="failed"] .gallery-heading,
+[data-album-state="missing"] .album-footer-note > span, [data-album-state="failed"] .album-footer-note > span { display: none; }
+.album-card-credit { text-align: right; }
 .album-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 22px; margin-top: 30px; }
 .album-actions .text-link { color: white; }
 .album-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
