@@ -5,7 +5,7 @@ name: Import gallery photos
 #
 # Every ten minutes it asks the database whether an import waits, as any visitor could ask. Only
 # when one does, it installs what reads pictures and runs scripts/import_gallery_photos.py with
-# the two secrets the importer needs. No step can fail the run: a failed run emails the owner,
+# the secrets the importer needs. No step can fail the run: a failed run emails the owner,
 # and an import that was not finished is taken up again by a later run.
 
 on:
@@ -48,5 +48,6 @@ jobs:
         if: steps.waiting.outputs.waiting == 'true'
         env:
           GALLERY_IMPORT_TOKEN: ${{ secrets.GALLERY_IMPORT_TOKEN }}
+          GOOGLE_DRIVE_SERVICE_ACCOUNT: ${{ secrets.GOOGLE_DRIVE_SERVICE_ACCOUNT }}
           GOOGLE_DRIVE_API_KEY: ${{ secrets.GOOGLE_DRIVE_API_KEY }}
         run: python3 -B scripts/import_gallery_photos.py || echo "::warning::An import did not finish. A later run takes it up again."
