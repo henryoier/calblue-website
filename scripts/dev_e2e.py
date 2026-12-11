@@ -120,6 +120,7 @@ FEATURES = {
     "delete_cancelled": _has("app/views/pickup.js", 'act("delete", "Delete game")'),   # a cancelled session can be deleted
     "archive_deleted": _has("app/views/pickup.js", "kept as archived"),              # ... and deleting archives it (0017): kept, shown to nobody
     "photographers": _has("app/config.js", "PHOTOGRAPHERS_ENABLED"),                 # the photographer role (0018): asked for, approved or given
+    "albums": _has("app/js/gallery.js", "createGalleryService"),                     # the albums on the Photos page (0019): created, changed, published
 }
 # The words of the list's link for someone with no name yet, in Chinese.
 GO_ZH = "报名" if FEATURES["sessions_first"] else "填上你的名字"
@@ -568,6 +569,9 @@ def build_site(target, key, sessions_on, passwords_on=False):
         changes.append((r"export const PROFILE_REQUIRED_ENABLED = (?:false|true);", "export const PROFILE_REQUIRED_ENABLED = false;"))
     if FEATURES["account_lists"]:
         changes.append((r"export const ACCOUNT_LISTS_ENABLED = (?:false|true);", "export const ACCOUNT_LISTS_ENABLED = false;"))
+    if FEATURES["albums"]:
+        # The photos come from a folder of this copy, never from the club's bucket: no real photo is drawn, or kept in a picture.
+        changes.append((r'export const MEDIA_BASE_URL = "[^"]*";', 'export const MEDIA_BASE_URL = "http://localhost:8080/e2e-media";'))
     for pattern, replacement in changes:
         text, count = re.subn(pattern, lambda _match, value=replacement: value, text)
         if count != 1:
@@ -5389,6 +5393,17 @@ def lists_journey(c):
     lists_rule(c, False)
 
 
+# A small picture that stands for every photo: a blue field with a ring. 96 by 64, as an album's cover is drawn.
+E2E_PHOTO = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA0JCgsKCA0LCgsODg0PEyAVExISEyccHhcgLikxMC4pLSwzOko+MzZGNywtQFdBRkxOUlNSMj5aYVpQYEpRUk//2wBDAQ4ODhMREyYVFSZPNS01T09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0//wAARCABAAGADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDiVqRajWpFr0jlQ8VItRipFplD1qQVGtSCqKQ8VItRipFpjQ8VIKjFSCqKHinrTBT1plI5lakWo1qRawOZDxUi1GKkWmUXtK0661W9S0s03SNySeiDuSewrpTp/hjRAqapPLqF5jbLDbt8qNk56Y6YxgnPfHo3TGGieCJtTRF+2X8hgilXO5F5HXjH3WPHfbnpxyoqNZt66FrQ66OHwhqjeVbvcaZKAdrSt8rHHckkcY9VzmsfVtIvNHuVhu1X5hlJEOVb1wfb/PaswV11iw1nwbdW8qK1zpg3xSvnhOuM/RWGOn3fTh6w1voUtTmBUgqMVIK3AeKetMFPWmUjmVqRajWpFrA5kPFSLUYqRaZR2Nuh1b4dtBCVEumTGRk3All5JPbHDt652H8OVFXdB1efRdRW7gVXGNkiN/GpxkZ7dBz7fhW+bPwxrYWW1vV0m5YbpYZOYxyc4zgdSMYPQdBziE+Ru+xe5ywrrdGQ6b4N1O/lK4vh5MSFgM9VyP8AvpuMfw02PSfDOmN5uoaut/wSkVuOuB0O0n1GORWZretSaxLDiBLe3gXbDCnIUcZ5wPQfTApt+00WxS0M4VIKjFSCtwHinrTBT1plI5lakWo1qRawOZDxUi1GKkWmUPWpBUa1IKopDxUi1GKkWmNDxUgqMVIKooeKetMFPWmUj//Z"
+
+
+def e2e_photo(c, slug, number):
+    """Put the stand-in picture where the app looks for a photo's small copy."""
+    target = c.report.out.parent / "e2e-work" / "site" / "e2e-media" / "gallery" / slug / "thumb" / f"{int(number):03d}.jpg"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(base64.b64decode(E2E_PHOTO))
+
+
 def photographers_rule(c, on):
     """Switch the photographers' pages of the first copy on or off. The tree ships them off until a
     photographer has something to do. The copy is served from disk and never cached, so a page that
@@ -5509,6 +5524,173 @@ def photographers_journey(c):
         r.note("after Refresh my access, the menu: " + " · ".join(m.js(MENU_JS)))
         r.check(standing() == "photographer", "after refreshing access the page should still say photographer")
     r.step("The member opens Photos again: a photographer at once; Refresh my access puts Photos into the menu", m, holder, full=True)
+
+    if FEATURES["albums"]:
+        day = datetime.date.today() - datetime.timedelta(days=5)
+        slug = f"{day}-saturday-game-invented-united"
+        own = "[data-albums-own] [data-album]"
+        key = c.facts["key"]
+        headers = {"apikey": key, "Authorization": "Bearer " + key}
+        # What the database holds beside the albums of before: "folder | title | competition | day | state | photos | whose".
+        album_sql = ("select coalesce(string_agg(a.slug || ' | ' || a.title || ' | ' || coalesce(a.competition, 'no competition') || ' | ' || a.played_on"
+                     " || ' | ' || case when a.published_at is null then 'draft' else 'published' end"
+                     " || ' | ' || (select count(*) from public.gallery_photos p where p.album_id = a.id) || ' photos | by '"
+                     " || coalesce((select email from public.profiles where id = a.created_by), 'nobody'), ' ;; '), 'none')"
+                     " from public.gallery_albums a where not a.legacy")
+        logged_sql = "select coalesce(string_agg(action, ',' order by id), 'nothing') from public.audit_log where table_name = 'gallery_albums'"
+
+        def public_list():
+            status, text = fetch(c.facts["api"] + "/rest/v1/rpc/list_gallery_albums", "POST", {}, headers)
+            albums = json.loads(text) if isinstance(text, str) else text
+            return status, albums if isinstance(albums, list) else []
+        card_words = lambda phone: phone.js("return [...document.querySelectorAll(arguments[0])].map((li) => li.innerText.replace(/\\s+/g, ' ').trim())", own)
+
+        def albums_listed():
+            for row in c.sql("select slug || '|' || cover_number from public.gallery_albums where legacy").splitlines():
+                e2e_photo(c, *row.split("|"))
+            m.reload()
+            m.wait("return document.querySelector('[data-albums-body]')?.getAttribute('aria-busy') === 'false' && Boolean(document.querySelector('[data-albums-others]'))", 30,
+                   "the albums on the Photos page")
+            r.note("the page says: " + m.js(PAGE_JS))
+            r.check("Uploading photos is not on this page yet." in m.js(PAGE_JS), "the page should say that uploading is still to come")
+            r.note("under “Yours to change”: " + (m.text("[data-albums-none]") or "(albums)"))
+            r.check(m.text("[data-albums-none]") == 'You have no album yet. "New album" starts one.', "a photographer without an album should read how to start one")
+            others = m.js("return [...document.querySelectorAll('[data-albums-others] [data-album]')].map((li) => li.querySelector('h4').textContent + ' / ' + li.querySelector('[data-album-count]').textContent)")
+            r.note(f"“On the site”: {len(others)} albums; the first three: " + " · ".join(others[:3]))
+            r.check(len(others) == 19 and not m.exists("[data-albums-others] button"), "the nineteen albums of before should be listed, with nothing to press")
+            drawn = m.wait("const i = document.querySelector('[data-albums-others] img.app-albums-cover'); return i && i.complete && i.naturalWidth > 0 ? i.getAttribute('src') : ''", 20,
+                           "the first album's cover to be drawn")
+            r.note("the first cover comes from " + drawn)
+            r.check(drawn.startswith("http://localhost:8080/e2e-media/gallery/") and "/thumb/" in drawn, "the cover should be the chosen photo's small copy")
+            status, albums = public_list()
+            r.note(f"asked directly as a visitor, the public list: HTTP {status}, {len(albums)} albums, {sum(a.get('photos', 0) for a in albums)} photos")
+            r.check(status == 200 and len(albums) == 19 and sum(a.get("photos", 0) for a in albums) == 1951, "a visitor should be given the nineteen albums and their 1,951 photos")
+            scroll_settled(m)
+            m.shot(r.out / "albums-list.png")
+        r.step("The photographer's Photos page holds the albums: none of their own yet, and the nineteen of the site", m, albums_listed, full=True)
+
+        def album_created():
+            m.click('[data-album-action="new"]')
+            m.find("[data-album-form]")
+            fine, said = act(c, m, lambda: m.click('[data-album-form] button[type="submit"]'))
+            r.check(not fine and said == "Give the album a title of up to 120 characters.", "an album without a title should be refused at its field: " + str(said))
+            r.check(c.sql(album_sql) == "none", "a refused form should create nothing")
+            marked = m.js("return [...document.querySelectorAll('[data-album-form] [aria-invalid=\"true\"]')].map((f) => f.name).join(',')")
+            r.check(marked == "title", "the field that is wrong should be marked, and no other: " + marked)
+            clear_bar(c, m)
+            m.type("#album-title", "Saturday game, Invented United")
+            m.js("const f = document.querySelector('#album-day'); f.value = arguments[0]; f.dispatchEvent(new Event('input', { bubbles: true }));"
+                 " f.dispatchEvent(new Event('change', { bubbles: true }));", str(day))
+            m.type("#album-competition", "Invented winter league")
+            limits = m.js("const f = document.querySelector('#album-day'); return f.getAttribute('min') + ' to ' + f.getAttribute('max') + ', holds ' + f.value")
+            r.note("the day can be " + limits)
+            scroll_settled(m)
+            m.shot(r.out / "albums-form.png")
+            fine, said = act(c, m, lambda: m.click('[data-album-form] button[type="submit"]'))
+            r.check(fine and said == "The album was created. It is a draft.", "the page did not confirm the new album: " + str(said))
+            m.wait("return document.querySelectorAll(arguments[0]).length === 1 && !document.querySelector('[data-album-form]')", 20, "the new album's card, and the form closed", args=(own,))
+            r.note("the card: " + " / ".join(card_words(m)))
+            held = c.sql(album_sql)
+            r.note("in the database: " + held)
+            r.check(held == f"{slug} | Saturday game, Invented United | Invented winter league | {day} | draft | 0 photos | by {MEMBER}",
+                    "the album should be a draft of the photographer's own, in a folder named by its day and title")
+            r.check(m.text(own + " [data-album-empty]") == "It can be published once it has a photo." and not m.exists(own + ' [data-album-action="publish"]'),
+                    "an album without a photo should not be offered for publishing")
+            status, albums = public_list()
+            r.check(len(albums) == 19, "a draft should not be in the public list")
+        r.step("New album: a form without a title is refused at its field; then the album is created, as a draft", m, album_created, full=True)
+
+        def album_changed():
+            clear_bar(c, m)
+            m.click(own + ' [data-album-action="edit"]')
+            m.find('[data-album-form="edit"]')
+            r.note("the form holds: " + m.js("const f = document.querySelector('[data-album-form]'); return ['title', 'played_on', 'competition'].map((n) => f.elements.namedItem(n).value).join(' | ')"))
+            m.type("#album-title", "Saturday game: CalBlue vs Invented United")
+            fine, said = act(c, m, lambda: m.click('[data-album-form] button[type="submit"]'))
+            r.check(fine and said == "The album was saved.", "the page did not confirm the change: " + str(said))
+            held = c.sql(album_sql)
+            r.note("in the database: " + held + "; in the audit log: " + c.sql(logged_sql))
+            r.check(held.startswith(f"{slug} | Saturday game: CalBlue vs Invented United | "), "the title should change and the folder stay")
+            r.check(c.sql(logged_sql) == "update", "the audit log should hold the change, and not the creation")
+        r.step("Edit: the title changes; the album's folder stays", m, album_changed, full=True)
+
+        def album_published():
+            # The upload is the next step of the work. Until then the test writes what it will write: two photos that arrived.
+            c.sql("insert into public.gallery_photos (album_id, number, status, uploaded_by) select a.id, n, 'ready', a.created_by"
+                  " from public.gallery_albums a, generate_series(1, 2) n where a.slug = '" + slug + "'")
+            c.sql("update public.gallery_albums set next_number = 3 where slug = '" + slug + "'")
+            for number in (1, 2):
+                e2e_photo(c, slug, number)
+            m.reload()
+            m.wait("return document.querySelector(arguments[0] + ' [data-album-count]')?.textContent === '2 photos'", 30, "the album with its two photos", args=(own,))
+            drawn = m.wait("const i = document.querySelector(arguments[0] + ' img.app-albums-cover'); return i && i.complete && i.naturalWidth > 0 ? i.getAttribute('src') : ''", 20,
+                           "the album's cover to be drawn", args=(own,))
+            r.note("the card: " + " / ".join(card_words(m)) + "; its cover comes from " + drawn)
+            r.check(drawn == f"http://localhost:8080/e2e-media/gallery/{slug}/thumb/001.jpg", "the cover should be the album's first photo")
+            m.click(own + ' [data-album-action="publish"]')
+            asked = m.wait("return document.querySelector('[data-album-confirm=\"publish\"] p')?.textContent || ''", 10, "the question before publishing")
+            r.note("the page asks: " + asked)
+            r.check(c.sql(album_sql).count("| draft |") == 1, "asking should publish nothing yet")
+            scroll_settled(m)
+            m.shot(r.out / "albums-question.png")
+            fine, said = act(c, m, lambda: m.click('[data-album-action="confirm"]'))
+            r.check(fine and said == "The album is published.", "the page did not confirm the publication: " + str(said))
+            r.note("the card now: " + " / ".join(card_words(m)) + "; in the database: " + c.sql(album_sql))
+            r.check(c.sql(album_sql).count("| published | 2 photos |") == 1, "the database should hold the album as published")
+            status, albums = public_list()
+            first = albums[0] if albums else {}
+            r.note(f"asked directly as a visitor: HTTP {status}, {len(albums)} albums; the first: {first.get('slug')} / {first.get('title')} / {first.get('photos')} photos / cover {first.get('cover')}")
+            r.check(len(albums) == 20 and first.get("slug") == slug and first.get("photos") == 2 and first.get("cover") == 1 and first.get("legacy") is False,
+                    "a visitor should now be given the album, first in the list")
+            status, text = fetch(c.facts["api"] + "/rest/v1/rpc/gallery_album", "POST", {"p_slug": slug}, headers)
+            one = json.loads(text) if isinstance(text, str) else text
+            r.note(f"and the album itself: HTTP {status}, photo numbers {one.get('numbers') if isinstance(one, dict) else one}")
+            r.check(status == 200 and isinstance(one, dict) and one.get("numbers") == [1, 2], "a visitor should be given the numbers of the album's photos")
+            status, text = fetch(c.facts["api"] + "/rest/v1/rpc/list_gallery_albums_to_manage", "POST", {}, headers)
+            r.note(f"a visitor asking for the photographers' list: HTTP {status}")
+            r.check(status in (401, 403), "a visitor should not be given the photographers' list")
+        r.step("Two photos arrive (written by the test, as the upload will); the photographer publishes the album, after a question; a visitor's list has it first", m, album_published, full=True)
+
+        def album_taken_down():
+            nav(c, b, "#/photos")
+            b.wait("return document.querySelector(arguments[0])?.dataset.albumState === 'published'", 30, "the photographer's album on the admin's Photos page", args=(own,))
+            r.note("the admin's page says: " + b.js(PAGE_JS))
+            r.note("the admin's card: " + " / ".join(card_words(b)))
+            r.check(b.exists(own + ' [data-album-action="takedown"]') and b.exists(own + ' [data-album-action="edit"]'), "an admin should be able to change and take down a photographer's album")
+            b.click(own + ' [data-album-action="takedown"]')
+            asked = b.wait("return document.querySelector('[data-album-confirm=\"takedown\"] p')?.textContent || ''", 10, "the question before taking down")
+            r.note("the page asks: " + asked)
+            fine, said = act(c, b, lambda: b.click('[data-album-action="confirm"]'))
+            r.check(fine and said == "The album was taken down. It is a draft again.", "the page did not confirm that the album was taken down: " + str(said))
+            r.check(c.sql(album_sql).count("| draft | 2 photos |") == 1, "the database should hold the album as a draft again, with its photos")
+            status, albums = public_list()
+            r.note(f"asked directly as a visitor: {len(albums)} albums; in the audit log: " + c.sql(logged_sql))
+            r.check(len(albums) == 19, "a visitor should not be given an album that was taken down")
+            clear_bar(c, b)
+            b.click("[data-photos-admin]")
+            b.wait("return Boolean(document.querySelector('[data-photographer-holder]'))", 25, "the Photographers page, back from the admin's Photos page")
+        r.step("The admin finds the album on their own Photos page and takes it down: a draft again, gone from a visitor's list, its photos kept", b, album_taken_down, full=True)
+
+        def album_deleted():
+            m.reload()
+            m.wait("return document.querySelector(arguments[0])?.dataset.albumState === 'draft'", 30, "the album as a draft on the photographer's page", args=(own,))
+            r.check(not m.exists(own + ' [data-album-action="delete"]'), "an album with photos should not be offered for deleting")
+            # Deleting a photo comes with the upload. Until then the test removes the two rows, as that will.
+            c.sql("delete from public.gallery_photos p using public.gallery_albums a where a.id = p.album_id and a.slug = '" + slug + "'")
+            m.reload()
+            m.wait("return document.querySelector(arguments[0] + ' [data-album-count]')?.textContent === 'No photos yet'", 30, "the album without photos", args=(own,))
+            clear_bar(c, m)
+            m.click(own + ' [data-album-action="delete"]')
+            asked = m.wait("return document.querySelector('[data-album-confirm=\"delete\"] p')?.textContent || ''", 10, "the question before deleting")
+            r.note("the page asks: " + asked)
+            fine, said = act(c, m, lambda: m.click('[data-album-action="confirm"]'))
+            r.check(fine and said == "The album was deleted.", "the page did not confirm that the album was deleted: " + str(said))
+            m.wait("return Boolean(document.querySelector('[data-albums-none]'))", 20, "no album of the photographer's own")
+            left = c.sql(album_sql) + "; albums of before: " + c.sql("select count(*) || ' with ' || (select count(*) from public.gallery_photos) || ' photos' from public.gallery_albums where legacy")
+            r.note("in the database: " + left + "; in the audit log: " + c.sql(logged_sql))
+            r.check(left == "none; albums of before: 19 with 1951 photos", "the gallery should be as it was before the journey")
+            r.check(c.sql(logged_sql) == "update,update,update,delete", "the audit log should hold the change, the publication, the taking down and the deletion")
+        r.step("Without its photos the album can be deleted; the photographer deletes it, after a question: the gallery is as it was", m, album_deleted, full=True)
 
     def removes():
         fine, said = act(c, b, lambda: b.click("[data-photographer-remove]"))
