@@ -111,10 +111,10 @@ class GalleryUploadsArtifactTest(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(hashlib.sha256((ROOT / "supabase/migrations" / name).read_bytes()).hexdigest(), digest)
 
-    def test_generator_and_linter_agree_on_twenty_migrations(self):
+    def test_generator_and_linter_agree_on_twenty_one_migrations(self):
         generated = build_migrations.build()
         self.assertEqual(tuple(generated), check_sql.LANDED_TARGETS)
-        self.assertEqual(len(generated), 20)
+        self.assertEqual(len(generated), 21)
         self.assertEqual(generated[NAME], self.sql)
         self.assertEqual(build_migrations.PLAN[NAME][1], [27])
         self.assertEqual(check_sql.check_migrations(generated), [])
@@ -393,7 +393,7 @@ class GalleryUploadsArtifactTest(unittest.TestCase):
         self.assertNotRegex(guide, r"[0-9a-f]{32}\.r2\.cloudflarestorage\.com")
         self.assertIn("(migrations/0020_gallery_uploads.sql)", index)
         self.assertIn("0020-gallery-uploads.md", index)
-        self.assertTrue(re.search(r"\*\*0001 through 0020\*\*", index))
+        self.assertTrue(re.search(r"\*\*0001 through 0021\*\*", index))
 
 
 if __name__ == "__main__":

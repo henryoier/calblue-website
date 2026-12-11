@@ -39,8 +39,9 @@ ARCHIVED = "0017_archived_sessions.sql"
 PHOTOGRAPHERS = "0018_photographers.sql"
 GALLERY = "0019_gallery_albums.sql"
 UPLOADS = "0020_gallery_uploads.sql"
+REMOVAL = "0021_gallery_removal.sql"
 LANDED_TARGETS = (CORE, MONEY, POLICIES, VERIFICATION, PICKUP, SESSIONS, LEAGUE, PRESETS, BIRTH, DETAILS, OUTSIDE, OPPONENT, NAMES,
-                  REPORT, TEMPLATE, DELETED, ARCHIVED, PHOTOGRAPHERS, GALLERY, UPLOADS)
+                  REPORT, TEMPLATE, DELETED, ARCHIVED, PHOTOGRAPHERS, GALLERY, UPLOADS, REMOVAL)
 CORE_TABLES = {
     "profiles", "players", "venues", "clubs", "teams", "competitions",
     "games", "role_grants", "competition_registrations", "game_registrations",
@@ -1690,6 +1691,174 @@ def upload_checks(scan, problems):
         problems.append(f"{UPLOADS}: installing must set no bucket and no key")
 
 
+# 0021: removing a photo, and an album's photo credit. Two helpers (the second signs, and reads
+# the bucket's key), two calls for photographers, and four released functions replaced: the two
+# that draw an album gain its credit, saving an album takes one, and an album's photos say which
+# the caller may remove. One new state for a photo, one new column for an album, and the audit
+# trigger of an album's details drawn again with the credit in it.
+REMOVAL_CONTRACT = {
+    "helpers": {"gallery_album_credit(uuid)", "gallery_delete_url(text,integer,timestamptz)"},
+    "invoker": set(),
+    "calls": {"remove_gallery_photos(uuid,integer[])", "forget_gallery_photos(uuid,integer[])"},
+    "replaced": {"gallery_album_json(uuid)": "definer", "gallery_album_managed(uuid)": "definer",
+                 "save_gallery_album(uuid,timestamptz,jsonb)": "definer", "list_gallery_photos(uuid)": "definer"},
+    "ddl": (
+        r"alter table public\.gallery_photos drop constraint gallery_photos_status_check",
+        r"alter table public\.gallery_photos add constraint gallery_photos_status_check check \(status in \('pending','ready','removed'\)\)",
+        r"alter table public\.gallery_albums add column credit text check \(char_length\(credit\) between 1 and 120\)",
+        r"drop trigger audit_gallery_albums on public\.gallery_albums",
+        r"create trigger audit_gallery_albums after update on public\.gallery_albums for each row when "
+        r"\(\(old\.title, old\.competition, old\.played_on, old\.cover_number, old\.published_at, old\.credit\) is distinct from "
+        r"\(new\.title, new\.competition, new\.played_on, new\.cover_number, new\.published_at, new\.credit\)\) execute function public\.audit_row\(\)",
+    ),
+}
+
+
+def removal_checks(scan, problems):
+    """What 0021 must hold to: a photo is removed by whoever uploaded it or by an admin, and by
+    nobody else; it is hidden before its files are deleted, and the removal is written down; a
+    link deletes one photo's one object, for a short time; a published album keeps a photo; and
+    what was released keeps its rules where its body is replaced."""
+    bodies = {}
+    for start, end, statement in statements(scan):
+        function = matches(FUNCTION, statement)
+        if function:
+            bodies[function_signature(function[1], function[2], declaration=True)] = re.sub(
+                r"\s+", " ", scan.comments_removed[start:end])
+    forbidden = "then raise exception 'gallery_forbidden' using errcode = '42501'; end if;"
+    conflict = "then raise exception 'gallery_conflict' using errcode = 'P0001'; end if;"
+    caller = "if auth.uid() is null or public.is_photographer() is not true " + forbidden
+    signer, credit = "gallery_delete_url(text,integer,timestamptz)", "gallery_album_credit(uuid)"
+    remove, forget = "remove_gallery_photos(uuid,integer[])", "forget_gallery_photos(uuid,integer[])"
+    json, managed, save, listed = ("gallery_album_json(uuid)", "gallery_album_managed(uuid)", "save_gallery_album(uuid,timestamptz,jsonb)",
+                                   "list_gallery_photos(uuid)")
+    secret = "from vault.decrypted_secrets v where v.name = 'calblue_gallery_storage_secret'"
+    draft = "if not found or (album.published_at is null and public.gallery_editor(album.created_by) is not true) " + conflict
+    locked = "select a.* into album from public.gallery_albums a where a.id = p_album for update;"
+    named = ("or cardinality(p_numbers) not between 1 and 20 or exists (select 1 from unnest(p_numbers) as given(number) "
+             "where given.number is null or given.number not between 1 and 9999) "
+             "or (select count(distinct given.number) from unnest(p_numbers) as given(number)) <> cardinality(p_numbers) then raise exception 'gallery_invalid'")
+    rules = [
+        (signer, "select v.decrypted_secret into secret " + secret + ";", "must read the bucket's key from the Vault, by its name"),
+        (signer, "if settings.endpoint is null or secret is null or secret = '' then raise exception 'gallery_storage_missing'",
+         "must refuse while the bucket or its key is not set"),
+        (signer, "if p_object is null or p_object !~ '^gallery/[a-z0-9]+(-[a-z0-9]+)*/(thumb|full)/[0-9]{3,4}[.]jpg$' or p_seconds is null",
+         "must sign for a photo of the gallery, and nothing else in the bucket"),
+        (signer, "or p_seconds is null or p_seconds not between 1 and 3600 or p_at is null or not isfinite(p_at) then", "must sign for an hour at most"),
+        (signer, "|| '&X-Amz-SignedHeaders=host';", "must sign the bucket's address with the link, and no other header"),
+        (signer, "canonical := 'DELETE' || line || path || line || query || line || 'host:' || regexp_replace(settings.endpoint, '^https?://', '') || line "
+                 "|| line || 'host' || line || 'UNSIGNED-PAYLOAD';", "must sign a DELETE of that one object"),
+        (signer, "signing := public.gallery_hmac(convert_to('AWS4' || secret, 'UTF8'), convert_to(day, 'UTF8'));",
+         "must derive the signing key as Signature Version 4 says"),
+        (signer, "return settings.endpoint || path || '?' || query || '&X-Amz-Signature=' || encode(public.gallery_hmac(signing, convert_to(to_sign, 'UTF8')), 'hex');",
+         "must hand out the link with its signature, and nothing else"),
+        (credit, "select coalesce(a.credit, ( select string_agg(named.name, ', ' order by named.first_number)", "must give what the album says, or else the uploaders' names"),
+        (credit, "where p.album_id = a.id and p.status = 'ready' group by 1) named where named.name is not null))",
+         "must name only whoever uploaded a photo the album shows"),
+        (remove, caller, "must be for photographers and admins"),
+        (remove, locked, "must lock the album whose photos it hides"),
+        (remove, draft, "must not reach into somebody else's draft"),
+        (remove, named, "must take one to twenty numbers, each once"),
+        (remove, "where p.album_id = p_album and p.number = any(p_numbers) and p.status in ('ready','removed')) <> cardinality(p_numbers) " + conflict,
+         "must take only photos that are shown, or whose removal was started"),
+        (remove, "where p.album_id = p_album and p.number = any(p_numbers) and public.gallery_editor(p.uploaded_by) is not true) " + forbidden,
+         "must remove a photo only for whoever uploaded it, or an admin"),
+        (remove, "if album.published_at is not null and not exists (select 1 from public.gallery_photos p where p.album_id = p_album "
+                 "and p.status = 'ready' and p.number <> all(p_numbers)) then raise exception 'gallery_last_photo'", "must leave a published album a photo"),
+        (remove, "insert into public.audit_log (actor_id, action, table_name, row_id, before) select auth.uid(), 'delete', 'gallery_photos', "
+                 "p.album_id::text || '/' || p.number, to_jsonb(p) || jsonb_build_object('slug', album.slug) from public.gallery_photos p "
+                 "where p.album_id = p_album and p.number = any(p_numbers) and p.status = 'ready';", "must write down who removed which photo"),
+        (remove, "update public.gallery_photos p set status = 'removed' where p.album_id = p_album and p.number = any(p_numbers) and p.status = 'ready';",
+         "must hide the photos it was asked to remove, and no other"),
+        (remove, "if album.cover_number = any(p_numbers) then update public.gallery_albums a set cover_number = null, "
+                 "updated_at = greatest(clock_timestamp(), album.updated_at + interval '1 microsecond') where a.id = p_album; end if;",
+         "must let an album whose cover goes show its first photo, as a change of the album"),
+        (remove, "'full', public.gallery_delete_url(public.gallery_object(album.slug, given.number, 'full'), 900, moment),",
+         "must sign the deletion of the full-size copy, for fifteen minutes"),
+        (remove, "'thumb', public.gallery_delete_url(public.gallery_object(album.slug, given.number, 'thumb'), 900, moment)) order by given.number)",
+         "must sign the deletion of the small copy, for fifteen minutes"),
+        (forget, caller, "must be for photographers and admins"),
+        (forget, locked, "must lock the album whose rows it drops"),
+        (forget, draft, "must not reach into somebody else's draft"),
+        (forget, named, "must take one to twenty numbers, each once"),
+        (forget, "where p.album_id = p_album and p.number = any(p_numbers) and p.status = 'removed' and public.gallery_editor(p.uploaded_by)) "
+                 "<> cardinality(p_numbers) " + conflict, "must take only photos whose removal was started, from whoever may remove them"),
+        (forget, "delete from public.gallery_photos p where p.album_id = p_album and p.number = any(p_numbers) and p.status = 'removed' "
+                 "and public.gallery_editor(p.uploaded_by);", "must drop only rows whose removal was started"),
+        (json, "'photos', (select count(*) from public.gallery_photos p where p.album_id = a.id and p.status = 'ready')",
+         "must count the photos that are shown, and no other"),
+        (json, "'credit', public.gallery_album_credit(a.id),", "must say who the photos are by"),
+        (managed, "'can_edit', not a.legacy and public.gallery_editor(a.created_by), 'credit_written', a.credit)",
+         "must offer no change to an album of before, and say what credit was written by hand"),
+        (save, caller, "must be for photographers and admins"),
+        (save, "select a.* into previous from public.gallery_albums a where a.id = p_album for update;", "must lock the album it changes"),
+        (save, "if previous.legacy or public.gallery_editor(previous.created_by) is not true " + forbidden,
+         "must ask for the right to that album, and leave the albums of before alone"),
+        (save, "if previous.updated_at is distinct from p_expected_updated_at " + conflict, "must refuse an album that changed since the caller read it"),
+        (save, "values (candidate, new_title, new_competition, new_day, new_credit, auth.uid()) returning id into saved_id;",
+         "must create the album as the caller's own, unpublished"),
+        (save, "where a.created_by = auth.uid() and a.published_at is null) >= 20 then raise exception 'gallery_limit'",
+         "must hold a photographer to twenty drafts"),
+        (save, "where p.album_id = p_album and p.number = new_cover and p.status = 'ready') then raise exception 'gallery_invalid'",
+         "must take as cover only a photo of that album that is shown"),
+        (save, "if new_day > (now() at time zone 'America/Los_Angeles')::date + 1 then raise exception 'gallery_invalid'",
+         "must refuse a day that is still to come"),
+        (save, "where given.name not in ('title','competition','played_on','cover','credit'))", "must take the five details it knows, and no other"),
+        (save, "or char_length(new_credit) > 120 or new_credit ~ '[[:cntrl:]]' or day_text", "must hold a credit to 120 characters of plain text"),
+        (save, "credit = case when p_details ? 'credit' then new_credit else a.credit end,", "must leave the credit alone unless one is sent"),
+        (listed, caller, "must be for photographers and admins"),
+        (listed, draft.replace(" " + conflict, " then raise exception 'gallery_conflict'"), "must not show somebody else's draft"),
+        (listed, "'removable', public.gallery_editor(p.uploaded_by)) order by p.number) from public.gallery_photos p where p.album_id = p_album "
+                 "and p.status = 'ready'), '[]'::jsonb)", "must list the photos that are shown, and say which the caller may remove"),
+        (listed, "where p.album_id = p_album and p.status = 'removed' and public.gallery_editor(p.uploaded_by)), '[]'::jsonb));",
+         "must name an unfinished removal only to whoever may finish it"),
+    ]
+    for signature, needle, rule in rules:
+        if bodies.get(signature, "").count(needle) != 1:
+            problems.append(f"{REMOVAL}: {signature} {rule}")
+    # The caller, the album and the right to each photo are checked, in that order, before anything is written.
+    for signature in (remove, forget):
+        body = bodies.get(signature, "")
+        order = [body.find(needle) for needle in (caller, locked, draft)]
+        written = [found.start() for found in re.finditer(r"\b(?:insert into|update|delete from) public\.", body)]
+        if -1 not in order and (order != sorted(order) or not written or min(written) < order[-1]):
+            problems.append(f"{REMOVAL}: {signature} must check the caller and the album before it writes")
+    remove_body = bodies.get(remove, "")
+    right = remove_body.find("public.gallery_editor(p.uploaded_by) is not true) " + forbidden)
+    hidden = remove_body.find("update public.gallery_photos p set status = 'removed'")
+    if -1 not in (right, hidden) and not right < remove_body.find("raise exception 'gallery_last_photo'") < remove_body.find("insert into public.audit_log") < hidden:
+        problems.append(f"{REMOVAL}: {remove} must ask for the right to each photo, then leave a published album a photo, then write the removal down, then hide")
+    # The bucket's key is read by the signer alone; nothing writes to the log; everything runs as its owner.
+    for signature, text in bodies.items():
+        reads_key = "decrypted_secret" in text or "vault." in text or "public.gallery_storage " in text
+        if reads_key != (signature == signer):
+            problems.append(f"{REMOVAL}: {signature} must not read the bucket's key or its settings" if reads_key
+                            else f"{REMOVAL}: {signature} must read the bucket's key from the Vault")
+        if not re.search(r"\bsecurity definer set search_path = ''", text):
+            problems.append(f"{REMOVAL}: {signature} must run as its owner with an empty search path")
+        if re.search(r"\braise\s+(?:notice|warning|log|info|debug)\b", text):
+            problems.append(f"{REMOVAL}: {signature} must not write to the log")
+    # What each function writes, and nothing else.
+    writes = {remove: {"insert into public.audit_log": 1, "update public.gallery_photos": 1, "update public.gallery_albums": 1},
+              forget: {"delete from public.gallery_photos": 1},
+              save: {"insert into public.gallery_albums": 1, "update public.gallery_albums": 1}}
+    for signature, text in bodies.items():
+        found = {}
+        for verb, table in re.findall(r"\b(insert\s+into|update|delete\s+from)\s+(public\.[a-z_]+|vault\.[a-z_]+|auth\.[a-z_]+)", text):
+            key = re.sub(r"\s+", " ", verb) + " " + table
+            found[key] = found.get(key, 0) + 1
+        if found != writes.get(signature, {}):
+            problems.append(f"{REMOVAL}: {signature} writes in a way its contract does not name")
+    for signature in (credit, signer, json, managed, listed):
+        if " stable security definer " not in bodies.get(signature, ""):
+            problems.append(f"{REMOVAL}: {signature} reads; it must be STABLE")
+    # No photo is removed, and no credit written, while installing.
+    whole = re.sub(r"\s+", " ", scan.comments_removed)
+    outside = re.sub(r"\$\$.*?\$\$", "", whole)
+    if re.search(r"\b(?:insert\s+into|update|delete\s+from)\s+(?:public|vault|auth)\.", outside):
+        problems.append(f"{REMOVAL}: installing must change no row")
+
+
 def additive_checks(name, scan, problems, contract):
     """Bounded checks for a migration that adds functions for signed-in accounts to released tables.
 
@@ -2049,7 +2218,8 @@ def check_migrations(migrations, required_targets=LANDED_TARGETS):
                      else "archived sessions" if target == ARCHIVED
                      else "photographers" if target == PHOTOGRAPHERS
                      else "gallery albums" if target == GALLERY
-                     else "gallery uploads" if target == UPLOADS else target)
+                     else "gallery uploads" if target == UPLOADS
+                     else "gallery removal" if target == REMOVAL else target)
             problems.append(f"{target}: required {stage} migration is missing")
     seen, all_rls = set(), set()
     for name, sql in sorted(migrations.items()):
@@ -2134,6 +2304,9 @@ def check_migrations(migrations, required_targets=LANDED_TARGETS):
         if name == UPLOADS:
             additive_checks(name, scan, problems, UPLOAD_CONTRACT)
             upload_checks(scan, problems)
+        if name == REMOVAL:
+            additive_checks(name, scan, problems, REMOVAL_CONTRACT)
+            removal_checks(scan, problems)
     if POLICIES in migrations:
         for table in sorted(seen - all_rls):
             problems.append(f"{POLICIES}: public.{table} never has row-level security enabled")
