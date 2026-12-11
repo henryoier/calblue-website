@@ -26,7 +26,7 @@ race   Apply every migration, then make real simultaneous calls from separate co
 contract  Apply every migration, add a few sessions and accounts, and make every call a screen
        makes: signed out, as a member, as a parent and as an admin. Each real answer is then
        handed to the app's own code (app/js/sessions.js, fees.js, pickup.js, drafts.js, league.js, presets.js,
-       photographers.js), which refuses any
+       photographers.js, gallery.js), which refuses any
        answer that is not exactly what it expects. This is the only check that joins the two
        halves: the SQL checks never run the screens' code, and the screens' tests use invented
        answers. Needs Node as well as psql. The fixtures stay in the database afterwards.
@@ -174,7 +174,8 @@ CONTRACT_FUNCTIONS = ("list_sessions", "session_detail", "sign_up_for_session", 
                       "save_pickup_game", "link_league_player",
                       "list_session_presets", "save_session_preset", "delete_session_preset",
                       "photographer_status", "request_photographer", "list_photographers", "set_photographer",
-                      "decline_photographer_request")
+                      "decline_photographer_request",
+                      "list_gallery_albums_to_manage", "save_gallery_album", "set_gallery_album_published", "delete_gallery_album")
 CONTRACT_SIGNATURES = (
     "select replace(coalesce(json_object_agg(p.proname, coalesce(to_json(p.proargnames[1:p.pronargs]), '[]'::json)), "
     "'{}'::json)::text, E'\\n', '') from pg_catalog.pg_proc p join pg_catalog.pg_namespace n on n.oid = p.pronamespace "
@@ -182,7 +183,8 @@ CONTRACT_SIGNATURES = (
     + ",".join(f"'{name}'" for name in CONTRACT_FUNCTIONS) + "])")
 # The app modules the contract harness runs, in the order they are loaded.
 CONTRACT_SOURCES = ("app/js/sessions.js", "app/js/fees.js", "app/js/pickup.js", "app/js/device.js", "app/js/admins.js",
-                    "app/js/drafts.js", "app/js/league.js", "app/js/presets.js", "app/js/photographers.js")
+                    "app/js/drafts.js", "app/js/league.js", "app/js/presets.js", "app/js/photographers.js",
+                    "app/js/gallery.js")
 
 
 def contract_draft(today):
@@ -213,6 +215,10 @@ def contract_calls(today):
     written = lambda statement: (f"with written as ({statement}) select '{CONTRACT_MARK}' || "
                                  f"{one_line('row_to_json(written)')} from written")
     player = lambda number: race_id(1000 + number)
+    album, album_changed = contract_album(today)
+    # The caller's own album, read from the list a photographer may read: no API role reads the table.
+    own_album = ("(select listed.album from jsonb_array_elements(public.list_gallery_albums_to_manage() -> 'albums') listed(album) "
+                 "where listed.album ->> 'mine' = 'true') own")
     start, end = today - datetime.timedelta(days=40), today + datetime.timedelta(days=40)
     fee_columns = "id,name,competition_id,game_type,amount,effective_from,effective_to,created_at"
     sign_up = lambda number: answer(f"public.sign_up_for_session('{CONTRACT_OPEN}','{player(number)}')")
@@ -344,6 +350,19 @@ def contract_calls(today):
         ("photographer.approve", 31, admin, answer(f"public.set_photographer('{race_id(33)}', true)")),
         ("photographer.status.holder", 33, [], answer("public.photographer_status()")),
         ("photographer.list.after", 31, admin, answer("public.list_photographers()")),
+        # The gallery's albums (migration 0019), while Pat is a photographer. Pat reads the albums, creates one,
+        # changes its details, asks to take the draft down (it is one: the answer is the album, unchanged), reads
+        # the list again and deletes it. An album's id and version come from the list, as the app gets them.
+        ("gallery.list", 33, [], answer("public.list_gallery_albums_to_manage()")),
+        ("gallery.create", 33, [], answer(f"public.save_gallery_album(null, null, '{json.dumps(album)}'::jsonb)")),
+        ("gallery.save", 33, [], f"select '{CONTRACT_MARK}' || replace(public.save_gallery_album((own.album ->> 'id')::uuid, "
+                                 f"(own.album ->> 'updated_at')::timestamptz, '{json.dumps(album_changed)}'::jsonb)::text, E'\\n', '') "
+                                 f"from {own_album}"),
+        ("gallery.takedown", 33, [], f"select '{CONTRACT_MARK}' || replace(public.set_gallery_album_published((own.album ->> 'id')::uuid, "
+                                     f"(own.album ->> 'updated_at')::timestamptz, false)::text, E'\\n', '') from {own_album}"),
+        ("gallery.list.mine", 33, [], answer("public.list_gallery_albums_to_manage()")),
+        ("gallery.delete", 33, [], f"select '{CONTRACT_MARK}' || replace(to_json(public.delete_gallery_album((own.album ->> 'id')::uuid, "
+                                   f"(own.album ->> 'updated_at')::timestamptz))::text, E'\\n', '') from {own_album}"),
         ("photographer.request.second", 36, [], answer("public.request_photographer(null)")),
         ("photographer.decline", 31, admin, answer(f"public.decline_photographer_request('{race_id(36)}')")),
         ("photographer.status.declined", 36, [], answer("public.photographer_status()")),
@@ -355,14 +374,23 @@ def contract_calls(today):
     ]
 
 
+def contract_album(today):
+    """The details of the album the contract creates, and the details it then changes it to. Its day is in the past."""
+    day = str(today - datetime.timedelta(days=5))
+    return ({"title": "Contract album", "played_on": day, "competition": "Contract cup"},
+            {"title": "Contract album, second half", "played_on": str(today - datetime.timedelta(days=4)), "competition": ""})
+
+
 def contract_facts(today):
     player = lambda number: race_id(1000 + number)
+    album, album_changed = contract_album(today)
     fixture, details = contract_draft(today)
     noon = datetime.datetime.combine(today, datetime.time(12), tzinfo=datetime.timezone.utc)
     return {"draft_fixture": fixture, "draft_details": details, "now_ms": int(noon.timestamp() * 1000),"teams": CONTRACT_TEAMS, "black": CONTRACT_BLACK, "white": CONTRACT_WHITE, "phone": CONTRACT_PHONE,
             "name_1": race_id(3501), "name_2": race_id(3502), "kim": player(36), "picture": CONTRACT_PICTURE,
             "admin_account": race_id(31), "sam_account": race_id(32), "pat_account": race_id(33), "pat_chinese": "帕特",
             "kim_account": race_id(36),
+            "album_details": album, "album_changed": album_changed, "album_slug": album["played_on"] + "-contract-album",
             "open": CONTRACT_OPEN, "played": CONTRACT_PLAYED, "cancelled": CONTRACT_CANCELLED,
             "sam": player(32), "pat": player(33), "lee": player(34), "guest": player(35),
             "from": str(today - datetime.timedelta(days=40)), "to": str(today + datetime.timedelta(days=40))}

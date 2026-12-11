@@ -1,6 +1,8 @@
 // The Photos page: where the signed-in account stands with the photographer role, and asking for
-// it. Creating albums and uploading come to this page with the next steps.
+// it. For a photographer and for an admin it also holds the albums (views/albums.js). Uploading
+// comes to this page with the next step.
 // All wording here is new copy.
+import { albumsPanel } from "./albums.js";
 import { html, mount } from "../js/dom.js";
 import { createNotice } from "../js/notice.js";
 import { PHOTOGRAPHER_LIMITS, photographerDayText, photographerNote } from "../js/photographers.js";
@@ -18,17 +20,20 @@ function photosProblem(code) {
 }
 const WHAT = "Photographers add photos to the club's galleries: they create albums and upload the photos of a game.";
 
-export function photosView(mainEl, { service, context = {} } = {}) {
+export function photosView(mainEl, { service, gallery = null, mediaBase = "", context = {} } = {}) {
   mount(mainEl, html`
     <section class="app-sessions app-photos" aria-labelledby="photos-title">
       <header class="app-sessions-head"><h1 id="photos-title">Photos</h1></header>
       <p data-sessions-status role="status" aria-live="polite" tabindex="-1"></p>
       <div data-sessions-error class="app-error" role="alert" tabindex="-1" hidden></div>
       <div class="app-state" data-photos-standing aria-busy="true"></div>
+      <div data-photos-albums></div>
     </section>
   `);
   const section = mainEl.querySelector(".app-photos");
   const standing = section.querySelector("[data-photos-standing]");
+  const albumsHost = section.querySelector("[data-photos-albums]");
+  let stopAlbums = null;
   const notice = createNotice(section.querySelector("[data-sessions-status]"), section.querySelector("[data-sessions-error]"));
   const say = notice.say;
   const available = ["status", "request"].every((name) => typeof service?.[name] === "function");
@@ -42,7 +47,8 @@ export function photosView(mainEl, { service, context = {} } = {}) {
   const signal = () => { const controller = new AbortController(); controllers.add(controller); return controller.signal; };
 
   function controls() {
-    for (const control of section.querySelectorAll("button, input")) control.disabled = busy || !available;
+    // The albums look after their own buttons.
+    for (const control of standing.querySelectorAll("button, input")) control.disabled = busy || !available;
     standing.setAttribute("aria-busy", busy ? "true" : "false");
   }
   function render() {
@@ -53,7 +59,8 @@ export function photosView(mainEl, { service, context = {} } = {}) {
         <p data-photos-state="${status.photographer ? "photographer" : "admin"}"><strong>${status.photographer
           ? "You are a photographer." : "As an admin you can do what photographers do."}</strong></p>
         <p>${WHAT}</p>
-        <p class="app-muted" data-photos-soon>Creating albums and uploading are not on this page yet. They are being built.</p>
+        <p class="app-muted" data-photos-soon>${gallery ? "Uploading photos is not on this page yet. It is being built."
+          : "Creating albums and uploading are not on this page yet. They are being built."}</p>
         ${status.admin ? html`<p><a href="#/admin/photographers" data-photos-admin>Photographers: who asked, and who is one</a></p>` : null}`);
     } else if (status.request === "pending") {
       mount(standing, html`
@@ -76,6 +83,10 @@ export function photosView(mainEl, { service, context = {} } = {}) {
         </form>`);
     }
     controls();
+    // The albums are for whoever may do what photographers do. They are drawn once, and taken away with the right.
+    const wanted = Boolean(status?.allowed && gallery);
+    if (wanted && !stopAlbums) stopAlbums = albumsPanel(albumsHost, { service: gallery, say, context: { ...context, isCurrent: current }, mediaBase });
+    else if (!wanted && stopAlbums) { stopAlbums(); stopAlbums = null; mount(albumsHost, null); }
   }
   async function load(message = "", failed = false) {
     if (!current() || !available) return;
@@ -122,6 +133,7 @@ export function photosView(mainEl, { service, context = {} } = {}) {
   else void load();
   return () => {
     disposed = true; notice.dispose(); generation += 1;
+    if (stopAlbums) stopAlbums();
     for (const controller of controllers) controller.abort();
   };
 }

@@ -1,0 +1,292 @@
+// The albums on the Photos page: the albums a photographer may change, and the published albums
+// of the site. A photographer creates an album, changes its details, publishes it, takes it down
+// again, and deletes one that has no photos. Uploading photos comes to this page with the next
+// step. The database decides who may do what.
+// All wording here is new copy.
+import { html, mount } from "../js/dom.js";
+import { GALLERY_LIMITS, galleryDayText, galleryDetails, galleryPhotoPath, galleryToday } from "../js/gallery.js";
+
+function albumsProblem(code) {
+  switch (code) {
+    case "stale_request": return "";
+    case "access_denied": return "You may not change this album. The list is reloaded.";
+    case "not_allowed": return "Only photographers and admins see the albums here. Reload the page.";
+    case "invalid": return "Check the title, the day and the competition.";
+    case "conflict": return "This album changed since the list was loaded, or is gone. The list is reloaded; check it and try again.";
+    case "empty": return "An album can be published once it has a photo.";
+    case "not_empty": return "An album with photos cannot be deleted. Take it down instead.";
+    case "limit": return "You have twenty drafts. Publish or delete one before starting another.";
+    case "busy": return "A change is already in progress. Wait for its result.";
+    case "unconfirmed": return "We could not confirm that change. The list is reloaded; check it before trying again.";
+    default: return "The albums could not be loaded. Check your connection and reload.";
+  }
+}
+const FIELD_PROBLEMS = {
+  title: "Give the album a title of up to 120 characters.",
+  day: "Choose the day: from 1990, and not after tomorrow.",
+  competition: "The competition can be up to 120 characters.",
+};
+const FIELD_NAMES = { title: "title", day: "played_on", competition: "competition" };
+// What is asked before a change that others see, or that cannot be undone.
+const QUESTIONS = {
+  publish: { ask: "Publish this album? Everyone can then see it in the club's gallery.", verb: "Publish", working: "Publishing…",
+    done: "The album is published." },
+  takedown: { ask: "Take this album down? It becomes a draft again, which only its photographer and the admins see. Its photos are kept.",
+    verb: "Take down", working: "Taking the album down…", done: "The album was taken down. It is a draft again." },
+  delete: { ask: "Delete this album? It has no photos. This cannot be undone.", verb: "Delete album", working: "Deleting…",
+    done: "The album was deleted." },
+};
+
+/** "No photos yet", "1 photo", "12 photos". */
+export function albumCountText(photos) {
+  return photos === 0 ? "No photos yet" : photos === 1 ? "1 photo" : `${photos} photos`;
+}
+
+/** The day after "2026-12-10": the last day an album may have, for the date field. "" when it is not a day. */
+function dayAfter(day) {
+  const found = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day || "");
+  if (!found) return "";
+  const next = new Date(Date.UTC(Number(found[1]), Number(found[2]) - 1, Number(found[3]) + 1));
+  return `${next.getUTCFullYear()}-${String(next.getUTCMonth() + 1).padStart(2, "0")}-${String(next.getUTCDate()).padStart(2, "0")}`;
+}
+
+/**
+ * Draw the albums into `host`. `say(message, failed, focus)` is the page's message bar. `mediaBase`
+ * is where the photos are served from; without it an album's cover is not drawn. Returns a
+ * function that stops it.
+ */
+export function albumsPanel(host, { service, say = () => {}, context = {}, mediaBase = "", today = galleryToday } = {}) {
+  mount(host, html`
+    <section class="app-albums" data-albums aria-labelledby="albums-title">
+      <div class="app-albums-head">
+        <h2 id="albums-title">Albums</h2>
+        <button type="button" class="app-button app-pickup-primary" data-album-action="new">New album</button>
+      </div>
+      <div data-album-editor></div>
+      <div data-albums-body aria-busy="true"></div>
+    </section>
+  `);
+  const panel = host.querySelector("[data-albums]");
+  const editor = panel.querySelector("[data-album-editor]");
+  const body = panel.querySelector("[data-albums-body]");
+  const available = ["list", "create", "save", "publish", "remove"].every((name) => typeof service?.[name] === "function");
+  const base = typeof mediaBase === "string" && /^https?:\/\/[^\s"'<>]+$/.test(mediaBase) ? mediaBase.replace(/\/+$/, "") : "";
+  const controllers = new Set();
+  let disposed = false;
+  let albums = null;
+  let busy = false;
+  let generation = 0;
+  let form = null;      // null, { mode: "new" } or { mode: "edit", id }
+  let asking = null;    // null or { action, id }
+  const current = () => !disposed && !context.signal?.aborted && host.contains(panel)
+    && (typeof context.isCurrent !== "function" || context.isCurrent());
+  const signal = () => { const controller = new AbortController(); controllers.add(controller); return controller.signal; };
+  const find = (id) => (albums || []).find((album) => album.id === id) || null;
+
+  function controls() {
+    for (const control of panel.querySelectorAll("button, input")) control.disabled = busy || !available;
+    body.setAttribute("aria-busy", busy ? "true" : "false");
+  }
+
+  function cover(album) {
+    const path = album.cover === null ? "" : galleryPhotoPath(album.slug, album.cover, "thumb");
+    return base && path ? html`<img class="app-albums-cover" src="${base}/${path}" alt="" loading="lazy" decoding="async" width="96" height="64">`
+      : html`<span class="app-albums-cover app-albums-cover-none" aria-hidden="true"></span>`;
+  }
+  function actions(album) {
+    if (!album.canEdit) return null;
+    if (asking && asking.id === album.id) {
+      const question = QUESTIONS[asking.action];
+      return html`
+        <div class="app-albums-confirm" data-album-confirm="${asking.action}" role="group" aria-label="Confirm">
+          <p>${question.ask}</p>
+          <div class="app-pickup-actions">
+            <button type="button" class="app-button app-pickup-primary" data-album-action="confirm">${question.verb}</button>
+            <button type="button" class="app-button" data-album-action="back">Cancel</button>
+          </div>
+        </div>`;
+    }
+    return html`
+      ${!album.published && album.photos === 0 ? html`<p class="app-muted" data-album-empty>It can be published once it has a photo.</p>` : null}
+      <div class="app-pickup-actions">
+        <button type="button" class="app-button" data-album-action="edit">Edit</button>
+        ${album.published ? html`<button type="button" class="app-button" data-album-action="takedown">Take down</button>`
+          : album.photos > 0 ? html`<button type="button" class="app-button" data-album-action="publish">Publish</button>` : null}
+        ${album.photos === 0 ? html`<button type="button" class="app-button" data-album-action="delete">Delete</button>` : null}
+      </div>`;
+  }
+  const row = (album) => html`
+    <li class="app-albums-row" data-album="${album.id}" data-album-state="${album.published ? "published" : "draft"}">
+      ${cover(album)}
+      <div class="app-albums-text">
+        <h4 translate="no">${album.title}</h4>
+        <p class="app-muted"><span data-album-day>${galleryDayText(album.playedOn)}</span>${album.competition
+          ? html` <span class="app-albums-competition" translate="no" data-album-competition>${album.competition}</span>` : null}</p>
+        <p><span class="app-albums-state" data-album-status>${album.published ? "Published" : "Draft"}</span>
+          <span data-album-count>${albumCountText(album.photos)}</span></p>
+        ${actions(album)}
+      </div>
+    </li>`;
+
+  function renderEditor() {
+    if (!form) { mount(editor, null); return; }
+    const album = form.mode === "edit" ? find(form.id) : null;
+    const last = dayAfter(today());
+    mount(editor, html`
+      <form data-album-form="${form.mode}" class="app-albums-form" novalidate>
+        <h3>${album ? "Change the album" : "New album"}</h3>
+        <div class="app-sessions-field"><label for="album-title">Title</label>
+          <p id="album-title-help" class="app-muted">For a game, name both teams.</p>
+          <input id="album-title" name="title" type="text" autocomplete="off" maxlength="${GALLERY_LIMITS.title}"
+            aria-describedby="album-title-help" value="${album ? album.title : ""}"></div>
+        <div class="app-sessions-field"><label for="album-day">Day</label>
+          <input id="album-day" name="played_on" type="date" min="${GALLERY_LIMITS.firstYear}-01-01" max="${last}"
+            value="${album ? album.playedOn : ""}"></div>
+        <div class="app-sessions-field"><label for="album-competition">Competition (optional)</label>
+          <input id="album-competition" name="competition" type="text" autocomplete="off" maxlength="${GALLERY_LIMITS.competition}"
+            value="${album ? album.competition : ""}"></div>
+        <p class="app-muted" data-album-form-note>${album ? "The album's address stays as it is."
+          : "The album starts as a draft: only you and the admins see it until you publish it."}</p>
+        <div class="app-pickup-actions">
+          <button type="submit" class="app-button app-pickup-primary">${album ? "Save" : "Create album"}</button>
+          <button type="button" class="app-button" data-album-action="cancel">Cancel</button>
+        </div>
+      </form>`);
+  }
+
+  function render() {
+    renderEditor();
+    if (!albums) mount(body, null);
+    else {
+      // What the caller may change comes first, its drafts before what is published. Within each, the database's order: the latest day first.
+      const own = albums.filter((album) => album.canEdit);
+      const drafts = own.filter((album) => !album.published);
+      const others = albums.filter((album) => !album.canEdit);
+      mount(body, html`
+        <h3 id="albums-own-title">Yours to change</h3>
+        ${own.length ? html`<ul class="app-albums-list" data-albums-own aria-labelledby="albums-own-title">${[...drafts,
+          ...own.filter((album) => album.published)].map(row)}</ul>`
+          : html`<p class="app-muted" data-albums-none>You have no album yet. "New album" starts one.</p>`}
+        ${others.length ? html`
+          <h3 id="albums-others-title">On the site</h3>
+          <ul class="app-albums-list" data-albums-others aria-labelledby="albums-others-title">${others.map(row)}</ul>` : null}`);
+    }
+    panel.querySelector('[data-album-action="new"]').hidden = Boolean(form);
+    controls();
+  }
+
+  async function load(message = "", failed = false) {
+    if (!current() || !available) return;
+    const ticket = ++generation;
+    busy = true; controls();
+    try {
+      const loaded = await service.list({ signal: signal() });
+      if (ticket !== generation || !current()) return;
+      albums = loaded; busy = false;
+      // A form or a question about an album that is gone, or may no longer be changed, is closed.
+      if (form?.mode === "edit" && !find(form.id)?.canEdit) form = null;
+      if (asking && !find(asking.id)?.canEdit) asking = null;
+      render();
+      if (message) say(message, failed, true);
+    } catch (error) {
+      if (ticket !== generation || !current()) return;
+      albums = null; busy = false; form = null; asking = null; render();
+      say(albumsProblem(error?.code === "access_denied" ? "not_allowed" : error?.code), true, Boolean(message));
+    }
+  }
+
+  // Run one change. On success `settle(answer)` updates the list in place. A refusal that means
+  // the list is out of date reads it again and says why.
+  function change(working, run, settle, done) {
+    const ticket = ++generation;
+    busy = true; controls();
+    say(working);
+    run(signal()).then((answer) => {
+      if (ticket !== generation || !current()) return;
+      busy = false; settle(answer); render();
+      say(done, false, true);
+    }, (error) => {
+      if (ticket !== generation || !current()) return;
+      busy = false;
+      const code = error?.code;
+      if (code === "stale_request") { controls(); return; }
+      if (["conflict", "unconfirmed", "access_denied"].includes(code)) { form = null; asking = null; void load(albumsProblem(code), true); return; }
+      // A question that was refused is closed. A form that was refused stays, with what was typed.
+      if (asking) { asking = null; render(); } else controls();
+      say(albumsProblem(code === "load_failed" ? "unconfirmed" : code), true, true);
+    });
+  }
+  const replace = (saved) => { albums = albums.map((album) => (album.id === saved.id ? saved : album)); };
+
+  panel.addEventListener("click", (event) => {
+    const button = event.target.closest("[data-album-action]");
+    if (!button || busy || !current() || !available) return;
+    const action = button.dataset.albumAction;
+    const id = button.closest("[data-album]")?.dataset.album || null;
+    const album = id ? find(id) : null;
+    if (action === "new") {
+      form = { mode: "new" }; asking = null; render();
+      editor.querySelector('[name="title"]').focus();
+    } else if (action === "cancel") {
+      form = null; render();
+      panel.querySelector('[data-album-action="new"]').focus();
+    } else if (action === "edit" && album?.canEdit) {
+      form = { mode: "edit", id }; asking = null; render();
+      editor.querySelector('[name="title"]').focus();
+    } else if (["publish", "takedown", "delete"].includes(action) && album?.canEdit) {
+      asking = { action, id }; form = null; render();
+      panel.querySelector(`[data-album="${id}"] [data-album-action="confirm"]`)?.focus();
+    } else if (action === "back") {
+      asking = null; render();
+    } else if (action === "confirm" && asking && album?.canEdit && asking.id === id) {
+      const wanted = asking.action;
+      const question = QUESTIONS[wanted];
+      // The question stays on the page, switched off, until the answer is there.
+      if (wanted === "delete") {
+        change(question.working, (abort) => service.remove(album, { signal: abort }),
+          () => { albums = albums.filter((one) => one.id !== id); asking = null; }, question.done);
+      } else {
+        change(question.working, (abort) => service.publish(album, wanted === "publish", { signal: abort }),
+          (saved) => { replace(saved); asking = null; }, question.done);
+      }
+    }
+  });
+
+  // A field that was marked as wrong is no longer marked once it is typed into.
+  panel.addEventListener("input", (event) => {
+    if (event.target.matches?.("[data-album-form] input")) event.target.removeAttribute("aria-invalid");
+  });
+
+  panel.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (busy || !current() || !available || !form || !event.target.matches("[data-album-form]")) return;
+    const fields = event.target.elements;
+    const typed = { title: fields.namedItem("title").value, played_on: fields.namedItem("played_on").value,
+      competition: fields.namedItem("competition").value };
+    for (const name of Object.values(FIELD_NAMES)) fields.namedItem(name).removeAttribute("aria-invalid");
+    const ready = galleryDetails(typed, today());
+    if (!ready.details) {
+      const field = fields.namedItem(FIELD_NAMES[ready.problem]);
+      field.setAttribute("aria-invalid", "true");
+      say(FIELD_PROBLEMS[ready.problem], true);
+      field.focus();
+      return;
+    }
+    if (form.mode === "new") {
+      change("Creating the album…", (abort) => service.create(typed, { signal: abort }),
+        (created) => { albums = [created, ...(albums || [])]; form = null; }, "The album was created. It is a draft.");
+    } else {
+      const album = find(form.id);
+      if (!album?.canEdit) { form = null; render(); return; }
+      change("Saving…", (abort) => service.save(album, typed, { signal: abort }), (saved) => { replace(saved); form = null; }, "The album was saved.");
+    }
+  });
+
+  render();
+  if (!available) say(albumsProblem("load_failed"), true);
+  else void load();
+  return () => {
+    disposed = true; generation += 1;
+    for (const controller of controllers) controller.abort();
+  };
+}
