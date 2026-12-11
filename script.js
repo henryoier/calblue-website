@@ -107,11 +107,15 @@ const lightbox = document.querySelector('[data-lightbox]');
 if (lightbox) {
   const lightboxImage = lightbox.querySelector('img');
   const lightboxCaption = lightbox.querySelector('[data-lightbox-caption]');
-  const galleryItems = [...document.querySelectorAll('[data-gallery-item]')];
+  // The photos that are on the page at this moment: an album's page may draw its photos after
+  // this script ran, or draw them again (gallery-albums.js).
+  const currentItems = () => [...document.querySelectorAll('[data-gallery-item]')];
+  const galleryItems = currentItems();
   const previousButton = lightbox.querySelector('[data-lightbox-prev]');
   const nextButton = lightbox.querySelector('[data-lightbox-next]');
-  const media = window.CALBLUE_MEDIA || {};
-  const mediaBaseUrl = (media.baseUrl || '').replace(/\/$/, '');
+  // Where the photos are served from, read when it is needed.
+  const mediaBase = () => ((window.CALBLUE_MEDIA || {}).baseUrl || '').replace(/\/$/, '');
+  const mediaBaseUrl = mediaBase();
   let activeIndex = 0;
 
   if (mediaBaseUrl) {
@@ -129,11 +133,14 @@ if (lightbox) {
   }
 
   const showImage = (index) => {
-    activeIndex = (index + galleryItems.length) % galleryItems.length;
-    const item = galleryItems[activeIndex];
+    const items = currentItems();
+    if (!items.length) return false;
+    activeIndex = (index + items.length) % items.length;
+    const item = items[activeIndex];
     const fallbackSource = item.dataset.gallerySrc;
-    const remoteSource = mediaBaseUrl && item.dataset.galleryAlbum && item.dataset.galleryPhoto
-      ? `${mediaBaseUrl}/gallery/${item.dataset.galleryAlbum}/full/${item.dataset.galleryPhoto}.jpg`
+    const base = mediaBase();
+    const remoteSource = base && item.dataset.galleryAlbum && item.dataset.galleryPhoto
+      ? `${base}/gallery/${item.dataset.galleryAlbum}/full/${item.dataset.galleryPhoto}.jpg`
       : fallbackSource;
 
     lightboxImage.onerror = null;
@@ -146,13 +153,14 @@ if (lightbox) {
     lightboxImage.src = remoteSource;
     lightboxImage.alt = item.dataset.galleryAlt;
     lightboxCaption.textContent = item.dataset.galleryCaption;
+    return true;
   };
 
-  galleryItems.forEach((item, index) => {
-    item.addEventListener('click', () => {
-      showImage(index);
-      lightbox.showModal();
-    });
+  // One listener for the page, so that a photo drawn later opens like one that was there at first.
+  document.addEventListener('click', (event) => {
+    const item = event.target instanceof Element ? event.target.closest('[data-gallery-item]') : null;
+    if (!item) return;
+    if (showImage(currentItems().indexOf(item)) && !lightbox.open) lightbox.showModal();
   });
 
   lightbox.querySelector('[data-lightbox-close]').addEventListener('click', () => lightbox.close());
