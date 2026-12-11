@@ -47,6 +47,25 @@ export function layoutLogicTests(layout, t) {
     t.equal(paths({ authenticated: false, roles: ["admin"] }), "/,/games");
   });
 
+  t.test("where the photographers' pages are on, Photos is in the menu of a photographer and of an admin, and of nobody else", () => {
+    const on = (state) => paths({ sessionsEnabled: true, photographersEnabled: true, ...state });
+    t.equal(on({ authenticated: false, roles: [] }), "/sessions");
+    t.equal(on({ authenticated: false, roles: ["photographer"] }), "/sessions", "a stale role shows nothing more");
+    for (const roles of [[], ["player"], ["treasurer"], ["developer"], null, "photographer", ["PHOTOGRAPHER"], ["photographer", 1]]) {
+      t.equal(on({ authenticated: true, roles }), "/sessions,/identity", JSON.stringify(roles));
+    }
+    t.equal(on({ authenticated: true, roles: ["photographer"] }), "/sessions,/identity,/photos");
+    t.equal(on({ authenticated: true, roles: ["player", "photographer"] }), "/sessions,/identity,/photos");
+    t.equal(on({ authenticated: true, roles: ["admin"] }), "/sessions,/identity,/photos,/manage", "an admin may do what photographers do");
+    t.equal(on({ authenticated: true, roles: ["admin", "photographer"] }), "/sessions,/identity,/photos,/manage");
+    t.equal(visibleNavItems({ authenticated: true, roles: ["admin"], sessionsEnabled: true, photographersEnabled: true })
+      .map((item) => item.label).join("|"), "Sessions|My identity|Photos|Manage");
+    // Switched off, or without the session screens, the role shows nothing.
+    t.equal(paths({ authenticated: true, roles: ["photographer"], sessionsEnabled: true }), "/sessions,/identity");
+    t.equal(paths({ authenticated: true, roles: ["photographer"], sessionsEnabled: true, photographersEnabled: "yes" }), "/sessions,/identity");
+    t.equal(paths({ authenticated: true, roles: ["photographer"], photographersEnabled: true }), "/,/games,/identity,/manage/pickup");
+  });
+
   t.test("with the session screens on, the menu is short and has no Home: two entries for a member, and Manage as the third for an admin", () => {
     t.equal(paths({ authenticated: false, roles: [], sessionsEnabled: true }), "/sessions");
     t.equal(paths({ authenticated: false, roles: ["admin"], sessionsEnabled: true }), "/sessions", "a stale role shows nothing more");

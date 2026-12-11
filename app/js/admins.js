@@ -3,7 +3,9 @@
 // service asks and shows the answer.
 // No imports: the command-line test runner loads this file on its own.
 const ADMIN_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const ADMIN_ROLES = ["player", "coach", "referee", "treasurer", "admin", "developer"];
+// Every role an account's row may hold (migrations 0001 and 0018). An account with a role this
+// list does not know is refused as an answer that is not as expected.
+const ADMIN_ROLES = ["player", "coach", "referee", "treasurer", "admin", "developer", "photographer"];
 const ADMIN_COLUMNS = "id,display_name,email,roles";
 // An account's own player profile carries the name its owner typed when they first signed up for
 // a session. An account row's own name is empty unless something set it, so this is the name

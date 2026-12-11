@@ -26,6 +26,9 @@ check-in, finishing, fees, the attendance report and admins, for training, picku
 (issues #34–#38, migration 0006). Those screens are on for everyone: `SESSIONS_ENABLED` in
 `config.js` is `true` since December 3, 2026. With it off, the home page and the Games page say
 that signing up here is being tried out with a small group first.
+See the [photos guide](photos.md) for the photographer role: a member asks, an admin approves or gives
+the role directly (migration 0018). Its pages are switched off (`PHOTOGRAPHERS_ENABLED`) until albums
+and uploading are built.
 See the [league guide](league.md) for finding yourself in the NCCSF league: a member links their
 identity to the league's record of them, and the league's photo shows on the session lists
 (migration 0007). It is on: `LEAGUE_LINK_ENABLED` in `config.js` is `true`.

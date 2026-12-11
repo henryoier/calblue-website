@@ -117,7 +117,7 @@ function pickupFieldError(name) {
  * until it is opened. Reload stands after the list, with the page buttons. (The owner's request
  * of 2026-12-08: this page showed too much.)
  */
-function pickupSessionsPageTemplate(admin = false) {
+function pickupSessionsPageTemplate(admin = false, photographers = false) {
   return html`
     <section class="app-pickup app-pickup-sessions" aria-labelledby="pickup-heading">
       <header class="app-sessions-head">
@@ -126,6 +126,7 @@ function pickupSessionsPageTemplate(admin = false) {
           <li><a href="#/admin/attendance">Attendance</a></li>
           <li><a href="#/admin/fees">Fees</a></li>
           <li><a href="#/admin/admins">Admins</a></li>
+          ${photographers ? html`<li><a href="#/admin/photographers">Photographers</a></li>` : null}
         </ul></nav>` : null}
       </header>
       <div class="app-pickup-actions">
@@ -150,8 +151,8 @@ function pickupSessionsPageTemplate(admin = false) {
   `;
 }
 
-function pickupPageTemplate(sessions, admin = false) {
-  if (sessions) return pickupSessionsPageTemplate(admin);
+function pickupPageTemplate(sessions, admin = false, photographers = false) {
+  if (sessions) return pickupSessionsPageTemplate(admin, photographers);
   return html`
     <section class="app-pickup" aria-labelledby="pickup-heading">
       <header class="app-state">
@@ -381,7 +382,8 @@ function pickupConfirmTemplate(row, action) {
 // `presets` is the preset service (js/presets.js), given to an admin when sessions are on. With it
 // the screen lists the presets, starts a draft from one, and keeps a session under a name
 // (views/presets.js).
-export function pickupView(mainEl, { service, context = {}, sessions = false, presets = null, admin = false } = {}) {
+export function pickupView(mainEl, { service, context = {}, sessions = false, presets = null, admin = false,
+  photographers = false } = {}) {
   let disposed = false;
 
   // The list.
@@ -413,7 +415,7 @@ export function pickupView(mainEl, { service, context = {}, sessions = false, pr
     && (typeof context.isCurrent !== "function" || context.isCurrent());
   if (!routeCurrent()) return () => {};
 
-  mount(mainEl, pickupPageTemplate(sessions, admin === true));
+  mount(mainEl, pickupPageTemplate(sessions, admin === true, photographers === true));
   const section = mainEl.querySelector(".app-pickup");
   const list = section.querySelector("[data-pickup-list]");
   const panel = section.querySelector("[data-pickup-editor]");

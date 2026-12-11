@@ -36,8 +36,9 @@ REPORT = "0014_report_outside.sql"
 TEMPLATE = "0015_league_template.sql"
 DELETED = "0016_delete_cancelled.sql"
 ARCHIVED = "0017_archived_sessions.sql"
+PHOTOGRAPHERS = "0018_photographers.sql"
 LANDED_TARGETS = (CORE, MONEY, POLICIES, VERIFICATION, PICKUP, SESSIONS, LEAGUE, PRESETS, BIRTH, DETAILS, OUTSIDE, OPPONENT, NAMES,
-                  REPORT, TEMPLATE, DELETED, ARCHIVED)
+                  REPORT, TEMPLATE, DELETED, ARCHIVED, PHOTOGRAPHERS)
 CORE_TABLES = {
     "profiles", "players", "venues", "clubs", "teams", "competitions",
     "games", "role_grants", "competition_registrations", "game_registrations",
@@ -1363,6 +1364,92 @@ def archive_checks(scan, problems):
             problems.append(f"{ARCHIVED}: {signature} must run as its owner with an empty search path")
 
 
+# 0018: the photographer role. One more value in the check on profiles.roles, one table that no
+# API role can touch, two helpers and five calls. It replaces nothing that was released.
+PHOTOGRAPHER_CONTRACT = {
+    "helpers": {"is_photographer()", "photographer_person(uuid)"},
+    "invoker": set(),
+    "calls": {"photographer_status()", "request_photographer(text)", "list_photographers()", "set_photographer(uuid,boolean)",
+              "decline_photographer_request(uuid)"},
+    "replaced": {},
+    "ddl": (
+        r"alter table public\.profiles drop constraint profiles_roles_check",
+        r"alter table public\.profiles add constraint profiles_roles_check check \(roles <@ "
+        r"array\['player','coach','referee','treasurer','admin','developer','photographer'\]\)",
+        r"create table public\.photographer_requests \(.*\)",
+        r"alter table public\.photographer_requests enable row level security",
+        r"revoke all on table public\.photographer_requests from public, anon, authenticated",
+    ),
+}
+
+
+def photographer_checks(scan, problems):
+    """What 0018 must hold to: only an admin gives, takes or refuses the role and reads who asked;
+    an account asks only for itself; and the role is written nowhere else."""
+    bodies = {}
+    for start, end, statement in statements(scan):
+        function = matches(FUNCTION, statement)
+        if function:
+            bodies[function_signature(function[1], function[2], declaration=True)] = re.sub(
+                r"\s+", " ", scan.comments_removed[start:end])
+    refused = "then raise exception 'photographer_forbidden' using errcode = '42501'; end if;"
+    conflict = "then raise exception 'photographer_conflict' using errcode = 'P0001'; end if;"
+    admin = ("if auth.uid() is null or public.is_admin() is not true "
+             "or not exists (select 1 from public.profiles p where p.id = auth.uid()) " + refused)
+    give = "update public.profiles p set roles = array_append(p.roles, 'photographer') where p.id = p_account;"
+    take = "update public.profiles p set roles = array_remove(p.roles, 'photographer') where p.id = p_account;"
+    rules = (
+        ("list_photographers()", admin, "must be for admins"),
+        ("set_photographer(uuid,boolean)", admin, "must be for admins"),
+        ("decline_photographer_request(uuid)", admin, "must be for admins"),
+        ("set_photographer(uuid,boolean)", "select p.* into target from public.profiles p where p.id = p_account for update;",
+         "must lock the account it changes"),
+        ("set_photographer(uuid,boolean)", give, "must add the one role to the one account"),
+        ("set_photographer(uuid,boolean)", take, "must take the one role from the one account"),
+        ("set_photographer(uuid,boolean)", "delete from public.photographer_requests r where r.account_id = p_account;",
+         "must forget only that account's request when the role is taken away"),
+        ("decline_photographer_request(uuid)", "update public.photographer_requests r set status = 'declined', decided_at = now(), "
+         "decided_by = auth.uid() where r.account_id = p_account and r.status = 'pending';",
+         "must turn down only a waiting request of the one account"),
+        ("decline_photographer_request(uuid)", "get diagnostics affected = row_count; if affected <> 1 " + conflict,
+         "must fail when there was no waiting request"),
+        ("request_photographer(text)", "if auth.uid() is null " + refused, "must be for signed-in accounts"),
+        ("request_photographer(text)", "select p.* into own from public.profiles p where p.id = auth.uid() for update;",
+         "must read the caller's own account"),
+        ("request_photographer(text)", "if 'photographer' = any(own.roles) or asked.status = 'declined' " + conflict,
+         "must refuse a photographer, and a request that was turned down"),
+        ("request_photographer(text)", "insert into public.photographer_requests (account_id, note) values (auth.uid(), line)",
+         "must ask for the caller, and for nobody else"),
+        ("request_photographer(text)", "if char_length(line) > 300 or line ~ '[[:cntrl:]]' then raise exception 'photographer_invalid'",
+         "must hold the note to 300 characters on one line"),
+        ("photographer_status()", "select p.* into own from public.profiles p where p.id = auth.uid();",
+         "must read the caller's own account"),
+        ("photographer_status()", "select r.* into asked from public.photographer_requests r where r.account_id = auth.uid();",
+         "must read the caller's own request"),
+        ("is_photographer()", "where p.id = auth.uid() and p.roles && array['photographer','admin'])",
+         "must read the caller's own row: a photographer, or an admin"),
+    )
+    for signature, needle, rule in rules:
+        if bodies.get(signature, "").count(needle) != 1:
+            problems.append(f"{PHOTOGRAPHERS}: {signature} {rule}")
+    # The role is written by the one function, twice (given, taken); no other function writes an account's row.
+    for signature, text in bodies.items():
+        writes = len(re.findall(r"\bupdate\s+public\.profiles\b|\binsert\s+into\s+public\.profiles\b|\bdelete\s+from\s+public\.profiles\b", text))
+        if writes != (2 if signature == "set_photographer(uuid,boolean)" else 0):
+            problems.append(f"{PHOTOGRAPHERS}: {signature} must not write accounts' rows"
+                            if signature != "set_photographer(uuid,boolean)" else
+                            f"{PHOTOGRAPHERS}: {signature} must write an account's row twice: the role given, the role taken")
+        if re.search(r"\bauth\.users\b|\brole_grants\b|'admin'\s*\)", text) and signature not in ("is_photographer()", "photographer_status()"):
+            problems.append(f"{PHOTOGRAPHERS}: {signature} must not touch sign-in accounts, scoped grants or the admin role")
+        if not re.search(r"\bsecurity definer set search_path = ''", text):
+            problems.append(f"{PHOTOGRAPHERS}: {signature} must run as its owner with an empty search path")
+    # The functions that only read are declared so, and write nothing.
+    for signature in ("is_photographer()", "photographer_person(uuid)", "photographer_status()", "list_photographers()"):
+        text = bodies.get(signature, "")
+        if " stable security definer " not in text or re.search(r"\b(insert\s+into|update\s+public\.|delete\s+from)\b", text):
+            problems.append(f"{PHOTOGRAPHERS}: {signature} reads; it must be STABLE and write nothing")
+
+
 def additive_checks(name, scan, problems, contract):
     """Bounded checks for a migration that adds functions for signed-in accounts to released tables.
 
@@ -1716,7 +1803,8 @@ def check_migrations(migrations, required_targets=LANDED_TARGETS):
                      else "report outside" if target == REPORT
                      else "league template" if target == TEMPLATE
                      else "delete cancelled" if target == DELETED
-                     else "archived sessions" if target == ARCHIVED else target)
+                     else "archived sessions" if target == ARCHIVED
+                     else "photographers" if target == PHOTOGRAPHERS else target)
             problems.append(f"{target}: required {stage} migration is missing")
     seen, all_rls = set(), set()
     for name, sql in sorted(migrations.items()):
@@ -1792,6 +1880,9 @@ def check_migrations(migrations, required_targets=LANDED_TARGETS):
         if name == ARCHIVED:
             additive_checks(name, scan, problems, ARCHIVE_CONTRACT)
             archive_checks(scan, problems)
+        if name == PHOTOGRAPHERS:
+            additive_checks(name, scan, problems, PHOTOGRAPHER_CONTRACT)
+            photographer_checks(scan, problems)
     if POLICIES in migrations:
         for table in sorted(seen - all_rls):
             problems.append(f"{POLICIES}: public.{table} never has row-level security enabled")

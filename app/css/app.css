@@ -695,6 +695,11 @@ body {
 .app-sessions-admin form { margin-block: 0.75rem; }
 .app-sessions-admin input { font: inherit; padding: 0.5rem 0.65rem; border: 1px solid #94a3b8; border-radius: 0.4rem; min-width: 0; max-width: 100%; }
 .app-sessions-admin label { font-weight: 700; }
+/* The Photos page: its one form is a line for the admins, across the card, and a button under it. */
+.app-photos form { margin-block: 0.75rem; }
+.app-photos .app-sessions-field { flex: 1 1 100%; }
+.app-photos input { font: inherit; padding: 0.5rem 0.65rem; border: 1px solid #94a3b8; border-radius: 0.4rem; min-width: 0; max-width: 100%; background: #fff; }
+.app-photos label { font-weight: 700; }
 .app-sessions-scroll { overflow-x: auto; max-width: 100%; }
 /* Whole words only: a narrow screen scrolls the table sideways instead of breaking "Pickup" in two. */
 .app-sessions-table { border-collapse: collapse; width: 100%; }
