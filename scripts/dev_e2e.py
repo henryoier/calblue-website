@@ -131,6 +131,7 @@ FEATURES = {
     "public_albums": _has("gallery-albums.js"),                                    # the public gallery reads the albums photographers added
     "static_albums": _has("scripts/build_gallery_albums.py"),                      # the deploy builds a page for each such album
     "photos_on": _has("app/config.js", "export const PHOTOGRAPHERS_ENABLED = true;"),   # the tree ships the photographers' pages switched on
+    "album_games": _has("app/js/gallery.js", "export function galleryGames"),             # the form of a new album offers the club's recent games
 }
 # The words of the list's link for someone with no name yet, in Chinese.
 GO_ZH = "报名" if FEATURES["sessions_first"] else "填上你的名字"
@@ -6137,6 +6138,34 @@ def photographers_journey(c):
         def album_created():
             m.click('[data-album-action="new"]')
             m.find("[data-album-form]")
+            if FEATURES["album_games"]:
+                # The games come from the schedules of this copy of the site: the repository's own files, read as the live site's are.
+                # Which games they hold depends on the day of the run, so the names are not checked, and not written down.
+                GAMES_JS = "const s = document.querySelector('[data-album-form] select[name=\"game\"]'); return s ? s.options.length - 1 : 0"
+                try:
+                    offered = m.wait(GAMES_JS, 5, "the list of the club's recent games")
+                except DriverError:
+                    offered = 0
+                if not offered:
+                    r.note("the schedules of this copy hold no game of the club in the last five weeks: the form has no list of games")
+                else:
+                    first = m.js("const s = document.querySelector('[data-album-form] select[name=\"game\"]'); s.value = s.options[1].value;"
+                                 " s.dispatchEvent(new Event('change', { bubbles: true })); const f = s.form.elements;"
+                                 " return { label: document.querySelector('label[for=\"album-game\"]').textContent, empty: s.options[0].textContent, line: s.options[1].textContent,"
+                                 " title: f.namedItem('title').value, day: f.namedItem('played_on').value, competition: f.namedItem('competition').value,"
+                                 " days: [...s.options].slice(1).map((o) => o.textContent.slice(0, 10)) }")
+                    r.note(f"the form's first field is “{first['label']}”: “{first['empty']}” and {offered} games of the club, from {first['days'][-1]} to {first['days'][0]}")
+                    r.check(first["label"] == "Game (optional)" and first["empty"] == "Type the details yourself" and offered <= 12
+                            and first["days"] == sorted(first["days"], reverse=True), "the games should be offered the latest first, at most twelve")
+                    r.note(f"choosing the first fills in a title that begins with “CalBlue vs ”, the day {first['day']}, and "
+                           + (f"a competition of {len(first['competition'])} characters" if first["competition"] else "no competition"))
+                    r.check(first["title"].startswith("CalBlue vs ") and len(first["title"]) > 11 and first["line"] == first["day"] + " · " + first["title"]
+                            and re.fullmatch(r"\d{4}-\d{2}-\d{2}", first["day"]) is not None and first["day"] <= str(datetime.date.today() + datetime.timedelta(days=1)),
+                            "choosing a game should fill in that game's title and day")
+                    # The journey's album is not that game's: the form is emptied again.
+                    m.js("const s = document.querySelector('[data-album-form] select[name=\"game\"]'); s.value = ''; s.dispatchEvent(new Event('change', { bubbles: true }));"
+                         " for (const name of ['title', 'played_on', 'competition']) { const f = s.form.elements.namedItem(name); f.value = '';"
+                         " f.dispatchEvent(new Event('input', { bubbles: true })); }")
             fine, said = act(c, m, lambda: m.click('[data-album-form] button[type="submit"]'))
             r.check(not fine and said == "Give the album a title of up to 120 characters.", "an album without a title should be refused at its field: " + str(said))
             r.check(c.sql(album_sql) == "none", "a refused form should create nothing")
