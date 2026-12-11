@@ -6825,7 +6825,9 @@ def photographers_journey(c):
                         folder = "E2EFOLDER_invented_0005"
                         drive_folder(folder, "c")
                         token_set()
+                        # The Photos page asks once whether photos can come from a folder: it is loaded anew now that they can.
                         m.get(APP + "?lang=en#/photos")
+                        m.reload()
                         m.wait("return Boolean(document.querySelector('[data-album-action=\"new\"]')) && document.querySelector('[data-albums-body]')?.getAttribute('aria-busy') === 'false'", 30,
                                "the Photos page with its albums")
                         time.sleep(1)
