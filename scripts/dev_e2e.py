@@ -5781,6 +5781,193 @@ def photographers_rule(c, on):
     return value
 
 
+def tutorial_journey(c):
+    """The pictures of the photographers' tutorial, in Chinese: what a photographer does, from asking for the role to the
+    album on the public site. It checks little: the Photographers journey has checked these screens in English.
+    Every name, album and picture in it is invented."""
+    r, b, m, v = c.report, c.phone("organiser"), c.phone("member"), c.phone("gallery visitor")
+    if not (FEATURES["uploads"] and FEATURES["removal"] and FEATURES["public_albums"] and STORE["port"]):
+        r.step("The tutorial's pictures: NOT TAKEN, this tree or this run lacks what they show", None, lambda: r.note("uploads, removal, the public gallery or a store is missing"))
+        return
+    day = datetime.date.today() - datetime.timedelta(days=5)
+    title = "CalBlue vs Invented United"
+    slug = f"{day}-calblue-vs-invented-united"
+    own = "[data-albums-own] [data-album]"
+    ready = ("return document.querySelector('[data-album-body]')?.getAttribute('aria-busy') === 'false' && Boolean(document.querySelector('[data-album-add]'))")
+    state = lambda phone: phone.wait("return document.querySelector('[data-photos-state]')?.dataset.photosState || ''", 25, "the Photos page to say where the account stands")
+
+    def picture(phone, name, top=None):
+        """One picture for the tutorial: the screen as it stands, or from an element down."""
+        if top:
+            phone.js("const e = document.querySelector(arguments[0]); if (e) { e.scrollIntoView({ block: 'start', behavior: 'instant' }); window.scrollBy({ top: -84, behavior: 'instant' }); }", top)
+        scroll_settled(phone)
+        phone.shot(r.out / f"tutorial-{name}.png")
+
+    def chinese(phone, text):
+        left = re.findall(r"[A-Za-z]{4,}", re.sub("CalBlue vs Invented United|Invented [A-Za-z]+|Mason Member|Olivia Organiser|CalBlue|CALBLUE|JPEG|PNG|SWPL|NCCSF|Kylin|Abronzino|"
+                                                 "Beyond the Game|UPSL|Tiger|Hunters|Legends|Glens|Albion|United|Athletico|Aurora|Dallas Dragon|Kirin|Real Santa Clara|"
+                                                 "San Ramon|South San Francisco|Bay Area|Silicon Valley|member@example.com|organiser@example.com|example|Hehe", "", text, flags=re.I))
+        if left:
+            r.note("English on this Chinese screen: " + ", ".join(sorted(set(left))[:12]))
+
+    photographers_rule(c, True)
+
+    def asks():
+        m.get(APP + "?lang=zh#/identity")
+        m.wait("return Boolean(document.querySelector('[data-identity-photos] a'))", 30, "the line about Photos at the end of My identity")
+        picture(m, "01-identity", "[data-identity-photos]")
+        m.click("[data-identity-photos] a")
+        r.check(state(m) == "none", "the member should start without the role and without a request")
+        chinese(m, m.js("return document.querySelector('#app').innerText"))
+        picture(m, "02-ask")
+        m.type("#photos-note", "周六的比赛我都会带相机去拍")
+        fine, said = act(c, m, lambda: m.click('[data-photos-ask] button[type="submit"]'))
+        r.check(fine, "the request should be sent: " + str(said))
+        m.wait("return document.querySelector('[data-photos-state]')?.dataset.photosState === 'pending'", 20, "the request to wait")
+        clear_bar(c, m)
+        picture(m, "03-waiting")
+    r.step("In Chinese: a member finds Photos at the end of My identity, and asks to be a photographer", m, asks, full=True)
+
+    def approves():
+        b.get(APP + "?lang=zh#/admin/photographers")
+        b.wait("return Boolean(document.querySelector('[data-photographer-request]'))", 30, "the request on the Photographers page")
+        chinese(b, b.js("return document.querySelector('#app').innerText"))
+        picture(b, "04-request")
+        fine, said = act(c, b, lambda: b.click("[data-photographer-approve]"))
+        r.check(fine, "the request should be approved: " + str(said))
+        b.wait("return document.querySelectorAll('[data-photographer-holder]').length === 1", 20, "one photographer on the list")
+        picture(b, "05-approved")
+    r.step("In Chinese: an admin reads the request on the Photographers page and approves it", b, approves, full=True)
+
+    def photos_page():
+        m.reload()
+        r.check(state(m) == "photographer", "the member should be a photographer")
+        refresh_access(c, m)
+        m.wait("return Boolean(document.querySelector('#app-nav a[href=\"#/photos\"]'))", 25, "Photos in the member's menu")
+        m.get(APP + "?lang=zh#/photos")
+        m.wait("return document.querySelector('[data-albums-body]')?.getAttribute('aria-busy') === 'false' && Boolean(document.querySelector('[data-albums-others]'))", 30,
+               "the albums on the Photos page")
+        m.wait("const i = document.querySelector('[data-albums-others] img.app-albums-cover'); return Boolean(i && i.complete && i.naturalWidth > 0)", 20, "a cover to be drawn")
+        chinese(m, m.js("return document.querySelector('#app').innerText"))
+        picture(m, "06-photos")
+        m.click('[data-album-action="new"]')
+        m.find("[data-album-form]")
+        m.type("#album-title", title)
+        m.js("const f = document.querySelector('#album-day'); f.value = arguments[0]; f.dispatchEvent(new Event('input', { bubbles: true })); f.dispatchEvent(new Event('change', { bubbles: true }))", str(day))
+        m.type("#album-competition", "Invented winter league")
+        picture(m, "07-new-album", "[data-album-form]")
+        fine, said = act(c, m, lambda: m.click('[data-album-form] button[type="submit"]'))
+        r.check(fine, "the album should be created: " + str(said))
+        m.wait("return document.querySelector(arguments[0])?.dataset.albumState === 'draft'", 20, "the new draft", args=(own,))
+        clear_bar(c, m)
+        picture(m, "08-draft", "[data-albums]")
+    r.step("In Chinese: the photographer's Photos page, the form for a new album, and the new draft", m, photos_page, full=True)
+
+    def uploads():
+        m.click(own + " [data-album-open]")
+        m.wait(ready, 30, "the album's own page")
+        picture(m, "09-album-empty")
+        files = upload_files(r.out.parent / "e2e-work" / "upload-tutorial")[:3]
+        slow = lambda rate: m._call("POST", "/goog/cdp/execute", {"cmd": "Network.emulateNetworkConditions", "params": {
+            "offline": False, "latency": 0, "downloadThroughput": -1, "uploadThroughput": rate}})
+        try:
+            slow(500_000)
+        except DriverError:
+            r.note("(this driver cannot slow the connection down)")
+        m.choose_file("[data-album-files]", "\n".join(str(file["path"]) for file in files))
+        try:
+            m.wait("return [...document.querySelectorAll('[data-upload-progress]')].some((bar) => bar.value > 0 && bar.value < 100)", 25, "an upload under way")
+            picture(m, "10-uploading", "[data-album-queue-host]")
+        except DriverError:
+            r.note("(the upload was over before a picture could be taken in the middle)")
+        finally:
+            try:
+                slow(-1)
+            except DriverError:
+                pass
+        m.wait("const rows = [...document.querySelectorAll('[data-upload]')]; return rows.length === 3 && rows.every((row) => row.dataset.uploadState === 'done')", 150,
+               "the three photos to be added")
+        m.wait("const all = [...document.querySelectorAll('[data-album-photos] img')]; return all.length === 3 && all.every((i) => i.complete && i.naturalWidth > 0)", 30,
+               "the three photos to be drawn")
+        clear_bar(c, m)
+        picture(m, "11-uploaded", "[data-album-add]")
+        chinese(m, m.js("return document.querySelector('#app').innerText"))
+    r.step("In Chinese: the album's page, an upload under way, and the photos added", m, uploads, full=True)
+
+    def cover_and_removal():
+        m.click('[data-photo="3"] [data-album-action="pick"]')
+        m.wait("return Boolean(document.querySelector('[data-album-action=\"cover\"]'))", 10, "what can be done with the selected photo")
+        picture(m, "12-selected", "#album-photos-title")
+        fine, said = act(c, m, lambda: m.click('[data-album-action="cover"]'))
+        r.check(fine, "the cover should be changed: " + str(said))
+        m.wait("return Boolean(document.querySelector('[data-photo=\"3\"] [data-photo-cover]'))", 10, "photo 3 marked as the cover")
+        clear_bar(c, m)
+        picture(m, "13-cover", "#album-photos-title")
+        m.click('[data-photo="2"] [data-album-action="pick"]')
+        m.click('[data-album-action="take-out"]')
+        m.wait("return Boolean(document.querySelector('[data-album-confirm=\"remove\"]'))", 10, "the question before removing")
+        picture(m, "14-remove-question", "#album-photos-title")
+        m.click('[data-album-action="take-out-no"]')
+        m.click('[data-album-action="unpick"]')
+    r.step("In Chinese: a photo is selected and made the cover; removing asks first", m, cover_and_removal, full=True)
+
+    def publishes():
+        m.click("[data-album-back]")
+        m.wait("return Boolean(document.querySelector(arguments[0] + ' [data-album-action=\"publish\"]'))", 30, "the album on the Photos page, ready to publish", args=(own,))
+        m.click(own + ' [data-album-action="edit"]')
+        m.find('[data-album-form="edit"]')
+        m.type("#album-credit", "Invented Studio")
+        picture(m, "15-credit", "[data-album-form]")
+        fine, said = act(c, m, lambda: m.click('[data-album-form] button[type="submit"]'))
+        r.check(fine, "the credit should be saved: " + str(said))
+        clear_bar(c, m)
+        m.click(own + ' [data-album-action="publish"]')
+        m.wait("return Boolean(document.querySelector('[data-album-confirm=\"publish\"]'))", 10, "the question before publishing")
+        picture(m, "16-publish-question", "[data-albums]")
+        fine, said = act(c, m, lambda: m.click('[data-album-action="confirm"]'))
+        r.check(fine, "the album should be published: " + str(said))
+        m.wait("return document.querySelector(arguments[0])?.dataset.albumState === 'published'", 20, "the published album", args=(own,))
+        picture(m, "17-published", "[data-albums]")
+    r.step("In Chinese: a photo credit is written, and the album is published after a question", m, publishes, full=True)
+
+    def on_the_site():
+        v.get(SITE + "gallery.html?lang=zh")
+        v.wait("return document.documentElement.dataset.galleryAlbums === 'shown' && Boolean(document.querySelector('[data-gallery-latest] .album-card'))", 30,
+               "the album on the public gallery")
+        v.wait("const i = document.querySelector('[data-gallery-latest] .album-card img'); i.scrollIntoView({ block: 'center', behavior: 'instant' }); return i.complete && i.naturalWidth > 0", 20,
+               "the album's cover on the gallery page")
+        time.sleep(0.4)
+        picture(v, "18-gallery", "[data-gallery-latest]")
+        chinese(v, v.js("return document.querySelector('[data-gallery-latest]').innerText"))
+        v.click("[data-gallery-latest] .album-card")
+        v.wait("return document.querySelector('main')?.dataset.albumState === 'shown' && [...document.querySelectorAll('[data-album-grid] img')].length === 3"
+               " && [...document.querySelectorAll('[data-album-grid] img')].every((i) => i.complete && i.naturalWidth > 0)", 30, "the album's page with its photos")
+        time.sleep(0.4)
+        picture(v, "19-album")
+        picture(v, "20-album-photos", "[data-album-grid]")
+        r.note("the album's address: " + v.js("return location.pathname + location.search"))
+    r.step("In Chinese: the album on the public gallery, and its own page", v, on_the_site, full=True)
+
+    def as_before():
+        # The tutorial leaves nothing behind: the album, its photos and files, the role and the request go, and the phones read English again.
+        for name in store_names(f"gallery/{slug}/"):
+            store_ask("DELETE", f"/{STORE['bucket']}/{name}")
+        c.sql("delete from public.gallery_photos p using public.gallery_albums a where a.id = p.album_id and a.slug = '" + slug + "'")
+        c.sql("delete from public.gallery_albums where slug = '" + slug + "'")
+        c.sql("delete from public.photographer_requests where account_id = (select id from public.profiles where email = '" + MEMBER + "')")
+        c.sql("update public.profiles set roles = array_remove(roles, 'photographer') where email = '" + MEMBER + "'")
+        left = c.sql("select (select count(*) from public.gallery_albums where not legacy) || ' albums | ' || (select count(*) from public.profiles where 'photographer' = any(roles))"
+                     " || ' photographers | ' || (select count(*) from public.photographer_requests) || ' requests'")
+        r.note("left behind: " + left + "; in the bucket under the album's folder: " + str(len(store_names(f"gallery/{slug}/"))) + " objects")
+        r.check(left == "0 albums | 0 photographers | 0 requests", "the tutorial should leave nothing behind")
+        for phone, address in ((m, APP + "?lang=en#/"), (b, APP + "?lang=en#/"), (v, SITE + "gallery.html?lang=en")):
+            phone.get(address)
+        m.wait("return Boolean(document.querySelector('[data-sessions-list]'))", 30, "the member's app in English again")
+        b.wait("return Boolean(document.querySelector('[data-sessions-list]'))", 30, "the admin's app in English again")
+        refresh_access(c, m)
+    r.step("The tutorial's album, role and request are taken away again; the phones read English", None, as_before)
+
+
 def photographers_journey(c):
     """The photographer role: a member asks and an admin approves; the role is taken away; a second
     request is turned down; and the admin gives the role directly."""
@@ -6700,11 +6887,13 @@ JOURNEYS = [("Organiser", "An organiser signs in with the email link and sets th
             ("Presets", "An admin keeps a session as a preset and starts a draft from it", presets_journey, ("weekly",), "presets"),
             ("Lists", "The club's own lists are for registered players; a name is for another club's team", lists_journey, ("presets",), "lists"),
             ("Photographers", "A member asks to be a photographer; an admin approves, removes, declines and gives the role", photographers_journey, ("admins",), "photographers"),
+            ("Tutorial", "The photographers' tutorial, in Chinese: the pictures it shows", tutorial_journey, ("photographers",), "tutorial"),
             ("Site", "The public site's menu at four widths, and its way into the app", site, (), "site")]
 # Only the journeys whose feature this tree carries.
 JOURNEYS = [journey for journey in JOURNEYS
             if FEATURES.get({"Newcomer": "first_name", "League": "league", "Password": "passwords",
-                             "Presets": "presets", "Lists": "account_lists", "Photographers": "photographers"}.get(journey[0], ""), True)]
+                             "Presets": "presets", "Lists": "account_lists", "Photographers": "photographers",
+                             "Tutorial": "public_albums"}.get(journey[0], ""), True)]
 
 
 def run(stack, out):
