@@ -119,6 +119,7 @@ FEATURES = {
     "text_links": _has("app/js/sessions.js", "sessionTextParts"),                 # a web address typed as the address or in the notes is a link
     "delete_cancelled": _has("app/views/pickup.js", 'act("delete", "Delete game")'),   # a cancelled session can be deleted
     "archive_deleted": _has("app/views/pickup.js", "kept as archived"),              # ... and deleting archives it (0017): kept, shown to nobody
+    "photographers": _has("app/config.js", "PHOTOGRAPHERS_ENABLED"),                 # the photographer role (0018): asked for, approved or given
 }
 # The words of the list's link for someone with no name yet, in Chinese.
 GO_ZH = "报名" if FEATURES["sessions_first"] else "填上你的名字"
@@ -5388,6 +5389,193 @@ def lists_journey(c):
     lists_rule(c, False)
 
 
+def photographers_rule(c, on):
+    """Switch the photographers' pages of the first copy on or off. The tree ships them off until a
+    photographer has something to do. The copy is served from disk and never cached, so a page that
+    is opened afterwards reads the new value."""
+    config = c.report.out.parent / "e2e-work" / "site" / "app" / "config.js"
+    value = "true" if on else "false"
+    text, count = re.subn(r"export const PHOTOGRAPHERS_ENABLED = (?:false|true);", f"export const PHOTOGRAPHERS_ENABLED = {value};", config.read_text())
+    if count != 1:
+        raise RuntimeError("the first copy's app/config.js has no PHOTOGRAPHERS_ENABLED line")
+    config.write_text(text)
+    return value
+
+
+def photographers_journey(c):
+    """The photographer role: a member asks and an admin approves; the role is taken away; a second
+    request is turned down; and the admin gives the role directly."""
+    r, b, m = c.report, c.phone("organiser"), c.phone("member")
+    as_shipped = re.search(r"export const PHOTOGRAPHERS_ENABLED = (false|true);", (ROOT / "app" / "config.js").read_text())[1]
+    MENU_JS = "return [...document.querySelectorAll('#app-nav .app-nav-list a[href^=\"#/\"]')].map((a) => a.textContent.trim())"
+    PAGE_JS = "return (document.querySelector('[data-photos-standing]')?.innerText || '').replace(/\\s+/g, ' ').trim()"
+    # What the database holds for the member: whether the role is in the account's row, and what became of the request.
+    state_sql = ("select ('photographer' = any(p.roles))::text || ' | ' || coalesce((select q.status from public.photographer_requests q where q.account_id = p.id), 'no request')"
+                 " from public.profiles p where p.email = '" + MEMBER + "'")
+
+    def standing():
+        return m.wait("return document.querySelector('[data-photos-state]')?.dataset.photosState || ''", 25, "the Photos page to say where the account stands")
+
+    def as_shipped_step():
+        r.note("the tree ships PHOTOGRAPHERS_ENABLED = " + as_shipped)
+        for phone, who in ((m, "the member"), (b, "the admin")):
+            phone.js("location.hash = '#/photos'")
+            heading = phone.wait("return (document.querySelector('#app h1')?.textContent || '').trim()", 20, "a page at the address of Photos")
+            menu = phone.js(MENU_JS)
+            r.note(f"{who}: the address of Photos shows “{heading}”; the menu: " + " · ".join(menu))
+            if as_shipped == "false":
+                r.check(heading == "Page not found" and "Photos" not in menu, f"{who} is shown the photographers' pages although they ship switched off")
+        b.js("location.hash = '#/manage'")
+        b.wait("return Boolean(document.querySelector('[data-manage-links]'))", 20, "Manage sessions, with the admin's links")
+        links = b.js("return [...document.querySelectorAll('[data-manage-links] a')].map((a) => a.textContent.trim())")
+        r.note("the admin's links on Manage sessions: " + " · ".join(links))
+        if as_shipped == "false":
+            r.check("Photographers" not in links, "Manage sessions links to Photographers although the pages ship switched off")
+    r.step("As shipped: the photographers' pages are switched off. No page at their address, no entry in the menu, no link", b, as_shipped_step, full=True)
+
+    photographers_rule(c, True)
+    print("     (for the rest of this journey the first copy of the app has PHOTOGRAPHERS_ENABLED = true)")
+    for phone in (b, m):
+        phone.js("location.hash = '#/'")
+        phone.reload()
+        phone.wait("return Boolean(document.querySelector('[data-sessions-list]'))", 30, "the app, opened again")
+
+    def asks():
+        nav(c, m, "#/identity")
+        m.wait("return Boolean(document.querySelector('[data-identity-photos] a'))", 25, "the line about Photos at the end of My identity")
+        r.note("My identity ends with: " + re.sub(r"\s+", " ", m.text("[data-identity-photos]") or ""))
+        menu = m.js(MENU_JS)
+        r.note("the member's menu: " + " · ".join(menu))
+        r.check("Photos" not in menu, "a member who is not a photographer has Photos in the menu")
+        m.click("[data-identity-photos] a")
+        r.check(standing() == "none", "a member who never asked is not offered to ask")
+        r.note("the page says: " + m.js(PAGE_JS))
+        r.check(c.sql(state_sql) == "false | no request", "the member should start as no photographer, with no request")
+        scroll_settled(m)
+        m.shot(r.out / "photos-ask.png")
+        m.type("#photos-note", "I take photos at the Saturday games")
+        fine, said = act(c, m, lambda: m.click('[data-photos-ask] button[type="submit"]'))
+        r.check(fine and said == "Your request was sent.", "the page did not confirm the request: " + str(said))
+        m.wait("return document.querySelector('[data-photos-state]')?.dataset.photosState === 'pending'", 20, "the page to say that the request waits")
+        r.note("the page now says: " + m.js(PAGE_JS))
+        r.check(not m.exists("[data-photos-ask]"), "a waiting request can be asked again")
+        r.check(c.sql(state_sql) == "false | pending", "the database should hold the waiting request, and no role")
+    r.step("A member finds Photos at the end of My identity, reads what photographers do, and asks with a line for the admins", m, asks, full=True)
+
+    def approves():
+        nav(c, b, "#/manage")
+        b.wait("return Boolean(document.querySelector('[data-manage-links] a[href=\"#/admin/photographers\"]'))", 20, "the link to Photographers on Manage sessions")
+        r.note("the admin's links on Manage sessions: " + " · ".join(b.js("return [...document.querySelectorAll('[data-manage-links] a')].map((a) => a.textContent.trim())")))
+        r.note("the admin's menu: " + " · ".join(b.js(MENU_JS)))
+        clear_bar(c, b)
+        b.click('[data-manage-links] a[href="#/admin/photographers"]')
+        b.wait("return Boolean(document.querySelector('[data-photographer-request]'))", 25, "the request on the Photographers page")
+        rows = b.js("return [...document.querySelectorAll('[data-photographer-request]')].map((li) => li.innerText.replace(/\\s+/g, ' ').trim())")
+        r.note("requests: " + " / ".join(rows))
+        r.check(len(rows) == 1 and "Mason Member" in rows[0] and "I take photos at the Saturday games" in rows[0] and "Asked on " in rows[0],
+                "the request should name the member as the sign-up lists do, with the line they wrote and the day they asked")
+        r.check(b.exists("[data-photographers-nobody]"), "somebody is listed as a photographer before anyone was made one")
+        scroll_settled(b)
+        b.shot(r.out / "photographers-request.png")
+        fine, said = act(c, b, lambda: b.click("[data-photographer-approve]"))
+        r.check(fine and said == "Mason Member is now a photographer.", "the page did not name the new photographer: " + str(said))
+        b.wait("return document.querySelectorAll('[data-photographer-holder]').length === 1 && !document.querySelector('[data-photographer-request]')", 20,
+               "one photographer on the list, and no request left")
+        r.note("photographers now: " + " / ".join(b.js("return [...document.querySelectorAll('[data-photographer-holder]')].map((li) => li.innerText.replace(/\\s+/g, ' ').trim())")))
+        r.check(c.sql(state_sql) == "true | approved", "the database should hold the role in the account's row, and the request as approved")
+        logged = c.sql("select count(*) from public.audit_log a where a.table_name = 'profiles' and a.action = 'update'"
+                       " and a.after -> 'roles' @> '[\"photographer\"]'::jsonb and not (a.before -> 'roles' @> '[\"photographer\"]'::jsonb)"
+                       " and a.actor_id = (select id from public.profiles where email = '" + ORGANISER + "')"
+                       " and a.row_id = (select id::text from public.profiles where email = '" + MEMBER + "')")
+        r.note("audit entries for the role given, by the admin: " + logged)
+        r.check(logged == "1", "the audit log should hold the change of roles, and who made it")
+    r.step("The admin finds Photographers among the links on Manage sessions, reads the request and approves it", b, approves, full=True)
+
+    def holder():
+        m.reload()   # the page is opened again; the account's token is the one it had
+        r.check(standing() == "photographer", "the member should be a photographer as soon as the admin approved, without signing in again")
+        r.note("the page says: " + m.js(PAGE_JS))
+        menu = m.js(MENU_JS)
+        r.note("before refreshing access, the menu: " + " · ".join(menu))
+        r.check("Photos" not in menu, "the menu follows the token: it should not change before the token is refreshed")
+        refresh_access(c, m)
+        m.wait("return Boolean(document.querySelector('#app-nav a[href=\"#/photos\"]'))", 25, "Photos in the member's menu after Refresh my access")
+        r.note("after Refresh my access, the menu: " + " · ".join(m.js(MENU_JS)))
+        r.check(standing() == "photographer", "after refreshing access the page should still say photographer")
+    r.step("The member opens Photos again: a photographer at once; Refresh my access puts Photos into the menu", m, holder, full=True)
+
+    def removes():
+        fine, said = act(c, b, lambda: b.click("[data-photographer-remove]"))
+        r.check(fine and said == "Mason Member is no longer a photographer.", "the page did not confirm the removal: " + str(said))
+        b.wait("return Boolean(document.querySelector('[data-photographers-nobody]'))", 20, "nobody on the list of photographers")
+        r.check(c.sql(state_sql) == "false | no request", "the role should be gone from the account's row, and the request forgotten")
+    r.step("The admin removes the photographer", b, removes, full=True)
+
+    def asks_again():
+        m.reload()
+        r.check(standing() == "none", "once the role is taken away the member should be able to ask again, at once")
+        refresh_access(c, m)
+        m.wait("return !document.querySelector('#app-nav a[href=\"#/photos\"]')", 25, "Photos to leave the member's menu after Refresh my access")
+        r.note("after Refresh my access, the menu: " + " · ".join(m.js(MENU_JS)))
+        # Refreshing access draws the page again: wait for that drawing before typing into its field.
+        m.wait("return (document.querySelector('[data-access-status]')?.textContent || '').startsWith('Access refreshed')", 25, "the access to be refreshed")
+        time.sleep(0.6)
+        r.check(standing() == "none", "after refreshing access the member should still be offered to ask")
+        m.type("#photos-note", "Back for the spring season")
+        fine, said = act(c, m, lambda: m.click('[data-photos-ask] button[type="submit"]'))
+        r.check(fine and said == "Your request was sent.", "the page did not confirm the second request: " + str(said))
+        r.check(c.sql(state_sql) == "false | pending", "the database should hold the second request")
+    r.step("The member is no photographer any more, at once, and asks again", m, asks_again, full=True)
+
+    def declines():
+        b.reload()
+        b.wait("return Boolean(document.querySelector('[data-photographer-request]'))", 25, "the second request on the Photographers page")
+        r.note("requests: " + " / ".join(b.js("return [...document.querySelectorAll('[data-photographer-request]')].map((li) => li.innerText.replace(/\\s+/g, ' ').trim())")))
+        fine, said = act(c, b, lambda: b.click("[data-photographer-decline]"))
+        r.check(fine and said == "The request of Mason Member was declined.", "the page did not confirm that the request was declined: " + str(said))
+        b.wait("return Boolean(document.querySelector('[data-photographers-no-requests]'))", 20, "no request left")
+        r.check(c.sql(state_sql) == "false | declined", "the database should hold the request as declined, and no role")
+    r.step("The admin turns the second request down", b, declines, full=True)
+
+    def declined():
+        m.reload()
+        r.check(standing() == "declined", "the member should read that the request was not approved")
+        r.note("the page says: " + m.js(PAGE_JS))
+        r.check(not m.exists("[data-photos-ask]") and not m.exists("[data-photos-standing] button"), "a request that was turned down can be asked again on the page")
+    r.step("The member reads that the request was not approved, and has nothing to press", m, declined, full=True)
+
+    def direct():
+        b.type("#photographers-q", "mason")
+        offered = b.wait("return document.querySelector('[data-photographer-add]')?.textContent.trim() || ''", 20, "the account in the results, with no button pressed")
+        r.note("typed “mason”; the result: " + re.sub(r"\s+", " ", b.text("[data-photographers-results]") or ""))
+        r.check(offered == "Make Mason Member a photographer", "the account is not offered by the name on the sign-up lists: " + offered)
+        r.check(b.js("return document.querySelectorAll('[data-photographers-results] [data-photographer-account]').length") == 1, "the name did not find exactly one account")
+        typed_field(r, b, "#photographers-q", "mason")
+        scroll_settled(b)
+        b.shot(r.out / "photographers-search.png")
+        fine, said = act(c, b, lambda: b.click("[data-photographer-add]"))
+        r.check(fine and said == "Mason Member is now a photographer.", "the page did not name the new photographer: " + str(said))
+        r.check(c.sql(state_sql) == "true | approved", "giving the role directly should put it into the account's row and answer the request")
+        m.reload()
+        r.check(standing() == "photographer", "the member should be a photographer again")
+    r.step("The admin makes the member a photographer directly: the account is found by typing a name, whatever became of its request", b, direct, full=True)
+
+    def back():
+        fine, said = act(c, b, lambda: b.click("[data-photographer-remove]"))
+        r.check(fine and said == "Mason Member is no longer a photographer.", "the page did not confirm the removal: " + str(said))
+        r.check(c.sql(state_sql) == "false | no request", "at the end the member should be as they were: no role, no request")
+        left = c.sql("select (select count(*) from public.profiles where 'photographer' = any(roles)) || ' photographers | ' || (select count(*) from public.photographer_requests) || ' requests'")
+        r.note("in the database at the end: " + left)
+        r.check(left == "0 photographers | 0 requests", "the journey should leave no photographer and no request behind")
+    r.step("The admin removes the role again: the database is as it was before the journey", b, back, full=True)
+
+    photographers_rule(c, as_shipped == "true")
+    for phone in (b, m):
+        phone.js("location.hash = '#/'")
+        phone.reload()
+        phone.wait("return Boolean(document.querySelector('[data-sessions-list]'))", 30, "the app, opened again as the tree ships it")
+
+
 JOURNEYS = [("Organiser", "An organiser signs in with the email link and sets the club up", organiser, (), "sessions"),
             ("Member", "A member signs in with the code and signs up", member, ("sessions",), "member"),
             ("Guests", "Two phones without accounts add names; the waitlist moves", guests, ("sessions", "member"), "guests"),
@@ -5402,11 +5590,12 @@ JOURNEYS = [("Organiser", "An organiser signs in with the email link and sets th
             ("Password", "Accounts with a password: create, confirm, sign in, set one later", password, (), "password"),
             ("Presets", "An admin keeps a session as a preset and starts a draft from it", presets_journey, ("weekly",), "presets"),
             ("Lists", "The club's own lists are for registered players; a name is for another club's team", lists_journey, ("presets",), "lists"),
+            ("Photographers", "A member asks to be a photographer; an admin approves, removes, declines and gives the role", photographers_journey, ("admins",), "photographers"),
             ("Site", "The public site's menu at four widths, and its way into the app", site, (), "site")]
 # Only the journeys whose feature this tree carries.
 JOURNEYS = [journey for journey in JOURNEYS
             if FEATURES.get({"Newcomer": "first_name", "League": "league", "Password": "passwords",
-                             "Presets": "presets", "Lists": "account_lists"}.get(journey[0], ""), True)]
+                             "Presets": "presets", "Lists": "account_lists", "Photographers": "photographers"}.get(journey[0], ""), True)]
 
 
 def run(stack, out):
