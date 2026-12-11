@@ -128,6 +128,7 @@ FEATURES = {
     "albums": _has("app/js/gallery.js", "createGalleryService"),                     # the albums on the Photos page (0019): created, changed, published
     "uploads": _has("app/views/album.js"),                                         # an album has a page of its own, where photos are uploaded
     "removal": _has("app/js/photo-upload.js", "export async function removeAlbumPhotos"),   # photos are removed, a cover chosen, a credit written
+    "public_albums": _has("gallery-albums.js"),                                    # the public gallery reads the albums photographers added
 }
 # The words of the list's link for someone with no name yet, in Chinese.
 GO_ZH = "报名" if FEATURES["sessions_first"] else "填上你的名字"
@@ -584,6 +585,13 @@ def build_site(target, key, sessions_on, passwords_on=False):
         if count != 1:
             raise RuntimeError(f"app/config.js: expected one line matching {pattern}")
     config.write_text(text)
+    if FEATURES["public_albums"]:
+        # The public pages ask for photos where this run keeps them, never at the club's bucket: no real photo is drawn, or kept in a picture.
+        media = target / "media-config.js"
+        written, count = re.subn(r"baseUrl: '[^']*'", lambda _match: f"baseUrl: '{media_base()}'", media.read_text(encoding="utf-8"))
+        if count != 1:
+            raise RuntimeError("media-config.js: expected one baseUrl")
+        media.write_text(written, encoding="utf-8")
     if FEATURES["league"]:
         # The league's lists the site would publish: here, the invented league.
         (target / "data").mkdir(exist_ok=True)
@@ -5975,6 +5983,18 @@ def photographers_journey(c):
         photos = 3 if uploading else 2
         removing = uploading and FEATURES["removal"]   # photos are removed, a cover chosen and a credit written through the pages
         cover = 3 if removing else 1
+        public = removing and FEATURES["public_albums"]   # a visitor finds the album on the public site
+        if public:
+            v = c.phone("gallery visitor")   # a phone that never signed in
+            album_page = SITE + "gallery-album.html?album=" + slug
+            read_is = lambda state: f"return document.documentElement.dataset.galleryAlbums === '{state}'"
+            day_long = f"{day.strftime('%B')} {day.day}, {day.year}"   # "December 6, 2026"
+            SHOWN_JS = ("return document.querySelector('main')?.dataset.albumState === 'shown' && [...document.querySelectorAll('[data-album-grid] img')].length === arguments[0]"
+                        " && [...document.querySelectorAll('[data-album-grid] img')].every((i) => i.complete && i.naturalWidth > 0)")
+            ALBUM_FACTS_JS = ("const q = (s) => (document.querySelector(s)?.textContent || '').replace(/\\s+/g, ' ').trim();"
+                              " return { eyebrow: q('[data-album-eyebrow]'), title: q('h1'), credit: q('[data-album-credit]'), count: q('[data-album-count]'), note: q('[data-album-note]'),"
+                              " photos: [...document.querySelectorAll('[data-album-grid] .album-photo')].map((b) => b.dataset.galleryPhoto + ' ' + b.querySelector('span').textContent).join(', '),"
+                              " hero: getComputedStyle(document.querySelector('.album-hero')).backgroundImage, tab: document.title }")
         if FEATURES["uploads"] and not uploading:
             def no_store():
                 r.problem("no S3-compatible store was usable in this run, so uploading through the page was not tried")
@@ -6268,6 +6288,75 @@ def photographers_journey(c):
         r.step(("The photographer publishes the album with its three photos, after a question; a visitor's list has it first" if uploading
                 else "Two photos arrive (written by the test); the photographer publishes the album, after a question; a visitor's list has it first"), m, album_published, full=True)
 
+        if public:
+            def visitor_finds_album():
+                v.get(SITE + "gallery.html")
+                v.wait(read_is("shown"), 30, "the gallery page to have read the database")
+                card = v.js("const s = document.querySelector('[data-gallery-latest]'); const a = s?.querySelector('.album-card'); if (!a) return null;"
+                            " const i = a.querySelector('img'); const q = (e) => e.textContent.replace(/\\s+/g, ' ').trim();"
+                            " return { first: document.querySelector('.gallery-category') === s, heading: q(s.querySelector('h3')), count: q(s.querySelector('.gallery-category-meta span')),"
+                            " cards: s.querySelectorAll('.album-card').length, href: a.getAttribute('href'), line: q(a.querySelector('.album-card-copy > span')), title: q(a.querySelector('h3')),"
+                            " meta: [...a.querySelectorAll('.album-card-meta > span')].map(q), cover: i.getAttribute('src'),"
+                            " menu: q(document.querySelector('.gallery-category-nav a')), sections: document.querySelectorAll('.gallery-category').length }")
+                r.check(card is not None, "the gallery page should have the album under Latest albums")
+                r.note(f"the gallery page: {card['heading']} ({card['count']}), above {card['sections'] - 1} sections of before; the menu of sections begins with: {card['menu']}")
+                r.note(f"the card: {card['title']} / {card['line']} / {' / '.join(card['meta'])}; it leads to {card['href']}; its cover comes from {card['cover']}")
+                r.check(card["first"] and card["heading"] == "Latest albums" and card["count"] == "1 album • 3 photos" and card["cards"] == 1,
+                        "the album should stand alone in a first section, Latest albums")
+                r.check(card["title"] == "Saturday game: CalBlue vs Invented United" and card["line"] == f"{day_long} • Invented winter league"
+                        and card["meta"] == ["3 photos", "Photos by Invented Studio"], "the card should carry the album's title, day, competition, photos and credit")
+                r.check(card["href"] == "gallery-album.html?album=" + slug and card["cover"] == f"{media_base()}/gallery/{slug}/thumb/003.jpg",
+                        "the card should lead to the album's page and show the chosen cover")
+                v.wait("const i = document.querySelector('[data-gallery-latest] .album-card img'); i.scrollIntoView({ block: 'center' }); return i.complete && i.naturalWidth > 0", 20,
+                       "the album's cover to be drawn on the gallery page")
+                v.js("document.querySelector('[data-gallery-latest]').scrollIntoView({ block: 'start' }); window.scrollBy(0, -80)")
+                scroll_settled(v)
+                v.shot(r.out / "gallery-latest.png")
+                # The card leads to the album's own page.
+                v.click("[data-gallery-latest] .album-card")
+                v.wait(SHOWN_JS, 30, "the album's page with its three photos drawn", args=(3,))
+                facts = v.js(ALBUM_FACTS_JS)
+                r.note(f"the album's page ({v.js('return location.pathname + location.search')}): {facts['eyebrow']} / {facts['title']} / {facts['credit']} / {facts['count']} / photos {facts['photos']}")
+                r.note(f"its footer: {facts['note']}; the browser's tab: {facts['tab']}; behind the title: {facts['hero']}")
+                r.check(v.js("return location.href") == album_page, "the card should lead to the page that shows the album")
+                r.check(facts["eyebrow"] == f"Invented winter league • {day_long}" and facts["title"] == "Saturday game: CalBlue vs Invented United"
+                        and facts["credit"] == "Photos by Invented Studio" and facts["count"] == "3 photos.", "the page should carry the album's facts and who its photos are by")
+                r.check(facts["photos"] == "001 1 / 3, 002 2 / 3, 003 3 / 3" and facts["hero"] == f'url("{media_base()}/gallery/{slug}/full/003.jpg")',
+                        "the page should draw the album's three photos, and its cover behind the title")
+                scroll_settled(v)
+                v.shot(r.out / "gallery-album.png")
+                v.js("document.querySelector('[data-album-grid]').scrollIntoView({ block: 'center' })")
+                scroll_settled(v)
+                v.shot(r.out / "gallery-album-photos.png")
+                # A photo opens larger: the full-size copy, straight from the store.
+                v.click('[data-album-grid] .album-photo:nth-child(2)')
+                opened = v.wait("const d = document.querySelector('[data-lightbox]'); const i = d.querySelector('img');"
+                                " return d.open && i.complete && i.naturalWidth > 0 ? i.getAttribute('src') + ' | ' + i.naturalWidth + 'x' + i.naturalHeight + ' | '"
+                                " + d.querySelector('[data-lightbox-caption]').textContent : ''", 30, "the photo to open larger")
+                r.note("photo 2 opened larger: " + opened)
+                r.check(opened == f"{media_base()}/gallery/{slug}/full/002.jpg | 1600x1200 | Saturday game: CalBlue vs Invented United • {day_long} • Photo 2 of 3",
+                        "the full-size copy should open, as it was uploaded")
+                v.click("[data-lightbox-next]")
+                moved = v.wait("const d = document.querySelector('[data-lightbox]'); return d.querySelector('[data-lightbox-caption]').textContent.endsWith('Photo 3 of 3')"
+                               " ? d.querySelector('img').getAttribute('src') : ''", 10, "the next photo")
+                r.check(moved.endswith("/full/003.jpg"), "the arrow should move to the next photo: " + moved)
+                v.click("[data-lightbox-close]")
+                # In Chinese: what the page itself says is in Chinese; what the photographer typed stays.
+                v.get(album_page + "&lang=zh")
+                v.wait(SHOWN_JS, 30, "the album's page in Chinese", args=(3,))
+                time.sleep(0.4)
+                zh = v.js("return document.querySelector('main').innerText.replace(/\\s+/g, ' ').trim()")
+                r.note("the album's page in Chinese: " + zh[:300])
+                typed = zh.replace("Saturday game: CalBlue vs Invented United", "").replace("Invented winter league", "").replace("Invented Studio", "")
+                left = re.findall(r"[A-Za-z]{3,}", typed)
+                r.check(not left, "English is left on the Chinese page: " + ", ".join(left))
+                r.check("摄影：" in zh and "3 张照片。" in zh and f"{day.year}年{day.month}月{day.day}日" in zh, "the Chinese page should say 摄影：, 3 张照片。 and the day in Chinese")
+                scroll_settled(v)
+                v.shot(r.out / "gallery-album-zh.png")
+                v.get(SITE + "gallery.html?lang=en")
+                v.wait(read_is("shown"), 30, "the gallery page in English again")
+            r.step("A visitor opens the public gallery: the album stands first, under Latest albums, with its cover and who its photos are by; its page draws the photos from the bucket", v, visitor_finds_album, full=True)
+
         if removing:
             two_left = f"1 ready by {MEMBER}, 3 ready by {MEMBER} | next number 5"
 
@@ -6333,6 +6422,20 @@ def photographers_journey(c):
                 m.wait("return document.querySelector(arguments[0] + ' [data-album-count]')?.textContent === '2 photos'", 30, "the Photos page, the album with its two photos", args=(own,))
             r.step("The photographer removes a photo of the published album, after a question: gone from the page, from a visitor's album and from the bucket. The last photos stay", m, photo_removed, full=True)
 
+        if public:
+            def visitor_after_removal():
+                v.get(album_page)
+                v.wait(SHOWN_JS, 30, "the album's page with the two photos that are left", args=(2,))
+                facts = v.js(ALBUM_FACTS_JS)
+                r.note(f"the album's page now: {facts['count']} / photos {facts['photos']} / {facts['credit']}")
+                r.check(facts["photos"] == "001 1 / 2, 003 2 / 2" and facts["count"] == "2 photos.", "the page should draw the two photos that are left, counted 1 to 2")
+                v.get(SITE + "gallery.html")
+                v.wait(read_is("shown"), 30, "the gallery page to have read the database")
+                count = v.text("[data-gallery-latest] .gallery-category-meta span")
+                r.note("the gallery page says: " + str(count))
+                r.check(count == "1 album • 2 photos", "the gallery page should count the two photos")
+            r.step("The visitor opens the album again: the removed photo is gone, the others are counted anew", v, visitor_after_removal, full=True)
+
         def album_taken_down():
             nav(c, b, "#/photos")
             b.wait("return document.querySelector(arguments[0])?.dataset.albumState === 'published'", 30, "the photographer's album on the admin's Photos page", args=(own,))
@@ -6352,6 +6455,22 @@ def photographers_journey(c):
             b.click("[data-photos-admin]")
             b.wait("return Boolean(document.querySelector('[data-photographer-holder]'))", 25, "the Photographers page, back from the admin's Photos page")
         r.step("The admin finds the album on their own Photos page and takes it down: a draft again, gone from a visitor's list, its photos kept", b, album_taken_down, full=True)
+
+        if public:
+            def visitor_after_takedown():
+                v.get(SITE + "gallery.html")
+                v.wait(read_is("shown"), 30, "the gallery page to have read the database")
+                r.check(not v.exists("[data-gallery-latest]") and not v.exists("[data-gallery-latest-link]"), "the gallery page should have no Latest albums section any more")
+                r.note("the gallery page has no Latest albums section; its sections: " + str(v.js("return document.querySelectorAll('.gallery-category').length")))
+                v.get(album_page)
+                v.wait(read_is("missing"), 30, "the album's page to say that the album is not there")
+                said = v.text("[data-album-message]")
+                r.note("the album's address now says: " + str(said))
+                r.check(said == "This album is not in the gallery. It may have been taken down." and not v.exists(".album-photo"),
+                        "the page of an album that was taken down should say so and draw nothing")
+                scroll_settled(v)
+                v.shot(r.out / "gallery-album-gone.png")
+            r.step("Taken down, the album is gone from the public gallery, and its address says so", v, visitor_after_takedown, full=True)
 
         def album_deleted():
             m.reload()
