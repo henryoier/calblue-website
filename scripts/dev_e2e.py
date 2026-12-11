@@ -129,6 +129,7 @@ FEATURES = {
     "uploads": _has("app/views/album.js"),                                         # an album has a page of its own, where photos are uploaded
     "removal": _has("app/js/photo-upload.js", "export async function removeAlbumPhotos"),   # photos are removed, a cover chosen, a credit written
     "public_albums": _has("gallery-albums.js"),                                    # the public gallery reads the albums photographers added
+    "static_albums": _has("scripts/build_gallery_albums.py"),                      # the deploy builds a page for each such album
 }
 # The words of the list's link for someone with no name yet, in Chinese.
 GO_ZH = "报名" if FEATURES["sessions_first"] else "填上你的名字"
@@ -6364,6 +6365,75 @@ def photographers_journey(c):
                 v.wait(read_is("shown"), 30, "the gallery page in English again")
             r.step("A visitor opens the public gallery: the album stands first, under Latest albums, with its cover and who its photos are by; its page draws the photos from the bucket", v, visitor_finds_album, full=True)
 
+        if public and FEATURES["static_albums"]:
+            site_copy = r.out.parent / "e2e-work" / "site"
+            built_page = f"gallery-{slug}.html"
+
+            def build_pages(label):
+                # The deploy asks the database itself. Here the harness asks, as a visitor, and hands the answer over:
+                # this run's database has a certificate of its own, which the build would not take.
+                status, text = fetch(c.facts["api"] + "/rest/v1/rpc/list_gallery_albums", "POST", {}, headers)
+                r.check(status == 200, "the list of published albums should be given to a visitor")
+                answer = r.out.parent / "e2e-work" / "albums-answer.json"
+                answer.write_text(text if isinstance(text, str) else json.dumps(text), encoding="utf-8")
+                said = sh([sys.executable, "scripts/build_gallery_albums.py", "--root", str(site_copy), "--source-file", str(answer)], cwd=str(ROOT)).strip()
+                r.note(f"{label}: {said}")
+                news = sh([sys.executable, "scripts/build_news.py", "--root", str(site_copy)], cwd=str(ROOT)).strip()
+                r.note("and the news feed: " + news)
+                return said
+
+            def pages_built():
+                said = build_pages("the deploy's build, run on this copy of the site")
+                r.check(said.endswith(": " + built_page) and "1 album(s) a photographer added" in said, "the build should write one page, for the journey's album")
+                # What a chat app reads to draw a link's preview: the page as it is served, without running a script.
+                status, raw = fetch(SITE + built_page)
+                find = lambda pattern: (re.search(pattern, raw) or [None, None])[1]
+                facts = {"tab": find(r"<title>([^<]*)</title>"), "og:title": find(r'<meta property="og:title" content="([^"]*)"'),
+                         "og:description": find(r'<meta property="og:description" content="([^"]*)"'), "og:image": find(r'<meta property="og:image" content="([^"]*)"'),
+                         "og:url": find(r'<meta property="og:url" content="([^"]*)"'), "heading": find(r"<h1[^>]*>([^<]*)</h1>")}
+                r.note(f"the page as it is served, before any script runs (HTTP {status}): " + "; ".join(f"{name}: {value}" for name, value in facts.items()))
+                r.check(status == 200 and facts["tab"] == "Saturday game: CalBlue vs Invented United | CalBlue" and facts["og:title"] == facts["tab"]
+                        and facts["heading"] == "Saturday game: CalBlue vs Invented United", "the page itself should carry the album's title")
+                r.check(facts["og:description"] == f"3 photos from Saturday game: CalBlue vs Invented United, {day_long}. Photos by Invented Studio."
+                        and facts["og:image"] == f"{media_base()}/gallery/{slug}/thumb/003.jpg" and facts["og:url"] == "https://calbluefc.com/" + built_page,
+                        "the page itself should carry the album's description, its cover's small copy and its own address")
+                r.check("noindex" not in raw, "a built page may be listed by searches")
+                status, picture = fetch(facts["og:image"] or SITE)
+                r.check(status == 200, "the picture a preview would show should be served")
+                sitemap = (site_copy / "sitemap.xml").read_text(encoding="utf-8")
+                r.check(f"<loc>https://calbluefc.com/{built_page}</loc>" in sitemap, "the sitemap should name the page")
+                feed = json.loads((site_copy / "data" / "news.json").read_text(encoding="utf-8"))
+                card = next((item for item in feed["items"] if item["slug"] == "album-" + slug), None)
+                r.check(card is not None, "the news feed should have a card for the album")
+                r.note(f"the news feed's card: {card['category']} / {card['date']} / {card['title']} / {card['summary']} / leads to {card['href']}")
+                r.check(card["title"] == "Photos: Saturday game: CalBlue vs Invented United" and card["href"] == built_page and card["date"] == str(day)
+                        and card["summary"] == "3 photos · Invented winter league · Photos by Invented Studio", "the card should carry the album's facts")
+                # The gallery's card now leads to the page that was built.
+                v.get(SITE + "gallery.html")
+                v.wait(read_is("shown"), 30, "the gallery page to have read the database")
+                href = v.js("return document.querySelector('[data-gallery-latest] .album-card')?.getAttribute('href')")
+                r.check(href == built_page and v.js("return document.querySelectorAll('[data-gallery-latest]').length") == 1,
+                        "the card should lead to the album's own page, in one section: " + str(href))
+                v.click("[data-gallery-latest] .album-card")
+                v.wait(SHOWN_JS, 30, "the album's own page with its three photos drawn", args=(3,))
+                facts = v.js(ALBUM_FACTS_JS)
+                r.note(f"the album's own page ({v.js('return location.pathname')}): {facts['eyebrow']} / {facts['title']} / {facts['credit']} / {facts['count']} / photos {facts['photos']}")
+                r.check(v.js("return location.pathname") == "/" + built_page and facts["photos"] == "001 1 / 3, 002 2 / 3, 003 3 / 3"
+                        and facts["credit"] == "Photos by Invented Studio", "the built page should draw the album's photos when it is opened")
+                scroll_settled(v)
+                v.shot(r.out / "gallery-built.png")
+                # And the news page has the album's card.
+                v.get(SITE + "news.html")
+                news_card = v.wait("const a = [...document.querySelectorAll('.news-card a')].find((x) => x.getAttribute('href') === arguments[0]);"
+                                   " if (!a) return ''; a.scrollIntoView({ block: 'center', behavior: 'instant' });"
+                                   " const i = a.querySelector('img'); return i && i.complete && i.naturalWidth > 0 ? a.innerText.replace(/\\s+/g, ' ').trim() : ''", 30,
+                                   "the album's card on the news page, with its picture drawn", args=(built_page,))
+                r.note("the news page's card: " + news_card)
+                r.check("Photos: Saturday game: CalBlue vs Invented United" in news_card and "Open the album" in news_card, "the news page should show the album's card")
+                scroll_settled(v)
+                v.shot(r.out / "news-album.png")
+            r.step("The deploy's build: the album gets a page of its own that says its title and cover without a script; the gallery's card leads to it; the news page has its card", v, pages_built, full=True)
+
         if removing:
             two_left = f"1 ready by {MEMBER}, 3 ready by {MEMBER} | next number 5"
 
@@ -6478,6 +6548,19 @@ def photographers_journey(c):
                 scroll_settled(v)
                 v.shot(r.out / "gallery-album-gone.png")
             r.step("Taken down, the album is gone from the public gallery, and its address says so", v, visitor_after_takedown, full=True)
+
+            if FEATURES["static_albums"]:
+                def pages_gone():
+                    said = build_pages("the deploy's next build")
+                    r.check("0 album(s) a photographer added" in said, "the next build should find no album a photographer added")
+                    status, _ = fetch(SITE + built_page)
+                    r.note(f"the album's own page after that build: HTTP {status}")
+                    r.check(status == 404 and not (site_copy / built_page).exists(), "the page of an album that was taken down should be gone after the next build")
+                    same = [name for name in ("gallery.html", "sitemap.xml") if (site_copy / name).read_text(encoding="utf-8").count("latest-albums") == 0]
+                    r.check(same == ["gallery.html", "sitemap.xml"], "the gallery page and the sitemap should name no added album any more")
+                    feed = json.loads((site_copy / "data" / "news.json").read_text(encoding="utf-8"))
+                    r.check(not [item for item in feed["items"] if item["slug"].startswith("album-")], "the news feed should have no card for the album any more")
+                r.step("The deploy's next build: the album's own page is gone, and its card in the news feed", None, pages_gone)
 
         def album_deleted():
             m.reload()
