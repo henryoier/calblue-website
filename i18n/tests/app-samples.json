@@ -320,7 +320,20 @@
     ["This game already has an album.", "这场比赛已经有相册了。"],
     ["Open that album", "打开那本相册"],
     ["Type the details yourself", "自己填写"],
-    ["A published album keeps at least one photo. Take the album down first, on the Photos page.", "已发布的相册至少要保留一张照片。请先在“照片”页面把相册下架。"]
+    ["A published album keeps at least one photo. Take the album down first, on the Photos page.", "已发布的相册至少要保留一张照片。请先在“照片”页面把相册下架。"],
+    ["Or add photos from a Google Drive folder", "或者从 Google Drive 文件夹导入"],
+    ["Import", "导入"],
+    ["Stop the import", "停止导入"],
+    ["That is a link to one file. Paste the link of the folder that holds the photos.", "这是单个文件的链接。请粘贴存放照片的文件夹的链接。"],
+    ["Import from Google Drive: waiting to start. It usually starts within 10 minutes.", "从 Google Drive 导入：等待开始，通常 10 分钟内开始。"],
+    ["Import from Google Drive: 12 of 159 added so far.", "从 Google Drive 导入：已添加 12 张，共 159 张。"],
+    ["Import from Google Drive: done. Photos added: 159.", "从 Google Drive 导入：完成，已添加 159 张照片。"],
+    ["Already in the album: 126.", "相册里原来就有：126 张。"],
+    ["Photos added before that: 4.", "在此之前已添加 4 张照片。"],
+    ["Not added: 3.", "未添加：3 个文件。"],
+    ["And 2 more.", "另外还有 2 个。"],
+    ["Import from Google Drive: the folder could not be opened. In Google Drive, share it with “Anyone with the link”, then import again.", "从 Google Drive 导入：打不开这个文件夹。请在 Google Drive 里把它共享给“知道链接的任何人”，然后重新导入。"],
+    ["not a photo", "不是照片"]
   ],
   "unchanged": [
     "Sam Example",

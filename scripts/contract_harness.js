@@ -499,6 +499,30 @@ const { open, played, cancelled, sam, pat, lee, guest, from, to, teams, black, w
     "the album is as it was before the photo": (album) => tiger !== null && album.id === tiger.id && album.photos === 135 && album.cover === 127
       && album.credit === "",
   });
+  // Imports from a shared Drive folder (migration 0022).
+  let importId = null;
+  await accepted("gallery.imports", (data) => galleryFor("list_gallery_imports", data).imports(tiger), {
+    "importing is set up, and the album has no import yet": (read) => read.importing === true && read.imports.length === 0,
+  });
+  await accepted("gallery.requestImport", (data) => galleryFor("request_gallery_import", data)
+    .requestImport(tiger, galleryFolder(`https://drive.google.com/drive/folders/${FACTS.import_folder}?usp=sharing`)), {
+    "the import waits, as the caller's own, and can be stopped": (read) => {
+      importId = read.imports[0].id;
+      return read.importing === true && read.imports.length === 1 && read.imports[0].status === "queued" && read.imports[0].mine === true
+        && read.imports[0].canStop === true;
+    },
+    "nothing was found or added yet, and it has not ended": (read) => read.imports[0].found === null && read.imports[0].already === 0
+      && read.imports[0].added === 0 && read.imports[0].skipped === 0 && read.imports[0].problem === "" && read.imports[0].notes.length === 0
+      && read.imports[0].finishedAt === "",
+  });
+  await accepted("gallery.imports.waiting", (data) => galleryFor("list_gallery_imports", data).imports(tiger), {
+    "the import is listed as it was answered": (read) => importId !== null && read.imports.length === 1 && read.imports[0].id === importId
+      && read.imports[0].status === "queued" && read.imports[0].canStop === true,
+  });
+  await accepted("gallery.stopImport", (data) => galleryFor("stop_gallery_import", data).stopImport(importId), {
+    "the import is stopped, says when, and cannot be stopped again": (read) => read.imports.length === 1 && read.imports[0].id === importId
+      && read.imports[0].status === "stopped" && read.imports[0].canStop === false && read.imports[0].finishedAt !== "" && read.imports[0].added === 0,
+  });
   await accepted("gallery.save.credit", (data) => galleryFor("save_gallery_album", data).save(albumSaved, FACTS.album_credited), {
     "the credit that was written is the album's credit": (album) => albumSaved !== null && album.id === albumSaved.id
       && album.credit === FACTS.album_credited.credit && album.creditWritten === FACTS.album_credited.credit

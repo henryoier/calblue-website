@@ -150,6 +150,44 @@ A photo's number is never given twice. A photo that was not added leaves its num
 rule allows `PUT` with the header `content-type` from the app's address, and delete one only if
 it allows `DELETE`. The production bucket has that rule since 2026-12-11.
 
+## An album's page: photos from a Google Drive folder
+
+Under **Add photos** the page has a field: **Or add photos from a Google Drive folder**. The
+photographer shares the folder with "Anyone with the link" in Drive, pastes its link, and presses
+**Import**. The page then only asks: an importer outside the browser puts the folder's photos
+into the album ([R2_MEDIA.md](../R2_MEDIA.md), migration 0022). **The page may be closed.**
+
+- **Only the folder's id leaves the page.** `galleryFolder` reads it out of the link as Drive's
+  Share gives it (`…/drive/folders/<id>?usp=sharing`, with `/u/0/`, `open?id=`, and a resource
+  key where an older link carries one). A link to one file, and anything that is not a link to a
+  Drive folder, is refused at the field, with what to paste instead.
+- **How the import stands** is shown in the same place: waiting to start; reading the folder;
+  N of M added so far; done, with how many photos were added, how many the album had already,
+  and each file that was not added with the reason; failed, with why and what to do; stopped.
+  While an import waits or is at work the page reads this every fifteen seconds, and **Refresh**
+  reads it at once. Photos the import adds join the page.
+- **One import an album at a time.** While one waits or is at work the field is away, and
+  whoever asked for it, or an admin, can **Stop the import**. What it added stays.
+- **Pasted again**, a folder adds only what the album does not hold yet.
+- An import that is over stays on the page for a week.
+- The photos are the photographer's own, as if they had uploaded them: they may remove them, and
+  the album's photo credit names them.
+
+The field is there only where the database says importing is set up. Where it is not (the
+importer's token is not set, or the database is from before migration 0022) the page is as it is
+without it.
+
+| The page says | When |
+|---|---|
+| That is a link to one file | The link is to a file or a document, not to a folder |
+| That is not a link to a Google Drive folder | Anything else: open the folder in Drive, Share, Copy link |
+| This album already has an import under way | Somebody asked a moment before |
+| You have three imports under way | An account has three at a time |
+| The folder could not be opened | It is not shared with "Anyone with the link", or it is gone |
+| Google Drive did not answer | Drive refused the importer or was not reached. Import again later |
+| a folder: what is inside a folder is not imported | Only the folder's own files are taken |
+| not a photo / over 40 MB / could not be converted / could not be read / could not be stored | Why one file was not added |
+
 ## An album's page: removing photos, the cover, the credit
 
 **Tap a photo to select it.** Several can be selected. What can be done with the selection
@@ -190,13 +228,17 @@ field gives the uploaders' names again. The 19 albums of before have no credit.
   album's photos `photos`, `reserve`, `confirm`, `removePhotos`, `forgetPhotos`). It calls four
   functions of migration 0019, three of migration 0020 and two of migration 0021, and reads each
   answer strictly: a link is accepted only if it names the photo it was asked for and is signed.
-  It sends an album's version back as the database wrote it. No imports.
+  It sends an album's version back as the database wrote it. No imports. For a shared Drive
+  folder: `galleryFolder` (the folder a pasted link names), `galleryCleanImports`, and the
+  service's `imports`, `requestImport` and `stopImport`, which call three functions of
+  migration 0022.
 - `js/photo-files.js`: a chosen file made ready. `photoJpeg` reads a JPEG's bytes and says which
   to keep; `photoPrepare` gives the two copies. The first half needs no browser.
 - `js/photo-upload.js`: the queue. It asks for numbers, puts the copies, confirms, and keeps each
   file's state. `removeAlbumPhotos` removes photos twenty at a time: hidden, files deleted,
   forgotten. No imports.
-- `views/album.js`: an album's page: the upload, the selection, the removal and the cover.
+- `views/album.js`: an album's page: the upload, the selection, the removal and the cover, and
+  the field for a Drive folder's link with how its import stands (`albumImportLines`).
 - `views/albums.js`: the albums, drawn into the Photos page for whoever may do what
   photographers do. `loadGames` gives the form of a new album the club's games:
   `galleryLoadGames` and `galleryGames` in `js/gallery.js`.
@@ -234,6 +276,12 @@ field gives the uploaders' names again. The 19 albums of before have no credit.
   removal, the cover); `tests/albums.test.js` (the credit on the card and in the form).
 - `scripts/run_db_tests.py contract`: four calls more: a photographer removes the photo they put
   in, reads the photos again while it is hidden, finishes the removal, and writes a credit.
+- Photos from a Drive folder: `tests/gallery.logic.js` (which links name a folder, and which do
+  not; how an album's imports are read; what is sent and every refusal); `tests/album.test.js`
+  (where the field is offered, what is refused at it, an import from asking to its end with the
+  photos joining the page, stopping, each refusal, each sentence).
+- `scripts/run_db_tests.py contract`: four calls more: a photographer reads an album's imports,
+  asks for one, reads them again, and stops it. No importer runs.
 - `supabase/tests/0018_photographers_smoke.sql`: who may do what, on a real database.
 
 ## Not in this step

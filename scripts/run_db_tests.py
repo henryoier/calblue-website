@@ -169,6 +169,9 @@ insert into public.session_teams(id,game_id,slot,name,capacity,outside) values
 insert into public.gallery_storage (endpoint, bucket, access_key_id)
 values ('https://contract-store.example.invalid', 'contract-bucket', 'CONTRACTACCESSKEY01');
 select vault.create_secret('contract/secret+key/for/tests/only000001', 'calblue_gallery_storage_secret') is not null;
+-- Importing from a shared folder is set up (migration 0022): the database holds the hash of an
+-- invented importer's token. No importer runs.
+insert into public.gallery_importer (token_hash) values (encode(sha256(convert_to('contract-importer-token-for-tests-only-000001', 'UTF8')), 'hex'));
 """
 # Every database function a screen calls. The API finds a function by its name and the names of
 # the parameters it is sent, so the harness compares what the app sends with these.
@@ -182,7 +185,8 @@ CONTRACT_FUNCTIONS = ("list_sessions", "session_detail", "sign_up_for_session", 
                       "decline_photographer_request",
                       "list_gallery_albums_to_manage", "save_gallery_album", "set_gallery_album_published", "delete_gallery_album",
                       "list_gallery_photos", "reserve_gallery_photos", "confirm_gallery_photos",
-                      "remove_gallery_photos", "forget_gallery_photos")
+                      "remove_gallery_photos", "forget_gallery_photos",
+                      "list_gallery_imports", "request_gallery_import", "stop_gallery_import")
 CONTRACT_SIGNATURES = (
     "select replace(coalesce(json_object_agg(p.proname, coalesce(to_json(p.proargnames[1:p.pronargs]), '[]'::json)), "
     "'{}'::json)::text, E'\\n', '') from pg_catalog.pg_proc p join pg_catalog.pg_namespace n on n.oid = p.pronamespace "
@@ -384,6 +388,12 @@ def contract_calls(today):
         ("gallery.removePhotos", 33, [], answer(f"public.remove_gallery_photos({tiger}, array[136])")),
         ("gallery.photos.removing", 33, [], answer(f"public.list_gallery_photos({tiger})")),
         ("gallery.forgetPhotos", 33, [], answer(f"public.forget_gallery_photos({tiger}, array[136])")),
+        # Imports from a shared Drive folder (migration 0022). Pat reads the album's imports (there are none), asks for
+        # one, reads them again (it waits), and stops it. No importer runs: nothing is read from Drive or sent to the bucket.
+        ("gallery.imports", 33, [], answer(f"public.list_gallery_imports({tiger})")),
+        ("gallery.requestImport", 33, [], answer(f"public.request_gallery_import({tiger}, '{CONTRACT_FOLDER}', null)")),
+        ("gallery.imports.waiting", 33, [], answer(f"public.list_gallery_imports({tiger})")),
+        ("gallery.stopImport", 33, [], answer(f"public.stop_gallery_import((public.list_gallery_imports({tiger}) -> 'imports' -> 0 ->> 'id')::uuid)")),
         ("gallery.save.credit", 33, [], f"select '{CONTRACT_MARK}' || replace(public.save_gallery_album((own.album ->> 'id')::uuid, "
                                         f"(own.album ->> 'updated_at')::timestamptz, '{json.dumps(album_credited)}'::jsonb)::text, E'\\n', '') "
                                         f"from {own_album}"),
@@ -401,6 +411,7 @@ def contract_calls(today):
 
 
 CONTRACT_CREDIT = "Contract Studio"   # the credit the contract writes on its album by hand
+CONTRACT_FOLDER = "1CONTRACTfolder_000000000-0000001"   # the invented Drive folder the contract asks to import
 
 
 def contract_album(today):
@@ -420,7 +431,7 @@ def contract_facts(today):
             "admin_account": race_id(31), "sam_account": race_id(32), "pat_account": race_id(33), "pat_chinese": "帕特",
             "kim_account": race_id(36),
             "album_details": album, "album_changed": album_changed, "album_slug": album["played_on"] + "-contract-album",
-            "album_credited": {**album_changed, "credit": CONTRACT_CREDIT},
+            "album_credited": {**album_changed, "credit": CONTRACT_CREDIT}, "import_folder": CONTRACT_FOLDER,
             "open": CONTRACT_OPEN, "played": CONTRACT_PLAYED, "cancelled": CONTRACT_CANCELLED,
             "sam": player(32), "pat": player(33), "lee": player(34), "guest": player(35),
             "from": str(today - datetime.timedelta(days=40)), "to": str(today + datetime.timedelta(days=40))}

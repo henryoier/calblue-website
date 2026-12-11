@@ -1,4 +1,4 @@
-import { albumUploadSummary, albumView } from "../views/album.js";
+import { albumImportLines, albumUploadSummary, albumView } from "../views/album.js";
 import { albumsPanel } from "../views/albums.js";
 import { photoPrepare } from "../js/photo-files.js";
 import { offThread, testAsync } from "./runner.js";
@@ -9,8 +9,17 @@ import { sessionTestSettle, sessionTestError, sessionTestGate } from "./sessions
 // ready and put by stand-ins, except in the last test, where the browser really decodes pictures.
 const ALBUM_PAGE_BASE = "https://media.example.invalid";
 const settle = async () => { for (let turn = 0; turn < 8; turn += 1) await sessionTestSettle(); };
+// An import from a shared folder, as the album service reads one: waiting, unless a test says otherwise.
+export function albumTestImport(number, values = {}) {
+  return { id: `c04c0000-0000-4000-8000-${String(number).padStart(12, "0")}`, status: "queued", found: null, already: 0, added: 0, skipped: 0,
+    problem: "", notes: [], finishedAt: "", mine: true, canStop: true, ...values };
+}
+// A minute ago, whenever the tests run: an import that is over is shown for a week.
+const IMPORT_ENDED = new Date(Date.now() - 60000).toISOString();
 // Behaves like the real service for one photographer: numbers are given once, and the photos
-// that are confirmed are the album's from then on.
+// that are confirmed are the album's from then on. With `start.imports` ({ importing, imports })
+// it also knows imports from a shared folder, and `importer(changes, numbers)` does what the
+// importer would do meanwhile: change the latest import, and add photos as the photographer's.
 export function albumTestService(start = {}, overrides = {}) {
   let album = galleryTestAlbum(1, { photos: 0, cover: null, ...start.album });
   // A photo of the caller's own is theirs to remove, unless a test says otherwise.
@@ -23,8 +32,18 @@ export function albumTestService(start = {}, overrides = {}) {
   let next = start.next || (photos.length ? photos[photos.length - 1].number + 1 : 1);
   const uploading = start.uploading !== false;
   album = { ...album, photos: photos.length, cover: cover() };
-  const calls = { photos: [], reserve: [], confirm: [], removePhotos: [], forgetPhotos: [], save: [] };
+  const imports = start.imports ? { importing: start.imports.importing !== false, imports: [...(start.imports.imports || [])] } : null;
+  const listed = () => ({ importing: imports.importing, imports: imports.imports.map((one) => ({ ...one, notes: one.notes.map((note) => ({ ...note })) })) });
+  const calls = { photos: [], reserve: [], confirm: [], removePhotos: [], forgetPhotos: [], save: [],
+    ...(imports ? { imports: [], requestImport: [], stopImport: [] } : {}) };
   const implementations = {
+    imports: async () => listed(),
+    requestImport: async () => { imports.imports = [albumTestImport(90 + imports.imports.length), ...imports.imports].slice(0, 5); return listed(); },
+    stopImport: async (id) => {
+      imports.imports = imports.imports.map((one) => (one.id === id && ["queued", "running"].includes(one.status)
+        ? { ...one, status: "stopped", canStop: false, finishedAt: IMPORT_ENDED } : one));
+      return listed();
+    },
     photos: async () => ({ album: { ...album }, uploading, photos: photos.map((photo) => ({ ...photo })), unfinished: [...unfinished],
       removing: [...removing] }),
     // Hidden at once; the links name the photos' files.
@@ -53,6 +72,13 @@ export function albumTestService(start = {}, overrides = {}) {
     ...overrides,
   };
   const service = { calls };
+  if (imports) {
+    service.importer = (changes, numbers = []) => {
+      imports.imports[0] = { ...imports.imports[0], ...changes };
+      photos = [...photos, ...numbers.map((number) => ({ number, mine: true, removable: true }))].sort((left, right) => left.number - right.number);
+      album = { ...album, photos: photos.length, cover: cover() };
+    };
+  }
   for (const name of Object.keys(calls)) service[name] = (...args) => {
     calls[name].push(args);
     // As the real service does: what is handed on to the database's client must be the browser's own kind of signal.
@@ -665,3 +691,321 @@ testAsync("[album] one photo is made the album's cover; the credit says who the 
     t.equal(view.error(), "The cover could not be changed. The album is reloaded; check it and try again.");
   });
 });
+
+// ---- Importing from a shared Google Drive folder ------------------------------------------------
+const IMPORT_FOLDER = "1INVENTEDfolder_0000000000-0000001";
+const IMPORT_LINK = `https://drive.google.com/drive/folders/${IMPORT_FOLDER}?usp=sharing`;
+// What the page runs later is kept, and run when a test says so.
+function importClock() {
+  const looks = [];
+  return { looks, wait: (run, milliseconds) => { const look = { run, milliseconds, off: false }; looks.push(look); return () => { look.off = true; }; },
+    // Run the look that waits, as the clock would.
+    next: async () => { const look = looks.filter((item) => !item.off && !item.ran).pop(); look.ran = true; look.run(); await settle(); },
+    waiting: () => looks.filter((item) => !item.off && !item.ran).length };
+}
+const importCard = (view) => {
+  const card = view.main.querySelector("[data-album-drive-state]");
+  return card ? `${card.dataset.albumDriveState}: ${[...card.querySelectorAll("[data-album-drive-line]")].map((line) => line.textContent).join(" / ")}` : "";
+};
+const importButtons = (view) => [...view.main.querySelectorAll("[data-album-drive-state] button, [data-album-drive-form] button")]
+  .map((button) => button.textContent.trim()).join("|");
+async function typeLink(view, text, submit = true) {
+  const field = view.main.querySelector("[data-album-drive-link]");
+  field.value = text;
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+  if (submit) view.main.querySelector("[data-album-drive-form]").requestSubmit();
+  await settle();
+}
+
+testAsync("[album] importing from a Google Drive folder is offered where the database says it is set up, and nowhere else", async (t) => {
+  // A service from before importing, importing that is not set up, and an album without uploading: no field.
+  for (const [label, service] of [["a service without imports", albumTestService()],
+    ["importing is not set up", albumTestService({ imports: { importing: false } })],
+    ["uploading is not set up", albumTestService({ uploading: false, imports: { importing: false } })]]) {
+    await withAlbum({ service }, async (view) => {
+      t.equal(view.main.querySelector("[data-album-drive-form]"), null, label);
+      t.equal(view.main.querySelector("[data-album-drive-state]"), null, label);
+      t.equal(view.error(), "", label);
+    });
+  }
+  // The imports cannot be read (a database from before importing): the page is as it is without them.
+  await withAlbum({ service: albumTestService({ imports: {} }, { imports: async () => { throw sessionTestError("load_failed"); } }) }, async (view) => {
+    t.equal(view.main.querySelector("[data-album-drive-form]"), null);
+    t.equal(view.error(), "");
+    t.assert(view.main.querySelector('[data-album-action="choose"]'), "Add photos is there as before");
+  });
+  const clock = importClock();
+  await withAlbum({ service: albumTestService({ imports: {} }), wait: clock.wait }, async (view) => {
+    const form = view.main.querySelector("[data-album-drive-form]");
+    t.assert(form && view.main.querySelector("[data-album-add]").contains(form), "the field stands with Add photos");
+    t.assert(form.compareDocumentPosition(view.main.querySelector('[data-album-action="choose"]')) & Node.DOCUMENT_POSITION_PRECEDING, "below it");
+    const field = form.querySelector("[data-album-drive-link]");
+    t.equal(form.querySelector("label").textContent, "Or add photos from a Google Drive folder");
+    t.equal(form.querySelector("label").htmlFor, field.id);
+    t.equal([field.type, field.getAttribute("translate"), field.getAttribute("autocomplete"), field.getAttribute("spellcheck"), field.maxLength].join("|"), "url|no|off|false|2000");
+    t.equal(field.getAttribute("aria-describedby"), "album-drive-help");
+    t.equal(view.main.querySelector("#album-drive-help").textContent,
+      "Share the folder with “Anyone with the link” and paste its link. The photos are added in the background, usually within 10 minutes: you can close this page. Photos in folders inside it are not imported.");
+    t.equal(importButtons(view), "Import");
+    t.equal(form.hasAttribute("novalidate"), true, "the page says what is wrong with a link, not the browser");
+    t.equal(view.main.querySelector("[data-album-drive-state]"), null, "no import yet: nothing is said about one");
+    t.equal(view.service.calls.imports.length, 1, "how the imports stand was read once");
+    t.equal(JSON.stringify(view.service.calls.imports[0][0]), JSON.stringify(galleryTestAlbum(1).id));
+    t.equal(clock.waiting(), 0, "nothing waits or is at work: the page does not look again");
+  });
+});
+
+testAsync("[album] a link that is not a folder's is refused at its field", async (t) => {
+  await withAlbum({ service: albumTestService({ imports: {} }), wait: importClock().wait }, async (view) => {
+    const field = () => view.main.querySelector("[data-album-drive-link]");
+    const wrong = () => view.main.querySelector("[data-album-drive-error]")?.textContent || "";
+    await typeLink(view, "   ");
+    t.equal(wrong(), "Paste the link of a Google Drive folder.");
+    t.equal(field().getAttribute("aria-invalid"), "true");
+    t.equal(field().getAttribute("aria-describedby"), "album-drive-help album-drive-error");
+    t.equal(document.activeElement, field(), "the keyboard is in the field");
+    // Typing takes the message back.
+    await typeLink(view, "https://drive.google.com/file/d/1INVENTEDfile_000000000000000001/view?usp=sharing", false);
+    t.equal(wrong(), "");
+    t.equal(field().hasAttribute("aria-invalid"), false);
+    t.equal(field().getAttribute("aria-describedby"), "album-drive-help");
+    await typeLink(view, "https://drive.google.com/file/d/1INVENTEDfile_000000000000000001/view?usp=sharing");
+    t.equal(wrong(), "That is a link to one file. Paste the link of the folder that holds the photos.");
+    t.equal(field().value, "https://drive.google.com/file/d/1INVENTEDfile_000000000000000001/view?usp=sharing");
+    await typeLink(view, "https://invented.example/album");
+    t.equal(wrong(), "That is not a link to a Google Drive folder. In Google Drive, open the folder, choose Share, then Copy link.");
+    await typeLink(view, IMPORT_FOLDER);
+    t.equal(wrong(), "That is not a link to a Google Drive folder. In Google Drive, open the folder, choose Share, then Copy link.");
+    t.equal(view.service.calls.requestImport.length, 0, "nothing was asked of the database");
+    t.equal(view.error(), "", "what is wrong is said at the field, not at the top of the page");
+  });
+});
+
+testAsync("[album] a folder's link asks for the import; the page then reads how it stands, and the photos it adds join the page", async (t) => {
+  const clock = importClock();
+  const service = albumTestService({ photos: [{ number: 1, mine: true }], imports: {} });
+  await withAlbum({ service, wait: clock.wait }, async (view) => {
+    await typeLink(view, `  ${IMPORT_LINK} `);
+    t.equal(JSON.stringify(service.calls.requestImport.map((call) => call.slice(0, 2))),
+      JSON.stringify([[galleryTestAlbum(1).id, { folder: IMPORT_FOLDER, resourceKey: "" }]]), "the folder's id is sent, and nothing else of the link");
+    t.equal(view.status(), "The import was asked for. The photos arrive in the background.");
+    t.equal(view.main.querySelector("[data-album-drive-form]"), null, "one import at a time: the field is away while it waits");
+    t.equal(importCard(view), "queued: Import from Google Drive: waiting to start. It usually starts within 10 minutes.");
+    t.equal(importButtons(view), "Refresh|Stop the import");
+    t.equal(document.activeElement, view.main.querySelector('[data-album-action="drive-refresh"]'), "the keyboard is on what can be done next");
+    t.equal(clock.waiting(), 1);
+    t.equal(clock.looks[clock.looks.length - 1].milliseconds, 15000, "the page looks again in fifteen seconds");
+    t.equal(service.calls.photos.length, 1, "the photos are not read again for an import that added none");
+    // The importer takes it, and reads the folder.
+    service.importer({ status: "running" });
+    await clock.next();
+    t.equal(importCard(view), "running: Import from Google Drive: reading the folder.");
+    service.importer({ found: 7, already: 1 });
+    await clock.next();
+    t.equal(importCard(view), "running: Import from Google Drive: 0 of 6 added so far.");
+    t.equal(service.calls.photos.length, 1);
+    // Two photos arrive: the album is read again, quietly, and they are on the page.
+    service.importer({ added: 2 }, [2, 3]);
+    await clock.next();
+    t.equal(importCard(view), "running: Import from Google Drive: 2 of 6 added so far.");
+    t.equal(view.tiles(), "1,2,3");
+    t.equal(view.main.querySelector("[data-album-count]").textContent, "3 photos");
+    t.equal(service.calls.photos.length, 2);
+    t.equal(view.status(), "The import was asked for. The photos arrive in the background.", "the page does not say Loading while it reads");
+    t.equal(clock.waiting(), 1);
+    // It ends: what was added and what was not is said, the field is back, and the page stops looking.
+    service.importer({ status: "done", added: 5, skipped: 1, canStop: false, finishedAt: new Date(Date.now() - 1000).toISOString(),
+      notes: [{ name: "Invented clip.MOV", reason: "not_a_photo" }] }, [4, 5, 6]);
+    await clock.next();
+    t.equal(importCard(view), "done: Import from Google Drive: done. Photos added: 5. / Already in the album: 1. / Not added: 1.");
+    t.equal(view.status(), "Import from Google Drive: done. Photos added: 5.", "the page says that the import it watched has ended");
+    t.equal([...view.main.querySelectorAll("[data-album-drive-notes] li")].map((item) => [...item.children].map((child) => child.textContent).join(" | ")).join("; "),
+      "Invented clip.MOV | not a photo");
+    t.equal(view.main.querySelector("[data-album-drive-notes] li span").getAttribute("translate"), "no", "a file's name is not put into Chinese");
+    t.equal(view.tiles(), "1,2,3,4,5,6");
+    t.assert(view.main.querySelector("[data-album-drive-form]"), "the field is back");
+    t.equal(view.main.querySelector("[data-album-drive-link]").value, "", "and empty");
+    t.equal(importButtons(view), "Import");
+    t.equal(clock.waiting(), 0);
+    t.equal(view.error(), "");
+  });
+});
+
+testAsync("[album] an import is stopped by whoever may stop it; what it added stays", async (t) => {
+  const clock = importClock();
+  const running = albumTestImport(7, { status: "running", found: 9, already: 0, added: 2 });
+  const service = albumTestService({ photos: [{ number: 1, mine: true }, { number: 2, mine: true }], imports: { imports: [running] } });
+  await withAlbum({ service, wait: clock.wait }, async (view) => {
+    t.equal(importCard(view), "running: Import from Google Drive: 2 of 9 added so far.");
+    t.equal(importButtons(view), "Refresh|Stop the import");
+    t.equal(clock.waiting(), 1, "an import at work is looked at again");
+    await view.press("drive-stop");
+    t.equal(JSON.stringify(service.calls.stopImport.map((call) => call[0])), JSON.stringify([running.id]));
+    t.equal(view.status(), "The import was stopped.");
+    t.equal(importCard(view), "stopped: Import from Google Drive: stopped. / Photos added before that: 2.");
+    t.equal(view.tiles(), "1,2");
+    t.assert(view.main.querySelector("[data-album-drive-form]"), "another import can be asked for");
+    t.equal(clock.waiting(), 0, "the look that waited was called off");
+  });
+  // Somebody else's import: it is shown, with Refresh, and without Stop.
+  await withAlbum({ service: albumTestService({ imports: { imports: [albumTestImport(8, { status: "running", found: 3, mine: false, canStop: false })] } }),
+    wait: importClock().wait }, async (view) => {
+    t.equal(importButtons(view), "Refresh");
+    t.equal(view.main.querySelector("[data-album-drive-form]"), null);
+  });
+  // It had ended a moment before the button was pressed.
+  const ended = albumTestService({ imports: { imports: [albumTestImport(9, { status: "running", found: 3, added: 1 })] } },
+    { stopImport: async (id) => ({ importing: true, imports: [albumTestImport(9, { id, status: "done", found: 3, added: 3, canStop: false,
+      finishedAt: new Date().toISOString() })] }) });
+  await withAlbum({ service: ended, wait: importClock().wait }, async (view) => {
+    await view.press("drive-stop");
+    t.equal(view.status(), "The import had already ended.");
+    t.equal(importCard(view), "done: Import from Google Drive: done. Photos added: 3.");
+  });
+  // Refresh reads how the import stands at once. An import that failed meanwhile is said as a problem.
+  const fresh = albumTestService({ imports: { imports: [albumTestImport(10)] } });
+  await withAlbum({ service: fresh, wait: importClock().wait }, async (view) => {
+    fresh.importer({ status: "running", found: 4 });
+    await view.press("drive-refresh");
+    t.equal(importCard(view), "running: Import from Google Drive: 0 of 4 added so far.");
+    t.equal(fresh.calls.imports.length, 2);
+    t.equal(view.status(), "", "an import that goes on is not announced again and again");
+    fresh.importer({ status: "failed", problem: "folder_not_shared", found: 0, canStop: false, finishedAt: IMPORT_ENDED });
+    await view.press("drive-refresh");
+    t.equal(importCard(view), "failed: Import from Google Drive: the folder could not be opened. In Google Drive, share it with “Anyone with the link”, then import again.");
+    t.equal(view.error(), "Import from Google Drive: the folder could not be opened. In Google Drive, share it with “Anyone with the link”, then import again.");
+  });
+  // An import that was over when the page was opened is shown, and not announced.
+  await withAlbum({ service: albumTestService({ imports: { imports: [albumTestImport(13, { status: "done", found: 2, added: 2, canStop: false, finishedAt: IMPORT_ENDED })] } }),
+    wait: importClock().wait }, async (view) => {
+    t.equal(importCard(view), "done: Import from Google Drive: done. Photos added: 2.");
+    t.equal(view.status() + view.error(), "");
+  });
+});
+
+testAsync("[album] what the database refuses when an import is asked for or stopped is said, and the page reads how the imports stand", async (t) => {
+  for (const [code, said, reads] of [
+    ["import_busy", "This album already has an import under way.", true],
+    ["too_many_imports", "You have three imports under way. Wait for one to end.", false],
+    ["not_set_up", "Importing is not switched on.", false],
+    ["access_denied", "You may not add photos to this album.", false],
+    ["conflict", "This album changed, or is gone. Reload the page.", true],
+    ["busy", "A change is already in progress. Wait for its result.", false],
+    ["unconfirmed", "We could not confirm that. Check below how the import stands before trying again.", true],
+    ["load_failed", "We could not confirm that. Check below how the import stands before trying again.", true],
+  ]) {
+    const service = albumTestService({ imports: {} }, { requestImport: async () => { throw sessionTestError(code); } });
+    await withAlbum({ service, wait: importClock().wait }, async (view) => {
+      await typeLink(view, IMPORT_LINK);
+      t.equal(view.error(), said, code);
+      t.equal(service.calls.imports.length, reads ? 2 : 1, `${code}: how the imports stand is ${reads ? "read again" : "not read again"}`);
+      t.equal(view.main.querySelector("[data-album-drive-link]").value, IMPORT_LINK, `${code}: the link stays in the field`);
+      t.equal(view.main.querySelector('[data-album-action="drive"]').disabled, false, `${code}: it can be tried again`);
+    });
+  }
+  // Somebody else asked a moment before: the page then shows their import in place of the field.
+  let asked = false;
+  const raced = albumTestService({ imports: {} }, {
+    imports: async () => ({ importing: true, imports: asked ? [albumTestImport(11, { mine: false, canStop: false })] : [] }),
+    requestImport: async () => { asked = true; throw sessionTestError("import_busy"); } });
+  await withAlbum({ service: raced, wait: importClock().wait }, async (view) => {
+    await typeLink(view, IMPORT_LINK);
+    t.equal(view.error(), "This album already has an import under way.");
+    t.equal(importCard(view), "queued: Import from Google Drive: waiting to start. It usually starts within 10 minutes.");
+    t.equal(view.main.querySelector("[data-album-drive-form]"), null);
+  });
+  // A page that was left says nothing.
+  const left = albumTestService({ imports: {} }, { requestImport: async () => { throw sessionTestError("stale_request"); } });
+  await withAlbum({ service: left, wait: importClock().wait }, async (view) => {
+    await typeLink(view, IMPORT_LINK);
+    t.equal(view.error(), "");
+  });
+  // Stopping that the database refuses: said, and how the import stands is read again.
+  const refused = albumTestService({ imports: { imports: [albumTestImport(12, { status: "running", found: 2 })] } },
+    { stopImport: async () => { throw sessionTestError("access_denied"); } });
+  await withAlbum({ service: refused, wait: importClock().wait }, async (view) => {
+    await view.press("drive-stop");
+    t.equal(view.error(), "You may not add photos to this album.");
+    t.equal(refused.calls.imports.length, 2);
+    t.equal(importButtons(view), "Refresh|Stop the import");
+  });
+});
+
+testAsync("[album] how an import stands, and how it ended, in sentences", async (t) => {
+  const lines = (values) => albumImportLines(albumTestImport(1, values)).join(" / ");
+  t.equal(lines({}), "Import from Google Drive: waiting to start. It usually starts within 10 minutes.");
+  t.equal(lines({ status: "running" }), "Import from Google Drive: reading the folder.");
+  t.equal(lines({ status: "running", found: 159, already: 0, added: 12 }), "Import from Google Drive: 12 of 159 added so far.");
+  t.equal(lines({ status: "running", found: 159, already: 126, added: 3 }), "Import from Google Drive: 3 of 33 added so far.");
+  t.equal(lines({ status: "running", found: 0, already: 0, added: 0 }), "Import from Google Drive: 0 of 0 added so far.");
+  const done = { status: "done", canStop: false, finishedAt: IMPORT_ENDED };
+  t.equal(lines({ ...done, found: 159, added: 159 }), "Import from Google Drive: done. Photos added: 159.");
+  t.equal(lines({ ...done, found: 1, added: 1 }), "Import from Google Drive: done. Photos added: 1.");
+  t.equal(lines({ ...done, found: 162, already: 126, added: 33, skipped: 3 }), "Import from Google Drive: done. Photos added: 33. / Already in the album: 126. / Not added: 3.");
+  t.equal(lines({ ...done, found: 0 }), "Import from Google Drive: the folder is empty.");
+  t.equal(lines({ ...done, found: 126, already: 126 }), "Import from Google Drive: nothing new. The album already has the folder's photos.");
+  t.equal(lines({ ...done, found: 4, skipped: 4 }), "Import from Google Drive: no photo was added. / Not added: 4.");
+  t.equal(lines({ ...done, found: 130, already: 126, skipped: 4 }), "Import from Google Drive: no photo was added. / Not added: 4.");
+  t.equal(lines({ ...done, status: "stopped", found: 9, added: 0 }), "Import from Google Drive: stopped.");
+  t.equal(lines({ ...done, status: "stopped", found: 9, added: 4, skipped: 1 }), "Import from Google Drive: stopped. / Photos added before that: 4. / Not added: 1.");
+  for (const [problem, said] of [
+    ["folder_not_shared", "Import from Google Drive: the folder could not be opened. In Google Drive, share it with “Anyone with the link”, then import again."],
+    ["not_a_folder", "Import from Google Drive: that link is not a folder. Paste the link of the folder that holds the photos."],
+    ["drive_refused", "Import from Google Drive: Google Drive did not answer. Import again in a few minutes."],
+    ["drive_unreachable", "Import from Google Drive: Google Drive did not answer. Import again in a few minutes."],
+    ["not_allowed", "Import from Google Drive: stopped, because you may no longer add photos to this album."],
+    ["album_full", "Import from Google Drive: stopped, because the album has its 9,999 photos."],
+    ["too_many_uploads", "Import from Google Drive: stopped, because too many photos were on their way. Import again when your uploads are done."],
+    ["storage_missing", "Import from Google Drive: stopped, because uploading is switched off."],
+    ["something_new", "Import from Google Drive: it failed. Import again."], ["", "Import from Google Drive: it failed. Import again."]]) {
+    t.equal(lines({ ...done, status: "failed", problem, found: 0 }), said, problem);
+  }
+  t.equal(lines({ ...done, status: "failed", problem: "album_full", found: 9, added: 2 }),
+    "Import from Google Drive: stopped, because the album has its 9,999 photos. / Photos added before that: 2.");
+  // On the page: each file that was not added, with the reason; beyond fifty, how many more.
+  const notes = [["Raw", "a_folder", "a folder: what is inside a folder is not imported"], ["Invented clip.MOV", "not_a_photo", "not a photo"],
+    ["Invented large.jpg", "too_large", "over 40 MB"], ["Invented wide.png", "too_many_pixels", "could not be converted"],
+    ["Invented odd.heic", "cannot_convert", "could not be converted"], ["Invented gone.jpg", "cannot_read", "could not be read"],
+    ["Invented late.jpg", "cannot_store", "could not be stored"], ["Invented other.jpg", "something_new", "not added"]];
+  const ended = albumTestImport(2, { ...done, finishedAt: new Date(Date.now() - 3600000).toISOString(), found: 20, added: 10, skipped: 10,
+    notes: notes.map(([name, reason]) => ({ name, reason })) });
+  await withAlbum({ service: albumTestService({ imports: { imports: [ended] } }), wait: importClock().wait }, async (view) => {
+    t.equal([...view.main.querySelectorAll("[data-album-drive-notes] li")].map((item) => [...item.children].map((child) => child.textContent).join(" | ")).join("; "),
+      notes.map(([name, , said]) => `${name} | ${said}`).join("; "));
+    t.equal(view.main.querySelector("[data-album-drive-more]").textContent, "And 2 more.");
+    t.equal(importButtons(view), "Import", "an import that is over has no buttons of its own");
+    t.assert(view.main.querySelector("[data-album-drive-form]"), "and the field is there for the next one");
+  });
+  // An import that ended more than seven days ago is not spoken of any more; one of six days ago is.
+  const week = 7 * 86400000;
+  const moment = Date.parse("2026-12-11T12:00:00Z");
+  for (const [ago, shown] of [[week + 60000, false], [week - 60000, true]]) {
+    const old = albumTestImport(3, { ...done, found: 3, added: 3, finishedAt: new Date(moment - ago).toISOString() });
+    await withAlbum({ service: albumTestService({ imports: { imports: [old] } }), wait: importClock().wait, now: () => moment }, async (view) => {
+      t.equal(Boolean(view.main.querySelector("[data-album-drive-state]")), shown, `${Math.round(ago / 3600000)} hours ago`);
+      t.assert(view.main.querySelector("[data-album-drive-form]"), "the field is there either way");
+    });
+  }
+});
+
+testAsync("[album] while photos are uploading no import is asked for; leaving the page calls off the next look", async (t) => {
+  const gate = sessionTestGate();
+  const clock = importClock();
+  const service = albumTestService({ imports: {} });
+  await withAlbum({ service, wait: clock.wait, put: async () => { await gate.promise; } }, async (view) => {
+    await view.choose([file("Invented-1.jpg")]);
+    t.equal(view.main.querySelector('[data-album-action="drive"]').disabled, true, "uploading: Import waits");
+    await typeLink(view, IMPORT_LINK);
+    t.equal(service.calls.requestImport.length, 0);
+    gate.resolve();
+    await settle();
+    t.equal(view.main.querySelector('[data-album-action="drive"]').disabled, false, "the uploads are done: Import can be pressed");
+    t.equal(view.main.querySelector("[data-album-drive-link]").value, IMPORT_LINK, "the link that was typed is still there");
+    await typeLink(view, IMPORT_LINK);
+    t.equal(service.calls.requestImport.length, 1);
+    t.equal(clock.waiting(), 1);
+    view.stop();
+    t.equal(clock.waiting(), 0, "the page was left: it does not look again");
+  });
+});
+

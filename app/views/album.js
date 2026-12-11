@@ -4,10 +4,14 @@
 // each is made ready in the browser (js/photo-files.js), given a number and two links by the
 // database, and put straight into the club's media bucket (js/photo-upload.js). The page must
 // stay open until the photos are added. The database decides who may add to which album.
+//
+// Or the photographer pastes the link of a shared Google Drive folder. Then the page only asks:
+// an importer outside the browser puts the folder's photos into the album, and the page may be
+// closed. While it is open it reads every fifteen seconds how the import stands.
 // All wording here is new copy.
 import { html, mount, toFragment } from "../js/dom.js";
 import { createNotice } from "../js/notice.js";
-import { GALLERY_LIMITS, galleryDayText, galleryPhotoPath } from "../js/gallery.js";
+import { GALLERY_LIMITS, galleryDayText, galleryFolder, galleryPhotoPath } from "../js/gallery.js";
 import { photoPrepare, photoSizeText } from "../js/photo-files.js";
 import { createPhotoUploader, removeAlbumPhotos, uploadDelete, uploadPut } from "../js/photo-upload.js";
 import { albumCountText } from "./albums.js";
@@ -64,6 +68,80 @@ function haltProblem(code) {
   }
 }
 
+// What is wrong with the link in the field.
+function linkProblem(code) {
+  switch (code) {
+    case "empty": return "Paste the link of a Google Drive folder.";
+    case "a_file": return "That is a link to one file. Paste the link of the folder that holds the photos.";
+    default: return "That is not a link to a Google Drive folder. In Google Drive, open the folder, choose Share, then Copy link.";
+  }
+}
+// Why an import was not asked for, or not stopped.
+function importProblem(code) {
+  switch (code) {
+    case "stale_request": return "";
+    case "import_busy": return "This album already has an import under way.";
+    case "too_many_imports": return "You have three imports under way. Wait for one to end.";
+    case "not_set_up": return "Importing is not switched on.";
+    case "access_denied": return "You may not add photos to this album.";
+    case "conflict": return "This album changed, or is gone. Reload the page.";
+    case "invalid": return linkProblem("not_a_folder_link");
+    case "busy": return "A change is already in progress. Wait for its result.";
+    default: return "We could not confirm that. Check below how the import stands before trying again.";
+  }
+}
+// Why an import failed.
+function importFailure(code) {
+  switch (code) {
+    case "folder_not_shared":
+      return "Import from Google Drive: the folder could not be opened. In Google Drive, share it with “Anyone with the link”, then import again.";
+    case "not_a_folder": return "Import from Google Drive: that link is not a folder. Paste the link of the folder that holds the photos.";
+    case "drive_refused": case "drive_unreachable": return "Import from Google Drive: Google Drive did not answer. Import again in a few minutes.";
+    case "not_allowed": return "Import from Google Drive: stopped, because you may no longer add photos to this album.";
+    case "album_full": return "Import from Google Drive: stopped, because the album has its 9,999 photos.";
+    case "too_many_uploads": return "Import from Google Drive: stopped, because too many photos were on their way. Import again when your uploads are done.";
+    case "storage_missing": return "Import from Google Drive: stopped, because uploading is switched off.";
+    default: return "Import from Google Drive: it failed. Import again.";
+  }
+}
+// Why one file of the folder was not added.
+function importSkip(code) {
+  switch (code) {
+    case "a_folder": return "a folder: what is inside a folder is not imported";
+    case "not_a_photo": return "not a photo";
+    case "too_large": return "over 40 MB";
+    case "too_many_pixels": case "cannot_convert": return "could not be converted";
+    case "cannot_read": return "could not be read";
+    case "cannot_store": return "could not be stored";
+    default: return "not added";
+  }
+}
+
+/**
+ * How an import from a shared folder stands, in sentences: the first says where it is, the others
+ * add what was counted. `one` is an import as the album service reads it.
+ */
+export function albumImportLines(one) {
+  if (one.status === "queued") return ["Import from Google Drive: waiting to start. It usually starts within 10 minutes."];
+  if (one.status === "running") {
+    return [one.found === null ? "Import from Google Drive: reading the folder."
+      : `Import from Google Drive: ${one.added} of ${Math.max(one.found - one.already, one.added)} added so far.`];
+  }
+  const lines = [];
+  if (one.status === "done") {
+    if (one.added > 0) lines.push(`Import from Google Drive: done. Photos added: ${one.added}.`);
+    else if (one.found === 0) lines.push("Import from Google Drive: the folder is empty.");
+    else if (one.already > 0 && one.skipped === 0) lines.push("Import from Google Drive: nothing new. The album already has the folder's photos.");
+    else lines.push("Import from Google Drive: no photo was added.");
+    if (one.added > 0 && one.already > 0) lines.push(`Already in the album: ${one.already}.`);
+  } else {
+    lines.push(one.status === "stopped" ? "Import from Google Drive: stopped." : importFailure(one.problem));
+    if (one.added > 0) lines.push(`Photos added before that: ${one.added}.`);
+  }
+  if (one.skipped > 0) lines.push(`Not added: ${one.skipped}.`);
+  return lines;
+}
+
 /** What the page says when a round of uploads ends: [message, whether it is a problem]. */
 export function albumUploadSummary(added, failed) {
   if (failed === 0) return added === 0 ? ["", false] : [`Photos added: ${added}.`, false];
@@ -73,10 +151,13 @@ export function albumUploadSummary(added, failed) {
 /**
  * The page of the album with the id `album`. `service` is the album service; `mediaBase` is where
  * the photos are served from. `prepare`, `put` and `remove` make a file ready, put a copy and
- * delete a file: the page's tests hand in their own. Returns a function that stops the page.
+ * delete a file; `wait(run, milliseconds)` runs something later and answers a function that
+ * calls it off; `now()` is the moment: the page's tests hand in their own. Returns a function
+ * that stops the page.
  */
 export function albumView(mainEl, { service, album: albumId, mediaBase = "", context = {}, prepare = photoPrepare, put = uploadPut,
-  remove = uploadDelete } = {}) {
+  remove = uploadDelete, wait = (run, milliseconds) => { const timer = setTimeout(run, milliseconds); return () => clearTimeout(timer); },
+  now = () => Date.now() } = {}) {
   mount(mainEl, html`
     <section class="app-sessions app-album" aria-labelledby="album-title">
       <p class="app-album-back"><a href="#/photos" data-album-back>Back to Photos</a></p>
@@ -94,6 +175,7 @@ export function albumView(mainEl, { service, album: albumId, mediaBase = "", con
   const available = ["photos", "reserve", "confirm"].every((name) => typeof service?.[name] === "function");
   const removes = ["removePhotos", "forgetPhotos"].every((name) => typeof service?.[name] === "function");
   const covers = typeof service?.save === "function";
+  const importing = ["imports", "requestImport", "stopImport"].every((name) => typeof service?.[name] === "function");
   const base = typeof mediaBase === "string" && /^https?:\/\/[^\s"'<>]+$/.test(mediaBase) ? mediaBase.replace(/\/+$/, "") : "";
   const controllers = new Set();
   let disposed = false;
@@ -108,6 +190,13 @@ export function albumView(mainEl, { service, album: albumId, mediaBase = "", con
   let clearing = false;
   let wasRunning = false;
   let reported = 0;       // how many added photos the page has already spoken of
+  let imports = null;     // the album's imports from shared folders as last read: { importing, imports }
+  let importRound = 0;
+  let linkText = "";      // what is typed into the field for a folder's link
+  let linkError = "";     // what is wrong with it
+  let seenImport = null;  // the import, and how many photos it had added, that the photos on the page reflect
+  let activeImport = "";  // the import the page last saw waiting or at work
+  let callOff = null;     // calls off the next look at the import
   const current = () => !disposed && !context.signal?.aborted && mainEl.contains(section)
     && (typeof context.isCurrent !== "function" || context.isCurrent());
   const signal = () => { const controller = new AbortController(); controllers.add(controller); return controller.signal; };
@@ -218,9 +307,149 @@ export function albumView(mainEl, { service, album: albumId, mediaBase = "", con
     controls();
   }
 
+  // ---- Importing from a shared Google Drive folder ----------------------------------------------
+  const IMPORT_LOOK = 15000;             // how often the page reads how an import stands
+  const IMPORT_SHOWN = 7 * 86400000;     // how long an import that is over stays on the page
+  const importActive = (one) => Boolean(one) && (one.status === "queued" || one.status === "running");
+
+  function renderImport() {
+    const host = body.querySelector("[data-album-drive-host]");
+    if (!host) return;
+    const one = imports?.imports[0] || null;
+    const active = importActive(one);
+    const shown = active || (one && now() - Date.parse(one.finishedAt) < IMPORT_SHOWN);
+    const offered = Boolean(held?.uploading && imports?.importing) && !active;
+    const typing = document.activeElement === host.querySelector("[data-album-drive-link]");
+    mount(host, !offered && !shown ? null : html`
+      ${offered ? html`
+        <form class="app-album-drive" data-album-drive-form novalidate>
+          <label for="album-drive-link">Or add photos from a Google Drive folder</label>
+          <p class="app-muted" id="album-drive-help">Share the folder with “Anyone with the link” and paste its link. The photos are added in the background, usually within 10 minutes: you can close this page. Photos in folders inside it are not imported.</p>
+          <input id="album-drive-link" name="link" type="url" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" translate="no"
+            maxlength="2000" aria-describedby="album-drive-help" data-album-drive-link>
+          ${linkError ? html`<p class="app-album-file-problem" id="album-drive-error" data-album-drive-error>${linkError}</p>` : null}
+          <div class="app-pickup-actions"><button type="submit" class="app-button" data-album-action="drive">Import</button></div>
+        </form>` : null}
+      ${shown ? html`
+        <div class="app-album-drive-card" data-album-drive-state="${one.status}">
+          ${albumImportLines(one).map((line) => html`<p data-album-drive-line>${line}</p>`)}
+          ${one.notes.length ? html`
+            <ul data-album-drive-notes>${one.notes.map((note) => html`<li><span translate="no">${note.name}</span><span class="app-muted">${importSkip(note.reason)}</span></li>`)}</ul>` : null}
+          ${one.skipped > one.notes.length && one.notes.length ? html`<p class="app-muted" data-album-drive-more>${`And ${one.skipped - one.notes.length} more.`}</p>` : null}
+          ${active ? html`
+            <div class="app-pickup-actions">
+              <button type="button" class="app-button" data-album-action="drive-refresh">Refresh</button>
+              ${one.canStop ? html`<button type="button" class="app-button" data-album-action="drive-stop">Stop the import</button>` : null}
+            </div>` : null}
+        </div>` : null}`);
+    const field = host.querySelector("[data-album-drive-link]");
+    if (field) {
+      field.value = linkText;
+      if (linkError) { field.setAttribute("aria-invalid", "true"); field.setAttribute("aria-describedby", "album-drive-help album-drive-error"); }
+      if (typing) field.focus();
+    }
+  }
+
+  function lookLater() {
+    if (callOff) callOff();
+    callOff = wait(() => { callOff = null; void readImports(); }, IMPORT_LOOK);
+  }
+
+  // After the imports were read: the page shows them; photos that an import added join the page;
+  // and while an import waits or is at work, the page looks again later.
+  function afterImports() {
+    if (callOff) { callOff(); callOff = null; }
+    renderImport();
+    controls();
+    const one = imports?.imports[0];
+    // An import that ended while the page watched it: the page says how.
+    // The keyboard stays where it is: this is news from the background, not the answer to a press.
+    if (one && one.id === activeImport && !importActive(one)) say(albumImportLines(one)[0], one.status === "failed");
+    activeImport = importActive(one) ? one.id : "";
+    if (!one) return;
+    const key = `${one.id}:${one.added}`;
+    if (seenImport === null) seenImport = key;      // the photos were read a moment before
+    else if (key !== seenImport) {
+      // The album is read again when nothing else is under way on the page.
+      if (busy()) { lookLater(); return; }
+      seenImport = key;
+      void load("", false, true);
+    }
+    if (importActive(one)) lookLater();
+  }
+
+  async function readImports() {
+    if (!importing || !current()) return;
+    if (callOff) { callOff(); callOff = null; }
+    const round = ++importRound;
+    try {
+      const read = await service.imports(albumId, { signal: signal() });
+      if (round !== importRound || !current()) return;
+      imports = read;
+    } catch {
+      // What was read before stays on the page. A database from before importing offers none.
+      if (round !== importRound || !current()) return;
+    }
+    afterImports();
+  }
+
+  async function askImport() {
+    if (busy() || !importing || !imports?.importing || importActive(imports.imports[0]) || !current()) return;
+    const folder = galleryFolder(linkText);
+    if (folder.problem) {
+      linkError = linkProblem(folder.problem);
+      renderImport();
+      body.querySelector("[data-album-drive-link]")?.focus();
+      return;
+    }
+    working = true; linkError = ""; importRound += 1; renderImport(); controls();
+    say("Asking for the import…");
+    try {
+      const read = await service.requestImport(albumId, folder, { signal: signal() });
+      if (!current()) return;
+      working = false; imports = read; linkText = "";
+      seenImport = `${read.imports[0].id}:${read.imports[0].added}`;
+      afterImports();
+      say("The import was asked for. The photos arrive in the background.", false, true);
+      body.querySelector('[data-album-action="drive-refresh"]')?.focus();
+    } catch (error) {
+      if (!current()) return;
+      working = false; controls();
+      const told = importProblem(error?.code);
+      if (!told) return;
+      // Where the page may be out of date, how the imports stand is read again.
+      if (["import_busy", "conflict", "unconfirmed", "load_failed"].includes(error?.code)) await readImports();
+      if (current()) say(told, true, true);
+    }
+  }
+
+  async function stopImport() {
+    const one = imports?.imports[0];
+    if (busy() || !importing || !importActive(one) || !one.canStop || !current()) return;
+    working = true; importRound += 1; controls();
+    say("Stopping…");
+    try {
+      const read = await service.stopImport(one.id, { signal: signal() });
+      if (!current()) return;
+      working = false; imports = read;
+      afterImports();
+      say(read.imports.find((item) => item.id === one.id)?.status === "stopped" ? "The import was stopped." : "The import had already ended.", false, true);
+    } catch (error) {
+      if (!current()) return;
+      working = false; controls();
+      const told = importProblem(error?.code);
+      if (!told) return;
+      await readImports();
+      if (current()) say(told, true, true);
+    }
+  }
+
   function controls() {
     const choose = body.querySelector('[data-album-action="choose"]');
     if (choose) choose.disabled = clearing || working || !available;
+    for (const action of ["drive", "drive-stop", "drive-refresh"]) {
+      for (const button of body.querySelectorAll(`[data-album-action="${action}"]`)) button.disabled = busy() || !available;
+    }
     for (const action of ["give-up", "finish", "cover", "take-out", "take-out-yes", "take-out-no", "unpick"]) {
       for (const button of body.querySelectorAll(`[data-album-action="${action}"]`)) button.disabled = busy() || !available;
     }
@@ -244,6 +473,7 @@ export function albumView(mainEl, { service, album: albumId, mediaBase = "", con
           <input type="file" data-album-files multiple accept="image/jpeg,image/png" hidden aria-label="Choose photos">
           <p class="app-muted" data-album-add-note>JPEG or PNG, up to 40 MB each. A photo keeps its size. Where and when it was taken, and the camera's details, are left out.</p>`
           : html`<p class="app-muted" data-album-not-set-up>Uploading is not switched on yet.</p>`}
+        <div data-album-drive-host></div>
       </div>
       ${held.unfinished.length ? html`
         <div class="app-album-unfinished" data-album-unfinished>
@@ -265,14 +495,16 @@ export function albumView(mainEl, { service, album: albumId, mediaBase = "", con
     drawn = "";
     renderSelection();
     renderQueue();
+    renderImport();
     controls();
   }
 
   // ---- Reading the album -----------------------------------------------------------------------
-  async function load(message = "", failed = false) {
+  // `quiet`: the photos are read again because an import added some; the page says nothing.
+  async function load(message = "", failed = false, quiet = false) {
     if (!current() || !available) return;
     const ticket = ++generation;
-    if (!message) say("Loading…");
+    if (!message && !quiet) say("Loading…");
     try {
       const loaded = await service.photos(albumId, { signal: signal() });
       if (ticket !== generation || !current()) return;
@@ -281,10 +513,15 @@ export function albumView(mainEl, { service, album: albumId, mediaBase = "", con
       if (!uploader && held.uploading) {
         uploader = createPhotoUploader({ service, album: held.album, prepare, put, onChange: changed });
       }
+      // A link that is being typed keeps the keyboard when the page is drawn again.
+      const typing = document.activeElement === body.querySelector("[data-album-drive-link]");
       render();
-      say(message, failed, Boolean(message));
+      if (typing) body.querySelector("[data-album-drive-link]")?.focus();
+      if (!quiet) say(message, failed, Boolean(message));
+      if (importing && imports === null) void readImports();
     } catch (error) {
       if (ticket !== generation || !current()) return;
+      if (quiet) return;      // the photos on the page stay; the next look at the import tries again
       // What was on the page stays when a reload fails: the photos are still the album's.
       if (!held) render();
       say(albumProblem(error?.code), true, Boolean(message));
@@ -410,6 +647,8 @@ export function albumView(mainEl, { service, album: albumId, mediaBase = "", con
     else if (action === "remove" && uploader) uploader.remove(key);
     else if (action === "clear" && uploader) uploader.clear();
     else if (action === "give-up") void giveUp();
+    else if (action === "drive-stop") void stopImport();
+    else if (action === "drive-refresh") { if (!busy()) void readImports(); }
     else if (action === "finish") void takeOut([...held.removing], true);
     else if (working) return;
     else if (action === "pick" && held.photos.some((photo) => photo.number === number)) {
@@ -422,6 +661,22 @@ export function albumView(mainEl, { service, album: albumId, mediaBase = "", con
     } else if (action === "take-out-no") { asking = false; renderSelection(); }
     else if (action === "take-out-yes") void takeOut(held.photos.filter((photo) => picked.has(photo.number) && photo.removable).map((photo) => photo.number), false);
     else if (action === "cover" && picked.size === 1) void useAsCover([...picked][0]);
+  });
+  section.addEventListener("submit", (event) => {
+    if (!event.target.matches("[data-album-drive-form]")) return;
+    event.preventDefault();
+    if (current() && available) void askImport();
+  });
+  section.addEventListener("input", (event) => {
+    if (!event.target.matches("[data-album-drive-link]")) return;
+    linkText = event.target.value;
+    if (linkError) {
+      // What was wrong is taken back as soon as the link changes.
+      linkError = "";
+      event.target.removeAttribute("aria-invalid");
+      event.target.setAttribute("aria-describedby", "album-drive-help");
+      body.querySelector("[data-album-drive-error]")?.remove();
+    }
   });
   section.addEventListener("change", (event) => {
     if (!event.target.matches("[data-album-files]")) return;
@@ -443,7 +698,8 @@ export function albumView(mainEl, { service, album: albumId, mediaBase = "", con
   if (!available) say(albumProblem("load_failed"), true);
   else void load();
   return () => {
-    disposed = true; notice.dispose(); generation += 1;
+    disposed = true; notice.dispose(); generation += 1; importRound += 1;
+    if (callOff) { callOff(); callOff = null; }
     window.removeEventListener("beforeunload", leaving);
     if (uploader) uploader.stop();
     for (const controller of controllers) controller.abort();

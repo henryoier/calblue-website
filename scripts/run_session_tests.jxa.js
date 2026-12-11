@@ -119,7 +119,7 @@ function run(argv) {
   evaluate(`photographerLogicTests({ PHOTOGRAPHER_LIMITS, createPhotographerService, photographerCleanPerson, photographerCleanStatus, photographerDayText, photographerNote, photographerShownName }, { testAsync });`);
   evaluate(source("app/js/gallery.js"));
   evaluate(source("app/tests/gallery.logic.js"));
-  evaluate(`galleryLogicTests({ GALLERY_LIMITS, createGalleryService, galleryCleanAlbum, galleryDay, galleryDayText, galleryDetails, galleryGames, galleryLoadGames, galleryPhotoPath, galleryToday }, { testAsync });`);
+  evaluate(`galleryLogicTests({ GALLERY_LIMITS, createGalleryService, galleryCleanAlbum, galleryCleanImports, galleryDay, galleryDayText, galleryDetails, galleryFolder, galleryGames, galleryLoadGames, galleryPhotoPath, galleryToday }, { testAsync });`);
   evaluate(source("app/js/photo-files.js"));
   evaluate(source("app/tests/photo-files.logic.js"));
   evaluate(`photoFileLogicTests({ PHOTO_LIMITS, photoJpeg, photoSizeText, photoSmallSize }, { testAsync });`);
