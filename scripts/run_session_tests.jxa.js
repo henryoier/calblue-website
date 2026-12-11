@@ -120,6 +120,12 @@ function run(argv) {
   evaluate(source("app/js/gallery.js"));
   evaluate(source("app/tests/gallery.logic.js"));
   evaluate(`galleryLogicTests({ GALLERY_LIMITS, createGalleryService, galleryCleanAlbum, galleryDay, galleryDayText, galleryDetails, galleryPhotoPath, galleryToday }, { testAsync });`);
+  evaluate(source("app/js/photo-files.js"));
+  evaluate(source("app/tests/photo-files.logic.js"));
+  evaluate(`photoFileLogicTests({ PHOTO_LIMITS, photoJpeg, photoSizeText, photoSmallSize }, { testAsync });`);
+  evaluate(source("app/js/photo-upload.js"));
+  evaluate(source("app/tests/photo-upload.logic.js"));
+  evaluate(`photoUploadLogicTests({ UPLOAD_LIMITS, createPhotoUploader, uploadPut }, { testAsync });`);
   evaluate(source("app/js/fees.js"));
   evaluate(source("app/tests/fees.logic.js"));
   evaluate(source("app/tests/fees.data.test.js"));

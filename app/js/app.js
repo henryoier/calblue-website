@@ -33,6 +33,7 @@ import { sessionsRunView, sessionCheckInView } from "../views/session-run.js";
 import { feesView, attendanceView } from "../views/session-admin.js";
 import { adminsView } from "../views/admins.js";
 import { photosView } from "../views/photos.js";
+import { albumView } from "../views/album.js";
 import { photographersView } from "../views/photographers.js";
 import { sessionDraftsView } from "../views/session-drafts.js";
 import { placeholderView } from "../views/placeholder.js";
@@ -50,6 +51,8 @@ export function createApp({ root = document, session = defaultSession, loadClien
   profileRequired = PROFILE_REQUIRED_ENABLED, accountLists = ACCOUNT_LISTS_ENABLED,
   photographers = PHOTOGRAPHERS_ENABLED, createPhotographers = createPhotographerService,
   createGallery = createGalleryService, mediaBase = MEDIA_BASE_URL,
+  // What makes a photo ready and puts it into the bucket: only tests hand in their own.
+  albumTools = {},
   shareTools = () => shareToolsFromPage(globalThis, { poster: sessionPoster }) } = {}) {
   // The session screens are shown when they are switched on for everyone, or when this browser
   // asked to preview them (js/preview.js). Either way the database decides what an account may do.
@@ -279,6 +282,16 @@ export function createApp({ root = document, session = defaultSession, loadClien
     if (photoClient) { try { gallery = createGallery({ client: photoClient, isCurrent: photoContext.isCurrent }); } catch { gallery = null; } }
     return photosView(mainEl, { service, gallery, mediaBase, context: photoContext });
   }
+  // One album's page, where photos are added. The database decides whose album it may be.
+  function renderAlbum(params, _query, context) {
+    const accountId = session.getSession()?.user?.id;
+    const albumClient = client;
+    const albumContext = { ...context, isCurrent: () => context.isCurrent() && client === albumClient
+      && session.isAuthenticated() && session.getSession()?.user?.id === accountId };
+    let gallery = null;
+    if (albumClient) { try { gallery = createGallery({ client: albumClient, isCurrent: albumContext.isCurrent }); } catch { gallery = null; } }
+    return albumView(mainEl, { service: gallery, album: params.album, mediaBase, context: albumContext, ...albumTools });
+  }
   // Attendance works out what each player owes: the fee list gives it the prices to start from.
   const renderAttendance = (_params, _query, context) => sessionAdminScreen(attendanceView, createSessions, context,
     (adminClient, adminContext) => {
@@ -376,6 +389,7 @@ export function createApp({ root = document, session = defaultSession, loadClien
       { pattern: "/admin/admins", title: "Admins", auth: true, roles: ["admin"], view: renderAdmins },
       ...(photographersEnabled ? [
         { pattern: "/photos", title: "Photos", auth: true, view: renderPhotos },
+        { pattern: "/photos/:album", title: "Album", auth: true, view: renderAlbum },
         { pattern: "/admin/photographers", title: "Photographers", auth: true, roles: ["admin"], view: renderPhotographers },
       ] : []),
       { pattern: "/manage/drafts", title: "Drafts from the schedule", auth: true, view: renderDrafts },

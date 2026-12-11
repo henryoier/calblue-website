@@ -414,7 +414,7 @@ testAsync("[photos] a photographer and an admin have the albums on the page; a m
     await page(standing, async (main, gallery) => {
       t.equal(gallery.calls.list.length, 1, JSON.stringify(standing));
       t.equal(main.querySelectorAll("[data-photos-albums] [data-album]").length, 2);
-      t.equal(main.querySelector("[data-photos-soon]").textContent, "Uploading photos is not on this page yet. It is being built.");
+      t.equal(main.querySelector("[data-photos-how]").textContent, "To add photos, open an album below.");
       // The albums stand under what the page says about the account, and use the page's message bar.
       t.equal(main.querySelector("[data-photos-standing]").compareDocumentPosition(main.querySelector("[data-albums]"))
         & Node.DOCUMENT_POSITION_FOLLOWING, Node.DOCUMENT_POSITION_FOLLOWING);
@@ -437,6 +437,6 @@ testAsync("[photos] a photographer and an admin have the albums on the page; a m
   const cleanup = photosView(main, { service: photoTestService({ photographer: true, allowed: true }) });
   await sessionTestSettle();
   t.equal(main.querySelector("[data-albums]"), null);
-  t.equal(main.querySelector("[data-photos-soon]").textContent, "Creating albums and uploading are not on this page yet. They are being built.");
+  t.equal(main.querySelector("[data-photos-how]"), null, "and no word about albums");
   cleanup(); main.remove();
 });

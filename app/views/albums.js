@@ -52,8 +52,8 @@ function dayAfter(day) {
 
 /**
  * Draw the albums into `host`. `say(message, failed, focus)` is the page's message bar. `mediaBase`
- * is where the photos are served from; without it an album's cover is not drawn. Returns a
- * function that stops it.
+ * is where the photos are served from; without it an album's cover is not drawn. Each album
+ * leads to its own page (views/album.js), where photos are added. Returns a function that stops it.
  */
 export function albumsPanel(host, { service, say = () => {}, context = {}, mediaBase = "", today = galleryToday } = {}) {
   mount(host, html`
@@ -124,6 +124,7 @@ export function albumsPanel(host, { service, say = () => {}, context = {}, media
           ? html` <span class="app-albums-competition" translate="no" data-album-competition>${album.competition}</span>` : null}</p>
         <p><span class="app-albums-state" data-album-status>${album.published ? "Published" : "Draft"}</span>
           <span data-album-count>${albumCountText(album.photos)}</span></p>
+        <p><a href="#/photos/${album.id}" data-album-open>Open album</a></p>
         ${actions(album)}
       </div>
     </li>`;

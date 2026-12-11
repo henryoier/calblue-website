@@ -451,6 +451,31 @@ const { open, played, cancelled, sam, pat, lee, guest, from, to, teams, black, w
     "the draft is listed with the nineteen, as the caller's own": (albums) => albums.length === 20
       && albums.filter((album) => album.mine && album.canEdit && !album.published && album.slug === FACTS.album_slug).length === 1,
   });
+  // Photos (migration 0020), in an album of before.
+  const tiger = galleryCleanAlbum(((SAMPLES["gallery.list"] || {}).albums || []).find((album) => album.slug === "tiger"));
+  await accepted("gallery.photos", (data) => galleryFor("list_gallery_photos", data).photos(tiger), {
+    "its 135 photos by number, none of them the caller's own, nothing unfinished, and uploading is set up": (read) => read.photos.length === 135
+      && read.photos.every((photo, index) => photo.number === index + 1 && photo.mine === false) && read.unfinished.length === 0 && read.uploading === true
+      && read.album.photos === 135 && read.album.cover === 127,
+  });
+  await accepted("gallery.reserve", (data) => galleryFor("reserve_gallery_photos", data).reserve(tiger, [{ full: 4567890, thumb: 98765 }]), {
+    "the next number after the album's last, with a link for each of its two copies, good for fifteen minutes": (given) => given.photos.length === 1
+      && given.photos[0].number === 136 && given.seconds === 900
+      && given.photos[0].full.startsWith("https://contract-store.example.invalid/contract-bucket/gallery/tiger/full/136.jpg?X-Amz-Algorithm=AWS4-HMAC-SHA256"
+        + "&X-Amz-Credential=CONTRACTACCESSKEY01%2F")
+      && given.photos[0].thumb.startsWith("https://contract-store.example.invalid/contract-bucket/gallery/tiger/thumb/136.jpg?"),
+    "a link says what was signed with it, and does not hold the key": (given) => [given.photos[0].full, given.photos[0].thumb].every((link) =>
+      /&X-Amz-Expires=900&X-Amz-SignedHeaders=content-length%3Bcontent-type%3Bhost&X-Amz-Signature=[0-9a-f]{64}$/.test(link)
+      && !link.includes("contract/secret") && !link.includes("contract%2Fsecret") && !link.includes("tests/only")),
+  });
+  await accepted("gallery.confirm", (data) => galleryFor("confirm_gallery_photos", data).confirm(tiger, [136], []), {
+    "the album has one photo more, and its cover stays": (album) => tiger !== null && album.id === tiger.id && album.photos === 136 && album.cover === 127
+      && album.legacy === true,
+  });
+  await accepted("gallery.photos.after", (data) => galleryFor("list_gallery_photos", data).photos(tiger), {
+    "the new photo is listed last, as the caller's own": (read) => read.photos.length === 136 && read.photos[135].number === 136
+      && read.photos[135].mine === true && read.photos[134].mine === false,
+  });
   await accepted("gallery.delete", (data) => galleryFor("delete_gallery_album", data).remove(albumSaved), {
     "the album that is gone is the one that was asked": (gone) => albumSaved !== null && gone === albumSaved.id,
   });

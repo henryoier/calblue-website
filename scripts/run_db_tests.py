@@ -164,6 +164,11 @@ update public.games set opponent = 'Example FC', address = '1 Example Road, Exam
 -- Black is the club's own team; White is another club's (migration 0011).
 insert into public.session_teams(id,game_id,slot,name,capacity,outside) values
   ('{CONTRACT_BLACK}','{CONTRACT_TEAMS}',1,'Black',2,false),('{CONTRACT_WHITE}','{CONTRACT_TEAMS}',2,'White',2,true);
+-- Uploading is set up (migration 0020) with an invented bucket and an invented key: links are
+-- signed for it, and no request is ever made to it.
+insert into public.gallery_storage (endpoint, bucket, access_key_id)
+values ('https://contract-store.example.invalid', 'contract-bucket', 'CONTRACTACCESSKEY01');
+select vault.create_secret('contract/secret+key/for/tests/only000001', 'calblue_gallery_storage_secret') is not null;
 """
 # Every database function a screen calls. The API finds a function by its name and the names of
 # the parameters it is sent, so the harness compares what the app sends with these.
@@ -175,7 +180,8 @@ CONTRACT_FUNCTIONS = ("list_sessions", "session_detail", "sign_up_for_session", 
                       "list_session_presets", "save_session_preset", "delete_session_preset",
                       "photographer_status", "request_photographer", "list_photographers", "set_photographer",
                       "decline_photographer_request",
-                      "list_gallery_albums_to_manage", "save_gallery_album", "set_gallery_album_published", "delete_gallery_album")
+                      "list_gallery_albums_to_manage", "save_gallery_album", "set_gallery_album_published", "delete_gallery_album",
+                      "list_gallery_photos", "reserve_gallery_photos", "confirm_gallery_photos")
 CONTRACT_SIGNATURES = (
     "select replace(coalesce(json_object_agg(p.proname, coalesce(to_json(p.proargnames[1:p.pronargs]), '[]'::json)), "
     "'{}'::json)::text, E'\\n', '') from pg_catalog.pg_proc p join pg_catalog.pg_namespace n on n.oid = p.pronamespace "
@@ -219,6 +225,9 @@ def contract_calls(today):
     # The caller's own album, read from the list a photographer may read: no API role reads the table.
     own_album = ("(select listed.album from jsonb_array_elements(public.list_gallery_albums_to_manage() -> 'albums') listed(album) "
                  "where listed.album ->> 'mine' = 'true') own")
+    # An album of before, by its id, read the same way.
+    tiger = ("(select (listed.album ->> 'id')::uuid from jsonb_array_elements(public.list_gallery_albums_to_manage() -> 'albums') listed(album) "
+             "where listed.album ->> 'slug' = 'tiger')")
     start, end = today - datetime.timedelta(days=40), today + datetime.timedelta(days=40)
     fee_columns = "id,name,competition_id,game_type,amount,effective_from,effective_to,created_at"
     sign_up = lambda number: answer(f"public.sign_up_for_session('{CONTRACT_OPEN}','{player(number)}')")
@@ -361,6 +370,12 @@ def contract_calls(today):
         ("gallery.takedown", 33, [], f"select '{CONTRACT_MARK}' || replace(public.set_gallery_album_published((own.album ->> 'id')::uuid, "
                                      f"(own.album ->> 'updated_at')::timestamptz, false)::text, E'\\n', '') from {own_album}"),
         ("gallery.list.mine", 33, [], answer("public.list_gallery_albums_to_manage()")),
+        # Photos (migration 0020), in an album of before: Pat reads its photos, is given a number and two links
+        # for one more, says that it arrived, and reads the photos again. Nothing is sent to the bucket.
+        ("gallery.photos", 33, [], answer(f"public.list_gallery_photos({tiger})")),
+        ("gallery.reserve", 33, [], answer(f"public.reserve_gallery_photos({tiger}, '[{{\"full\": 4567890, \"thumb\": 98765}}]'::jsonb)")),
+        ("gallery.confirm", 33, [], answer(f"public.confirm_gallery_photos({tiger}, array[136], array[]::integer[])")),
+        ("gallery.photos.after", 33, [], answer(f"public.list_gallery_photos({tiger})")),
         ("gallery.delete", 33, [], f"select '{CONTRACT_MARK}' || replace(to_json(public.delete_gallery_album((own.album ->> 'id')::uuid, "
                                    f"(own.album ->> 'updated_at')::timestamptz))::text, E'\\n', '') from {own_album}"),
         ("photographer.request.second", 36, [], answer("public.request_photographer(null)")),

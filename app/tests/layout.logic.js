@@ -99,6 +99,10 @@ export function layoutLogicTests(layout, t) {
     t.equal(section("/sessions/run/extra"), "/sessions");
     // With the session screens off the menu holds its pages itself.
     for (const path of ["/", "/manage/pickup", "/admin/verify", "/games"]) t.equal(layout.navSection(path, false), path, path);
+    // An album's page belongs to Photos.
+    t.equal(section("/photos/c0490000-0000-4000-8000-000000000001"), "/photos");
+    t.equal(section("/photos"), "/photos");
+    t.equal(layout.navSection("/photos/c0490000-0000-4000-8000-000000000001", false), "/photos/c0490000-0000-4000-8000-000000000001");
     t.equal(layout.navSection(null, true), null);
   });
 }

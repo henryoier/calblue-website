@@ -46,14 +46,16 @@ export function visibleNavItems({ authenticated = false, roles = [], sessionsEna
 
 /**
  * The menu entry a page belongs to, by its path. With the short menu most pages are not in the
- * menu themselves: the first page and a session's page belong to Sessions, and everything an
- * organiser or an admin opens from the Manage page belongs to Manage.
+ * menu themselves: the first page and a session's page belong to Sessions, everything an
+ * organiser or an admin opens from the Manage page belongs to Manage, and an album's page
+ * belongs to Photos.
  */
 export function navSection(path, sessionsEnabled = false) {
   if (sessionsEnabled !== true || typeof path !== "string") return path;
   if (path === "/manage" || path.startsWith("/manage/") || path.startsWith("/admin/")
     || path === "/sessions/run" || /^\/sessions\/[^/]+\/check-in$/.test(path)) return "/manage";
   if (path === "/" || path === "/sessions" || path.startsWith("/sessions/") || path === "/games") return "/sessions";
+  if (path.startsWith("/photos/")) return "/photos";
   return path;
 }
 
