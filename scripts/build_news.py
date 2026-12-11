@@ -91,10 +91,42 @@ def parse_gallery(html: str) -> list[dict]:
     return albums
 
 
+def added_albums(manifest: dict | None) -> list[dict]:
+    """The albums photographers added, from the list scripts/build_gallery_albums.py wrote (data/gallery-albums.json),
+    in the shape parse_gallery gives. Anything that is not such a list gives no album: the feed must still be built."""
+    albums: list[dict] = []
+    if not isinstance(manifest, dict) or manifest.get("schemaVersion") != 1 or not isinstance(manifest.get("albums"), list):
+        return albums
+    seen: set[str] = set()
+    for entry in manifest["albums"]:
+        if not isinstance(entry, dict):
+            continue
+        slug, title, day, page, image, photos = (entry.get(key) for key in ("slug", "title", "played_on", "page", "image", "photos"))
+        if (not all(isinstance(value, str) and value for value in (slug, title, day, page, image)) or not isinstance(photos, int)
+                or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", slug) or page != f"gallery-{slug}.html" or slug in seen):
+            continue
+        try:
+            date.fromisoformat(day)
+        except ValueError:
+            continue
+        seen.add(slug)
+        credit = entry.get("credit") if isinstance(entry.get("credit"), str) else ""
+        albums.append({
+            "href": page, "image": image, "alt": title, "date": day, "title": title,
+            "count": "1 photo" if photos == 1 else f"{photos:,} photos",
+            "competition": entry.get("competition") if isinstance(entry.get("competition"), str) else "",
+            "note": f"Photos by {credit}" if credit else "",
+            "opponent": title.split(" vs ", 1)[1].strip() if " vs " in title else "",
+            # Its own name in the feed: two albums of one day against one opponent must not share one.
+            "slug": "album-" + slug,
+        })
+    return albums
+
+
 def gallery_items(albums: list[dict]) -> list[dict]:
     items = []
     for album in albums:
-        slug = "gallery-" + slugify(f"{album['date']}-{album['opponent'] or album['title']}")
+        slug = album.get("slug") or "gallery-" + slugify(f"{album['date']}-{album['opponent'] or album['title']}")
         items.append(
             {
                 "id": slug,
@@ -306,6 +338,12 @@ def build(root: Path, today: date, now: datetime | None = None) -> dict:
     now = now or datetime.combine(today, time(23, 59), PACIFIC)
     feeds = {"swpl": load_json(root / "data" / "swpl.json"), "nccsf": load_json(root / "data" / "nccsf.json")}
     albums = parse_gallery((root / "gallery.html").read_text(encoding="utf-8")) if (root / "gallery.html").exists() else []
+    # The albums photographers added come first: a result is linked to the newest album of its game.
+    try:
+        manifest = load_json(root / "data" / "gallery-albums.json")
+    except (OSError, ValueError):
+        manifest = None   # a list that cannot be read adds no album; the feed is built without it
+    albums = added_albums(manifest) + albums
     items = (
         post_items(load_json(root / "data" / "news-posts.json"))
         + preview_item(load_json(root / "data" / "matchday-posters.json"), feeds, today)

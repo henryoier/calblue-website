@@ -115,6 +115,22 @@ jobs:
           fi
           python3 scripts/sync_instagram.py --token "$IG_ACCESS_TOKEN" --limit 12 \
             || echo "::warning::Instagram sync failed; keeping the committed data/instagram.json"
+      - name: Build the pages of the albums photographers added
+        # An album a photographer publishes in the members app is in the club's database, and the
+        # gallery reads it from there when a page is opened. This step writes what cannot be read
+        # that way: a page of its own for each such album, with the album's title and cover in the
+        # page itself (a chat app draws a link's preview from those), the albums' cards on
+        # gallery.html, their pages in sitemap.xml, and the list the news feed is built from.
+        # Nothing is committed. The database is asked as any visitor asks it. Without an answer,
+        # the list that was published last is built again. Nothing here can fail the deploy.
+        run: |
+          albums_dir=$(mktemp -d)
+          trap 'rm -rf "$albums_dir"' EXIT
+          curl --fail --silent --show-error --location --max-time 30 \
+            --header 'User-Agent: CalBlueGalleryBuild/1.0 (+https://calbluefc.com/)' \
+            --output "$albums_dir/previous.json" 'https://calbluefc.com/data/gallery-albums.json' || rm -f "$albums_dir/previous.json"
+          python3 scripts/build_gallery_albums.py --previous "$albums_dir/previous.json" \
+            || echo "::warning::The pages of the albums photographers added were not built. The gallery still reads those albums from the database when it is opened."
       - name: Build club news feed
         run: python3 scripts/build_news.py
       - name: Build current homepage match center
