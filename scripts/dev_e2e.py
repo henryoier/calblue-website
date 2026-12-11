@@ -131,7 +131,8 @@ FEATURES = {
     "public_albums": _has("gallery-albums.js"),                                    # the public gallery reads the albums photographers added
     "static_albums": _has("scripts/build_gallery_albums.py"),                      # the deploy builds a page for each such album
     "photos_on": _has("app/config.js", "export const PHOTOGRAPHERS_ENABLED = true;"),   # the tree ships the photographers' pages switched on
-    "album_games": _has("app/js/gallery.js", "export function galleryGames"),             # the form of a new album offers the club's recent games
+    "album_games": _has("app/js/gallery.js", "export function galleryGames"),             # the form of a new album offers the club's games
+    "album_games_fold": _has("app/views/albums.js", "data-album-game-summary"),          # a chosen game folds the form's three fields into one line
 }
 # The words of the list's link for someone with no name yet, in Chinese.
 GO_ZH = "报名" if FEATURES["sessions_first"] else "填上你的名字"
@@ -601,6 +602,20 @@ def build_site(target, key, sessions_on, passwords_on=False):
                     path.write_text(text.replace(real[1], media_base()), encoding="utf-8", errors="surrogateescape")
                     changed += 1
         print(f"site: {target.name}: the club's bucket is named in {changed} files; each now names this run's own store")
+    if FEATURES["album_games"]:
+        # A game of the club that the form of a new album offers, a picture can show and the news can link: invented, five days ago.
+        # It is written as the schedule's own results are; the two crests are the site's own.
+        schedule = target / "data" / "swpl.json"
+        held = json.loads(schedule.read_text(encoding="utf-8"))
+        played = datetime.date.today() - datetime.timedelta(days=5)
+        game = json.loads(json.dumps(held["results"][0])) if held.get("results") else {}
+        game.update({"id": "e2e-invented-united", "date": str(played), "startsAt": f"{played}T19:30:00-08:00", "timeLabel": "7:30 pm PT",
+                     "competition": "Invented Cup Group Stage", "status": "completed", "score": {"home": 2, "away": 1},
+                     "home": {"name": "CalBlue FC", "url": "", "logo": "assets/calblue-logo-web.jpg"},
+                     "away": {"name": "Invented United", "url": "", "logo": "assets/calblue-logo-web.jpg"},
+                     "venue": {"name": "Invented Park", "mapUrl": ""}})
+        held.setdefault("results", []).insert(0, game)
+        schedule.write_text(json.dumps(held, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     if FEATURES["league"]:
         # The league's lists the site would publish: here, the invented league.
         (target / "data").mkdir(exist_ok=True)
@@ -5812,7 +5827,7 @@ def tutorial_journey(c):
         phone.shot(r.out / f"tutorial-{name}.png")
 
     def chinese(phone, text):
-        left = re.findall(r"[A-Za-z]{4,}", re.sub("CalBlue vs Invented United|Invented [A-Za-z]+|Mason Member|Olivia Organiser|CalBlue|CALBLUE|JPEG|PNG|SWPL|NCCSF|Kylin|Abronzino|"
+        left = re.findall(r"[A-Za-z]{4,}", re.sub("CalBlue vs Invented United|Invented Cup Group Stage|Invented [A-Za-z]+|Mason Member|Olivia Organiser|CalBlue|CALBLUE|JPEG|PNG|SWPL|NCCSF|Kylin|Abronzino|"
                                                  "Beyond the Game|UPSL|Tiger|Hunters|Legends|Glens|Albion|United|Athletico|Aurora|Dallas Dragon|Kirin|Real Santa Clara|"
                                                  "San Ramon|South San Francisco|Bay Area|Silicon Valley|member@example.com|organiser@example.com|example|Hehe", "", text, flags=re.I))
         if left:
@@ -5860,9 +5875,16 @@ def tutorial_journey(c):
         picture(m, "06-photos")
         m.click('[data-album-action="new"]')
         m.find("[data-album-form]")
-        m.type("#album-title", title)
-        m.js("const f = document.querySelector('#album-day'); f.value = arguments[0]; f.dispatchEvent(new Event('input', { bubbles: true })); f.dispatchEvent(new Event('change', { bubbles: true }))", str(day))
-        m.type("#album-competition", "Invented winter league")
+        if FEATURES["album_games_fold"]:
+            # As a photographer does it: the game is chosen, and nothing is typed.
+            GAME = '[data-album-form] select[name="game"]'
+            m.wait("const s = document.querySelector(arguments[0]); return Boolean(s && s.options.length > 1)", 15, "the list of the club's games", args=(GAME,))
+            m.select(GAME, f"{day} · {title}")
+            m.wait("return document.querySelector('[data-album-form] [data-album-game-summary]')?.hidden === false", 10, "the line of the chosen game")
+        else:
+            m.type("#album-title", title)
+            m.js("const f = document.querySelector('#album-day'); f.value = arguments[0]; f.dispatchEvent(new Event('input', { bubbles: true })); f.dispatchEvent(new Event('change', { bubbles: true }))", str(day))
+            m.type("#album-competition", "Invented winter league")
         picture(m, "07-new-album", "[data-album-form]")
         fine, said = act(c, m, lambda: m.click('[data-album-form] button[type="submit"]'))
         r.check(fine, "the album should be created: " + str(said))
@@ -6139,33 +6161,38 @@ def photographers_journey(c):
             m.click('[data-album-action="new"]')
             m.find("[data-album-form]")
             if FEATURES["album_games"]:
-                # The games come from the schedules of this copy of the site: the repository's own files, read as the live site's are.
-                # Which games they hold depends on the day of the run, so the names are not checked, and not written down.
-                GAMES_JS = "const s = document.querySelector('[data-album-form] select[name=\"game\"]'); return s ? s.options.length - 1 : 0"
-                try:
-                    offered = m.wait(GAMES_JS, 5, "the list of the club's recent games")
-                except DriverError:
-                    offered = 0
-                if not offered:
-                    r.note("the schedules of this copy hold no game of the club in the last five weeks: the form has no list of games")
-                else:
-                    first = m.js("const s = document.querySelector('[data-album-form] select[name=\"game\"]'); s.value = s.options[1].value;"
-                                 " s.dispatchEvent(new Event('change', { bubbles: true })); const f = s.form.elements;"
-                                 " return { label: document.querySelector('label[for=\"album-game\"]').textContent, empty: s.options[0].textContent, line: s.options[1].textContent,"
-                                 " title: f.namedItem('title').value, day: f.namedItem('played_on').value, competition: f.namedItem('competition').value,"
-                                 " days: [...s.options].slice(1).map((o) => o.textContent.slice(0, 10)) }")
-                    r.note(f"the form's first field is “{first['label']}”: “{first['empty']}” and {offered} games of the club, from {first['days'][-1]} to {first['days'][0]}")
-                    r.check(first["label"] == "Game (optional)" and first["empty"] == "Type the details yourself" and offered <= 12
-                            and first["days"] == sorted(first["days"], reverse=True), "the games should be offered the latest first, at most twelve")
-                    r.note(f"choosing the first fills in a title that begins with “CalBlue vs ”, the day {first['day']}, and "
-                           + (f"a competition of {len(first['competition'])} characters" if first["competition"] else "no competition"))
-                    r.check(first["title"].startswith("CalBlue vs ") and len(first["title"]) > 11 and first["line"] == first["day"] + " · " + first["title"]
-                            and re.fullmatch(r"\d{4}-\d{2}-\d{2}", first["day"]) is not None and first["day"] <= str(datetime.date.today() + datetime.timedelta(days=1)),
-                            "choosing a game should fill in that game's title and day")
-                    # The journey's album is not that game's: the form is emptied again.
-                    m.js("const s = document.querySelector('[data-album-form] select[name=\"game\"]'); s.value = ''; s.dispatchEvent(new Event('change', { bubbles: true }));"
-                         " for (const name of ['title', 'played_on', 'competition']) { const f = s.form.elements.namedItem(name); f.value = '';"
-                         " f.dispatchEvent(new Event('input', { bubbles: true })); }")
+                # The games come from the schedules of this copy of the site: the repository's own files, and one invented game
+                # of five days ago that the harness added. Only the invented game is named here.
+                GAME = '[data-album-form] select[name="game"]'
+                wanted = f"{day} · CalBlue vs Invented United"
+                lines = m.wait("const s = document.querySelector(arguments[0]); return s && s.options.length > 1 ? [...s.options].slice(1).map((o) => o.textContent) : null", 15,
+                               "the list of the club's games", args=(GAME,))
+                days = [line[:10] for line in lines]
+                r.note(f"the form's first field is “{m.text('label[for=album-game]')}”: “{m.js('return document.querySelector(arguments[0]).options[0].textContent', GAME)}” "
+                       f"and {len(lines)} games of the club, from {days[-1]} to {days[0]}; among them the invented “{wanted}”")
+                r.check(days == sorted(days, reverse=True) and wanted in lines and len(lines) <= 60, "the games should be offered the latest first, the invented one among them")
+                m.select(GAME, wanted)
+                filled = m.js("const f = document.querySelector('[data-album-form]').elements;"
+                              " return [f.namedItem('title').value, f.namedItem('played_on').value, f.namedItem('competition').value].join(' | ')")
+                r.note("choosing it fills in: " + filled)
+                r.check(filled == f"CalBlue vs Invented United | {day} | Invented Cup Group Stage", "choosing a game should fill in its title, day and competition")
+                if FEATURES["album_games_fold"]:
+                    shown = m.js("const q = (s) => document.querySelector('[data-album-form] ' + s); const g = q('[data-album-game-summary]');"
+                                 " return { fields: Math.round(q('[data-album-details]').getBoundingClientRect().height), line: g.hidden ? '' : g.innerText.replace(/\\s+/g, ' ').trim(),"
+                                 " buttons: [...document.querySelectorAll('[data-album-form] button')].filter((b) => b.getBoundingClientRect().height > 0)"
+                                 ".map((b) => b.textContent.trim()).join(' · ') }")
+                    r.note(f"the three fields now take {shown['fields']} px; in their place stands: {shown['line']}; the form's buttons: {shown['buttons']}")
+                    r.check(shown["fields"] == 0 and shown["line"].startswith("CalBlue vs Invented United") and "Invented Cup Group Stage" in shown["line"]
+                            and shown["buttons"] == "Change the details · Create album · Cancel", "a chosen game should fold the three fields into one line, with Create album next")
+                    m.js("document.querySelector('[data-album-form]').scrollIntoView({ block: 'start', behavior: 'instant' }); window.scrollBy({ top: -84, behavior: 'instant' })")
+                    scroll_settled(m)
+                    m.shot(r.out / "albums-form-game.png")
+                # The journey's own album is typed: "Type the details yourself" shows the fields again, and they are emptied.
+                m.select(GAME, "Type the details yourself")
+                m.js("const f = document.querySelector('[data-album-form]').elements; for (const name of ['title', 'played_on', 'competition']) { const e = f.namedItem(name);"
+                     " e.value = ''; e.dispatchEvent(new Event('input', { bubbles: true })); }")
+                r.check(m.js("return Math.round(document.querySelector('[data-album-form] #album-title').getBoundingClientRect().height)") > 0,
+                        "“Type the details yourself” should show the three fields again")
             fine, said = act(c, m, lambda: m.click('[data-album-form] button[type="submit"]'))
             r.check(not fine and said == "Give the album a title of up to 120 characters.", "an album without a title should be refused at its field: " + str(said))
             r.check(c.sql(album_sql) == "none", "a refused form should create nothing")
@@ -6637,6 +6664,12 @@ def photographers_journey(c):
                 r.note(f"the news feed's card: {card['category']} / {card['date']} / {card['title']} / {card['summary']} / leads to {card['href']}")
                 r.check(card["title"] == "Photos: Saturday game: CalBlue vs Invented United" and card["href"] == built_page and card["date"] == str(day)
                         and card["summary"] == "3 photos · Invented winter league · Photos by Invented Studio", "the card should carry the album's facts")
+                if FEATURES["album_games"]:
+                    # This copy's schedule holds a result of that day against the team the album's title names.
+                    result = next((item for item in feed["items"] if item["category"] == "Result" and item["date"] == str(day) and "Invented United" in item["title"]), None)
+                    r.check(result is not None, "the news feed should have the result of the invented game")
+                    r.note(f"the result of the album's game in the feed: {result['title']} / “{result['cta']}” / leads to {result['href']}")
+                    r.check(result["href"] == built_page and result["cta"] == "See the photos", "the result of the album's game should lead to the album")
                 # The gallery's card now leads to the page that was built.
                 v.get(SITE + "gallery.html")
                 v.wait(read_is("shown"), 30, "the gallery page to have read the database")
@@ -6790,6 +6823,10 @@ def photographers_journey(c):
                     r.check(same == ["gallery.html", "sitemap.xml"], "the gallery page and the sitemap should name no added album any more")
                     feed = json.loads((site_copy / "data" / "news.json").read_text(encoding="utf-8"))
                     r.check(not [item for item in feed["items"] if item["slug"].startswith("album-")], "the news feed should have no card for the album any more")
+                    if FEATURES["album_games"]:
+                        result = next((item for item in feed["items"] if item["category"] == "Result" and item["date"] == str(day) and "Invented United" in item["title"]), None)
+                        r.note(f"the result of that game now leads to {result['href']} (“{result['cta']}”)")
+                        r.check(result["href"] == "competition-swpl.html" and result["cta"] == "Full results and table", "without the album the result should lead to the competition's page")
                 r.step("The deploy's next build: the album's own page is gone, and its card in the news feed", None, pages_gone)
 
         def album_deleted():
