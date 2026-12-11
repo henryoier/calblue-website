@@ -38,8 +38,9 @@ DELETED = "0016_delete_cancelled.sql"
 ARCHIVED = "0017_archived_sessions.sql"
 PHOTOGRAPHERS = "0018_photographers.sql"
 GALLERY = "0019_gallery_albums.sql"
+UPLOADS = "0020_gallery_uploads.sql"
 LANDED_TARGETS = (CORE, MONEY, POLICIES, VERIFICATION, PICKUP, SESSIONS, LEAGUE, PRESETS, BIRTH, DETAILS, OUTSIDE, OPPONENT, NAMES,
-                  REPORT, TEMPLATE, DELETED, ARCHIVED, PHOTOGRAPHERS, GALLERY)
+                  REPORT, TEMPLATE, DELETED, ARCHIVED, PHOTOGRAPHERS, GALLERY, UPLOADS)
 CORE_TABLES = {
     "profiles", "players", "venues", "clubs", "teams", "competitions",
     "games", "role_grants", "competition_registrations", "game_registrations",
@@ -1567,6 +1568,128 @@ def gallery_checks(scan, problems):
         problems.append(f"{GALLERY}: every album listed while installing must be an album of before, published, with its day and its number of photos")
 
 
+# 0020: links for putting photos into the media bucket. One table of settings no API role can
+# touch, four helpers (the bucket's key is read by two of them and handed out by none), and three
+# calls for photographers. It replaces nothing that was released.
+UPLOAD_CONTRACT = {
+    "helpers": {"gallery_hmac(bytea,bytea)", "gallery_object(text,integer,text)", "gallery_storage_ready()",
+                "gallery_signed_url(text,bigint,integer,timestamptz)"},
+    "invoker": set(),
+    "calls": {"reserve_gallery_photos(uuid,jsonb)", "confirm_gallery_photos(uuid,integer[],integer[])", "list_gallery_photos(uuid)"},
+    "replaced": {},
+    "ddl": (
+        r"create table public\.gallery_storage \(.*\)",
+        r"alter table public\.gallery_storage enable row level security",
+        r"revoke all on table public\.gallery_storage from public, anon, authenticated",
+    ),
+}
+
+
+def upload_checks(scan, problems):
+    """What 0020 must hold to: the bucket's key stays in the database; a link puts one photo of
+    one stated size, as a JPEG, for a short time; only a photographer is given links, for an
+    album they may add to; a number is given once; and a photo is shown once whoever was given
+    its number says it arrived."""
+    bodies = {}
+    for start, end, statement in statements(scan):
+        function = matches(FUNCTION, statement)
+        if function:
+            bodies[function_signature(function[1], function[2], declaration=True)] = re.sub(
+                r"\s+", " ", scan.comments_removed[start:end])
+    forbidden = "then raise exception 'gallery_forbidden' using errcode = '42501'; end if;"
+    caller = "if auth.uid() is null or public.is_photographer() is not true " + forbidden
+    signer, ready = "gallery_signed_url(text,bigint,integer,timestamptz)", "gallery_storage_ready()"
+    reserve, confirm, listed = "reserve_gallery_photos(uuid,jsonb)", "confirm_gallery_photos(uuid,integer[],integer[])", "list_gallery_photos(uuid)"
+    secret = "from vault.decrypted_secrets v where v.name = 'calblue_gallery_storage_secret'"
+    rules = [
+        (signer, "select v.decrypted_secret into secret " + secret + ";", "must read the bucket's key from the Vault, by its name"),
+        (signer, "if settings.endpoint is null or secret is null or secret = '' then raise exception 'gallery_storage_missing'",
+         "must refuse while the bucket or its key is not set"),
+        (signer, "if p_object is null or p_object !~ '^gallery/[a-z0-9]+(-[a-z0-9]+)*/(thumb|full)/[0-9]{3,4}[.]jpg$'",
+         "must sign for a photo of the gallery, and nothing else in the bucket"),
+        # Each limit is read with what follows it, so that a longer number is not taken for it.
+        (signer, "or p_bytes is null or p_bytes not between 1 and 41943040 or p_seconds is null", "must sign for a stated size of at most 40 MB"),
+        (signer, "or p_seconds is null or p_seconds not between 1 and 3600 or p_at is null or not isfinite(p_at) then", "must sign for an hour at most"),
+        (signer, "|| '&X-Amz-SignedHeaders=content-length%3Bcontent-type%3Bhost';", "must sign the object's size and type with the link"),
+        (signer, "canonical := 'PUT' || line || path || line || query || line || 'content-length:' || p_bytes || line || 'content-type:image/jpeg' || line",
+         "must sign a PUT of that size, as a JPEG"),
+        (signer, "signing := public.gallery_hmac(convert_to('AWS4' || secret, 'UTF8'), convert_to(day, 'UTF8'));",
+         "must derive the signing key as Signature Version 4 says"),
+        (signer, "return settings.endpoint || path || '?' || query || '&X-Amz-Signature=' || encode(public.gallery_hmac(signing, convert_to(to_sign, 'UTF8')), 'hex');",
+         "must hand out the link with its signature, and nothing else"),
+        (ready, "select exists (select 1 from public.gallery_storage) and exists (select 1 " + secret + " and char_length(v.decrypted_secret) > 0)",
+         "must say whether the bucket and its key are set, and no more"),
+        ("gallery_object(text,integer,text)", "|| case when p_number < 1000 then lpad(p_number::text, 3, '0') else p_number::text end || '.jpg'",
+         "must name a photo with three digits, and with four from photo 1000 on"),
+        (reserve, caller, "must be for photographers and admins"),
+        (reserve, "select a.* into album from public.gallery_albums a where a.id = p_album for update;", "must lock the album whose numbers it gives out"),
+        (reserve, "if album.published_at is null and public.gallery_editor(album.created_by) is not true " + forbidden,
+         "must add to a draft only for whoever may change it"),
+        (reserve, "or jsonb_array_length(p_photos) not between 1 and 20 or exists (select 1 from jsonb_array_elements(p_photos) as photo(item)",
+         "must give out twenty numbers at most"),
+        (reserve, "or (photo.item ->> 'full')::bigint > 41943040 or (photo.item ->> 'thumb')::bigint > 2097152) then raise exception 'gallery_invalid'",
+         "must hold a photo to 40 MB and its small copy to 2 MB"),
+        (reserve, "if album.next_number + wanted - 1 > 9999 then raise exception 'gallery_full'", "must stop at photo 9999"),
+        (reserve, "where p.uploaded_by = auth.uid() and p.status = 'pending') + wanted > 60 then raise exception 'gallery_too_many_uploads'",
+         "must hold a photographer to sixty photos on their way"),
+        (reserve, "first_number := album.next_number; update public.gallery_albums a set next_number = first_number + wanted where a.id = p_album;",
+         "must give each number once"),
+        (reserve, "select p_album, first_number + photo.place::integer - 1, 'pending', auth.uid() from jsonb_array_elements(p_photos) with ordinality as photo(item, place);",
+         "must keep each number as on its way, for the caller"),
+        (reserve, "(photo.item ->> 'full')::bigint, 900, moment)", "must sign the full-size copy for its stated size, for fifteen minutes"),
+        (reserve, "(photo.item ->> 'thumb')::bigint, 900, moment)", "must sign the small copy for its stated size, for fifteen minutes"),
+        (confirm, caller, "must be for photographers and admins"),
+        (confirm, "and ((p.number = any(p_arrived) and p.uploaded_by = auth.uid()) or (p.number = any(p_failed) and public.gallery_editor(p.uploaded_by)))) <> cardinality(named) then raise exception 'gallery_conflict'",
+         "must take only numbers that are on their way: confirmed by whoever was given them, given up by them or an admin"),
+        (confirm, "update public.gallery_photos p set status = 'ready' where p.album_id = p_album and p.number = any(p_arrived) and p.status = 'pending' and p.uploaded_by = auth.uid();",
+         "must show only the caller's own photos that were on their way"),
+        (confirm, "delete from public.gallery_photos p where p.album_id = p_album and p.number = any(p_failed) and p.status = 'pending' and public.gallery_editor(p.uploaded_by);",
+         "must give up only numbers that never arrived"),
+        (listed, caller, "must be for photographers and admins"),
+        (listed, "if not found or (album.published_at is null and public.gallery_editor(album.created_by) is not true) then raise exception 'gallery_conflict'",
+         "must not show somebody else's draft"),
+        (listed, "from public.gallery_photos p where p.album_id = p_album and p.status = 'ready'), '[]'::jsonb)", "must list the photos that arrived, and no other"),
+    ]
+    for signature, needle, rule in rules:
+        if bodies.get(signature, "").count(needle) != 1:
+            problems.append(f"{UPLOADS}: {signature} {rule}")
+    whole = re.sub(r"\s+", " ", scan.comments_removed)
+    # The bucket's key is read in two places, both helpers, and its settings by the same two.
+    for signature, text in bodies.items():
+        reads_key = "decrypted_secret" in text or "vault." in text
+        if reads_key != (signature in (signer, ready)):
+            problems.append(f"{UPLOADS}: {signature} must not read the bucket's key" if reads_key
+                            else f"{UPLOADS}: {signature} must read the bucket's key from the Vault")
+        if ("public.gallery_storage " in text or "public.gallery_storage)" in text) != (signature in (signer, ready)):
+            problems.append(f"{UPLOADS}: only the two helpers that sign and say whether uploading is set up may read the bucket's settings")
+        if not re.search(r"\bsecurity definer set search_path = ''", text):
+            problems.append(f"{UPLOADS}: {signature} must run as its owner with an empty search path")
+        if re.search(r"\braise\s+(?:notice|warning|log|info|debug)\b", text):
+            problems.append(f"{UPLOADS}: {signature} must not write to the log")
+    # What each function writes. Nothing writes the settings, an account, or an album's details.
+    writes = {reserve: {"update public.gallery_albums": 1, "insert into public.gallery_photos": 1, "delete from public.gallery_photos": 1},
+              confirm: {"update public.gallery_photos": 1, "delete from public.gallery_photos": 1}}
+    for signature, text in bodies.items():
+        found = {}
+        for verb, table in re.findall(r"\b(insert\s+into|update|delete\s+from)\s+(public\.[a-z_]+|vault\.[a-z_]+|auth\.[a-z_]+)", text):
+            key = re.sub(r"\s+", " ", verb) + " " + table
+            found[key] = found.get(key, 0) + 1
+        if found != writes.get(signature, {}):
+            problems.append(f"{UPLOADS}: {signature} writes in a way its contract does not name")
+    if "set next_number = first_number + wanted where a.id = p_album;" in bodies.get(reserve, "") and re.search(
+            r"update public\.gallery_albums a set (?!next_number = first_number \+ wanted where)", bodies.get(reserve, "")):
+        problems.append(f"{UPLOADS}: {reserve} must change nothing of an album but its next number")
+    for signature in (ready, signer, listed):
+        if " stable security definer " not in bodies.get(signature, ""):
+            problems.append(f"{UPLOADS}: {signature} reads; it must be STABLE")
+    for signature in ("gallery_hmac(bytea,bytea)", "gallery_object(text,integer,text)"):
+        if " immutable security definer " not in bodies.get(signature, ""):
+            problems.append(f"{UPLOADS}: {signature} computes from what it is given; it must be IMMUTABLE")
+    # No settings and no key are written while installing.
+    if re.search(r"\binsert\s+into\s+public\.gallery_storage\b|\bvault\.create_secret\b|\bvault\.update_secret\b", whole):
+        problems.append(f"{UPLOADS}: installing must set no bucket and no key")
+
+
 def additive_checks(name, scan, problems, contract):
     """Bounded checks for a migration that adds functions for signed-in accounts to released tables.
 
@@ -1925,7 +2048,8 @@ def check_migrations(migrations, required_targets=LANDED_TARGETS):
                      else "delete cancelled" if target == DELETED
                      else "archived sessions" if target == ARCHIVED
                      else "photographers" if target == PHOTOGRAPHERS
-                     else "gallery albums" if target == GALLERY else target)
+                     else "gallery albums" if target == GALLERY
+                     else "gallery uploads" if target == UPLOADS else target)
             problems.append(f"{target}: required {stage} migration is missing")
     seen, all_rls = set(), set()
     for name, sql in sorted(migrations.items()):
@@ -2007,6 +2131,9 @@ def check_migrations(migrations, required_targets=LANDED_TARGETS):
         if name == GALLERY:
             additive_checks(name, scan, problems, GALLERY_CONTRACT)
             gallery_checks(scan, problems)
+        if name == UPLOADS:
+            additive_checks(name, scan, problems, UPLOAD_CONTRACT)
+            upload_checks(scan, problems)
     if POLICIES in migrations:
         for table in sorted(seen - all_rls):
             problems.append(f"{POLICIES}: public.{table} never has row-level security enabled")

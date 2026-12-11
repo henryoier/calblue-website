@@ -87,6 +87,12 @@ Apply migrations in order, once each:
     admins (create, change, publish, delete), and the 19 albums that exist today with their 1,951
     photos, as the site's code lists them. The photos themselves stay in the media bucket. Nothing
     reads these functions yet.
+20. [0020_gallery_uploads.sql](migrations/0020_gallery_uploads.sql): the same ask. Read the
+    [gallery upload migration and test guide](0020-gallery-uploads.md). A photographer's browser puts a
+    photo straight into the media bucket through links the database signs (presigned URLs, AWS
+    Signature Version 4): one object, of one stated size, as a JPEG, for fifteen minutes. Needs 0019,
+    0018 and the project's Vault. One table of settings no API role can touch, four helpers and three
+    calls. No bucket and no key are set by it: until they are, no link is given.
 
 Migrations 0001–0004 have owner-reported scratch verification; PR #107 recorded the results and
 remaining manual coverage. Migration 0005 still needs its own owner-run execution checks. On a
@@ -146,8 +152,8 @@ python3 scripts/check_sql.py
 python3 -m unittest discover -s tests -v
 ```
 
-Default generation/checking now requires **0001 through 0019**. Sections 11 to 26 append
-forward-only verification, pickup, session, league-link, preset, date-of-birth, player-details, outside-team, opponent-and-address, names, report, league-template, delete, archive, photographer and gallery-album changes without rewriting released sections. Future files require explicit repeatable
+Default generation/checking now requires **0001 through 0020**. Sections 11 to 27 append
+forward-only verification, pickup, session, league-link, preset, date-of-birth, player-details, outside-team, opponent-and-address, names, report, league-template, delete, archive, photographer, gallery-album and gallery-upload changes without rewriting released sections. Future files require explicit repeatable
 `--target` selections; they are not silently created as part of this issue. `--check` never writes
 files or creates directories and fails if a required file is missing or different.
 
