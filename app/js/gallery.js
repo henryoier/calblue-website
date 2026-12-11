@@ -201,6 +201,69 @@ function galleryNumbers(value) {
 }
 const galleryWhole = (value, most) => Number.isInteger(value) && value >= 1 && value <= most;
 
+// ---- Importing from a shared Google Drive folder (migration 0022) -----------------------------
+const GALLERY_FOLDER = /^[A-Za-z0-9_-]{10,100}$/;
+const GALLERY_RESOURCE_KEY = /^[A-Za-z0-9_-]{1,100}$/;
+const GALLERY_IMPORT_STATES = ["queued", "running", "done", "failed", "stopped"];
+const GALLERY_IMPORT_CODE = /^[a-z_]{1,40}$/;
+
+/**
+ * The folder a pasted Google Drive link names: { folder, resourceKey } (`resourceKey` is "" when
+ * the link carries none). Or { problem }: "empty"; "a_file", a link to one file or document;
+ * "not_a_folder_link", anything else. Only the folder's id leaves the page: the database takes
+ * nothing that could be an address.
+ */
+export function galleryFolder(value) {
+  const text = typeof value === "string" ? value.trim() : "";
+  if (!text) return { problem: "empty" };
+  const link = text.length <= 2000 ? text.match(/^https:\/\/(?:drive|docs)\.google\.com(\/[^?#\s]*)?(?:\?([^#\s]*))?(?:#\S*)?$/) : null;
+  if (!link) return { problem: "not_a_folder_link" };
+  const path = link[1] || "/";
+  const query = Object.create(null);
+  for (const pair of (link[2] || "").split("&")) {
+    const at = pair.indexOf("=");
+    if (at > 0 && !(pair.slice(0, at) in query)) query[pair.slice(0, at)] = pair.slice(at + 1);
+  }
+  if (/^\/(?:file|document|spreadsheets|presentation|forms)\//.test(path) || path === "/uc") return { problem: "a_file" };
+  const named = path.match(/^\/drive\/(?:u\/\d+\/)?(?:mobile\/)?folders\/([^/]+)\/?$/);
+  const folder = named ? named[1] : (["/open", "/folderview", "/embeddedfolderview"].includes(path) ? query.id : "");
+  const resourceKey = query.resourcekey || "";
+  if (!folder || !GALLERY_FOLDER.test(folder) || (resourceKey && !GALLERY_RESOURCE_KEY.test(resourceKey))) return { problem: "not_a_folder_link" };
+  return { folder, resourceKey };
+}
+
+/**
+ * An album's imports as the database lists them, strictly: { importing, imports }. `importing`
+ * says whether importing is set up. Each import, the latest first: { id, status, found, already,
+ * added, skipped, problem, notes, finishedAt, mine, canStop }. `status` is queued, running, done,
+ * failed or stopped; `found` is null until the folder was read; `problem` is "" or why it
+ * failed; `notes` are [{ name, reason }], the files that were not added. Null when anything is
+ * not as expected.
+ */
+export function galleryCleanImports(source) {
+  if (!galleryObject(source) || typeof source.importing !== "boolean" || !Array.isArray(source.imports) || source.imports.length > 5) return null;
+  const count = (value, most) => Number.isInteger(value) && value >= 0 && value <= most;
+  const imports = source.imports.map((one) => {
+    if (!galleryObject(one)) return null;
+    const id = galleryId(one.id);
+    const active = one.status === "queued" || one.status === "running";
+    const finishedAt = one.finished_at === null ? "" : galleryInstant(one.finished_at);
+    if (!id || !GALLERY_IMPORT_STATES.includes(one.status) || !(one.found === null || count(one.found, 99999)) || !count(one.already, 99999)
+        || !count(one.added, GALLERY_LIMITS.photos) || !count(one.skipped, 99999)
+        || !(one.problem === null || (typeof one.problem === "string" && GALLERY_IMPORT_CODE.test(one.problem)))
+        || typeof one.mine !== "boolean" || typeof one.can_stop !== "boolean" || (one.can_stop && !active)
+        // An import that is over says when it ended; one that waits or is at work does not.
+        || finishedAt === null || active !== (finishedAt === "")
+        || !Array.isArray(one.notes) || one.notes.length > 50
+        || !one.notes.every((note) => galleryObject(note) && typeof note.name === "string" && note.name.length >= 1 && note.name.length <= 200
+          && typeof note.reason === "string" && GALLERY_IMPORT_CODE.test(note.reason))) return null;
+    return { id, status: one.status, found: one.found, already: one.already, added: one.added, skipped: one.skipped, problem: one.problem || "",
+      notes: one.notes.map((note) => ({ name: note.name, reason: note.reason })), finishedAt, mine: one.mine, canStop: one.can_stop };
+  });
+  if (imports.includes(null) || new Set(imports.map((one) => one.id)).size !== imports.length) return null;
+  return { importing: source.importing, imports };
+}
+
 /**
  * The gallery's albums and their photos, for photographers and admins. Failures carry a code:
  * access_denied (not signed in, or neither a photographer nor an admin, or not the caller's
@@ -209,8 +272,9 @@ const galleryWhole = (value, most) => Number.isInteger(value) && value >= 1 && v
  * photo cannot be published), not_empty (an album with photos cannot be deleted), limit (too
  * many drafts), not_set_up (uploading is not set up), full (the album has its 9999 photos),
  * too_many (too many photos on their way: confirm some first), last_photo (a published album
- * keeps a photo: take it down first), busy, load_failed, stale_request, unconfirmed (no answer
- * to a change: read again before trying once more).
+ * keeps a photo: take it down first), import_busy (the album has an import waiting or at work),
+ * too_many_imports (the caller has three), busy, load_failed, stale_request, unconfirmed (no
+ * answer to a change: read again before trying once more).
  */
 export function createGalleryService({ client, isCurrent = () => true }) {
   if (!client || typeof client.rpc !== "function") throw galleryError("load_failed");
@@ -231,7 +295,8 @@ export function createGalleryService({ client, isCurrent = () => true }) {
     if (named && error.code === "P0001") {
       return { gallery_conflict: "conflict", gallery_empty: "empty", gallery_not_empty: "not_empty", gallery_limit: "limit",
         gallery_storage_missing: "not_set_up", gallery_full: "full", gallery_too_many_uploads: "too_many",
-        gallery_last_photo: "last_photo" }[error.message] || null;
+        gallery_last_photo: "last_photo", gallery_import_busy: "import_busy",
+        gallery_too_many_imports: "too_many_imports" }[error.message] || null;
     }
     return null;
   }
@@ -465,6 +530,54 @@ export function createGalleryService({ client, isCurrent = () => true }) {
           throw galleryError("unconfirmed");
         }
         return about;
+      });
+    },
+
+    /**
+     * The imports of one album from shared Drive folders, by the album or its id:
+     * { importing, imports }, the latest import first. (A database from before importing has no
+     * such call: that is "load_failed", and the page then offers no import.)
+     */
+    async imports(album, { signal } = {}) {
+      live(signal);
+      const id = galleryId(typeof album === "string" ? album : album?.id);
+      if (!id) throw galleryError("invalid");
+      const read = galleryCleanImports(await call("list_gallery_imports", { p_album: id }, signal, false, true));
+      if (!read) throw galleryError("load_failed");
+      return read;
+    },
+
+    /**
+     * Ask for the photos of a shared Drive folder to be put into an album. `folder` is what
+     * galleryFolder read from the link: { folder, resourceKey }. Answers the album's imports,
+     * the new one first: it waits for the importer.
+     */
+    async requestImport(album, folder, { signal } = {}) {
+      live(signal);
+      const id = galleryId(typeof album === "string" ? album : album?.id);
+      const key = galleryObject(folder) ? folder.resourceKey : null;
+      if (!id || !galleryObject(folder) || typeof folder.folder !== "string" || !GALLERY_FOLDER.test(folder.folder)
+          || !(key === undefined || key === "" || (typeof key === "string" && GALLERY_RESOURCE_KEY.test(key)))) throw galleryError("invalid");
+      return change(async () => {
+        const read = galleryCleanImports(await call("request_gallery_import",
+          { p_album: id, p_folder: folder.folder, p_resource_key: key || null }, signal, true));
+        // The import was asked for: an answer that cannot be read leaves it waiting.
+        if (!read || !read.importing || !read.imports.length || read.imports[0].status !== "queued" || !read.imports[0].mine) throw galleryError("unconfirmed");
+        return read;
+      });
+    },
+
+    /** Stop an import that waits or is at work, by its id. Answers the album's imports. What the import added stays. */
+    async stopImport(importId, { signal } = {}) {
+      live(signal);
+      const id = galleryId(importId);
+      if (!id) throw galleryError("invalid");
+      return change(async () => {
+        const read = galleryCleanImports(await call("stop_gallery_import", { p_import: id }, signal, true));
+        const one = read ? read.imports.find((item) => item.id === id) : null;
+        // It is over now: stopped, or it had ended a moment before.
+        if (!one || one.status === "queued" || one.status === "running") throw galleryError("unconfirmed");
+        return read;
       });
     },
 

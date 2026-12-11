@@ -473,6 +473,161 @@ export function galleryLogicTests(gallery, t) {
     a.equal("credit" in cover.calls[0][1].p_details, false);
     a.equal([chosen.cover, chosen.creditWritten].join("|"), "2|Invented Studio");
   });
+  t.testAsync("[gallery] a Google Drive folder's link: the folder's id is read from it, and nothing else is taken", async (a) => {
+    const folder = "1INVENTEDfolder_0000000000-0000001";
+    const read = (text) => JSON.stringify(gallery.galleryFolder(text));
+    const named = (key = "") => JSON.stringify({ folder, resourceKey: key });
+    for (const link of [`https://drive.google.com/drive/folders/${folder}`, `https://drive.google.com/drive/folders/${folder}?usp=sharing`,
+      `https://drive.google.com/drive/folders/${folder}?usp=drive_link`, `https://drive.google.com/drive/folders/${folder}/`,
+      `https://drive.google.com/drive/u/0/folders/${folder}`, `https://drive.google.com/drive/u/12/folders/${folder}?usp=share_link`,
+      `https://drive.google.com/drive/mobile/folders/${folder}`, `https://drive.google.com/drive/u/1/mobile/folders/${folder}?usp=sharing`,
+      `https://drive.google.com/open?id=${folder}`, `https://drive.google.com/open?usp=sharing&id=${folder}`,
+      `https://drive.google.com/folderview?id=${folder}`, `https://drive.google.com/embeddedfolderview?id=${folder}#list`,
+      `https://docs.google.com/drive/folders/${folder}`, `  https://drive.google.com/drive/folders/${folder}?usp=sharing \n`,
+      `https://drive.google.com/drive/folders/${folder}#grid`]) {
+      a.equal(read(link), named(), link);
+    }
+    // An older link carries a resource key: it goes with the folder.
+    a.equal(read(`https://drive.google.com/drive/folders/${folder}?resourcekey=0-INVENTEDkey_01&usp=sharing`), named("0-INVENTEDkey_01"));
+    a.equal(read(`https://drive.google.com/open?id=${folder}&resourcekey=0-INVENTEDkey_01`), named("0-INVENTEDkey_01"));
+    // Of a name that is given twice, the first counts.
+    a.equal(read(`https://drive.google.com/open?id=${folder}&id=1ANOTHERfolder_0000000000000002`), named());
+    for (const nothing of ["", "   ", "\n", null, undefined, 7, {}, [`https://drive.google.com/drive/folders/${folder}`]]) {
+      a.equal(read(nothing), JSON.stringify({ problem: "empty" }), JSON.stringify(nothing));
+    }
+    // A link to one file or document is told apart: the photographer pasted the wrong link.
+    for (const link of ["https://drive.google.com/file/d/1INVENTEDfile_000000000000000001/view?usp=sharing", "https://drive.google.com/file/d/1INVENTEDfile_000000000000000001/view",
+      "https://docs.google.com/document/d/1INVENTEDfile_000000000000000001/edit", "https://docs.google.com/spreadsheets/d/1INVENTEDfile_000000000000000001/edit#gid=0",
+      "https://drive.google.com/uc?export=download&id=1INVENTEDfile_000000000000000001", "https://docs.google.com/presentation/d/1INVENTEDfile_000000000000000001/"]) {
+      a.equal(read(link), JSON.stringify({ problem: "a_file" }), link);
+    }
+    for (const bad of [folder, `drive.google.com/drive/folders/${folder}`, `http://drive.google.com/drive/folders/${folder}`,
+      `https://drive.google.com.invented.example/drive/folders/${folder}`, `https://invented.example/drive/folders/${folder}`,
+      `https://invented.example/?next=https://drive.google.com/drive/folders/${folder}`, `https://user@drive.google.com/drive/folders/${folder}`,
+      `https://drive.google.com:8443/drive/folders/${folder}`, "https://drive.google.com/drive/folders/", "https://drive.google.com/drive/folders/short",
+      `https://drive.google.com/drive/folders/${folder}/more`, `https://drive.google.com/drive/folders/${"x".repeat(101)}`,
+      "https://drive.google.com/drive/my-drive", "https://drive.google.com/", "https://drive.google.com", "https://drive.google.com/open",
+      "https://drive.google.com/open?id=", "https://drive.google.com/open?id=has%20space", `https://drive.google.com/drive/folders/${folder}?resourcekey=bad%20key`,
+      `https://drive.google.com/drive/folders/${folder} and more`, `https://photos.google.com/share/${folder}`, `https://www.dropbox.com/sh/${folder}`,
+      "javascript:alert(1)", "an invented sentence", `https://drive.google.com/drive/folders/${folder}?${"x".repeat(2000)}`]) {
+      a.equal(read(bad), JSON.stringify({ problem: "not_a_folder_link" }), String(bad).slice(0, 70));
+    }
+  });
+
+  t.testAsync("[gallery] an album's imports are read strictly", async (a) => {
+    const one = (number, values = {}) => ({ id: id(number), status: "done", found: 6, already: 1, added: 3, skipped: 2, problem: null,
+      notes: [{ name: "Invented clip.MOV", reason: "not_a_photo" }, { name: "Raw", reason: "a_folder" }], asked_at: version, finished_at: later, mine: true,
+      can_stop: false, ...values });
+    const read = (imports, importing = true) => gallery.galleryCleanImports({ importing, imports });
+    a.equal(JSON.stringify(read([])), JSON.stringify({ importing: true, imports: [] }));
+    a.equal(JSON.stringify(read([], false)), JSON.stringify({ importing: false, imports: [] }));
+    a.equal(JSON.stringify(read([one(1)]).imports[0]), JSON.stringify({ id: id(1), status: "done", found: 6, already: 1, added: 3, skipped: 2, problem: "",
+      notes: [{ name: "Invented clip.MOV", reason: "not_a_photo" }, { name: "Raw", reason: "a_folder" }], finishedAt: later, mine: true, canStop: false }));
+    const waiting = read([one(2, { status: "queued", found: null, already: 0, added: 0, skipped: 0, notes: [], finished_at: null, can_stop: true })]).imports[0];
+    a.equal([waiting.status, waiting.found, waiting.finishedAt, waiting.canStop].join("|"), "queued|||true");
+    a.equal(read([one(3, { status: "running", finished_at: null, can_stop: true, mine: false })]).imports[0].mine, false);
+    a.equal(read([one(4, { status: "failed", problem: "folder_not_shared", found: 0, already: 0, added: 0, skipped: 0, notes: [] })]).imports[0].problem, "folder_not_shared");
+    a.equal(read([one(5, { status: "stopped" })]).imports[0].status, "stopped");
+    a.equal(read([one(1), one(2), one(3), one(4), one(5)]).imports.length, 5);
+    const fifty = Array.from({ length: 50 }, (_, index) => ({ name: `Invented file ${index}`, reason: "not_a_photo" }));
+    a.equal(read([one(1, { notes: fifty })]).imports[0].notes.length, 50);
+    // What the answer adds beside these (when it was asked for) is not kept.
+    a.equal("askedAt" in read([one(1)]).imports[0], false);
+    for (const [label, bad] of [
+      ["no id", one(1, { id: "one" })], ["another state", one(1, { status: "paused" })], ["no state", one(1, { status: null })],
+      ["a count that is text", one(1, { found: "6" })], ["a count below nothing", one(1, { added: -1 })], ["a count that is not whole", one(1, { skipped: 1.5 })],
+      ["more photos added than an album holds", one(1, { added: 10000 })], ["no count of what the album held", one(1, { already: null })],
+      ["a problem that is a sentence", one(1, { status: "failed", problem: "The folder is private" })], ["a problem that is a number", one(1, { problem: 7 })],
+      ["notes that are no list", one(1, { notes: {} })], ["fifty-one notes", one(1, { notes: [...fifty, { name: "Invented file 50", reason: "not_a_photo" }] })],
+      ["a note without a name", one(1, { notes: [{ reason: "not_a_photo" }] })], ["a note with an empty name", one(1, { notes: [{ name: "", reason: "not_a_photo" }] })],
+      ["a note with a name that is too long", one(1, { notes: [{ name: "x".repeat(201), reason: "not_a_photo" }] })],
+      ["a note whose reason is a sentence", one(1, { notes: [{ name: "Raw", reason: "It is a folder" }] })], ["a note that is text", one(1, { notes: ["Raw"] })],
+      ["mine that is text", one(1, { mine: "yes" })], ["no word on stopping", one(1, { can_stop: undefined })],
+      ["an import that is over and can be stopped", one(1, { can_stop: true })],
+      ["an import that is over and does not say when", one(1, { finished_at: null })],
+      ["an import at work that says when it ended", one(1, { status: "running", can_stop: true })],
+      ["an end that is no moment", one(1, { finished_at: "yesterday" })], ["text", "an import"], ["nothing", null],
+    ]) a.equal(read([bad]), null, label);
+    a.equal(read([one(1), one(1)]), null, "an import listed twice");
+    a.equal(read([one(1), one(2), one(3), one(4), one(5), one(6)]), null, "six imports");
+    for (const bad of [null, undefined, "", [], { imports: [] }, { importing: "yes", imports: [] }, { importing: true }, { importing: true, imports: {} }]) {
+      a.equal(gallery.galleryCleanImports(bad), null, JSON.stringify(bad));
+    }
+  });
+
+  t.testAsync("[gallery service] imports from a shared folder: listed, asked for and stopped", async (a) => {
+    const folder = "1INVENTEDfolder_0000000000-0000001";
+    const one = (number, values = {}) => ({ id: id(number), status: "queued", found: null, already: 0, added: 0, skipped: 0, problem: null, notes: [],
+      asked_at: version, finished_at: null, mine: true, can_stop: true, ...values });
+    const answer = (imports, importing = true) => result({ importing, imports });
+    // Listing: by the album or its id.
+    const listed = client({ list_gallery_imports: () => answer([one(7)]) });
+    const read = await made(listed).imports(id(1));
+    a.equal(JSON.stringify(listed.calls), JSON.stringify([["list_gallery_imports", { p_album: id(1) }]]));
+    a.equal([read.importing, read.imports.length, read.imports[0].id, read.imports[0].status].join("|"), `true|1|${id(7)}|queued`);
+    a.equal((await made(client({ list_gallery_imports: () => answer([], false) })).imports({ id: id(1) })).importing, false);
+    await rejects(made(listed).imports("one"), "invalid", a);
+    a.equal(listed.calls.length, 1, "an album without an id is not asked about");
+    await rejects(made(client({ list_gallery_imports: () => result({ importing: true, imports: [one(7, { status: "paused" })] }) })).imports(id(1)), "load_failed", a);
+    await rejects(made(client({ list_gallery_imports: () => failure("PGRST202", "Could not find the function") })).imports(id(1)), "load_failed", a,
+      "a database from before importing");
+    for (const [error, code] of [[failure("42501", "gallery_forbidden"), "access_denied"], [failure("P0001", "gallery_conflict"), "conflict"],
+      [failure("22023", "gallery_invalid"), "invalid"]]) {
+      await rejects(made(client({ list_gallery_imports: () => error })).imports(id(1)), code, a, JSON.stringify(error));
+    }
+    await rejects(made(offline).imports(id(1)), "load_failed", a);
+    // Asking: the folder's id and its key are sent, and the new import must come back first, waiting, as the caller's own.
+    const asked = client({ request_gallery_import: () => answer([one(8), one(7, { status: "done", finished_at: later, can_stop: false })]) });
+    const after = await made(asked).requestImport(id(1), { folder, resourceKey: "" });
+    a.equal(JSON.stringify(asked.calls), JSON.stringify([["request_gallery_import", { p_album: id(1), p_folder: folder, p_resource_key: null }]]));
+    a.equal(after.imports[0].id, id(8));
+    const keyed = client({ request_gallery_import: () => answer([one(8)]) });
+    await made(keyed).requestImport({ id: id(1) }, { folder, resourceKey: "0-INVENTEDkey_01" });
+    a.equal(keyed.calls[0][1].p_resource_key, "0-INVENTEDkey_01");
+    await made(keyed).requestImport(id(1), gallery.galleryFolder(`https://drive.google.com/drive/folders/${folder}?usp=sharing`));
+    a.equal(JSON.stringify(keyed.calls[1][1]), JSON.stringify({ p_album: id(1), p_folder: folder, p_resource_key: null }), "what was read from a link is sent as it is");
+    for (const bad of [null, undefined, folder, {}, { folder: "short" }, { folder: `https://drive.google.com/drive/folders/${folder}` }, { folder, resourceKey: "bad key" },
+      { folder, resourceKey: 7 }, { problem: "a_file" }, { folder: 7 }]) {
+      await rejects(made(keyed).requestImport(id(1), bad), "invalid", a, JSON.stringify(bad));
+    }
+    await rejects(made(keyed).requestImport("one", { folder }), "invalid", a);
+    a.equal(keyed.calls.length, 2, "what cannot be sent is not sent");
+    for (const [label, imports, importing] of [["no import came back", [], true], ["the first one is not waiting", [one(8, { status: "running" })], true],
+      ["the first one is somebody else's", [one(8, { mine: false })], true], ["importing is said to be off", [one(8)], false],
+      ["an answer that cannot be read", [one(8, { found: "none" })], true]]) {
+      await rejects(made(client({ request_gallery_import: () => answer(imports, importing) })).requestImport(id(1), { folder }), "unconfirmed", a, label);
+    }
+    for (const [error, code] of [[failure("P0001", "gallery_import_busy"), "import_busy"], [failure("P0001", "gallery_too_many_imports"), "too_many_imports"],
+      [failure("P0001", "gallery_storage_missing"), "not_set_up"], [failure("P0001", "gallery_conflict"), "conflict"],
+      [failure("42501", "gallery_forbidden"), "access_denied"], [failure("22023", "gallery_invalid"), "invalid"]]) {
+      await rejects(made(client({ request_gallery_import: () => error })).requestImport(id(1), { folder }), code, a, JSON.stringify(error));
+    }
+    await rejects(made(offline).requestImport(id(1), { folder }), "unconfirmed", a);
+    // Stopping: the import must come back as over.
+    const stopped = client({ stop_gallery_import: () => answer([one(8, { status: "stopped", added: 4, finished_at: later, can_stop: false })]) });
+    const then = await made(stopped).stopImport(id(8));
+    a.equal(JSON.stringify(stopped.calls), JSON.stringify([["stop_gallery_import", { p_import: id(8) }]]));
+    a.equal([then.imports[0].status, then.imports[0].added].join("|"), "stopped|4");
+    a.equal((await made(client({ stop_gallery_import: () => answer([one(8, { status: "done", added: 9, finished_at: later, can_stop: false })]) })).stopImport(id(8))).imports[0].status,
+      "done", "it had ended a moment before");
+    for (const [label, imports] of [["it still waits", [one(8)]], ["it is still at work", [one(8, { status: "running" })]], ["it is not in the answer", [one(9, { status: "stopped", finished_at: later, can_stop: false })]],
+      ["no import came back", []]]) {
+      await rejects(made(client({ stop_gallery_import: () => answer(imports) })).stopImport(id(8)), "unconfirmed", a, label);
+    }
+    await rejects(made(stopped).stopImport("eight"), "invalid", a);
+    for (const [error, code] of [[failure("42501", "gallery_forbidden"), "access_denied"], [failure("P0001", "gallery_conflict"), "conflict"]]) {
+      await rejects(made(client({ stop_gallery_import: () => error })).stopImport(id(8)), code, a, JSON.stringify(error));
+    }
+    await rejects(made(offline).stopImport(id(8)), "unconfirmed", a);
+    // A page that was left asks nothing.
+    const left = client({ list_gallery_imports: () => answer([]), request_gallery_import: () => answer([one(8)]), stop_gallery_import: () => answer([]) });
+    const gone = made(left, { isCurrent: () => false });
+    await rejects(gone.imports(id(1)), "stale_request", a);
+    await rejects(gone.requestImport(id(1), { folder }), "stale_request", a);
+    await rejects(gone.stopImport(id(8)), "stale_request", a);
+    a.equal(left.calls.length, 0);
+  });
+
   t.testAsync("[gallery] the club's games, for the form of a new album: every game up to today, the latest first", async (a) => {
     const game = (id, date, home, away, values = {}) => ({ id, date, home: { name: home }, away: { name: away }, competition: "League", ...values });
     const swpl = { label: "SWPL", data: {

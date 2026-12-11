@@ -737,6 +737,21 @@ body {
 .app-album-add { margin-block: 1rem; padding: 1rem; border: 1px dashed #94a3b8; border-radius: 0.5rem; background: #f8fafc; }
 .app-album-add p { margin: 0.6rem 0 0; }
 .app-album-add p:only-child { margin: 0; }
+/* Importing from a shared folder: a field for the link under the button, and how the import stands. */
+.app-album-drive { margin-top: 1rem; padding-top: 0.9rem; border-top: 1px solid #cbd5e1; }
+.app-album-drive label { display: block; font-weight: 600; }
+.app-album-drive input { display: block; width: 100%; box-sizing: border-box; margin-top: 0.5rem; padding: 0.55rem 0.6rem; font: inherit;
+  border: 1px solid #94a3b8; border-radius: 0.4rem; background: #fff; }
+.app-album-drive input[aria-invalid="true"] { border-color: #b91c1c; }
+.app-album-drive .app-pickup-actions { margin-block: 0.6rem 0; }
+.app-album-drive-card { margin-top: 1rem; padding: 0.6rem 0.75rem; border: 1px solid #cbd5e1; border-radius: 0.4rem; background: #fff; }
+.app-album-drive-card[data-album-drive-state="failed"] { border-color: #fecaca; background: #fef2f2; }
+.app-album-drive-card[data-album-drive-state="done"] { border-color: #bbf7d0; background: #f0fdf4; }
+.app-album-drive-card p { margin: 0 0 0.35rem; overflow-wrap: anywhere; }
+.app-album-drive-card ul { margin: 0 0 0.35rem; padding-left: 1.1rem; }
+.app-album-drive-card li { overflow-wrap: anywhere; }
+.app-album-drive-card li span + span { margin-left: 0.4rem; }
+.app-album-drive-card .app-pickup-actions { margin-block: 0.5rem 0; gap: 0.5rem; }
 .app-album-unfinished { margin-block: 1rem; padding: 0.75rem 1rem; border-left: 3px solid #b45309; background: #fffbeb; }
 .app-album-unfinished p { margin: 0 0 0.5rem; }
 .app-album h2 { margin: 1.5rem 0 0.5rem; }
