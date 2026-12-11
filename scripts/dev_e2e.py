@@ -5804,13 +5804,19 @@ def photographers_journey(c):
             r.note(f"{who}: the address of Photos shows “{heading}”; the menu: " + " · ".join(menu))
             if as_shipped == "false":
                 r.check(heading == "Page not found" and "Photos" not in menu, f"{who} is shown the photographers' pages although they ship switched off")
+            else:
+                r.check(heading == "Photos", f"{who} should be shown the Photos page: the pages ship switched on")
         b.js("location.hash = '#/manage'")
         b.wait("return Boolean(document.querySelector('[data-manage-links]'))", 20, "Manage sessions, with the admin's links")
         links = b.js("return [...document.querySelectorAll('[data-manage-links] a')].map((a) => a.textContent.trim())")
         r.note("the admin's links on Manage sessions: " + " · ".join(links))
         if as_shipped == "false":
             r.check("Photographers" not in links, "Manage sessions links to Photographers although the pages ship switched off")
-    r.step("As shipped: the photographers' pages are switched off. No page at their address, no entry in the menu, no link", b, as_shipped_step, full=True)
+        else:
+            # Switched on: the page is there for everyone who is signed in; the menu and the admins' link follow who the account is.
+            r.check("Photographers" in links, "with the pages switched on, Manage sessions should link to Photographers")
+    r.step("As shipped: the photographers' pages are switched off. No page at their address, no entry in the menu, no link" if as_shipped == "false"
+           else "As shipped: the photographers' pages are switched on. A member finds the Photos page, and an admin the link to Photographers", b, as_shipped_step, full=True)
 
     photographers_rule(c, True)
     print("     (for the rest of this journey the first copy of the app has PHOTOGRAPHERS_ENABLED = true)")
