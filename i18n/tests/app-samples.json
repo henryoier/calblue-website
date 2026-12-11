@@ -313,7 +313,11 @@
     ["The link you opened was not used. To sign in with it as a different account, sign out first, then open the link again.", "你打开的链接没有被使用。想用它登录另一个账号，请先退出登录，再重新打开链接。"],
     ["The name on the lists, or the Chinese name. Results appear as you type.", "可以按名单上的名字或中文名找。边输入边显示结果。"],
     ["The name is the one the person shows on the sign-up lists, or their Chinese name. Results appear as you type.", "名字指的是对方在报名名单上显示的名字，也可以是中文名。边输入边显示结果。"],
-    ["Type at least two letters of the name or email, or one Chinese character.", "请至少输入名字或邮箱的两个字母，或一个汉字。"]
+    ["Type at least two letters of the name or email, or one Chinese character.", "请至少输入名字或邮箱的两个字母，或一个汉字。"],
+    ["Game (optional)", "比赛（可选）"],
+    ["Choose a recent game to fill in the title, the day and the competition.", "选一场最近的比赛，标题、日期和赛事会自动填好。"],
+    ["Type the details yourself", "自己填写"],
+    ["A published album keeps at least one photo. Take the album down first, on the Photos page.", "已发布的相册至少要保留一张照片。请先在“照片”页面把相册下架。"]
   ],
   "unchanged": [
     "Sam Example",

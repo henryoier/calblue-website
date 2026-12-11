@@ -473,4 +473,86 @@ export function galleryLogicTests(gallery, t) {
     a.equal("credit" in cover.calls[0][1].p_details, false);
     a.equal([chosen.cover, chosen.creditWritten].join("|"), "2|Invented Studio");
   });
+  t.testAsync("[gallery] the club's recent games, for the form of a new album: the last five weeks, the latest first", async (a) => {
+    const game = (id, date, home, away, values = {}) => ({ id, date, home: { name: home }, away: { name: away }, competition: "League", ...values });
+    const swpl = { label: "SWPL", data: {
+      results: [game("s1", "2026-12-06", "CalBlue FC", "Invented United"),
+        game("s2", "2026-11-22", "Invented Rovers", "CalBlue FC", { competition: "Invented Cup Group Stage" }),
+        game("s0", "2026-11-04", "CalBlue FC", "Invented Albion")],                  // a day more than five weeks ago
+      fixtures: [game("s3", "2026-12-10", "Invented City", "CALBLUE FC"),            // today, still listed as to come
+        game("s1", "2026-12-06", "CalBlue FC", "Invented United"),                   // listed twice
+        game("s4", "2026-12-11", "CalBlue FC", "Invented Athletic")] } };            // tomorrow
+    const nccsf = { label: "NCCSF", data: {
+      results: [game("n1", "2026-12-06", "Invented Wanderers", "CalBlue", { competition: "2026 Invented Fall League" }),
+        game("n2", "2026-11-05", "Cal Blue", "  Invented   Town ", { competition: "" })],   // the first day of the five weeks
+      fixtures: "none" } };
+    const games = gallery.galleryGames([swpl, nccsf], "2026-12-10");
+    a.equal(JSON.stringify(games), JSON.stringify([
+      { id: "SWPL:s3", day: "2026-12-10", opponent: "Invented City", title: "CalBlue vs Invented City", competition: "2026 SWPL Pacific Premier League",
+        label: "2026-12-10 · CalBlue vs Invented City" },
+      { id: "NCCSF:n1", day: "2026-12-06", opponent: "Invented Wanderers", title: "CalBlue vs Invented Wanderers", competition: "2026 Invented Fall League",
+        label: "2026-12-06 · CalBlue vs Invented Wanderers" },
+      { id: "SWPL:s1", day: "2026-12-06", opponent: "Invented United", title: "CalBlue vs Invented United", competition: "2026 SWPL Pacific Premier League",
+        label: "2026-12-06 · CalBlue vs Invented United" },
+      { id: "SWPL:s2", day: "2026-11-22", opponent: "Invented Rovers", title: "CalBlue vs Invented Rovers", competition: "Invented Cup Group Stage",
+        label: "2026-11-22 · CalBlue vs Invented Rovers" },
+      { id: "NCCSF:n2", day: "2026-11-05", opponent: "Invented Town", title: "CalBlue vs Invented Town", competition: "",
+        label: "2026-11-05 · CalBlue vs Invented Town" },
+    ]));
+    // What a game is filled into the form with can be sent as it is.
+    for (const one of games) {
+      a.equal(typeof gallery.galleryDetails({ title: one.title, played_on: one.day, competition: one.competition }, "2026-12-10").details, "object", one.id);
+    }
+    // What is not a game of the club with a day is left out.
+    const left = (entry) => gallery.galleryGames([{ label: "SWPL", data: { results: [entry] } }], "2026-12-10").length;
+    a.equal(left(game("x", "2026-12-06", "CalBlue FC", "Invented United")), 1);
+    for (const [label, entry] of [["two other teams", game("x", "2026-12-06", "Invented United", "Invented Rovers")], ["the club against itself", game("x", "2026-12-06", "CalBlue", "CalBlue FC")],
+      ["no day", game("x", "soon", "CalBlue FC", "Invented United")], ["a day that is not in the calendar", game("x", "2026-11-31", "CalBlue FC", "Invented United")],
+      ["no id", game("", "2026-12-06", "CalBlue FC", "Invented United")], ["an id that is no text", game(7, "2026-12-06", "CalBlue FC", "Invented United")],
+      ["a team without a name", { id: "x", date: "2026-12-06", home: { name: "CalBlue FC" }, away: {} }], ["a name of 101 characters", game("x", "2026-12-06", "CalBlue FC", "I".repeat(101))],
+      ["a name with a control character", game("x", "2026-12-06", "CalBlue FC", "Invented\u0007United")], ["no teams", { id: "x", date: "2026-12-06" }],
+      ["not an entry", "CalBlue FC vs Invented United"], ["nothing", null]]) {
+      a.equal(left(entry), 0, label);
+    }
+    // A file that is not a schedule gives no game, and does not stop the others.
+    for (const bad of [null, "SWPL", [swpl.data], { label: "SWPL" }, { label: "SWPL", data: [] }, { label: "", data: swpl.data }, { label: 7, data: swpl.data },
+      { label: "SWPL", data: { results: "none", fixtures: null } }]) {
+      a.equal(gallery.galleryGames([bad, nccsf], "2026-12-10").map((one) => one.id).join(","), "NCCSF:n1,NCCSF:n2", JSON.stringify(bad).slice(0, 40));
+    }
+    for (const bad of [null, undefined, "SWPL", {}]) a.equal(gallery.galleryGames(bad, "2026-12-10").length, 0, JSON.stringify(bad));
+    for (const bad of ["soon", "", null, 20261210]) a.equal(gallery.galleryGames([swpl], bad).length, 0, JSON.stringify(bad));
+    a.equal(Array.isArray(gallery.galleryGames([swpl])), true, "today is read from the clock when it is not given");
+    // At most twelve: the latest.
+    const many = { label: "NCCSF", data: { results: Array.from({ length: 20 }, (_, index) => game(`m${index}`, `2026-11-${String(10 + index).padStart(2, "0")}`, "CalBlue", `Invented Team ${index}`)) } };
+    const offered = gallery.galleryGames([many], "2026-12-10");
+    a.equal(offered.length, 12);
+    a.equal([offered[0].day, offered[11].day].join(" to "), "2026-11-29 to 2026-11-18");
+    // The year in a league game's competition is the game's own.
+    a.equal(gallery.galleryGames([{ label: "SWPL", data: { results: [game("y", "2027-01-03", "CalBlue FC", "Invented United")] } }], "2027-01-05")[0].competition,
+      "2027 SWPL Pacific Premier League");
+  });
+
+  t.testAsync("[gallery] reading the schedule files: each is asked for once, and one that cannot be read is left out", async (a) => {
+    const game = (id, date, home, away) => ({ id, date, home: { name: home }, away: { name: away }, competition: "Invented League" });
+    const asked = [];
+    const files = {
+      "../data/one.json": { ok: true, json: async () => ({ results: [game("a", "2026-12-06", "CalBlue", "Invented United")] }) },
+      "../data/two.json": { ok: false, json: async () => ({ results: [game("b", "2026-12-06", "CalBlue", "Invented Rovers")] }) },
+      "../data/four.json": { ok: true, json: async () => { throw new SyntaxError("not JSON"); } },
+      "../data/five.json": { ok: true, json: async () => ({ fixtures: [game("e", "2026-12-09", "Invented Town", "CalBlue")] }) },
+    };
+    const fetcher = async (url, init) => {
+      asked.push([url, init.cache, init.signal]);
+      if (url === "../data/three.json") throw new Error("offline");
+      return files[url];
+    };
+    const signal = { aborted: false };
+    const sources = ["one", "two", "three", "four", "five"].map((name) => ({ label: `Invented ${name}`, url: `../data/${name}.json` }));
+    const games = await gallery.galleryLoadGames(fetcher, sources, { signal, today: "2026-12-10" });
+    a.equal(games.map((one) => `${one.id} ${one.title}`).join(" | "), "Invented five:e CalBlue vs Invented Town | Invented one:a CalBlue vs Invented United");
+    a.equal(JSON.stringify(asked.map(([url, cache]) => [url, cache])), JSON.stringify(sources.map((source) => [source.url, "no-store"])));
+    a.equal(asked.every(([, , sent]) => sent === signal), true, "the page's signal goes with every request");
+    for (const none of [null, undefined, [], "files"]) a.equal((await gallery.galleryLoadGames(fetcher, none, { today: "2026-12-10" })).length, 0, JSON.stringify(none));
+    a.equal((await gallery.galleryLoadGames(async () => { throw new Error("offline"); }, sources, { today: "2026-12-10" })).length, 0, "no file at all: no game, and no failure");
+  });
 }

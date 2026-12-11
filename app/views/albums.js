@@ -1,7 +1,9 @@
 // The albums on the Photos page: the albums a photographer may change, and the published albums
 // of the site. A photographer creates an album, changes its details, publishes it, takes it down
-// again, and deletes one that has no photos. Uploading photos comes to this page with the next
-// step. The database decides who may do what.
+// again, and deletes one that has no photos. Photos are added on an album's own page
+// (views/album.js). The database decides who may do what.
+// The form of a new album offers the club's recent games: choosing one fills in the title, the
+// day and the competition, written as the albums of before are.
 // All wording here is new copy.
 import { html, mount } from "../js/dom.js";
 import { GALLERY_LIMITS, galleryDayText, galleryDetails, galleryPhotoPath, galleryToday } from "../js/gallery.js";
@@ -56,7 +58,7 @@ function dayAfter(day) {
  * is where the photos are served from; without it an album's cover is not drawn. Each album
  * leads to its own page (views/album.js), where photos are added. Returns a function that stops it.
  */
-export function albumsPanel(host, { service, say = () => {}, context = {}, mediaBase = "", today = galleryToday } = {}) {
+export function albumsPanel(host, { service, say = () => {}, context = {}, mediaBase = "", today = galleryToday, loadGames = null } = {}) {
   mount(host, html`
     <section class="app-albums" data-albums aria-labelledby="albums-title">
       <div class="app-albums-head">
@@ -83,9 +85,28 @@ export function albumsPanel(host, { service, say = () => {}, context = {}, media
     && (typeof context.isCurrent !== "function" || context.isCurrent());
   const signal = () => { const controller = new AbortController(); controllers.add(controller); return controller.signal; };
   const find = (id) => (albums || []).find((album) => album.id === id) || null;
+  // The club's recent games ([{ id, day, title, competition, label }]). They are read once, when
+  // the panel starts. Without them, or until they are there, the form is as it is without them.
+  let games = [];
+
+  // The field that offers the games, in the form of a new album. It is drawn into its own place,
+  // so that what was typed into the form stays when the games arrive after the form was opened.
+  function renderGames() {
+    const place = editor.querySelector("[data-album-games]");
+    if (!place) return;
+    mount(place, games.length ? html`
+      <div class="app-sessions-field"><label for="album-game">Game (optional)</label>
+        <p id="album-game-help" class="app-muted">Choose a recent game to fill in the title, the day and the competition.</p>
+        <select id="album-game" name="game" aria-describedby="album-game-help">
+          <option value="">Type the details yourself</option>
+          ${games.map((game) => html`<option value="${game.id}" translate="no">${game.label}</option>`)}
+        </select></div>` : null);
+    const select = place.querySelector("select");
+    if (select) select.disabled = busy || !available;
+  }
 
   function controls() {
-    for (const control of panel.querySelectorAll("button, input")) control.disabled = busy || !available;
+    for (const control of panel.querySelectorAll("button, input, select")) control.disabled = busy || !available;
     body.setAttribute("aria-busy", busy ? "true" : "false");
   }
 
@@ -138,6 +159,7 @@ export function albumsPanel(host, { service, say = () => {}, context = {}, media
     mount(editor, html`
       <form data-album-form="${form.mode}" class="app-albums-form" novalidate>
         <h3>${album ? "Change the album" : "New album"}</h3>
+        ${album ? null : html`<div data-album-games></div>`}
         <div class="app-sessions-field"><label for="album-title">Title</label>
           <p id="album-title-help" class="app-muted">For a game, name both teams.</p>
           <input id="album-title" name="title" type="text" autocomplete="off" maxlength="${GALLERY_LIMITS.title}"
@@ -159,6 +181,7 @@ export function albumsPanel(host, { service, say = () => {}, context = {}, media
           <button type="button" class="app-button" data-album-action="cancel">Cancel</button>
         </div>
       </form>`);
+    renderGames();
   }
 
   function render() {
@@ -264,6 +287,19 @@ export function albumsPanel(host, { service, say = () => {}, context = {}, media
     if (event.target.matches?.("[data-album-form] input")) event.target.removeAttribute("aria-invalid");
   });
 
+  // A game is chosen: its title, day and competition are written into the form, to be changed or sent.
+  panel.addEventListener("change", (event) => {
+    if (!event.target.matches?.('[data-album-form="new"] select[name="game"]')) return;
+    const game = games.find((one) => one.id === event.target.value);
+    if (!game) return;
+    const fields = event.target.form.elements;
+    for (const [name, value] of [["title", game.title], ["played_on", game.day], ["competition", game.competition]]) {
+      const field = fields.namedItem(name);
+      field.value = value;
+      field.removeAttribute("aria-invalid");
+    }
+  });
+
   panel.addEventListener("submit", (event) => {
     event.preventDefault();
     if (busy || !current() || !available || !form || !event.target.matches("[data-album-form]")) return;
@@ -292,6 +328,13 @@ export function albumsPanel(host, { service, say = () => {}, context = {}, media
   render();
   if (!available) say(albumsProblem("load_failed"), true);
   else void load();
+  if (available && typeof loadGames === "function") {
+    Promise.resolve().then(() => loadGames({ signal: signal() })).then((found) => {
+      if (disposed || !Array.isArray(found)) return;
+      games = found.filter((game) => game && typeof game.id === "string" && typeof game.label === "string");
+      renderGames();
+    }, () => { /* without the games the form is as it is without them */ });
+  }
   return () => {
     disposed = true; generation += 1;
     for (const controller of controllers) controller.abort();

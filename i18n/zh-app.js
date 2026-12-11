@@ -610,6 +610,11 @@ window.CALBLUE_ZH = {
     "Photo credit (optional)": "摄影署名（选填）",
     "Who took the photos. Leave it empty to name whoever uploads them.": "照片是谁拍的。留空则显示上传者的名字。",
     "The photo credit can be up to 120 characters.": "摄影署名最多 120 个字符。",
+
+    // ---- The club's recent games in the form of a new album (app/views/albums.js) ----
+    "Game (optional)": "比赛（可选）",
+    "Choose a recent game to fill in the title, the day and the competition.": "选一场最近的比赛，标题、日期和赛事会自动填好。",
+    "Type the details yourself": "自己填写",
     "Tap a photo to select it.": "点一下照片可以选中。",
     "Selected photos": "已选照片",
     "Remove the selected photos? They are deleted from the gallery and cannot be brought back.": "删除选中的照片？照片会从相册里删除，无法恢复。",
@@ -624,7 +629,7 @@ window.CALBLUE_ZH = {
     "The cover was changed.": "封面已更换。",
     "This album changed, or is gone. The album is reloaded.": "这本相册有了变化，或者已经不在了。相册已重新载入。",
     "The cover could not be changed. The album is reloaded; check it and try again.": "封面没能更换。相册已重新载入，请核对后再试。",
-    "A published album keeps at least one photo. Take the album down first, on the Photos page.": "已发布的相册至少要保留一张照片。请先在“照片”页面把相册撤下。",
+    "A published album keeps at least one photo. Take the album down first, on the Photos page.": "已发布的相册至少要保留一张照片。请先在“照片”页面把相册下架。",
     "You may not remove these photos. The album is reloaded.": "你不能删除这些照片。相册已重新载入。",
     "These photos changed, or are gone. The album is reloaded.": "这些照片有了变化，或者已经不在了。相册已重新载入。",
     "Removing photos is not switched on.": "删除照片的功能没有开启。",

@@ -10,7 +10,7 @@ import { createFeeService } from "./fees.js";
 import { sessionDeviceFromPage } from "./device.js";
 import { createAdminService } from "./admins.js";
 import { createPhotographerService } from "./photographers.js";
-import { createGalleryService } from "./gallery.js";
+import { createGalleryService, galleryLoadGames } from "./gallery.js";
 import { draftLoadFixtures } from "./drafts.js";
 import { createLeagueService } from "./league.js";
 import { ACCOUNT_LISTS_ENABLED, FIXTURE_SOURCES, LEAGUE_LINK_ENABLED, LEAGUE_SOURCE, MEDIA_BASE_URL, PASSWORD_SIGN_IN_ENABLED, PHOTOGRAPHERS_ENABLED,
@@ -51,6 +51,8 @@ export function createApp({ root = document, session = defaultSession, loadClien
   profileRequired = PROFILE_REQUIRED_ENABLED, accountLists = ACCOUNT_LISTS_ENABLED,
   photographers = PHOTOGRAPHERS_ENABLED, createPhotographers = createPhotographerService,
   createGallery = createGalleryService, mediaBase = MEDIA_BASE_URL,
+  // The club's recent games, for the form of a new album: from the schedules the public site publishes.
+  loadGames = ({ signal } = {}) => galleryLoadGames((url, init) => fetch(url, init), FIXTURE_SOURCES, { signal }),
   // What makes a photo ready and puts it into the bucket: only tests hand in their own.
   albumTools = {},
   shareTools = () => shareToolsFromPage(globalThis, { poster: sessionPoster }) } = {}) {
@@ -280,7 +282,7 @@ export function createApp({ root = document, session = defaultSession, loadClien
     let gallery = null;
     if (photoClient) { try { service = createPhotographers({ client: photoClient, isCurrent: photoContext.isCurrent }); } catch { service = null; } }
     if (photoClient) { try { gallery = createGallery({ client: photoClient, isCurrent: photoContext.isCurrent }); } catch { gallery = null; } }
-    return photosView(mainEl, { service, gallery, mediaBase, context: photoContext });
+    return photosView(mainEl, { service, gallery, mediaBase, context: photoContext, loadGames });
   }
   // One album's page, where photos are added. The database decides whose album it may be.
   function renderAlbum(params, _query, context) {

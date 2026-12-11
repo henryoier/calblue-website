@@ -20,7 +20,7 @@ function photosProblem(code) {
 }
 const WHAT = "Photographers add photos to the club's galleries: they create albums and upload the photos of a game.";
 
-export function photosView(mainEl, { service, gallery = null, mediaBase = "", context = {} } = {}) {
+export function photosView(mainEl, { service, gallery = null, mediaBase = "", context = {}, loadGames = null } = {}) {
   mount(mainEl, html`
     <section class="app-sessions app-photos" aria-labelledby="photos-title">
       <header class="app-sessions-head"><h1 id="photos-title">Photos</h1></header>
@@ -84,7 +84,7 @@ export function photosView(mainEl, { service, gallery = null, mediaBase = "", co
     controls();
     // The albums are for whoever may do what photographers do. They are drawn once, and taken away with the right.
     const wanted = Boolean(status?.allowed && gallery);
-    if (wanted && !stopAlbums) stopAlbums = albumsPanel(albumsHost, { service: gallery, say, context: { ...context, isCurrent: current }, mediaBase });
+    if (wanted && !stopAlbums) stopAlbums = albumsPanel(albumsHost, { service: gallery, say, context: { ...context, isCurrent: current }, mediaBase, loadGames });
     else if (!wanted && stopAlbums) { stopAlbums(); stopAlbums = null; mount(albumsHost, null); }
   }
   async function load(message = "", failed = false) {

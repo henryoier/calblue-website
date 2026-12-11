@@ -101,6 +101,7 @@ function sessionAppFixture({ hash = "#/sessions", session = sessionAppSession(),
   if (accountLists !== "shipped") options.accountLists = accountLists;
   // The tests never fetch the public site's schedule files.
   options.loadFixtures = loadFixtures || (async () => ({ fixtures: [], failed: [] }));
+  options.loadGames = async () => [];   // the tests of the app never fetch the public site's schedules
   // The tests never touch this browser's real storage for names added without an account.
   options.sessionDevice = { get: () => null, ensure: () => "t".repeat(64) };
   // "shipped" leaves the switch out, which proves what app/config.js does on its own.

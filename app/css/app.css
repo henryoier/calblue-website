@@ -698,7 +698,7 @@ body {
 /* The Photos page: its one form is a line for the admins, across the card, and a button under it. */
 .app-photos form { margin-block: 0.75rem; }
 .app-photos .app-sessions-field { flex: 1 1 100%; }
-.app-photos input { font: inherit; padding: 0.5rem 0.65rem; border: 1px solid #94a3b8; border-radius: 0.4rem; min-width: 0; max-width: 100%; background: #fff; }
+.app-photos input, .app-photos select { font: inherit; padding: 0.5rem 0.65rem; border: 1px solid #94a3b8; border-radius: 0.4rem; min-width: 0; max-width: 100%; background: #fff; }
 .app-photos label { font-weight: 700; }
 /* The albums on the Photos page: a heading with its button, a form, and one card for each album:
    its cover on the left, its facts and its buttons beside it. */
@@ -710,7 +710,7 @@ body {
 .app-albums-form h3 { margin-top: 0; }
 .app-albums-form .app-sessions-field { margin-bottom: 0.75rem; }
 .app-albums-form .app-sessions-field p { margin: 0; }
-.app-albums-form input { width: 100%; box-sizing: border-box; }
+.app-albums-form input, .app-albums-form select { width: 100%; box-sizing: border-box; }
 .app-albums-form input[type="date"] { width: auto; min-width: 11rem; }
 .app-albums-form input[aria-invalid="true"] { border-color: #b91c1c; outline: 2px solid #fecaca; }
 .app-albums-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.6rem; }
