@@ -127,6 +127,7 @@ FEATURES = {
     "photographers": _has("app/config.js", "PHOTOGRAPHERS_ENABLED"),                 # the photographer role (0018): asked for, approved or given
     "albums": _has("app/js/gallery.js", "createGalleryService"),                     # the albums on the Photos page (0019): created, changed, published
     "uploads": _has("app/views/album.js"),                                         # an album has a page of its own, where photos are uploaded
+    "removal": _has("app/js/photo-upload.js", "export async function removeAlbumPhotos"),   # photos are removed, a cover chosen, a credit written
 }
 # The words of the list's link for someone with no name yet, in Chinese.
 GO_ZH = "报名" if FEATURES["sessions_first"] else "填上你的名字"
@@ -769,9 +770,20 @@ def store_check(port):
     status, _, text = store_send("GET", name, port=port)
     lines.append(f"read without the key: HTTP {status}{' ' + store_code(text) if store_code(text) else ''}")
     fine = fine and status in (401, 403)
-    status, _, text = store_ask("DELETE", name, port=port)
-    lines.append(f"deleted: HTTP {status}")
-    return fine and status in (200, 204), lines
+    # A link that deletes, the kind the database gives for removing a photo: taken for its own object and for no other.
+    other = store_link("DELETE", name).replace("/001.jpg?", "/002.jpg?")
+    status, _, text = store_send("DELETE", other, port=port)
+    lines.append(f"a link that deletes, used for another object: HTTP {status}{' ' + store_code(text) if store_code(text) else ''}")
+    links = status == 403
+    status, _, text = store_send("DELETE", store_link("DELETE", name), port=port)
+    lines.append(f"a link that deletes: HTTP {status}{' ' + store_code(text) if store_code(text) else ''}")
+    links = links and status in (200, 204)
+    status, _, _ = store_ask("GET", name, port=port)
+    lines.append(f"read again with the key: HTTP {status}")
+    links = links and status == 404
+    if not links:
+        store_ask("DELETE", name, port=port)
+    return fine and (links or not FEATURES["removal"]), lines
 
 
 class StoreFront(BaseHTTPRequestHandler):
@@ -5961,6 +5973,8 @@ def photographers_journey(c):
         uploaded = {}   # what the upload steps leave for the ones after them
         uploading = FEATURES["uploads"] and bool(STORE["port"])
         photos = 3 if uploading else 2
+        removing = uploading and FEATURES["removal"]   # photos are removed, a cover chosen and a credit written through the pages
+        cover = 3 if removing else 1
         if FEATURES["uploads"] and not uploading:
             def no_store():
                 r.problem("no S3-compatible store was usable in this run, so uploading through the page was not tried")
@@ -6147,12 +6161,70 @@ def photographers_journey(c):
                 left = re.findall(r"Add photos|Back to Photos|Draft|Published|\bphotos\b|Photos\b|JPEG or PNG, up|Only its photographer", text)
                 r.check(not left, "English is left on the Chinese page: " + ", ".join(left))
                 r.check("添加照片" in text and "返回照片" in text and "3 张照片" in text, "the Chinese page should offer 添加照片 and say 3 张照片")
+                r.check(not removing or ("摄影：" in text and "封面" in text and "点一下照片可以选中" in text),
+                        "the Chinese page should say who the photos are by, mark the cover and say how to select a photo")
                 scroll_settled(m)
                 m.shot(r.out / "album-zh.png")
                 m.get(APP + "?lang=en#/photos")
                 m.wait("return document.querySelector(arguments[0] + ' [data-album-count]')?.textContent === '3 photos'", 30,
                        "the Photos page in English again, the album with its three photos", args=(own,))
             r.step("The album's page in Chinese; then back to the Photos page, where the album has its three photos", m, album_in_chinese, full=True)
+
+            if removing:
+                PHOTOS_JS = ("return [...document.querySelectorAll('[data-album-photos] [data-photo]')].map((li) => li.dataset.photo"
+                             " + (li.querySelector('[data-photo-cover]') ? ' cover' : '') + (li.dataset.photoPicked === 'yes' ? ' selected' : '')).join(', ')")
+                OFFERED_JS = "return [...document.querySelectorAll('[data-album-selection] button')].map((b) => b.textContent.trim()).join(' | ')"
+                credit_sql = ("select coalesce(public.gallery_album_credit(a.id), 'nobody') || ' | written: ' || coalesce(a.credit, 'nothing')"
+                              " from public.gallery_albums a where a.slug = '" + slug + "'")
+                cover_sql = "select coalesce(cover_number::text, 'not chosen') from public.gallery_albums where slug = '" + slug + "'"
+
+                def cover_and_credit():
+                    # Who the photos are by: whoever uploaded them, by the name they have on the club's lists.
+                    said = m.text(own + " [data-album-credit]")
+                    held = c.sql(credit_sql)
+                    r.note("the album's card says: " + str(said) + "; in the database: " + held)
+                    name = held.split(" | ")[0]
+                    r.check(name not in ("", "nobody") and said == "Photos by " + name and held.endswith("| written: nothing"),
+                            "the card should name whoever uploaded the photos, and no credit should be written")
+                    clear_bar(c, m)
+                    m.click(own + " [data-album-open]")
+                    m.wait(ALBUM_READY_JS + " && document.querySelectorAll('[data-album-photos] [data-photo]').length === 3", 30, "the album's page with its three photos")
+                    r.note("the album's page says: " + str(m.text("[data-album-credit]")) + "; its photos: " + m.js(PHOTOS_JS)
+                           + "; and: " + str(m.text("[data-album-pick-note]")))
+                    r.check(m.text("[data-album-credit]") == "Photos by " + name and m.js(PHOTOS_JS) == "1 cover, 2, 3",
+                            "the album's page should name the uploader and mark the first photo as the cover")
+                    m.click('[data-photo="3"] [data-album-action="pick"]')
+                    m.wait("return document.querySelector('[data-album-selected]')?.textContent === 'Selected: 1'", 10, "one photo selected")
+                    r.note("photo 3 is tapped: " + m.js(PHOTOS_JS) + "; offered: " + m.js(OFFERED_JS))
+                    r.check(m.js(PHOTOS_JS) == "1 cover, 2, 3 selected" and m.js(OFFERED_JS) == "Use as cover | Remove | Clear selection",
+                            "a photographer's own photo in their own album can be made the cover or removed")
+                    scroll_settled(m)
+                    m.shot(r.out / "album-selected.png")
+                    fine, said = act(c, m, lambda: m.click('[data-album-action="cover"]'))
+                    r.check(fine and said == "The cover was changed.", "the page did not confirm the new cover: " + str(said))
+                    r.note("the photos now: " + m.js(PHOTOS_JS) + "; in the database: cover " + c.sql(cover_sql))
+                    r.check(m.js(PHOTOS_JS) == "1, 2, 3 cover" and c.sql(cover_sql) == "3", "photo 3 should be the album's cover")
+                    m.click("[data-album-back]")
+                    drawn = m.wait("const i = document.querySelector(arguments[0] + ' img.app-albums-cover');"
+                                   " return i && i.complete && i.naturalWidth > 0 && i.getAttribute('src').endsWith('/003.jpg') ? i.getAttribute('src') : ''", 30,
+                                   "the album's new cover on the Photos page", args=(own,))
+                    r.note("back on the Photos page the card's cover comes from " + drawn)
+                    # The credit, written by hand: for photos somebody else took.
+                    clear_bar(c, m)
+                    m.click(own + ' [data-album-action="edit"]')
+                    m.find('[data-album-form="edit"]')
+                    field = m.js("return document.querySelector('#album-credit').value")
+                    r.note("the form's credit field holds: “" + field + "”")
+                    r.check(field == "", "a credit that comes from the uploaders should not be in the field")
+                    m.type("#album-credit", "Invented Studio")
+                    scroll_settled(m)
+                    m.shot(r.out / "albums-credit-form.png")
+                    fine, said = act(c, m, lambda: m.click('[data-album-form] button[type="submit"]'))
+                    r.check(fine and said == "The album was saved.", "the page did not confirm the credit: " + str(said))
+                    r.note("the card now says: " + str(m.text(own + " [data-album-credit]")) + "; in the database: " + c.sql(credit_sql))
+                    r.check(m.text(own + " [data-album-credit]") == "Photos by Invented Studio" and c.sql(credit_sql) == "Invented Studio | written: Invented Studio",
+                            "the written credit should be the album's credit")
+                r.step("Who the photos are by: the uploader, until a credit is written. The photographer makes photo 3 the cover, and writes a credit", m, cover_and_credit, full=True)
 
         def album_published():
             if not uploading:
@@ -6168,7 +6240,7 @@ def photographers_journey(c):
             drawn = m.wait("const i = document.querySelector(arguments[0] + ' img.app-albums-cover'); return i && i.complete && i.naturalWidth > 0 ? i.getAttribute('src') : ''", 20,
                            "the album's cover to be drawn", args=(own,))
             r.note("the card: " + " / ".join(card_words(m)) + "; its cover comes from " + drawn)
-            r.check(drawn == f"{media_base()}/gallery/{slug}/thumb/001.jpg", "the cover should be the album's first photo")
+            r.check(drawn == f"{media_base()}/gallery/{slug}/thumb/{cover:03d}.jpg", "the cover should be the album's " + ("chosen" if removing else "first") + " photo")
             m.click(own + ' [data-album-action="publish"]')
             asked = m.wait("return document.querySelector('[data-album-confirm=\"publish\"] p')?.textContent || ''", 10, "the question before publishing")
             r.note("the page asks: " + asked)
@@ -6181,9 +6253,11 @@ def photographers_journey(c):
             r.check(c.sql(album_sql).count(f"| published | {photos} photos |") == 1, "the database should hold the album as published")
             status, albums = public_list()
             first = albums[0] if albums else {}
-            r.note(f"asked directly as a visitor: HTTP {status}, {len(albums)} albums; the first: {first.get('slug')} / {first.get('title')} / {first.get('photos')} photos / cover {first.get('cover')}")
-            r.check(len(albums) == 20 and first.get("slug") == slug and first.get("photos") == photos and first.get("cover") == 1 and first.get("legacy") is False,
+            r.note(f"asked directly as a visitor: HTTP {status}, {len(albums)} albums; the first: {first.get('slug')} / {first.get('title')} / {first.get('photos')} photos / cover {first.get('cover')}"
+                   + (f" / photos by {first.get('credit')}" if removing else ""))
+            r.check(len(albums) == 20 and first.get("slug") == slug and first.get("photos") == photos and first.get("cover") == cover and first.get("legacy") is False,
                     "a visitor should now be given the album, first in the list")
+            r.check(not removing or first.get("credit") == "Invented Studio", "a visitor should be told who the photos are by")
             status, text = fetch(c.facts["api"] + "/rest/v1/rpc/gallery_album", "POST", {"p_slug": slug}, headers)
             one = json.loads(text) if isinstance(text, str) else text
             r.note(f"and the album itself: HTTP {status}, photo numbers {one.get('numbers') if isinstance(one, dict) else one}")
@@ -6193,6 +6267,71 @@ def photographers_journey(c):
             r.check(status in (401, 403), "a visitor should not be given the photographers' list")
         r.step(("The photographer publishes the album with its three photos, after a question; a visitor's list has it first" if uploading
                 else "Two photos arrive (written by the test); the photographer publishes the album, after a question; a visitor's list has it first"), m, album_published, full=True)
+
+        if removing:
+            two_left = f"1 ready by {MEMBER}, 3 ready by {MEMBER} | next number 5"
+
+            def photo_removed():
+                clear_bar(c, m)
+                m.click(own + " [data-album-open]")
+                m.wait(ALBUM_READY_JS + " && document.querySelectorAll('[data-album-photos] [data-photo]').length === 3", 30, "the published album's page")
+                before = store_names(f"gallery/{slug}/")
+                del STORE_LOG[:]
+                m.click('[data-photo="2"] [data-album-action="pick"]')
+                m.wait("return document.querySelector('[data-album-selected]')?.textContent === 'Selected: 1'", 10, "one photo selected")
+                m.click('[data-album-action="take-out"]')
+                asked = m.wait("return document.querySelector('[data-album-confirm=\"remove\"] p')?.textContent || ''", 10, "the question before removing")
+                r.note("photo 2 is selected; the page asks: " + asked)
+                r.check(c.sql(photo_sql) == mine_all + " | next number 5" and len(store_names(f"gallery/{slug}/")) == 6, "asking should remove nothing yet")
+                scroll_settled(m)
+                m.shot(r.out / "album-remove-question.png")
+                fine, said = act(c, m, lambda: m.click('[data-album-action="take-out-yes"]'))
+                r.check(fine and said == "Photos removed: 1.", "the page did not confirm the removal: " + str(said))
+                r.note("the photos on the page: " + m.js(PHOTOS_JS) + "; " + str(m.text("[data-album-count]")))
+                r.check(m.js(PHOTOS_JS) == "1, 3 cover" and m.text("[data-album-count]") == "2 photos", "the page should show the two photos that are left")
+                after = store_names(f"gallery/{slug}/")
+                r.note("in the bucket, under the album's folder: " + ", ".join(name.split(slug + "/")[1] for name in after))
+                r.check(sorted(set(before) - set(after)) == [f"gallery/{slug}/full/002.jpg", f"gallery/{slug}/thumb/002.jpg"] and len(after) == 4,
+                        "the photo's two files, and no other, should be gone from the bucket")
+                r.note("in the database: " + c.sql(photo_sql))
+                r.check(c.sql(photo_sql) == two_left, "the photo's row should be gone, and its number not given again")
+                asked_first = [entry for entry in STORE_LOG if entry[0] == "OPTIONS"]
+                deletes = [entry for entry in STORE_LOG if entry[0] == "DELETE"]
+                r.note(f"the bucket's S3 address saw {len(asked_first)} preflights (each asking: " + ", ".join(sorted({entry[4] for entry in asked_first}))
+                       + f") and {len(deletes)} DELETEs: " + ", ".join(f"{entry[1].split(slug + '/')[1]} HTTP {entry[2]}" for entry in deletes))
+                r.check(len(deletes) == 2 and all(entry[2] in (200, 204) for entry in deletes) and len(asked_first) >= 1
+                        and all(entry[2] == 204 and entry[4] == "DELETE with no headers" for entry in asked_first),
+                        "the browser should have deleted the two files itself, after asking the bucket whether it may")
+                audit = c.sql("select coalesce(string_agg(l.action || ' photo ' || split_part(l.row_id, '/', 2) || ' by ' || (select email from public.profiles where id = l.actor_id),"
+                              " '; ' order by l.id), 'nothing') from public.audit_log l where l.table_name = 'gallery_photos'")
+                r.note("in the audit log: " + audit)
+                r.check(audit == f"delete photo 2 by {MEMBER}", "the audit log should say who removed which photo")
+                status, text = fetch(c.facts["api"] + "/rest/v1/rpc/gallery_album", "POST", {"p_slug": slug}, headers)
+                one = json.loads(text) if isinstance(text, str) else text
+                one = one if isinstance(one, dict) else {}
+                r.note(f"asked directly as a visitor: HTTP {status}, photo numbers {one.get('numbers')}, cover {one.get('cover')}, photos by {one.get('credit')}")
+                r.check(status == 200 and one.get("numbers") == [1, 3] and one.get("cover") == 3 and one.get("credit") == "Invented Studio",
+                        "a visitor should be given the two photos that are left, the chosen cover and the written credit")
+                status, _ = fetch(f"{media_base()}/gallery/{slug}/thumb/002.jpg")
+                r.note(f"the removed photo's small copy, asked at the bucket's public address: HTTP {status}")
+                r.check(status == 404, "the removed photo should not be served any more")
+                # A published album keeps a photo: both that are left are selected, and the page refuses.
+                for number in (1, 3):
+                    m.click(f'[data-photo="{number}"] [data-album-action="pick"]')
+                m.wait("return document.querySelector('[data-album-selected]')?.textContent === 'Selected: 2'", 10, "two photos selected")
+                m.click('[data-album-action="take-out"]')
+                m.wait("return Boolean(document.querySelector('[data-album-confirm=\"remove\"]'))", 10, "the question before removing")
+                fine, said = act(c, m, lambda: m.click('[data-album-action="take-out-yes"]'))
+                r.check(not fine and said == "A published album keeps at least one photo. Take the album down first, on the Photos page.",
+                        "removing the last photos of a published album should be refused: " + str(said))
+                r.check(c.sql(photo_sql) == two_left and len(store_names(f"gallery/{slug}/")) == 4, "a refused removal should remove nothing")
+                scroll_settled(m)
+                m.shot(r.out / "album-last-photo.png")
+                clear_bar(c, m)
+                m.click('[data-album-action="unpick"]')
+                m.click("[data-album-back]")
+                m.wait("return document.querySelector(arguments[0] + ' [data-album-count]')?.textContent === '2 photos'", 30, "the Photos page, the album with its two photos", args=(own,))
+            r.step("The photographer removes a photo of the published album, after a question: gone from the page, from a visitor's album and from the bucket. The last photos stay", m, photo_removed, full=True)
 
         def album_taken_down():
             nav(c, b, "#/photos")
@@ -6205,7 +6344,7 @@ def photographers_journey(c):
             r.note("the page asks: " + asked)
             fine, said = act(c, b, lambda: b.click('[data-album-action="confirm"]'))
             r.check(fine and said == "The album was taken down. It is a draft again.", "the page did not confirm that the album was taken down: " + str(said))
-            r.check(c.sql(album_sql).count(f"| draft | {photos} photos |") == 1, "the database should hold the album as a draft again, with its photos")
+            r.check(c.sql(album_sql).count(f"| draft | {photos - 1 if removing else photos} photos |") == 1, "the database should hold the album as a draft again, with its photos")
             status, albums = public_list()
             r.note(f"asked directly as a visitor: {len(albums)} albums; in the audit log: " + c.sql(logged_sql))
             r.check(len(albums) == 19, "a visitor should not be given an album that was taken down")
@@ -6218,9 +6357,28 @@ def photographers_journey(c):
             m.reload()
             m.wait("return document.querySelector(arguments[0])?.dataset.albumState === 'draft'", 30, "the album as a draft on the photographer's page", args=(own,))
             r.check(not m.exists(own + ' [data-album-action="delete"]'), "an album with photos should not be offered for deleting")
-            # Deleting a photo comes with the upload. Until then the test removes the two rows, as that will.
-            c.sql("delete from public.gallery_photos p using public.gallery_albums a where a.id = p.album_id and a.slug = '" + slug + "'")
-            m.reload()
+            if removing:
+                # The photographer removes the photos that are left, through the album's page: a draft gives up its last photo.
+                clear_bar(c, m)
+                m.click(own + " [data-album-open]")
+                m.wait(ALBUM_READY_JS + " && document.querySelectorAll('[data-album-photos] [data-photo]').length === 2", 30, "the draft's page with its two photos")
+                for number in (1, 3):
+                    m.click(f'[data-photo="{number}"] [data-album-action="pick"]')
+                m.wait("return document.querySelector('[data-album-selected]')?.textContent === 'Selected: 2'", 10, "two photos selected")
+                m.click('[data-album-action="take-out"]')
+                m.wait("return Boolean(document.querySelector('[data-album-confirm=\"remove\"]'))", 10, "the question before removing")
+                fine, said = act(c, m, lambda: m.click('[data-album-action="take-out-yes"]'))
+                r.check(fine and said == "Photos removed: 2.", "the page did not confirm the removal of the last photos: " + str(said))
+                held = store_names(f"gallery/{slug}/")
+                r.note("the album's page now says: " + str(m.text("[data-album-count]")) + "; in the bucket under the album's folder: " + (", ".join(held) or "nothing")
+                       + "; in the database: " + c.sql(photo_sql) + ", cover " + c.sql(cover_sql))
+                r.check(not held, "the bucket should hold nothing of the album any more")
+                r.check(c.sql(photo_sql) == "no photos | next number 5" and c.sql(cover_sql) == "not chosen", "the database should hold no photo of the album, and no cover")
+                m.click("[data-album-back]")
+            else:
+                # Where photos cannot be removed through the page, the test removes the rows.
+                c.sql("delete from public.gallery_photos p using public.gallery_albums a where a.id = p.album_id and a.slug = '" + slug + "'")
+                m.reload()
             m.wait("return document.querySelector(arguments[0] + ' [data-album-count]')?.textContent === 'No photos yet'", 30, "the album without photos", args=(own,))
             clear_bar(c, m)
             m.click(own + ' [data-album-action="delete"]')
@@ -6232,8 +6390,13 @@ def photographers_journey(c):
             left = c.sql(album_sql) + "; albums of before: " + c.sql("select count(*) || ' with ' || (select count(*) from public.gallery_photos) || ' photos' from public.gallery_albums where legacy")
             r.note("in the database: " + left + "; in the audit log: " + c.sql(logged_sql))
             r.check(left == "none; albums of before: 19 with 1951 photos", "the gallery should be as it was before the journey")
-            r.check(c.sql(logged_sql) == "update,update,update,delete", "the audit log should hold the change, the publication, the taking down and the deletion")
-        r.step("Without its photos the album can be deleted; the photographer deletes it, after a question: the gallery is as it was", m, album_deleted, full=True)
+            if removing:
+                r.check(c.sql(logged_sql) == "update,update,update,update,update,update,delete",
+                        "the audit log should hold the change, the cover, the credit, the publication, the taking down, the cover going with its photo, and the deletion")
+            else:
+                r.check(c.sql(logged_sql) == "update,update,update,delete", "the audit log should hold the change, the publication, the taking down and the deletion")
+        r.step(("The photographer removes the photos that are left, through the page: the bucket holds nothing of the album. Then the album is deleted, after a question: the gallery is as it was"
+                if removing else "Without its photos the album can be deleted; the photographer deletes it, after a question: the gallery is as it was"), m, album_deleted, full=True)
 
     def removes():
         fine, said = act(c, b, lambda: b.click("[data-photographer-remove]"))
