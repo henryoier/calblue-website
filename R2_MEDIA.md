@@ -6,6 +6,34 @@ All gallery thumbnails, covers, backgrounds, social previews, and full-resolutio
 
 No R2 credentials are included in the website or repository.
 
+## Two kinds of albums
+
+**The 19 albums of before** were added by a pull request each, with the steps below. Their pages,
+their cards on `gallery.html` and their photo counts are written into the repository.
+
+**The albums photographers add** (since December 2026) are made in the members app: a
+photographer creates an album, uploads photos from the browser and publishes it
+([app/photos.md](app/photos.md)). Nothing is committed for such an album. It reaches the site in
+two ways:
+
+1. **At once, when a page is opened.** `gallery-albums.js` asks the club's database, as any
+   visitor, for the published albums. `gallery.html` shows them in a first section, "Latest
+   albums". `gallery-album.html?album=<folder>` shows any one of them. A page of an album of
+   before also follows the database when an admin removed a photo of it.
+2. **At the next deploy** (every six hours, hourly on match weekends, and on every push).
+   `scripts/build_gallery_albums.py` writes, into the copy that is published:
+   `gallery-<folder>.html` for each such album, with the album's title, description and cover in
+   the page itself, so that a link shared in a chat shows them; the albums' cards on
+   `gallery.html`; their pages in `sitemap.xml`; and `data/gallery-albums.json`, from which
+   `scripts/build_news.py` makes a "Photos: …" card for each album and links a result to the
+   album of its game. Without an answer from the database the list that was published last is
+   built again. The step cannot fail the deploy.
+
+An album that is taken down is gone from the gallery at once, and its own page is gone after the
+next deploy.
+
+The rest of this page is about the first kind.
+
 ## Prepare the Drive originals
 
 Add the shared **CalBlue Medias** folder as a shortcut in **My Drive**. Wait for Google Drive for Desktop to expose the complete folder under `~/Library/CloudStorage/GoogleDrive-henryoier@gmail.com/My Drive/`.

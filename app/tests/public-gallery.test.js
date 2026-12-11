@@ -282,6 +282,15 @@ testAsync("[public gallery] a page of an album of before keeps its photos, and f
   const note = same.doc.querySelector(".album-footer-note span");
   const written = [words(heading), words(note)];
   t.equal(written.join(" | "), "14 photos. | CalBlue vs Dallas Dragon • Kylin Cup third-place match • September 6, 2026 • 14 photos");
+  // The photos the page drew itself open larger through the page's one listener, as they always did.
+  const first = same.doc.querySelector("[data-lightbox]");
+  drawn[2].click();
+  t.equal([first.open, words(first.querySelector("[data-lightbox-caption]"))].join(" | "), "true | CalBlue vs Dallas Dragon • September 6, 2026 • Photo 3 of 14");
+  t.assert(first.querySelector("img").getAttribute("src").endsWith("/gallery/kylin-dallas-third/full/003.jpg"), first.querySelector("img").getAttribute("src"));
+  first.querySelector("[data-lightbox-next]").click();
+  t.equal(words(first.querySelector("[data-lightbox-caption]")), "CalBlue vs Dallas Dragon • September 6, 2026 • Photo 4 of 14");
+  first.querySelector("[data-lightbox-close]").click();
+  first.querySelector("img").removeAttribute("src");
   // No answer, a refusal, or an album that is not there: the page stays as it is written.
   for (const answer of ["offline", "refused", null, NOT_PUBLISHED, { ...THIRD, numbers: [1, 2] }]) {
     const kept = await open("gallery-kylin-dallas-third.html", { gallery_album: answer });
