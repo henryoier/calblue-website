@@ -151,6 +151,17 @@ jobs:
         run: sudo apt-get update -qq > /dev/null 2>&1; sudo apt-get install -y -qq fonts-noto-cjk > /dev/null 2>&1 && fc-list :lang=zh | head -3 || echo "VERDICT fonts FAIL"
       - name: Install a QR reader, to read the session picture's code back
         run: python3 -m pip install --quiet --disable-pip-version-check zxing-cpp pillow > /dev/null 2>&1 && python3 -c "import zxingcpp, PIL; print('zxing-cpp', zxingcpp.__version__)" || echo "no QR reader could be installed; the picture is kept for a reader elsewhere"
+      - name: Start two S3-compatible stores for the media bucket (the harness uses the first that takes signed links as S3 does)
+        run: |
+          docker run -d --name store-versitygw -p 127.0.0.1:9101:7070 --entrypoint sh versity/versitygw:v1.12.0 \
+            -c 'mkdir -p /data /meta && exec /usr/local/bin/versitygw --access e2eaccesskey0001 --secret "e2e/secret+key/0001" --port :7070 posix --sidecar /meta /data' \
+            > /dev/null 2> "$RUNNER_TEMP/versitygw.err" || { echo "store: versitygw did not start"; tail -3 "$RUNNER_TEMP/versitygw.err"; }
+          printf '%s' '{"identities":[{"name":"e2e","credentials":[{"accessKey":"e2eaccesskey0001","secretKey":"e2e/secret+key/0001"}],"actions":["Admin","Read","Write","List","Tagging"]}]}' > "$RUNNER_TEMP/seaweed-s3.json"
+          docker run -d --name store-seaweedfs -p 127.0.0.1:9102:8333 -v "$RUNNER_TEMP/seaweed-s3.json:/etc/seaweedfs/s3.json:ro" chrislusf/seaweedfs:latest \
+            server -s3 -s3.config=/etc/seaweedfs/s3.json > /dev/null 2> "$RUNNER_TEMP/seaweedfs.err" || { echo "store: seaweedfs did not start"; tail -3 "$RUNNER_TEMP/seaweedfs.err"; }
+          sleep 4
+          docker ps -a --format '{{.Names}} | {{.Image}} | {{.Status}}' | grep store- || true
+          for name in store-versitygw store-seaweedfs; do echo "--- $name"; docker logs "$name" 2>&1 | grep -v -i 'secret' | tail -6 || true; done
       - name: Use the app the way people will, in a real browser
         run: |
           python3 scripts/dev_e2e.py run --stack "$RUNNER_TEMP/stack" --out "$RUNNER_TEMP/e2e" || echo "VERDICT e2e-run FAIL"

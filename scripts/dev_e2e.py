@@ -17,7 +17,11 @@ import argparse
 import base64
 import datetime
 import functools
+import hashlib
+import hmac
 import html
+import http.client
+import io
 import json
 import os
 import pathlib
@@ -30,8 +34,9 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -121,6 +126,7 @@ FEATURES = {
     "archive_deleted": _has("app/views/pickup.js", "kept as archived"),              # ... and deleting archives it (0017): kept, shown to nobody
     "photographers": _has("app/config.js", "PHOTOGRAPHERS_ENABLED"),                 # the photographer role (0018): asked for, approved or given
     "albums": _has("app/js/gallery.js", "createGalleryService"),                     # the albums on the Photos page (0019): created, changed, published
+    "uploads": _has("app/views/album.js"),                                         # an album has a page of its own, where photos are uploaded
 }
 # The words of the list's link for someone with no name yet, in Chinese.
 GO_ZH = "报名" if FEATURES["sessions_first"] else "填上你的名字"
@@ -570,8 +576,8 @@ def build_site(target, key, sessions_on, passwords_on=False):
     if FEATURES["account_lists"]:
         changes.append((r"export const ACCOUNT_LISTS_ENABLED = (?:false|true);", "export const ACCOUNT_LISTS_ENABLED = false;"))
     if FEATURES["albums"]:
-        # The photos come from a folder of this copy, never from the club's bucket: no real photo is drawn, or kept in a picture.
-        changes.append((r'export const MEDIA_BASE_URL = "[^"]*";', 'export const MEDIA_BASE_URL = "http://localhost:8080/e2e-media";'))
+        # The photos come from this run's own store (or a folder of this copy), never from the club's bucket: no real photo is drawn, or kept in a picture.
+        changes.append((r'export const MEDIA_BASE_URL = "[^"]*";', f'export const MEDIA_BASE_URL = "{media_base()}";'))
     for pattern, replacement in changes:
         text, count = re.subn(pattern, lambda _match, value=replacement: value, text)
         if count != 1:
@@ -608,6 +614,332 @@ def serve(site, port):
         threading.Thread(target=server.serve_forever, daemon=True).start()
         started.append(host)
     print(f"site: {site.name} served on port {port} ({', '.join(started)})")
+
+
+# ---------------------------------------------------------------------------------------------
+# The media bucket.
+#
+# In production the photos are in a bucket with two addresses: its S3 address, to which a
+# photographer's browser puts a photo through a link the database signed, and a public address,
+# from which every page reads. Here an S3-compatible store runs in a container (the workflow
+# starts two candidates), and two small servers stand in front of it:
+#   port 9000  the S3 address. It answers a browser's preflight by the CORS rule the real bucket
+#              has (PUT and DELETE, the header content-type, from the app's address), and passes
+#              every other request to the store unchanged, its Host header included.
+#   port 9001  the public address. It reads from the store with the key.
+# The key is invented, and is this run's only.
+
+STORE = {"access": "e2eaccesskey0001", "secret": "e2e/secret+key/0001", "bucket": "calblue-e2e", "region": "us-east-1",
+         "host": "localhost:9000", "port": None, "name": None}
+STORE_CANDIDATES = (("versitygw", 9101), ("seaweedfs", 9102))
+STORE_RULE = {"origins": ("http://localhost:8080",), "methods": ("PUT", "DELETE"), "headers": ("content-type",)}
+STORE_LOG = []   # what reached the S3 address: (method, object, status, origin, type or what was asked, bytes)
+FOLDER_MEDIA = "http://localhost:8080/e2e-media"   # where the stand-in photos are when no store runs
+
+
+def media_base():
+    """Where the served app reads photos from: the bucket's public address, or a folder of the site."""
+    return "http://localhost:9001" if STORE["port"] else FOLDER_MEDIA
+
+
+def _store_quote(text):
+    return urllib.parse.quote(text, safe="-_.~")
+
+
+def _store_key(day, secret=None):
+    step = lambda key, text: hmac.new(key, text.encode(), hashlib.sha256).digest()
+    return step(step(step(step(("AWS4" + (secret or STORE["secret"])).encode(), day), STORE["region"]), "s3"), "aws4_request")
+
+
+def store_link(method, name, headers=None, seconds=900, moment=None, secret=None):
+    """A presigned request for the store (AWS Signature Version 4), signed here and not by the
+    database: the path and query to ask for. `name` is the path after the host; `headers` are the
+    signed headers beside the host, by their lower-case names."""
+    moment = moment or datetime.datetime.now(datetime.timezone.utc)
+    stamp = moment.strftime("%Y%m%dT%H%M%SZ")
+    scope = f"{stamp[:8]}/{STORE['region']}/s3/aws4_request"
+    signed = {"host": STORE["host"], **(headers or {})}
+    names = ";".join(sorted(signed))
+    query = {"X-Amz-Algorithm": "AWS4-HMAC-SHA256", "X-Amz-Credential": f"{STORE['access']}/{scope}", "X-Amz-Date": stamp,
+             "X-Amz-Expires": str(seconds), "X-Amz-SignedHeaders": names}
+    canonical_query = "&".join(f"{_store_quote(key)}={_store_quote(value)}" for key, value in sorted(query.items()))
+    path = "/".join(_store_quote(part) for part in name.split("/"))
+    canonical = "\n".join([method, path, canonical_query, "".join(f"{key}:{signed[key]}\n" for key in sorted(signed)), names, "UNSIGNED-PAYLOAD"])
+    to_sign = "\n".join(["AWS4-HMAC-SHA256", stamp, scope, hashlib.sha256(canonical.encode()).hexdigest()])
+    return f"{path}?{canonical_query}&X-Amz-Signature={hmac.new(_store_key(stamp[:8], secret), to_sign.encode(), hashlib.sha256).hexdigest()}"
+
+
+def store_send(method, target, body=b"", headers=None, port=None, host=None, timeout=30):
+    """One request to the store itself, under the S3 address's own Host header. Returns (status, headers, body)."""
+    connection = http.client.HTTPConnection("127.0.0.1", port or STORE["port"], timeout=timeout)
+    try:
+        connection.request(method, target, body=body or None, headers={"Host": host or STORE["host"], **(headers or {})})
+        response = connection.getresponse()
+        return response.status, {name.lower(): value for name, value in response.getheaders()}, response.read()
+    finally:
+        connection.close()
+
+
+def store_ask(method, name, body=b"", query=None, kind=None, port=None):
+    """A request signed with the key in its Authorization header, as the bucket's own tooling
+    signs: for what the harness itself does with the store (make the bucket, list, read, delete)."""
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    scope = f"{stamp[:8]}/{STORE['region']}/s3/aws4_request"
+    digest = hashlib.sha256(body).hexdigest()
+    signed = {"host": STORE["host"], "x-amz-content-sha256": digest, "x-amz-date": stamp}
+    if kind:
+        signed["content-type"] = kind
+    names = ";".join(sorted(signed))
+    canonical_query = "&".join(f"{_store_quote(key)}={_store_quote(value)}" for key, value in sorted((query or {}).items()))
+    path = "/".join(_store_quote(part) for part in name.split("/"))
+    canonical = "\n".join([method, path, canonical_query, "".join(f"{key}:{signed[key]}\n" for key in sorted(signed)), names, digest])
+    to_sign = "\n".join(["AWS4-HMAC-SHA256", stamp, scope, hashlib.sha256(canonical.encode()).hexdigest()])
+    signature = hmac.new(_store_key(stamp[:8]), to_sign.encode(), hashlib.sha256).hexdigest()
+    headers = {"x-amz-content-sha256": digest, "x-amz-date": stamp,
+               "Authorization": f"AWS4-HMAC-SHA256 Credential={STORE['access']}/{scope}, SignedHeaders={names}, Signature={signature}"}
+    if kind:
+        headers["Content-Type"] = kind
+    if method in ("PUT", "POST"):
+        headers["Content-Length"] = str(len(body))
+    return store_send(method, path + ("?" + canonical_query if canonical_query else ""), body, headers, port=port)
+
+
+def store_code(text):
+    """The S3 error code in a refusal, where the store gave one."""
+    found = re.search(rb"<Code>([^<]+)</Code>", text or b"")
+    return found[1].decode("utf-8", "replace") if found else ""
+
+
+def store_object(name):
+    """An object of the bucket: (status, content type, bytes)."""
+    status, headers, body = store_ask("GET", f"/{STORE['bucket']}/{name}")
+    return status, headers.get("content-type", ""), body
+
+
+def store_names(prefix):
+    """The names of the bucket's objects under a prefix, in order."""
+    status, _, body = store_ask("GET", "/" + STORE["bucket"], query={"list-type": "2", "prefix": prefix})
+    if status != 200:
+        raise RuntimeError(f"the bucket could not be listed: HTTP {status} {store_code(body)}")
+    return sorted(name.decode() for name in re.findall(rb"<Key>([^<]+)</Key>", body))
+
+
+def store_check(port):
+    """Whether the store on this port takes a signed link the way a bucket's S3 interface does:
+    what was signed for is accepted, and anything else is refused. Returns (fine, lines)."""
+    bucket = "/" + STORE["bucket"]
+    deadline = time.time() + 45
+    while True:   # the store may still be starting: the bucket is asked for until it is there
+        try:
+            status, _, text = store_ask("PUT", bucket, port=port)
+            if status == 200 or store_code(text) in ("BucketAlreadyOwnedByYou", "BucketAlreadyExists"):
+                break
+            problem = f"HTTP {status} {store_code(text) or text[:160]!r}"
+        except OSError as error:
+            problem = f"{type(error).__name__}: {error}"
+        if time.time() > deadline:
+            return False, ["the bucket could not be made: " + problem]
+        time.sleep(2)
+    lines = [f"the bucket: HTTP {status}"]
+    body = b"\xff\xd8" + os.urandom(2046)
+    name = bucket + "/gallery/self-check/full/001.jpg"
+    signed = {"content-type": "image/jpeg", "content-length": str(len(body))}
+
+    def put(target, data, kind):
+        status, _, text = store_send("PUT", target, data, {"Content-Type": kind}, port=port)
+        return status, store_code(text)
+
+    link = store_link("PUT", name, signed)
+    long_ago = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=2)
+    fine = True
+    for label, tried, expected in (
+            ("one byte more than was signed for", lambda: put(link, body + b"0", "image/jpeg"), 403),
+            ("another type than was signed for", lambda: put(link, body, "text/html"), 403),
+            ("another object than was signed for", lambda: put(link.replace("/001.jpg?", "/002.jpg?"), body, "image/jpeg"), 403),
+            ("a link that ran out two hours ago", lambda: put(store_link("PUT", name, signed, moment=long_ago), body, "image/jpeg"), 403),
+            ("a link signed with another key", lambda: put(store_link("PUT", name, signed, secret="another/secret"), body, "image/jpeg"), 403),
+            ("exactly what was signed for", lambda: put(link, body, "image/jpeg"), 200)):
+        status, code = tried()
+        lines.append(f"{label}: HTTP {status}{' ' + code if code else ''}")
+        fine = fine and status == expected
+    status, headers, held = store_ask("GET", name, port=port)
+    lines.append(f"read back with the key: HTTP {status}, {len(held)} bytes, {headers.get('content-type')}"
+                 + ("" if held == body else ", NOT the bytes that were put"))
+    fine = fine and status == 200 and held == body and headers.get("content-type") == "image/jpeg"
+    status, _, text = store_send("GET", name, port=port)
+    lines.append(f"read without the key: HTTP {status}{' ' + store_code(text) if store_code(text) else ''}")
+    fine = fine and status in (401, 403)
+    status, _, text = store_ask("DELETE", name, port=port)
+    lines.append(f"deleted: HTTP {status}")
+    return fine and status in (200, 204), lines
+
+
+class StoreFront(BaseHTTPRequestHandler):
+    """The bucket's S3 address, as a browser and the tests reach it."""
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *args):
+        pass
+
+    def allowed_origin(self):
+        origin = self.headers.get("Origin")
+        return origin if origin in STORE_RULE["origins"] and self.command in STORE_RULE["methods"] else None
+
+    def answer(self, status, body=b"", headers=()):
+        self.send_response(status)
+        for name, value in headers:
+            self.send_header(name, value)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if body and self.command != "HEAD":
+            self.wfile.write(body)
+
+    def do_OPTIONS(self):
+        origin = self.headers.get("Origin")
+        method = self.headers.get("Access-Control-Request-Method", "")
+        asked = sorted(name.strip().lower() for name in self.headers.get("Access-Control-Request-Headers", "").split(",") if name.strip())
+        fine = origin in STORE_RULE["origins"] and method in STORE_RULE["methods"] and all(name in STORE_RULE["headers"] for name in asked)
+        STORE_LOG.append(("OPTIONS", self.path.split("?")[0], 204 if fine else 403, origin, method + " with " + (", ".join(asked) or "no headers"), 0))
+        self.answer(204 if fine else 403, headers=[
+            ("Access-Control-Allow-Origin", origin), ("Access-Control-Allow-Methods", ", ".join(STORE_RULE["methods"])),
+            ("Access-Control-Allow-Headers", ", ".join(STORE_RULE["headers"])), ("Access-Control-Max-Age", "600"), ("Vary", "Origin")] if fine else [])
+
+    def forward(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(length) if length else b""
+        passed = {name: self.headers[name] for name in ("Content-Type",) if self.headers.get(name)}
+        try:
+            status, headers, text = store_send(self.command, self.path, body, passed, host=self.headers.get("Host"))
+        except OSError as error:
+            status, headers, text = 502, {}, str(error).encode()
+        STORE_LOG.append((self.command, self.path.split("?")[0], status, self.headers.get("Origin"), self.headers.get("Content-Type"), length))
+        origin = self.allowed_origin()
+        extra = [("Access-Control-Allow-Origin", origin), ("Vary", "Origin")] if origin else []
+        extra += [(name.title(), headers[name]) for name in ("content-type", "etag") if name in headers]
+        self.answer(status, text, extra)
+
+    do_PUT = do_GET = do_DELETE = do_HEAD = do_POST = forward
+
+
+class StorePublic(BaseHTTPRequestHandler):
+    """The bucket's public address: reads, and nothing else."""
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        try:
+            status, kind, body = store_object(urllib.parse.unquote(self.path.split("?")[0]).lstrip("/"))
+        except OSError:
+            status, kind, body = 502, "", b""
+        if status != 200:
+            status, kind, body = 404, "text/plain", b"not found"
+        self.send_response(status)
+        self.send_header("Content-Type", kind or "application/octet-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def serve_handler(handler, port):
+    started = []
+    for family, host in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
+        class Server(ThreadingHTTPServer):
+            address_family = family
+            daemon_threads = True
+        try:
+            server = Server((host, port), handler)
+        except OSError:
+            continue
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        started.append(host)
+    return started
+
+
+def start_store(facts):
+    """Find a store that takes signed links as S3 does, put the bucket's two addresses in front of
+    it, and give the database the bucket and its key."""
+    if not FEATURES["uploads"]:
+        return
+    for name, port in STORE_CANDIDATES:
+        try:
+            fine, lines = store_check(port)
+        except Exception as error:  # noqa: BLE001
+            fine, lines = False, [f"{type(error).__name__}: {str(error)[:200]}"]
+        print(f"store: {name} on port {port}: " + ("takes signed links as S3 does" if fine else "NOT usable") + " | " + "; ".join(lines))
+        if fine and STORE["port"] is None:
+            STORE["port"], STORE["name"] = port, name
+    if STORE["port"] is None:
+        print("store: no store is usable, so uploading through the page cannot be tried in this run")
+        return
+    front, public = serve_handler(StoreFront, 9000), serve_handler(StorePublic, 9001)
+    print(f"store: the journey uses {STORE['name']}; the bucket's S3 address is on port 9000 ({', '.join(front)}), its public address on port 9001 ({', '.join(public)})")
+    psql(facts["db"], "insert into public.gallery_storage (endpoint, bucket, region, access_key_id)"
+                      f" values ('http://{STORE['host']}', '{STORE['bucket']}', '{STORE['region']}', '{STORE['access']}');"
+                      f" select vault.create_secret('{STORE['secret']}', 'calblue_gallery_storage_secret') is not null;")
+    print("store: the database has the bucket's address and its key: " + psql(facts["db"], "select public.gallery_storage_ready()"))
+
+
+def upload_files(folder):
+    """Four files a photographer might choose, and what the gallery should keep of each: a phone's
+    upright photo with the camera's notes and a clip appended; a plain photo; a PNG; and a text
+    file. The pictures are invented: bands of colour with a white corner where the camera had its
+    top left, so that a wrong turn or a wrong size shows."""
+    from PIL import Image, ImageChops, ImageDraw
+    folder.mkdir(parents=True, exist_ok=True)
+
+    def picture(width, height, first, last):
+        image = Image.new("RGB", (width, height), first)
+        draw = ImageDraw.Draw(image)
+        for band in range(12):
+            shade = tuple(round(a + (b - a) * band / 11) for a, b in zip(first, last))
+            draw.rectangle([0, band * height // 12, width, (band + 1) * height // 12], fill=shade)
+        # Grain, so that the file is as heavy as a photo is.
+        image = ImageChops.add(image, Image.effect_noise((width, height), 22).convert("RGB"), 1, -128)
+        ImageDraw.Draw(image).rectangle([width // 16, height // 16, width // 4, height // 5], fill=(255, 255, 255))
+        return image
+
+    def saved(image, kind, **options):
+        held = io.BytesIO()
+        image.save(held, kind, **options)
+        return held.getvalue()
+
+    plain = saved(picture(3000, 2000, (11, 42, 91), (245, 197, 24)), "JPEG", quality=90)
+    if plain[:4] != b"\xff\xd8\xff\xe0":
+        raise RuntimeError("the invented JPEG does not start with a JFIF part")
+    jfif_end = 4 + int.from_bytes(plain[4:6], "big")
+    # Which way up (6: the camera was held upright), as the gallery writes it back: 36 bytes.
+    which_way_up = b"\xff\xe1\x00\x22" + b"Exif\x00\x00MM\x00\x2a\x00\x00\x00\x08\x00\x01\x01\x12\x00\x03\x00\x00\x00\x01\x00\x06\x00\x00\x00\x00\x00\x00"
+    notes = which_way_up[4:] + b"INVENTED-CAMERA GPS 37.0000 N 122.0000 W INVENTED-PLACE"
+    camera = b"\xff\xe1" + (len(notes) + 2).to_bytes(2, "big") + notes
+    clip = b"INVENTED-CLIP-APPENDED-AFTER-THE-PICTURE " * 400
+    level = saved(picture(1600, 1200, (20, 90, 50), (230, 230, 240)), "JPEG", quality=88)
+    # `white` and `colour` are points of the small copy, as it is shown: the first must be in the white corner, the second not.
+    files = [
+        {"name": "IMG_0001.JPG", "bytes": plain[:jfif_end] + camera + plain[jfif_end:] + clip, "kept": plain[:jfif_end] + which_way_up + plain[jfif_end:],
+         "shown": (2000, 3000), "small": (800, 1200), "white": (700, 180), "colour": (100, 180),
+         "what": "a phone's upright photo, with the camera's notes and a clip appended"},
+        {"name": "game-0002.jpg", "bytes": level, "kept": level, "shown": (1600, 1200), "small": (1200, 900), "white": (180, 120), "colour": (1000, 120),
+         "what": "a plain photo"},
+        {"name": "poster.png", "bytes": saved(picture(800, 600, (120, 20, 40), (250, 240, 200)), "PNG"), "kept": None, "shown": (800, 600), "small": (800, 600),
+         "white": (120, 80), "colour": (600, 80), "what": "a PNG"},
+        {"name": "notes.jpg", "bytes": b"INVENTED NOTES, NOT A PICTURE\n" * 40, "kept": None, "shown": None, "small": None, "white": None, "colour": None,
+         "what": "a text file named like a photo"},
+    ]
+    for file in files:
+        file["path"] = folder / file["name"]
+        file["path"].write_bytes(file["bytes"])
+    return files
+
+
+def picture_facts(data):
+    """What a JPEG is, read with a second decoder: (width, height) as stored, and a way to read a point."""
+    from PIL import Image
+    image = Image.open(io.BytesIO(data))
+    image.load()
+    return image.format, image.size, image.convert("RGB")
 
 
 # ---------------------------------------------------------------------------------------------
@@ -5399,6 +5731,11 @@ E2E_PHOTO = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA0JCgsKCA0LCgsODg0PEyAVExISEyccHhc
 
 def e2e_photo(c, slug, number):
     """Put the stand-in picture where the app looks for a photo's small copy."""
+    if STORE["port"]:
+        status, _, text = store_ask("PUT", f"/{STORE['bucket']}/gallery/{slug}/thumb/{int(number):03d}.jpg", base64.b64decode(E2E_PHOTO), kind="image/jpeg")
+        if status != 200:
+            raise RuntimeError(f"the stand-in picture could not be put into the bucket: HTTP {status} {store_code(text)}")
+        return
     target = c.report.out.parent / "e2e-work" / "site" / "e2e-media" / "gallery" / slug / "thumb" / f"{int(number):03d}.jpg"
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(base64.b64decode(E2E_PHOTO))
@@ -5552,7 +5889,8 @@ def photographers_journey(c):
             m.wait("return document.querySelector('[data-albums-body]')?.getAttribute('aria-busy') === 'false' && Boolean(document.querySelector('[data-albums-others]'))", 30,
                    "the albums on the Photos page")
             r.note("the page says: " + m.js(PAGE_JS))
-            r.check("Uploading photos is not on this page yet." in m.js(PAGE_JS), "the page should say that uploading is still to come")
+            r.check(("To add photos, open an album below." if FEATURES["uploads"] else "Uploading photos is not on this page yet.") in m.js(PAGE_JS),
+                    "the page should say how photos are added")
             r.note("under “Yours to change”: " + (m.text("[data-albums-none]") or "(albums)"))
             r.check(m.text("[data-albums-none]") == 'You have no album yet. "New album" starts one.', "a photographer without an album should read how to start one")
             others = m.js("return [...document.querySelectorAll('[data-albums-others] [data-album]')].map((li) => li.querySelector('h4').textContent + ' / ' + li.querySelector('[data-album-count]').textContent)")
@@ -5561,7 +5899,7 @@ def photographers_journey(c):
             drawn = m.wait("const i = document.querySelector('[data-albums-others] img.app-albums-cover'); return i && i.complete && i.naturalWidth > 0 ? i.getAttribute('src') : ''", 20,
                            "the first album's cover to be drawn")
             r.note("the first cover comes from " + drawn)
-            r.check(drawn.startswith("http://localhost:8080/e2e-media/gallery/") and "/thumb/" in drawn, "the cover should be the chosen photo's small copy")
+            r.check(drawn.startswith(media_base() + "/gallery/") and "/thumb/" in drawn, "the cover should be the chosen photo's small copy")
             status, albums = public_list()
             r.note(f"asked directly as a visitor, the public list: HTTP {status}, {len(albums)} albums, {sum(a.get('photos', 0) for a in albums)} photos")
             r.check(status == 200 and len(albums) == 19 and sum(a.get("photos", 0) for a in albums) == 1951, "a visitor should be given the nineteen albums and their 1,951 photos")
@@ -5620,19 +5958,217 @@ def photographers_journey(c):
             r.check(c.sql(logged_sql) == "update", "the audit log should hold the change, and not the creation")
         r.step("Edit: the title changes; the album's folder stays", m, album_changed, full=True)
 
+        uploaded = {}   # what the upload steps leave for the ones after them
+        uploading = FEATURES["uploads"] and bool(STORE["port"])
+        photos = 3 if uploading else 2
+        if FEATURES["uploads"] and not uploading:
+            def no_store():
+                r.problem("no S3-compatible store was usable in this run, so uploading through the page was not tried")
+            r.step("Uploading through the page: NOT TRIED, no store", None, no_store)
+
+        if uploading:
+            ALBUM_JS = "return (document.querySelector('.app-album')?.innerText || '').replace(/\\s+/g, ' ').trim()"
+            ALBUM_READY_JS = ("return document.querySelector('[data-album-body]')?.getAttribute('aria-busy') === 'false'"
+                              " && Boolean(document.querySelector('[data-album-add]'))")
+            ROWS_JS = ("return [...document.querySelectorAll('[data-upload]')].map((li) => li.querySelector('.app-album-file-name').textContent"
+                       " + ': ' + li.querySelector('[data-upload-status]').textContent)")
+            # What the database holds of the album's photos: "number state by whom, ... | next number N".
+            photo_sql = ("select coalesce(string_agg(p.number || ' ' || p.status || ' by ' || coalesce((select email from public.profiles where id = p.uploaded_by), 'nobody'),"
+                         " ', ' order by p.number), 'no photos') || ' | next number ' || (select next_number from public.gallery_albums where slug = '" + slug + "')"
+                         " from public.gallery_photos p where p.album_id = (select id from public.gallery_albums where slug = '" + slug + "')")
+            mine_all = f"1 ready by {MEMBER}, 2 ready by {MEMBER}, 3 ready by {MEMBER}"
+
+            def album_opened():
+                clear_bar(c, m)
+                m.click(own + " [data-album-open]")
+                m.wait(ALBUM_READY_JS, 30, "the album's own page")
+                uploaded["id"] = c.sql("select id from public.gallery_albums where slug = '" + slug + "'")
+                r.note("the page: " + m.js(ALBUM_JS))
+                r.check(m.js("return location.hash") == "#/photos/" + uploaded["id"], "the album's page should be at the album's own address")
+                r.check(m.text("#app h1") == "Saturday game: CalBlue vs Invented United", "the page should carry the album's title")
+                r.check(m.text("[data-album-status]") == "Draft" and m.text("[data-album-count]") == "No photos yet" and m.exists("[data-album-none]"),
+                        "a new album should be a draft without photos")
+                r.check(m.exists('[data-album-action="choose"]') and not m.exists("[data-album-not-set-up]"),
+                        "Add photos should be offered: the database has the bucket and its key")
+                current = m.js("return document.querySelector('#app-nav a[href=\"#/photos\"]')?.getAttribute('aria-current') || ''")
+                r.check(current == "true", "the album's page should belong to Photos in the menu: " + current)
+                r.note("the file chooser takes: " + m.js("const f = document.querySelector('[data-album-files]');"
+                                                        " return f ? f.getAttribute('accept') + (f.multiple ? ', several at once' : ', one at a time') : 'nothing'"))
+                scroll_settled(m)
+                m.shot(r.out / "album-empty.png")
+            r.step("Open album: the album has a page of its own, with Add photos", m, album_opened, full=True)
+
+            def photos_uploaded():
+                files = upload_files(r.out.parent / "e2e-work" / "upload")
+                uploaded["files"] = files
+                for file in files:
+                    r.note(f"chosen: {file['name']}, {len(file['bytes']):,} bytes: {file['what']}")
+                del STORE_LOG[:]
+                # A slow connection, so that the page can be looked at in the middle: about 500 KB a second upstream.
+                slow = lambda rate: m._call("POST", "/goog/cdp/execute", {"cmd": "Network.emulateNetworkConditions", "params": {
+                    "offline": False, "latency": 0, "downloadThroughput": -1, "uploadThroughput": rate}})
+                try:
+                    m._call("POST", "/goog/cdp/execute", {"cmd": "Network.enable", "params": {}})
+                    slow(500000)
+                except DriverError as error:
+                    r.note("(the connection could not be slowed: " + str(error)[:120] + ")")
+                m.choose_file("[data-album-files]", "\n".join(str(file["path"]) for file in files))
+                try:
+                    seen = m.wait("const bars = [...document.querySelectorAll('[data-upload-progress]')];"
+                                  " return bars.some((bar) => bar.value > 0 && bar.value < 100) ? (() => {" + ROWS_JS + "})().join(' / ') : ''", 25, "an upload under way")
+                    r.note("in the middle: " + seen)
+                    told = m.text("[data-album-queue-summary]") or ""
+                    r.note("meanwhile the page says: " + told)
+                    r.check("Keep this page open" in told, "while uploading the page should ask to be kept open")
+                    m.js("document.querySelector('[data-album-queue-host]').scrollIntoView({ block: 'start' })")
+                    m.shot(r.out / "album-uploading.png")
+                except DriverError:
+                    r.note("(the upload was over before the page could be looked at in the middle)")
+                finally:
+                    try:
+                        slow(-1)
+                    except DriverError:
+                        pass
+                rows = m.wait("const rows = [...document.querySelectorAll('[data-upload]')];"
+                              " return rows.length === 4 && rows.every((row) => ['done', 'failed'].includes(row.dataset.uploadState))"
+                              " && !document.querySelector('[data-album-queue-summary] strong') ? (() => {" + ROWS_JS + "})() : ''", 150, "the four files to be added or refused")
+                for line in rows:
+                    r.note("the list: " + line)
+                r.check(rows == ["IMG_0001.JPG: Added as photo 1", "game-0002.jpg: Added as photo 2", "poster.png: Added as photo 3",
+                                 "notes.jpg: This is not a photo this browser can read. Use a JPEG or a PNG."],
+                        "three photos should be added in the order chosen, and the text file refused")
+                said = m.js(BAR_JS) or ""
+                r.note("the page says: " + said[2:])
+                r.check(said == "E:Photos added: 3. Not added: 1, see the list.", "the page should say how many were added and how many were not")
+                r.check(m.text("[data-album-queue-summary]") == "3 added, 1 not added." and m.text("[data-album-count]") == "3 photos",
+                        "the list's summary and the album's count should follow")
+                m.js("document.querySelector('[data-album-photos]').scrollIntoView({ block: 'center' })")
+                drawn = m.wait("const images = [...document.querySelectorAll('[data-album-photos] img')];"
+                               " return images.length === 3 && images.every((i) => i.complete && i.naturalWidth > 0)"
+                               " ? images.map((i) => i.getAttribute('src').replace(arguments[0], '') + ' ' + i.naturalWidth + 'x' + i.naturalHeight) : ''", 30,
+                               "the three photos, drawn from the bucket's public address", args=(media_base(),))
+                r.note("the photos on the page: " + " · ".join(drawn))
+                r.check(drawn == [f"/gallery/{slug}/thumb/001.jpg 800x1200", f"/gallery/{slug}/thumb/002.jpg 1200x900", f"/gallery/{slug}/thumb/003.jpg 800x600"],
+                        "the page should draw the three small copies from the bucket, the upright photo upright")
+                held = c.sql(photo_sql)
+                r.note("in the database: " + held)
+                r.check(held == mine_all + " | next number 4", "the database should hold three photos that arrived, as the photographer's")
+                # What the browser asked of the bucket: for each copy a preflight, and the copy itself.
+                flights = [entry for entry in STORE_LOG if entry[0] == "OPTIONS"]
+                puts = [entry for entry in STORE_LOG if entry[0] == "PUT"]
+                asked = sorted({entry[4] for entry in flights})
+                r.note(f"the bucket's S3 address saw {len(flights)} preflights (each asking: {'; '.join(asked)}) and {len(puts)} PUTs: "
+                       + ", ".join(f"{'/'.join(entry[1].rsplit('/', 2)[-2:])} {entry[5]:,} bytes HTTP {entry[2]}" for entry in puts))
+                r.check(asked == ["PUT with content-type"] and all(entry[2] == 204 for entry in flights),
+                        "the browser should need nothing beyond the bucket's rule: PUT, with the header content-type")
+                r.check(len(puts) == 6 and all(entry[2] == 200 and entry[3] == "http://localhost:8080" and entry[4] == "image/jpeg" for entry in puts),
+                        "six copies should be put, each as a JPEG from the app's address")
+                m.js("document.querySelector('[data-album-queue-host]').scrollIntoView({ block: 'start' })")
+                scroll_settled(m)
+                m.shot(r.out / "album-uploaded.png")
+            r.step("Add photos: three photos and a text file are chosen. The photos go straight to the bucket and join the page; the text file is refused", m, photos_uploaded, full=True)
+
+            def photos_kept():
+                files = uploaded["files"]
+                names = store_names(f"gallery/{slug}/")
+                r.note("in the bucket, under the album's folder: " + ", ".join(name.split(f"gallery/{slug}/", 1)[1] for name in names))
+                r.check(names == sorted(f"gallery/{slug}/{kind}/00{number}.jpg" for kind in ("full", "thumb") for number in (1, 2, 3)),
+                        "the bucket should hold the two copies of each of the three photos, and nothing else")
+                for number, file in enumerate(files[:3], start=1):
+                    status, kind, full = store_object(f"gallery/{slug}/full/00{number}.jpg")
+                    small_status, small_kind, small = store_object(f"gallery/{slug}/thumb/00{number}.jpg")
+                    r.check(status == 200 and small_status == 200 and kind == "image/jpeg" and small_kind == "image/jpeg", f"photo {number}: both copies should be kept as image/jpeg")
+                    form, size, _ = picture_facts(full)
+                    small_form, small_size, pixels = picture_facts(small)
+                    white, colour = pixels.getpixel(file["white"]), pixels.getpixel(file["colour"])
+                    same = file["kept"] is not None and full == file["kept"]
+                    r.note(f"photo {number} ({file['name']}, {len(file['bytes']):,} bytes as chosen): full-size copy {len(full):,} bytes, {form} {size[0]}x{size[1]}"
+                           + (f", byte for byte the file's own picture ({len(file['bytes']) - len(full):,} bytes beside it left out)" if same else "")
+                           + f"; small copy {len(small):,} bytes, {small_form} {small_size[0]}x{small_size[1]}, its corner {white}, across from it {colour}")
+                    if file["kept"] is not None:
+                        r.check(same, f"photo {number}: the full-size copy should be the file's own picture data, byte for byte, with nothing else beside it")
+                    else:
+                        r.check(form == "JPEG" and size == file["shown"], f"photo {number}: a PNG should be kept as a JPEG of the same size")
+                    r.check(b"INVENTED" not in full and b"INVENTED" not in small, f"photo {number}: the camera's notes and the appended clip should not reach the bucket")
+                    r.check(small_form == "JPEG" and small_size == file["small"] and b"Exif" not in small, f"photo {number}: the small copy should be a JPEG of {file['small']}, with nothing beside the picture")
+                    r.check(min(white) > 215 and min(colour) < 200, f"photo {number}: the small copy should be the right way up, its white corner where the photo has it")
+                first = files[0]
+                r.note(f"{first['name']} as chosen held the camera's notes ({first['bytes'].count(b'INVENTED-CAMERA')} time) and the words of the appended clip"
+                       f" ({first['bytes'].count(b'INVENTED-CLIP')} times)")
+            r.step("What reached the bucket: each photo's own picture data byte for byte, none of the camera's notes, small copies the right way up", None, photos_kept)
+
+            def links_refused():
+                token = m.js("for (const key of Object.keys(localStorage)) { if (/auth-token$/.test(key)) { try { return JSON.parse(localStorage.getItem(key)).access_token || ''; }"
+                             " catch (error) { return ''; } } } return '';")
+                if not token:
+                    raise RuntimeError("the photographer's session was not found in the browser's storage")
+                mine = {"apikey": key, "Authorization": "Bearer " + token}
+                api = c.facts["api"] + "/rest/v1/rpc/"
+                wanted = {"p_album": uploaded["id"], "p_photos": [{"full": 2048, "thumb": 1024}]}
+                status, text = fetch(api + "reserve_gallery_photos", "POST", wanted, mine)
+                given = json.loads(text) if status == 200 else {}
+                photo = (given.get("photos") or [{}])[0]
+                r.note(f"asked directly as the photographer for one photo of 2,048 and 1,024 bytes: HTTP {status}, number {photo.get('number')}, links good for {given.get('seconds')} s")
+                if status != 200 or photo.get("number") != 4:
+                    raise RuntimeError("the database did not give number 4 and its links: " + str(text)[:300])
+                at = lambda link: link.split("http://" + STORE["host"], 1)[1]
+                r.note("the link names " + at(photo["full"]).split("?")[0] + " and signs " + urllib.parse.unquote(re.search(r"X-Amz-SignedHeaders=([^&]+)", photo["full"])[1]))
+                body = b"\xff\xd8" + os.urandom(2046)
+                for label, where, data, kind, expected in (
+                        ("with one byte more", at(photo["full"]), body + b"0", "image/jpeg", 403),
+                        ("with one byte less", at(photo["full"]), body[:-1], "image/jpeg", 403),
+                        ("as a web page", at(photo["full"]), body, "text/html", 403),
+                        ("under photo 1's name", at(photo["full"]).replace("/full/004.jpg?", "/full/001.jpg?"), body, "image/jpeg", 403),
+                        ("for the small copy, with the full-size copy's bytes", at(photo["thumb"]), body, "image/jpeg", 403),
+                        ("exactly as it was given", at(photo["full"]), body, "image/jpeg", 200)):
+                    status, _, answer = store_send("PUT", where, data, {"Content-Type": kind})
+                    r.note(f"the database's link, used {label}: HTTP {status} {store_code(answer)}".rstrip())
+                    r.check(status == expected, f"the bucket should {'take' if expected == 200 else 'refuse'} the database's link used {label}")
+                status, _, held = store_object(f"gallery/{slug}/full/001.jpg")
+                r.check(held == uploaded["files"][0]["kept"], "photo 1 should still be the photographer's photo")
+                status, _, held = store_object(f"gallery/{slug}/full/004.jpg")
+                r.check(status == 200 and held == body, "what was put through the link should be what the bucket holds")
+                # The number is given up, as the page does for a photo that did not arrive, and the test's object is removed.
+                status, text = fetch(api + "confirm_gallery_photos", "POST", {"p_album": uploaded["id"], "p_arrived": [], "p_failed": [4]}, mine)
+                r.check(status == 200, "giving the number up should be accepted: " + str(text)[:200])
+                store_ask("DELETE", f"/{STORE['bucket']}/gallery/{slug}/full/004.jpg")
+                r.note("afterwards, in the database: " + c.sql(photo_sql) + "; in the bucket: " + str(len(store_names(f"gallery/{slug}/"))) + " objects")
+                r.check(c.sql(photo_sql) == mine_all + " | next number 5", "the album should hold its three photos, and number 4 should not be given again")
+                status, text = fetch(api + "reserve_gallery_photos", "POST", wanted, headers)
+                r.note(f"a visitor asking for a link: HTTP {status}")
+                r.check(status in (401, 403), "a visitor should not be given a link")
+            r.step("The database's own link is taken by the bucket only for what it was given for: another size, type or photo is refused", None, links_refused)
+
+            def album_in_chinese():
+                m.get(APP + "?lang=zh#/photos/" + uploaded["id"])
+                m.wait(ALBUM_READY_JS + " && document.querySelectorAll('[data-album-photos] [data-photo]').length === 3", 30, "the album's page in Chinese")
+                text = m.js(ALBUM_JS)
+                r.note("the page in Chinese: " + text[:420])
+                left = re.findall(r"Add photos|Back to Photos|Draft|Published|\bphotos\b|Photos\b|JPEG or PNG, up|Only its photographer", text)
+                r.check(not left, "English is left on the Chinese page: " + ", ".join(left))
+                r.check("添加照片" in text and "返回照片" in text and "3 张照片" in text, "the Chinese page should offer 添加照片 and say 3 张照片")
+                scroll_settled(m)
+                m.shot(r.out / "album-zh.png")
+                m.get(APP + "?lang=en#/photos")
+                m.wait("return document.querySelector(arguments[0] + ' [data-album-count]')?.textContent === '3 photos'", 30,
+                       "the Photos page in English again, the album with its three photos", args=(own,))
+            r.step("The album's page in Chinese; then back to the Photos page, where the album has its three photos", m, album_in_chinese, full=True)
+
         def album_published():
-            # The upload is the next step of the work. Until then the test writes what it will write: two photos that arrived.
-            c.sql("insert into public.gallery_photos (album_id, number, status, uploaded_by) select a.id, n, 'ready', a.created_by"
-                  " from public.gallery_albums a, generate_series(1, 2) n where a.slug = '" + slug + "'")
-            c.sql("update public.gallery_albums set next_number = 3 where slug = '" + slug + "'")
-            for number in (1, 2):
-                e2e_photo(c, slug, number)
-            m.reload()
-            m.wait("return document.querySelector(arguments[0] + ' [data-album-count]')?.textContent === '2 photos'", 30, "the album with its two photos", args=(own,))
+            if not uploading:
+                # Where uploading through the page cannot be tried, the test writes what it would write: two photos that arrived.
+                c.sql("insert into public.gallery_photos (album_id, number, status, uploaded_by) select a.id, n, 'ready', a.created_by"
+                      " from public.gallery_albums a, generate_series(1, 2) n where a.slug = '" + slug + "'")
+                c.sql("update public.gallery_albums set next_number = 3 where slug = '" + slug + "'")
+                for number in (1, 2):
+                    e2e_photo(c, slug, number)
+                m.reload()
+            m.wait("return document.querySelector(arguments[0] + ' [data-album-count]')?.textContent === arguments[1]", 30, "the album with its photos",
+                   args=(own, f"{photos} photos"))
             drawn = m.wait("const i = document.querySelector(arguments[0] + ' img.app-albums-cover'); return i && i.complete && i.naturalWidth > 0 ? i.getAttribute('src') : ''", 20,
                            "the album's cover to be drawn", args=(own,))
             r.note("the card: " + " / ".join(card_words(m)) + "; its cover comes from " + drawn)
-            r.check(drawn == f"http://localhost:8080/e2e-media/gallery/{slug}/thumb/001.jpg", "the cover should be the album's first photo")
+            r.check(drawn == f"{media_base()}/gallery/{slug}/thumb/001.jpg", "the cover should be the album's first photo")
             m.click(own + ' [data-album-action="publish"]')
             asked = m.wait("return document.querySelector('[data-album-confirm=\"publish\"] p')?.textContent || ''", 10, "the question before publishing")
             r.note("the page asks: " + asked)
@@ -5642,20 +6178,21 @@ def photographers_journey(c):
             fine, said = act(c, m, lambda: m.click('[data-album-action="confirm"]'))
             r.check(fine and said == "The album is published.", "the page did not confirm the publication: " + str(said))
             r.note("the card now: " + " / ".join(card_words(m)) + "; in the database: " + c.sql(album_sql))
-            r.check(c.sql(album_sql).count("| published | 2 photos |") == 1, "the database should hold the album as published")
+            r.check(c.sql(album_sql).count(f"| published | {photos} photos |") == 1, "the database should hold the album as published")
             status, albums = public_list()
             first = albums[0] if albums else {}
             r.note(f"asked directly as a visitor: HTTP {status}, {len(albums)} albums; the first: {first.get('slug')} / {first.get('title')} / {first.get('photos')} photos / cover {first.get('cover')}")
-            r.check(len(albums) == 20 and first.get("slug") == slug and first.get("photos") == 2 and first.get("cover") == 1 and first.get("legacy") is False,
+            r.check(len(albums) == 20 and first.get("slug") == slug and first.get("photos") == photos and first.get("cover") == 1 and first.get("legacy") is False,
                     "a visitor should now be given the album, first in the list")
             status, text = fetch(c.facts["api"] + "/rest/v1/rpc/gallery_album", "POST", {"p_slug": slug}, headers)
             one = json.loads(text) if isinstance(text, str) else text
             r.note(f"and the album itself: HTTP {status}, photo numbers {one.get('numbers') if isinstance(one, dict) else one}")
-            r.check(status == 200 and isinstance(one, dict) and one.get("numbers") == [1, 2], "a visitor should be given the numbers of the album's photos")
+            r.check(status == 200 and isinstance(one, dict) and one.get("numbers") == list(range(1, photos + 1)), "a visitor should be given the numbers of the album's photos")
             status, text = fetch(c.facts["api"] + "/rest/v1/rpc/list_gallery_albums_to_manage", "POST", {}, headers)
             r.note(f"a visitor asking for the photographers' list: HTTP {status}")
             r.check(status in (401, 403), "a visitor should not be given the photographers' list")
-        r.step("Two photos arrive (written by the test, as the upload will); the photographer publishes the album, after a question; a visitor's list has it first", m, album_published, full=True)
+        r.step(("The photographer publishes the album with its three photos, after a question; a visitor's list has it first" if uploading
+                else "Two photos arrive (written by the test); the photographer publishes the album, after a question; a visitor's list has it first"), m, album_published, full=True)
 
         def album_taken_down():
             nav(c, b, "#/photos")
@@ -5668,7 +6205,7 @@ def photographers_journey(c):
             r.note("the page asks: " + asked)
             fine, said = act(c, b, lambda: b.click('[data-album-action="confirm"]'))
             r.check(fine and said == "The album was taken down. It is a draft again.", "the page did not confirm that the album was taken down: " + str(said))
-            r.check(c.sql(album_sql).count("| draft | 2 photos |") == 1, "the database should hold the album as a draft again, with its photos")
+            r.check(c.sql(album_sql).count(f"| draft | {photos} photos |") == 1, "the database should hold the album as a draft again, with its photos")
             status, albums = public_list()
             r.note(f"asked directly as a visitor: {len(albums)} albums; in the audit log: " + c.sql(logged_sql))
             r.check(len(albums) == 19, "a visitor should not be given an album that was taken down")
@@ -5805,6 +6342,7 @@ def run(stack, out):
         print("browser:", browser_tests.browser_version(chrome), "at", chrome)
         facts = stack_facts(stack)
         install(facts)
+        start_store(facts)
         children.append(start_proxy(work, facts["api"]))
         print("features of this tree:", ", ".join(f"{name} {'yes' if on else 'no'}" for name, on in FEATURES.items()))
         if FEATURES["league"]:
