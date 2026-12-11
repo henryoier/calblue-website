@@ -5,9 +5,11 @@
 // The form of a new album offers the club's games: choosing one fills in the title, the day and
 // the competition, written as the albums of before are, and folds those three fields into one
 // line, so that a photographer chooses the game and creates the album.
+// Where photos can come from a shared Google Drive folder, the form also takes the folder's
+// link: the album is created, the folder's photos are asked for, and the album's own page opens.
 // All wording here is new copy.
 import { html, mount } from "../js/dom.js";
-import { GALLERY_LIMITS, galleryDayText, galleryDetails, galleryPhotoPath, galleryToday } from "../js/gallery.js";
+import { GALLERY_LIMITS, galleryDayText, galleryDetails, galleryFolder, galleryPhotoPath, galleryToday } from "../js/gallery.js";
 
 function albumsProblem(code) {
   switch (code) {
@@ -31,6 +33,15 @@ const FIELD_PROBLEMS = {
   credit: "The photo credit can be up to 120 characters.",
 };
 const FIELD_NAMES = { title: "title", day: "played_on", competition: "competition", credit: "credit" };
+
+/** What is wrong with a pasted link that should name a Google Drive folder (js/gallery.js, galleryFolder). */
+export function albumLinkProblem(code) {
+  switch (code) {
+    case "empty": return "Paste the link of a Google Drive folder.";
+    case "a_file": return "That is a link to one file. Paste the link of the folder that holds the photos.";
+    default: return "That is not a link to a Google Drive folder. In Google Drive, open the folder, choose Share, then Copy link.";
+  }
+}
 // What is asked before a change that others see, or that cannot be undone.
 const QUESTIONS = {
   publish: { ask: "Publish this album? Everyone can then see it in the club's gallery.", verb: "Publish", working: "Publishing…",
@@ -57,9 +68,11 @@ function dayAfter(day) {
 /**
  * Draw the albums into `host`. `say(message, failed, focus)` is the page's message bar. `mediaBase`
  * is where the photos are served from; without it an album's cover is not drawn. Each album
- * leads to its own page (views/album.js), where photos are added. Returns a function that stops it.
+ * leads to its own page (views/album.js), where photos are added. `open(id)` goes to an album's
+ * page. Returns a function that stops it.
  */
-export function albumsPanel(host, { service, say = () => {}, context = {}, mediaBase = "", today = galleryToday, loadGames = null } = {}) {
+export function albumsPanel(host, { service, say = () => {}, context = {}, mediaBase = "", today = galleryToday, loadGames = null,
+  open = (id) => { window.location.hash = `#/photos/${id}`; } } = {}) {
   mount(host, html`
     <section class="app-albums" data-albums aria-labelledby="albums-title">
       <div class="app-albums-head">
@@ -86,6 +99,33 @@ export function albumsPanel(host, { service, say = () => {}, context = {}, media
     && (typeof context.isCurrent !== "function" || context.isCurrent());
   const signal = () => { const controller = new AbortController(); controllers.add(controller); return controller.signal; };
   const find = (id) => (albums || []).find((album) => album.id === id) || null;
+  // Whether photos can come from a shared Drive folder. The database says so with any album's
+  // imports; it is asked once, with the first album of the list.
+  const fromDrive = ["imports", "requestImport"].every((name) => typeof service?.[name] === "function");
+  let driveAsked = false;
+  let driveOn = false;
+  // The field for a folder's link, in the form of a new album. It is drawn into its own place,
+  // once, so that what was typed into the form stays when the answer arrives after the form was opened.
+  function showDrive() {
+    const place = editor.querySelector("[data-album-drive]");
+    if (!place || !driveOn || place.firstElementChild) return;
+    mount(place, html`
+      <div class="app-sessions-field"><label for="album-drive">Google Drive folder (optional)</label>
+        <p id="album-drive-help" class="app-muted">Paste the link of a folder that is shared with “Anyone with the link”: its photos are added to the new album in the background.</p>
+        <input id="album-drive" name="drive" type="url" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" translate="no"
+          maxlength="2000" aria-describedby="album-drive-help"></div>`);
+    place.querySelector("input").disabled = busy || !available;
+  }
+  async function readDrive() {
+    if (!fromDrive || driveAsked || !albums?.length || !current()) return;
+    driveAsked = true;
+    try {
+      const read = await service.imports(albums[0].id, { signal: signal() });
+      if (!current()) return;
+      driveOn = read?.importing === true;
+    } catch { return; /* without an answer the form is as it is without the field */ }
+    showDrive();
+  }
   // The club's games ([{ id, day, opponent, title, competition, label }]). They are read once,
   // when the panel starts. Without them, or until they are there, the form is as it is without them.
   let games = [];
@@ -212,6 +252,7 @@ export function albumsPanel(host, { service, say = () => {}, context = {}, media
           <p id="album-credit-help" class="app-muted">Who took the photos. Leave it empty to name whoever uploads them.</p>
           <input id="album-credit" name="credit" type="text" autocomplete="off" maxlength="${GALLERY_LIMITS.credit}"
             aria-describedby="album-credit-help" value="${album ? album.creditWritten : ""}"></div>
+        ${album ? null : html`<div data-album-drive></div>`}
         <p class="app-muted" data-album-form-note>${album ? "The album's address stays as it is."
           : "The album starts as a draft: only you and the admins see it until you publish it."}</p>
         <div class="app-pickup-actions">
@@ -219,6 +260,7 @@ export function albumsPanel(host, { service, say = () => {}, context = {}, media
           <button type="button" class="app-button" data-album-action="cancel">Cancel</button>
         </div>
       </form>`);
+    showDrive();
     renderGames();
   }
 
@@ -251,6 +293,7 @@ export function albumsPanel(host, { service, say = () => {}, context = {}, media
       const loaded = await service.list({ signal: signal() });
       if (ticket !== generation || !current()) return;
       albums = loaded; busy = false;
+      void readDrive();
       // A form or a question about an album that is gone, or may no longer be changed, is closed.
       if (form?.mode === "edit" && !find(form.id)?.canEdit) form = null;
       if (asking && !find(asking.id)?.canEdit) asking = null;
@@ -264,7 +307,8 @@ export function albumsPanel(host, { service, say = () => {}, context = {}, media
   }
 
   // Run one change. On success `settle(answer)` updates the list in place. A refusal that means
-  // the list is out of date reads it again and says why.
+  // the list is out of date reads it again and says why. `done` is what the page then says, or
+  // gives it from the answer as [message, whether it is a problem].
   function change(working, run, settle, done) {
     const ticket = ++generation;
     busy = true; controls();
@@ -272,7 +316,8 @@ export function albumsPanel(host, { service, say = () => {}, context = {}, media
     run(signal()).then((answer) => {
       if (ticket !== generation || !current()) return;
       busy = false; settle(answer); render();
-      say(done, false, true);
+      const [message, failed] = typeof done === "function" ? done(answer) : [done, false];
+      say(message, failed, true);
     }, (error) => {
       if (ticket !== generation || !current()) return;
       busy = false;
@@ -365,8 +410,38 @@ export function albumsPanel(host, { service, say = () => {}, context = {}, media
       return;
     }
     if (form.mode === "new") {
-      change("Creating the album…", (abort) => service.create(typed, { signal: abort }),
-        (created) => { albums = [created, ...(albums || [])]; form = null; }, "The album was created. It is a draft.");
+      // A folder's link, where the form has the field: it is read before anything is created.
+      const drive = driveOn ? fields.namedItem("drive") : null;
+      const folder = drive && drive.value.trim() ? galleryFolder(drive.value) : null;
+      if (folder?.problem) {
+        drive.setAttribute("aria-invalid", "true");
+        say(albumLinkProblem(folder.problem), true);
+        drive.focus();
+        return;
+      }
+      if (!folder) {
+        change("Creating the album…", (abort) => service.create(typed, { signal: abort }),
+          (created) => { albums = [created, ...(albums || [])]; form = null; }, "The album was created. It is a draft.");
+        return;
+      }
+      // The album is created, then its folder's photos are asked for. An album whose folder could
+      // not be asked for is there all the same: its own page takes the link again.
+      change("Creating the album…", async (abort) => {
+        const created = await service.create(typed, { signal: abort });
+        try {
+          await service.requestImport(created.id, folder, { signal: abort });
+          return { created, asked: true };
+        } catch (error) {
+          if (error?.code === "stale_request") throw error;
+          return { created, asked: false };
+        }
+      }, ({ created }) => { albums = [created, ...(albums || [])]; form = null; },
+      ({ created, asked }) => {
+        if (!asked) return ["The album was created, but its folder's photos could not be asked for. Open the album and paste the link there.", true];
+        // The album's own page says how the photos are coming. This page is left: what it says is seen for a moment at most.
+        open(created.id);
+        return ["The album was created. It is a draft.", false];
+      });
     } else {
       const album = find(form.id);
       if (!album?.canEdit) { form = null; render(); return; }

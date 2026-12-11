@@ -637,6 +637,10 @@ window.CALBLUE_ZH = {
     "These photos changed, or are gone. The album is reloaded.": "这些照片有了变化，或者已经不在了。相册已重新载入。",
     "Removing photos is not switched on.": "删除照片的功能没有开启。",
     "We could not confirm the removal. The album is reloaded; check it before trying again.": "没能确认删除结果。相册已重新载入，请核对后再试。",
+    // A Drive folder's link in the form of a new album.
+    "Google Drive folder (optional)": "Google Drive 文件夹（选填）",
+    "Paste the link of a folder that is shared with “Anyone with the link”: its photos are added to the new album in the background.": "粘贴一个已共享给“知道链接的任何人”的文件夹链接，里面的照片会在后台添加到新相册。",
+    "The album was created, but its folder's photos could not be asked for. Open the album and paste the link there.": "相册已创建，但没能提交文件夹照片的导入请求。请打开相册，在那里粘贴链接。",
     // Importing from a shared Google Drive folder, on the album's page.
     "Or add photos from a Google Drive folder": "或者从 Google Drive 文件夹导入",
     "Share the folder with “Anyone with the link” and paste its link. The photos are added in the background, usually within 10 minutes: you can close this page. Photos in folders inside it are not imported.": "先把文件夹共享给“知道链接的任何人”，再把链接粘贴到这里。照片会在后台添加，通常 10 分钟内开始，期间可以关掉这个页面。子文件夹里的照片不会导入。",
