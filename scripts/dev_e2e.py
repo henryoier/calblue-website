@@ -136,6 +136,7 @@ FEATURES = {
     "imports_db": _has("supabase/migrations/0022_gallery_imports.sql"),                   # the database keeps imports from a shared Drive folder (0022)
     "importer": _has("scripts/import_gallery_photos.py"),                                 # ... and the importer puts such a folder's photos into the album
     "imports_page": _has("app/views/album.js", "data-album-drive-form"),               # ... and the album's page takes a folder's link
+    "imports_new_album": _has("app/views/albums.js", "data-album-drive"),               # ... and so does the form of a new album
 }
 # The words of the list's link for someone with no name yet, in Chinese.
 GO_ZH = "报名" if FEATURES["sessions_first"] else "填上你的名字"
@@ -6817,6 +6818,58 @@ def photographers_journey(c):
                                "the Photos page again, with the first album and its three photos", args=(own,))
                     r.step("The album's page: a Drive folder's link is pasted, the page says how the import stands and shows the photos it adds; pasted again; a folder that is not shared; and stopping",
                            m, folder_pasted, full=True)
+
+                if FEATURES["imports_new_album"]:
+                    def album_from_folder():
+                        k = import_kit()
+                        folder = "E2EFOLDER_invented_0005"
+                        drive_folder(folder, "c")
+                        token_set()
+                        m.get(APP + "?lang=en#/photos")
+                        m.wait("return Boolean(document.querySelector('[data-album-action=\"new\"]')) && document.querySelector('[data-albums-body]')?.getAttribute('aria-busy') === 'false'", 30,
+                               "the Photos page with its albums")
+                        time.sleep(1)
+                        m.click('[data-album-action="new"]')
+                        m.wait("return Boolean(document.querySelector('[data-album-form=\"new\"] [name=\"drive\"]'))", 20, "the form of a new album, with the field for a Drive folder")
+                        labels = m.js("return [...document.querySelectorAll('[data-album-form] label')].map((l) => l.textContent.trim()).join(' | ')")
+                        r.note("the form of a new album has: " + labels)
+                        r.check(labels.endswith("Photo credit (optional) | Google Drive folder (optional)"), "the form of a new album should end with the field for a Drive folder")
+                        m.type('[data-album-form] [name="title"]', "Invented from a folder")
+                        m.set_value('[data-album-form] [name="played_on"]', str(day))
+                        m.type('[data-album-form] [name="drive"]', f"https://drive.google.com/drive/folders/{folder}?usp=sharing")
+                        m.js("document.querySelector('[data-album-form]').scrollIntoView({ block: 'start', behavior: 'instant' })")
+                        scroll_settled(m)
+                        m.shot(r.out / "albums-form-drive.png")
+                        m.click('[data-album-form] button[type="submit"]')
+                        where = m.wait("return /^#\\/photos\\/[0-9a-f-]{36}$/.test(location.hash) && Boolean(document.querySelector('[data-album-drive-state]')) ? location.hash : ''", 30,
+                                       "the new album's own page, saying how its photos are coming")
+                        second = where.rsplit("/", 1)[1]
+                        folder_of = c.sql(f"select slug from public.gallery_albums where id = '{second}'")
+                        CARD_JS = ("const card = document.querySelector('[data-album-drive-state]'); return card ? card.dataset.albumDriveState + ': '"
+                                   " + [...card.querySelectorAll('[data-album-drive-line]')].map((p) => p.textContent).join(' / ') : ''")
+                        card = m.js("return (() => {" + CARD_JS + "})()")
+                        title = m.js("return document.querySelector('[data-album-title]').textContent")
+                        held = c.sql(f"select count(*) || ' import, ' || min(status) from public.gallery_imports where album_id = '{second}'")
+                        r.note(f"Create album opens the page of “{title}” (folder {folder_of}), which says: {card}; in the database: {held}")
+                        r.check(title == "Invented from a folder" and card == "queued: Import from Google Drive: waiting to start. It usually starts within 10 minutes." and held == "1 import, queued",
+                                "creating an album with a folder's link should create it, ask for the folder's photos, and open the album's page")
+                        code, _ = importer()
+                        m.js("document.querySelector('[data-album-action=\"drive-refresh\"]')?.click()")
+                        card = m.wait("const text = (() => {" + CARD_JS + "})(); return text.startsWith('done:') && document.querySelectorAll('[data-album-photos] [data-photo]').length === 3 ? text : ''",
+                                      30, "the new album with its three photos")
+                        r.note("the importer runs; after Refresh the page says: " + card + "; photos on the page: 3")
+                        r.check(code == 0 and card == "done: Import from Google Drive: done. Photos added: 3. / Not added: 3.", "the new album should have the folder's three photos")
+                        m.wait("return [...document.querySelectorAll('[data-album-photos] img')].every((i) => i.complete && i.naturalWidth > 0)", 30, "the three photos drawn from the bucket")
+                        m.js("window.scrollTo({ top: 0, behavior: 'instant' })")
+                        scroll_settled(m)
+                        m.shot(r.out / "album-from-drive.png")
+                        quiet_output()
+                        tidy(second, folder_of)
+                        m.get(APP + "?lang=en#/photos")
+                        m.wait("return document.querySelector(arguments[0] + ' [data-album-count]')?.textContent === '3 photos'", 30,
+                               "the Photos page again, with the first album and its three photos", args=(own,))
+                    r.step("New album with a Drive folder's link: the album is created, its page opens and says the photos are coming, and the importer brings them",
+                           m, album_from_folder, full=True)
 
             def album_in_chinese():
                 m.get(APP + "?lang=zh#/photos/" + uploaded["id"])
