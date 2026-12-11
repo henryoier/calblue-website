@@ -14,11 +14,15 @@ its albums from the database.
 
 ## The switch
 
-`PHOTOGRAPHERS_ENABLED` in `config.js` is **`false`**. The pages below are built and tested, and
-are not shown: until a photographer has something to do, asking for the role would get a member
-nothing. Switching it on shows the pages; the database has the role either way
-([migration 0018](../supabase/0018-photographers.md)). The pages belong to the session screens
-and need them on.
+`PHOTOGRAPHERS_ENABLED` in `config.js` is **`true`** since December 11, 2026: the pages below are
+shown. Switched off, there is no page at their addresses, no entry in the menu and no link to
+them; the database has the role either way ([migration 0018](../supabase/0018-photographers.md)).
+The pages belong to the session screens and need them on.
+
+Uploading has a switch of its own in the database: without the row of `gallery_storage` and the
+key in the project's Vault, an album's page says "Uploading is not switched on yet"
+([migration 0020](../supabase/0020-gallery-uploads.md), section 4). Production has both since
+December 11, 2026.
 
 ## The role
 

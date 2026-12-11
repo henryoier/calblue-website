@@ -52,12 +52,14 @@ export const PROFILE_REQUIRED_ENABLED = true;
 // name only where a session has a team of another club, and only for such a team. Off, a typed
 // name joins any list, as before. The database follows with a migration of its own.
 export const ACCOUNT_LISTS_ENABLED = true;
-// Photographers (migration 0018): the Photos page, where a member asks to be a photographer and
-// sees where they stand, and the admins' Photographers page, where a request is answered and
-// the role is given or taken away. Off until a photographer has something to do: creating albums
-// and uploading photos are being built, and until then the pages would offer a role that does
-// nothing. The database has the role and its functions either way.
-export const PHOTOGRAPHERS_ENABLED = false;
+// Photographers (migrations 0018 to 0021): the Photos page, where a member asks to be a
+// photographer, and where a photographer creates albums, uploads photos from the browser, chooses
+// a cover and publishes; and the admins' Photographers page, where a request is answered and the
+// role is given or taken away (app/photos.md). On since December 11, 2026: the production project
+// has the four migrations and the media bucket's address and key, and the bucket takes uploads
+// from the site. Uploading can be switched off at once without this switch: delete the row of
+// gallery_storage (supabase/0020-gallery-uploads.md, section 4).
+export const PHOTOGRAPHERS_ENABLED = true;
 // Where the gallery's photos are served from: the club's media bucket, as the public site reads
 // it (media-config.js). The Photos page draws an album's cover from here.
 export const MEDIA_BASE_URL = "https://pub-b8191960f89b4ae5905ae36de27a508e.r2.dev";
