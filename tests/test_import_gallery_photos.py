@@ -327,6 +327,89 @@ class DriveTest(unittest.TestCase):
         self.assertIsNone(drive.download({"id": "FILE_dddddddddd04"}, 100), "empty")
 
 
+    def test_a_file_that_is_not_handed_over_for_a_passing_reason_is_told_apart_from_one_that_cannot_be_read(self):
+        item = lambda size=None: {"id": "FILE_aaaaaaaaaa01", "resource_key": None, "size": size}
+        refusal = lambda reason, domain="usageLimits": {"error": {"code": 403, "message": "invented", "errors": [{"domain": domain, "reason": reason}]}}
+        for status, body, busy in (
+                (0, b"", True), (408, b"", True), (429, b"", True), (500, b"", True), (502, b"", True), (503, b"", True), (504, b"", True),
+                (403, refusal("userRateLimitExceeded"), True), (403, refusal("rateLimitExceeded"), True), (403, refusal("downloadQuotaExceeded"), True),
+                (403, refusal("dailyLimitExceeded"), True), (403, b"<html>Our systems have detected unusual traffic</html>", True), (403, b"", True),
+                (403, refusal("cannotDownloadFile", "global"), False), (403, refusal("insufficientFilePermissions", "global"), False),
+                # The API not being switched on is no passing reason, though its domain is named after limits.
+                (403, refusal("accessNotConfigured"), False),
+                (404, b"", False), (400, b"", False), (401, b"", False), (410, b"", False)):
+            drive, wire = self.drive([("GET", r"/files/FILE_aaaaaaaaaa01\?", status, body)])
+            if busy:
+                with self.assertRaises(importer.Busy, msg=f"{status} {body!r:.60}") as raised:
+                    drive.download(item(), 100)
+                self.assertEqual(raised.exception.status, status)
+            else:
+                self.assertIsNone(drive.download(item(), 100), f"{status} {body!r:.60}")
+            self.assertEqual(len(wire.asked), 1, "a download asks once: the import decides about asking again")
+        # An answer that broke off: fewer bytes than Drive says the file has. It is not taken for the file.
+        drive, _ = self.drive([("GET", r"/files/FILE_aaaaaaaaaa01\?", 200, b"x" * 60)])
+        with self.assertRaises(importer.Busy) as raised:
+            drive.download(item(100), 100)
+        self.assertEqual(raised.exception.status, 0)
+        self.assertEqual(drive.download(item(60), 100), b"x" * 60)
+        self.assertEqual(drive.download(item(), 100), b"x" * 60, "a file whose size Drive did not say")
+        self.assertIs(drive.closed, False)
+
+    def test_a_refusal_that_is_about_a_limit(self):
+        said = lambda *reasons: json.dumps({"error": {"errors": [{"reason": reason, "domain": "usageLimits"} for reason in reasons]}}).encode()
+        for body, limited in ((said("rateLimitExceeded"), True), (said("userRateLimitExceeded"), True), (said("sharingRateLimitExceeded"), True),
+                              (said("downloadQuotaExceeded"), True), (said("quotaExceeded"), True), (said("forbidden", "dailyLimitExceeded"), True),
+                              (said("forbidden"), False), (said("cannotDownloadFile"), False), (said("accessNotConfigured"), False), (said(), False),
+                              (b'{"error": {"message": "invented"}}', False), (b'{"error": "text"}', True), (b"[]", True), (b"not JSON", True), (b"", True)):
+            self.assertIs(importer.limited(body), limited, body[:70])
+
+
+class FetchTest(unittest.TestCase):
+    class Answer:
+        status = 200
+
+        def __init__(self, data, step):
+            self.data, self.step, self.reads = data, step, []
+
+        def read(self, amount=None):
+            size = self.step if amount is None else min(self.step, amount)
+            self.reads.append(amount)
+            piece, self.data = self.data[:size], self.data[size:]
+            return piece
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+    def fetched(self, answer, tick, **options):
+        ticks = iter(range(0, 10 ** 9, tick))
+        with mock.patch.object(importer.urllib.request, "urlopen", lambda request, timeout: answer):
+            return importer.fetch("GET", "https://drive.invalid/v3/files/FILE_aaaaaaaaaa01", clock=lambda: next(ticks), **options)
+
+    def test_an_answer_is_read_whole_and_with_a_limit_one_byte_more_than_the_limit(self):
+        self.assertEqual(self.fetched(self.Answer(b"abcdefghij", 3), 1, timeout=120), (200, b"abcdefghij"))
+        answer = self.Answer(b"x" * 100, 10)
+        self.assertEqual(self.fetched(answer, 1, timeout=120, most=24), (200, b"x" * 25))
+        self.assertEqual(answer.reads, [25, 15, 5], "never more is asked for than the limit and one byte")
+        self.assertEqual(self.fetched(self.Answer(b"", 10), 1, timeout=120, most=24), (200, b""))
+
+    def test_an_answer_that_only_trickles_in_is_given_up_when_its_time_is_over(self):
+        # Ten bytes for every fifty seconds of the clock: after 120 seconds it is given up, with nothing of it.
+        answer = self.Answer(b"x" * 1000, 10)
+        self.assertEqual(self.fetched(answer, 50, timeout=120, most=5000), (0, b""))
+        self.assertLessEqual(len(answer.reads), 3)
+        self.assertEqual(self.fetched(self.Answer(b"x" * 1000, 10), 50, timeout=120), (0, b""), "without a limit too")
+
+    def test_what_goes_wrong_on_the_way_is_no_answer_and_raises_nothing(self):
+        def broken(request, timeout):
+            raise ConnectionResetError("invented")
+
+        with mock.patch.object(importer.urllib.request, "urlopen", broken):
+            self.assertEqual(importer.fetch("GET", "https://drive.invalid/v3/files/FILE_aaaaaaaaaa01"), (0, b""))
+
+
 class DatabaseTest(unittest.TestCase):
     def test_the_importers_calls_carry_its_token_and_the_visitors_key(self):
         wire = Wire([("POST", r"/rest/v1/rpc/claim_gallery_import$", 200, b"null"), ("POST", r"/rpc/gallery_import_waiting$", 200, b"true"),
@@ -441,8 +524,13 @@ class FakeDatabase:
 
 
 class FakeDrive:
-    def __init__(self, entries, problem=None, unreadable=()):
+    """`busy`: for a file, the statuses with which it is not handed over before it is. `closes_after`: how many
+    answers about files it gives before it hands nothing over any more, with the status `closed_with`."""
+
+    def __init__(self, entries, problem=None, unreadable=(), busy=None, closes_after=None, closed_with=429):
         self.entries, self.problem, self.unreadable, self.asked, self.read = entries, problem, set(unreadable), [], []
+        self.busy = {identifier: list(statuses) for identifier, statuses in (busy or {}).items()}
+        self.closes_after, self.closed_with, self.handed, self.closed = closes_after, closed_with, 0, False
 
     def files(self, folder, resource_key=None):
         self.asked.append((folder, resource_key))
@@ -452,6 +540,11 @@ class FakeDrive:
 
     def download(self, item, most):
         self.read.append(item["id"])
+        if self.closes_after is not None and self.handed >= self.closes_after:
+            raise importer.Busy(self.closed_with)
+        if self.busy.get(item["id"]):
+            raise importer.Busy(self.busy[item["id"]].pop(0))
+        self.handed += 1
         return None if item["id"] in self.unreadable else f"BYTES-OF-{item['id']}".encode()
 
 
@@ -480,7 +573,149 @@ class ImportTest(unittest.TestCase):
             return not any(mark in link for mark in fails)
 
         options.setdefault("prepare", made_ready)
-        return importer.run_import(job, database, drive, put=put, log=self.lines.append, sleep=no_sleep, **options)
+        self.sleeps = []
+        return importer.run_import(job, database, drive, put=put, log=self.lines.append, sleep=self.sleeps.append, **options)
+
+    PHOTOS = [entry(f"FILE_img{index:07d}", f"IMG_{index}.jpg") for index in range(1, 11)]
+
+    def names_nothing(self):
+        printed = "\n".join(self.lines)
+        for secret in ("IMG_", "FILE_", "FOLDER_", "0-KEY", "bucket.invalid", "http", JOB["import"], "invented-album"):
+            self.assertNotIn(secret, printed, secret)
+
+    def test_a_file_that_drive_does_not_hand_over_at_first_is_asked_for_again_and_keeps_its_place(self):
+        drive = FakeDrive(self.PHOTOS[:5], busy={"FILE_img0000002": [429, 503]})
+        database = FakeDatabase()
+        self.assertEqual(self.run_import(database, drive), "done")
+        self.assertEqual(self.sleeps, [5, 30], "it waits five seconds, then thirty")
+        self.assertEqual(drive.read, ["FILE_img0000001", "FILE_img0000002", "FILE_img0000002", "FILE_img0000002", "FILE_img0000003", "FILE_img0000004", "FILE_img0000005"])
+        # The photos have their numbers in the order of their names: the file that was waited for is not behind the others.
+        self.assertEqual(database.shown, {7: "FILE_img0000001", 8: "FILE_img0000002", 9: "FILE_img0000003", 10: "FILE_img0000004", 11: "FILE_img0000005"})
+        result = database.named("finish_gallery_import")[0]["p_result"]
+        self.assertEqual((result["status"], result["found"], result["already"], result["skipped"], result["notes"]), ("done", 5, 0, 0, []))
+        # The database hears of the import before each wait, so that it is not taken for one that was given up.
+        self.assertEqual(len(database.named("progress_gallery_import")), 3)
+        self.assertIn("import: Drive did not hand a file over (HTTP 429); it is asked again in 5 s", self.lines)
+        self.assertIn("import: Drive did not hand a file over (HTTP 503); it is asked again in 30 s", self.lines)
+        self.assertIs(drive.closed, False)
+        self.names_nothing()
+
+    def test_a_file_that_is_never_handed_over_while_another_is_is_passed_over_and_the_other_is_not_read_twice(self):
+        drive = FakeDrive(self.PHOTOS[:5], busy={"FILE_img0000002": [500] * 5})
+        database = FakeDatabase()
+        self.assertEqual(self.run_import(database, drive), "done")
+        self.assertEqual(self.sleeps, [5, 30, 90])
+        # Four times; then the next file, to see whether Drive hands files over at all; then a last time.
+        self.assertEqual(drive.read, ["FILE_img0000001"] + ["FILE_img0000002"] * 4 + ["FILE_img0000003", "FILE_img0000002", "FILE_img0000004", "FILE_img0000005"])
+        self.assertEqual(database.shown, {7: "FILE_img0000001", 8: "FILE_img0000003", 9: "FILE_img0000004", 10: "FILE_img0000005"})
+        result = database.named("finish_gallery_import")[0]["p_result"]
+        self.assertEqual((result["status"], result["found"], result["skipped"], result["notes"]), ("done", 5, 1, [{"name": "IMG_2.jpg", "reason": "cannot_read"}]))
+        self.assertIn("import: one file is not handed over while another is (HTTP 500); it is passed over", self.lines)
+        self.assertIs(drive.closed, False)
+        self.names_nothing()
+        # The same when the file is the folder's last new one: a file the album holds is asked for instead.
+        drive = FakeDrive(self.PHOTOS[:2], busy={"FILE_img0000002": [500] * 5})
+        database = FakeDatabase()
+        self.assertEqual(self.run_import(database, drive, {**JOB, "files": ["FILE_img0000001"], "added": 0}), "done")
+        self.assertEqual(drive.read, ["FILE_img0000002"] * 4 + ["FILE_img0000001", "FILE_img0000002"])
+        self.assertEqual(database.shown, {}, "what the album holds is not added again")
+        result = database.named("finish_gallery_import")[0]["p_result"]
+        self.assertEqual((result["found"], result["already"], result["skipped"]), (2, 1, 1))
+        # And when the last try is answered: the file is added.
+        drive = FakeDrive(self.PHOTOS[:3], busy={"FILE_img0000002": [500] * 4})
+        database = FakeDatabase()
+        self.assertEqual(self.run_import(database, drive), "done")
+        self.assertEqual(database.shown, {7: "FILE_img0000001", 8: "FILE_img0000002", 9: "FILE_img0000003"})
+
+    def test_a_file_that_drive_refuses_because_it_limits_the_machine_is_never_passed_over_though_others_would_be_handed_over(self):
+        # As measured: a machine that is turned away is refused most files, and now and then one is let through.
+        for status in (403, 429):
+            drive = FakeDrive(self.PHOTOS[:5], busy={"FILE_img0000002": [status] * 9})
+            database = FakeDatabase()
+            self.assertEqual(self.run_import(database, drive), "closed", status)
+            self.assertEqual(drive.read, ["FILE_img0000001"] + ["FILE_img0000002"] * 4, "no other file is asked for")
+            self.assertEqual(database.shown, {7: "FILE_img0000001"}, "what was ready is put")
+            self.assertEqual(database.named("finish_gallery_import"), [])
+            self.assertNotIn("passed over", "\n".join(self.lines))
+            self.assertEqual(self.lines[-1], f"import: Drive is closed to this run for now (HTTP {status}); a later run goes on")
+            self.assertIs(drive.closed, True)
+
+    def test_when_drive_closes_in_the_middle_what_is_ready_is_put_and_a_later_run_goes_on_in_order(self):
+        # Five files are handed over; from the sixth on, nothing.
+        drive = FakeDrive(self.PHOTOS, closes_after=5)
+        database = FakeDatabase()
+        self.assertEqual(self.run_import(database, drive), "closed")
+        self.assertEqual(self.sleeps, [5, 30, 90])
+        # The sixth file four times. No other file is asked for: where Drive limits what a machine reads, one file tells nothing about another.
+        self.assertEqual(drive.read[5:], ["FILE_img0000006"] * 4)
+        self.assertEqual(database.shown, {7 + index: f"FILE_img{index + 1:07d}" for index in range(5)}, "the fifth photo, which was ready, is put")
+        self.assertEqual(database.pending, {})
+        self.assertEqual(database.named("finish_gallery_import"), [], "the import is not ended: it is left as it is")
+        self.assertEqual(self.lines[-1], "import: Drive is closed to this run for now (HTTP 429); a later run goes on")
+        self.assertNotIn("passed over", "\n".join(self.lines))
+        self.assertIs(drive.closed, True)
+        self.names_nothing()
+        # A later run takes the import up: the database names what the album holds, and how many of them this import added.
+        later = FakeDrive(self.PHOTOS)
+        job = {**JOB, "files": ["FILE_held000001", *database.shown.values()], "added": 5}
+        self.assertEqual(self.run_import(database, later, job), "done")
+        self.assertEqual(later.read, [f"FILE_img{index:07d}" for index in range(6, 11)], "what was added is not read again")
+        self.assertEqual(database.shown, {6 + index: f"FILE_img{index:07d}" for index in range(1, 11)}, "the ten photos, in the order of their names")
+        # What the import itself added is not counted as what the album held before it.
+        self.assertEqual(database.named("progress_gallery_import")[-1], {"p_import": JOB["import"], "p_found": 10, "p_already": 0})
+        result = database.named("finish_gallery_import")[0]["p_result"]
+        self.assertEqual((result["status"], result["found"], result["already"], result["skipped"]), ("done", 10, 0, 0))
+        self.assertEqual(database.added, 10)
+
+    def test_a_run_that_drive_hands_nothing_ends_the_import_with_the_reason(self):
+        for status, asked in ((429, ["FILE_img0000001"] * 4), (403, ["FILE_img0000001"] * 4),
+                              # Not reached at all: the next file is asked for too, to tell one file's trouble from Drive's.
+                              (0, ["FILE_img0000001"] * 4 + ["FILE_img0000002"]), (503, ["FILE_img0000001"] * 4 + ["FILE_img0000002"])):
+            drive = FakeDrive(self.PHOTOS[:3], closes_after=0, closed_with=status)
+            database = FakeDatabase()
+            self.assertEqual(self.run_import(database, drive), "failed")
+            self.assertEqual(drive.read, asked, status)
+            self.assertEqual(database.named("finish_gallery_import"), [{"p_import": JOB["import"], "p_result": {
+                "status": "failed", "found": 3, "already": 0, "skipped": 0, "problem": "drive_unreachable", "notes": []}}])
+            self.assertEqual(database.shown, {})
+            self.assertEqual(self.lines[-1], f"import: Drive handed nothing over to this run (HTTP {status})")
+            self.assertIs(drive.closed, True, "this run takes no further import")
+        # An import that an earlier run had added to: what it added stays, and is not counted as held before.
+        drive = FakeDrive(self.PHOTOS[:3], closes_after=0)
+        database = FakeDatabase()
+        self.assertEqual(self.run_import(database, drive, {**JOB, "files": ["FILE_img0000001"], "added": 1}), "failed")
+        result = database.named("finish_gallery_import")[0]["p_result"]
+        self.assertEqual((result["found"], result["already"], result["problem"]), (3, 0, "drive_unreachable"))
+        # A folder whose one new file is not handed over, with nothing else to ask for.
+        drive = FakeDrive(self.PHOTOS[:1], busy={"FILE_img0000001": [503] * 9})
+        database = FakeDatabase()
+        self.assertEqual(self.run_import(database, drive, {**JOB, "files": []}), "failed")
+        self.assertEqual(drive.read, ["FILE_img0000001"] * 4)
+        self.assertEqual(database.named("finish_gallery_import")[0]["p_result"]["problem"], "drive_unreachable")
+
+    def test_an_import_that_is_stopped_while_a_file_is_waited_for_is_given_up_at_once(self):
+        database = FakeDatabase()
+
+        def stop_at_the_second_word(name, **arguments):
+            if name == "progress_gallery_import" and len(database.named(name)) == 1:
+                database.status = "stopped"
+            return FakeDatabase.call(database, name, **arguments)
+
+        database.call = stop_at_the_second_word
+        drive = FakeDrive(self.PHOTOS[:3], busy={"FILE_img0000001": [429] * 9})
+        self.assertEqual(self.run_import(database, drive), "stopped")
+        self.assertEqual((drive.read, self.sleeps), (["FILE_img0000001"], []), "it does not wait for a file of an import that is over")
+        self.assertEqual(database.named("finish_gallery_import"), [])
+
+    def test_the_waits_can_be_other_ones(self):
+        drive = FakeDrive(self.PHOTOS[:2], busy={"FILE_img0000001": [429, 429]})
+        self.assertEqual(self.run_import(FakeDatabase(), drive, pauses=(0.5, 1.5)), "done")
+        self.assertEqual(self.sleeps, [0.5, 1.5])
+        self.assertIn("import: Drive did not hand a file over (HTTP 429); it is asked again in 0.5 s", self.lines)
+        # Without waits a file is asked for once.
+        drive = FakeDrive(self.PHOTOS[:2], closes_after=0)
+        self.assertEqual(self.run_import(FakeDatabase(), drive, pauses=()), "failed")
+        self.assertEqual((drive.read, self.sleeps), (["FILE_img0000001"], []))
 
     def test_a_folders_new_photos_are_added_in_the_order_of_their_names_four_at_a_time(self):
         drive = FakeDrive([entry("FILE_img0000010", "IMG_10.jpg"), entry("FILE_img0000002", "IMG_2.jpg", size=None), entry("FILE_held000001", "IMG_1.jpg"),
@@ -671,6 +906,51 @@ class MainTest(unittest.TestCase):
         printed = "\n".join(lines)
         for word in ("INVENTED_FILE", "invented-name", "E2EFOLDER", "invented-token", "invented-key", "Traceback"):
             self.assertNotIn(word, printed)
+
+    def test_once_drive_is_closed_to_a_run_it_takes_no_further_import(self):
+        asked = []
+
+        class Queue:
+            def __init__(self, *_):
+                self.jobs = [{"import": f"c04c0000-0000-4000-8000-00000000000{index}", "folder": "FOLDER_invented_0001", "resource_key": None, "files": []}
+                             for index in (2, 1)]
+
+            def call(self, name, **_):
+                asked.append(name)
+                return self.jobs.pop() if name == "claim_gallery_import" and self.jobs else None
+
+        taken = []
+
+        def closes(job, database, drive, **options):
+            taken.append((job["import"], options["pauses"]))
+            drive.closed = True
+            return "closed"
+
+        lines = []
+        with mock.patch.dict(sys.modules, {"PIL": types.ModuleType("PIL")}), mock.patch.object(importer, "heic", lambda: False), \
+                mock.patch.object(importer, "Database", Queue), mock.patch.object(importer, "Drive", lambda *_: types.SimpleNamespace(closed=False)), \
+                mock.patch.object(importer, "run_import", closes):
+            code = importer.main(["--database", "https://database.invalid", "--database-key", "invented-public-key", "--pauses", "1,2.5"],
+                                 {"GALLERY_IMPORT_TOKEN": "invented-token", "GOOGLE_DRIVE_API_KEY": "invented-key"}, lines.append)
+        self.assertEqual(code, 0)
+        self.assertEqual(taken, [("c04c0000-0000-4000-8000-000000000001", (1.0, 2.5))], "one import, with the waits that were named")
+        self.assertEqual(asked, ["claim_gallery_import"], "the second import is left for a later run")
+        self.assertEqual(lines[-3:], ["import_gallery_photos: import 1 ended as closed", "import_gallery_photos: Drive is closed to this run; it takes no further import",
+                                      "import_gallery_photos: 1 import(s) taken"])
+
+    def test_the_waits_are_five_thirty_and_ninety_seconds_and_other_ones_must_be_sensible(self):
+        self.assertEqual(importer.BUSY_PAUSES, (5, 30, 90))
+        self.assertEqual(importer.DOWNLOAD_SECONDS, 240)
+        for bad in ("1,2,3,4,5,6,7", "-1", "601", "soon"):
+            lines = []
+            self.assertEqual(importer.main(["--database", "https://database.invalid", "--database-key", "invented-public-key", "--pauses", bad], {}, lines.append), 1, bad)
+            self.assertTrue(lines and lines[0].startswith("import_gallery_photos: "), bad)
+
+    def test_what_it_prints_is_written_at_once(self):
+        with mock.patch("builtins.print") as printed:
+            importer.say("import: 4 added so far")
+        printed.assert_called_once_with("import: 4 added so far", flush=True)
+        self.assertIs(importer.main.__defaults__[-1], importer.say)
 
     def test_a_tree_without_the_apps_configuration_says_so(self):
         code, lines = self.run_main(["--root", str(ROOT / "tests"), "--waiting"], {})

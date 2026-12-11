@@ -24,6 +24,14 @@ It holds two secrets, both read from the environment and never printed:
 It holds no account and not the bucket's key. Its output is public (the log of a workflow run):
 it prints counts and reasons, and no folder, no file name, no link.
 
+Drive does not always hand a file over. Read with an API key alone, a machine that has read
+files for about three minutes is turned away for longer than six (measured 2026-12-11: seven
+runs of seven, HTTP 403 with a page for people). A file that is not handed over for a reason
+that passes is asked for again, and is not passed over as unreadable. When Drive stays closed to
+a run, what is ready is put and the import is left as it is: a later run goes on where this one
+stopped, so the photos keep the order of their names. A run that Drive hands nothing at all ends
+the import as failed, with the reason; asking for the folder again goes on where it stopped.
+
     python3 scripts/import_gallery_photos.py             take every import that waits
     python3 scripts/import_gallery_photos.py --waiting   print waiting=true or waiting=false
 
@@ -57,6 +65,8 @@ BATCH = 4            # photos made ready before numbers are asked for
 MOST_FILES = 5000    # of one folder
 MOST_NOTES = 50      # files named to the photographer as not added
 WORD_EVERY = 90      # seconds: the database hears of an import at work at least this often
+BUSY_PAUSES = (5, 30, 90)   # seconds before a file that Drive did not hand over is asked for again
+DOWNLOAD_SECONDS = 240      # one file's bytes are waited for this long, and no longer
 PHOTO_NAMES = (".jpg", ".jpeg", ".png", ".heic", ".heif", ".webp")
 IDENTIFIER = re.compile(r"^[A-Za-z0-9_-]{10,100}$")
 RESOURCE_KEY = re.compile(r"^[A-Za-z0-9_-]{1,100}$")
@@ -80,6 +90,15 @@ class Skip(Exception):
     def __init__(self, code: str):
         super().__init__(code)
         self.code = code
+
+
+class Busy(Exception):
+    """Drive did not hand a file over, for a reason that passes: it was not reached, was busy, or
+    limits how much is read. `status` is the HTTP status, or 0 when no whole answer came in time."""
+
+    def __init__(self, status: int):
+        super().__init__(str(status))
+        self.status = status
 
 
 class Refused(Exception):
@@ -275,13 +294,26 @@ def api(root: Path) -> tuple[str, str]:
 
 # ---- Requests ---------------------------------------------------------------------------------
 
-def fetch(method: str, url: str, headers: dict | None = None, body: bytes | None = None, timeout: int = 60, most: int | None = None):
-    """One request: (status, body). Status 0 when the other side was not reached. It never raises
-    and never prints. With `most`, at most one byte more than that is read."""
+def fetch(method: str, url: str, headers: dict | None = None, body: bytes | None = None, timeout: int = 60, most: int | None = None,
+          clock=time.monotonic):
+    """One request: (status, body). Status 0 when the other side was not reached, or its answer
+    was not whole within `timeout` seconds. It never raises and never prints. With `most`, at
+    most one byte more than that is read."""
     request = urllib.request.Request(url, data=body, method=method, headers={"User-Agent": AGENT, **(headers or {})})
+    late = clock() + timeout
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
-            return response.status, (response.read(most + 1) if most else response.read())
+            # Read piece by piece: an answer that only trickles in is given up when the time is over.
+            pieces, size, limit = [], 0, (most + 1 if most else None)
+            while limit is None or size < limit:
+                if clock() > late:
+                    return 0, b""
+                piece = response.read(1048576 if limit is None else min(1048576, limit - size))
+                if not piece:
+                    break
+                pieces.append(piece)
+                size += len(piece)
+            return response.status, b"".join(pieces)
     except urllib.error.HTTPError as error:
         try:
             return error.code, error.read(65536)
@@ -328,11 +360,23 @@ class Database:
         raise Refused(message if isinstance(message, str) and REFUSAL.match(message) else f"http_{status}")
 
 
+def limited(body: bytes) -> bool:
+    """Whether a refusal (HTTP 403) is about how much is asked, and not about the file: Drive
+    names a limit, a quota or a rate, or the answer is not Drive's own (a page for people)."""
+    said = read_json(body)
+    error = said.get("error") if isinstance(said, dict) else None
+    if not isinstance(error, dict):
+        return True
+    reasons = [str(entry.get("reason", "")) for entry in error.get("errors") or [] if isinstance(entry, dict)]
+    return any(re.search(r"limit|quota|rate", reason, re.I) for reason in reasons)
+
+
 class Drive:
     """Google Drive, read with an API key: what is shared with "Anyone with the link"."""
 
     def __init__(self, key: str, base: str = DRIVE, fetch=fetch, sleep=time.sleep):
         self.key, self.base, self.fetch, self.sleep = key, base.rstrip("/"), fetch, sleep
+        self.closed = False     # set when it stopped handing files over to this run
 
     def _get(self, path: str, query: dict, resource_keys=None, timeout: int = 60, most: int | None = None):
         url = f"{self.base}{path}?{urllib.parse.urlencode({**query, 'key': self.key})}"
@@ -383,10 +427,19 @@ class Drive:
         return found[:MOST_FILES]
 
     def download(self, item: dict, most: int) -> bytes | None:
-        """A file's bytes, or None when it could not be read or is longer than `most`."""
-        keys = [(item["id"], item["resource_key"])] if item.get("resource_key") else None
-        status, body = self._get(f"/files/{item['id']}", {"alt": "media", "supportsAllDrives": "true"}, keys, 300, most)
-        return body if status == 200 and 0 < len(body) <= most else None
+        """A file's bytes. None when the file cannot be read as it is: it is gone, it may not be
+        downloaded, it is empty or longer than `most`. Raises Busy when Drive did not hand it
+        over for a reason that passes. It asks once: whoever calls decides about asking again."""
+        url = f"{self.base}/files/{item['id']}?{urllib.parse.urlencode({'alt': 'media', 'supportsAllDrives': 'true', 'key': self.key})}"
+        headers = {"X-Goog-Drive-Resource-Keys": f"{item['id']}/{item['resource_key']}"} if item.get("resource_key") else {}
+        status, body = self.fetch("GET", url, headers, None, DOWNLOAD_SECONDS, most)
+        if status == 200:
+            if isinstance(item.get("size"), int) and item["size"] <= most and len(body) != item["size"]:
+                raise Busy(0)      # not the whole file: the answer broke off
+            return body if 0 < len(body) <= most else None
+        if status in (0, 408, 429) or status >= 500 or (status == 403 and limited(body)):
+            raise Busy(status)
+        return None
 
 
 def put(link: str, data: bytes, fetch=fetch, sleep=time.sleep) -> bool:
@@ -471,9 +524,10 @@ def heic() -> bool:
 # ---- One import -------------------------------------------------------------------------------
 
 def run_import(job: dict, database, drive, prepare=prepare, put=put, log=print, clock=time.monotonic, until=None,
-               batch: int = BATCH, sleep=time.sleep) -> str:
+               batch: int = BATCH, sleep=time.sleep, pauses=BUSY_PAUSES) -> str:
     """Work one import that was taken. How it ended: "done", "failed", "stopped" (or another state
-    the database names), or "left": the time ran out, or another run has it."""
+    the database names); "left": the time ran out, or another run has it; or "closed": Drive
+    stopped handing files over to this run, and a later run goes on."""
     number = job["import"]
     held = set(job.get("files") or [])
 
@@ -491,7 +545,9 @@ def run_import(job: dict, database, drive, prepare=prepare, put=put, log=print, 
     files.sort(key=lambda item: (name_order(item["name"]), item["id"]))
     found = len(files)
     waiting = [item for item in files if item["id"] not in held]
-    already = found - len(waiting)
+    # What the album held before this import began: an import that an earlier run left has added some of the folder's files itself.
+    before = job.get("added")
+    already = max(0, found - len(waiting) - (before if isinstance(before, int) and before > 0 else 0))
     skipped, notes, ready = 0, [], []
     last_word = clock()
 
@@ -553,11 +609,18 @@ def run_import(job: dict, database, drive, prepare=prepare, put=put, log=print, 
             log(f"import: {answer.get('added') if isinstance(answer, dict) else '?'} added so far")
         return stands
 
+    def wanted(item: dict) -> bool:
+        """Whether a file is one the importer would read."""
+        return item["mime"] != FOLDER and looks_like_photo(item) and not (item["size"] is not None and item["size"] > LIMITS["full"] * 2)
+
     stands = word()
     if stands != "running":
         return stands
     log(f"import: {found} entries in the folder, {already} already in the album")
-    for item in waiting:
+    most = LIMITS["full"] * 2
+    handed = 0      # answers Drive gave this run about a file: its bytes, or that it cannot be read as it is
+    ahead = {}      # a file that was read before its turn, to see whether Drive hands files over at all
+    for position, item in enumerate(waiting):
         if until is not None and clock() > until:
             stands = store()
             log("import: out of time; a later run takes it up again")
@@ -572,10 +635,65 @@ def run_import(job: dict, database, drive, prepare=prepare, put=put, log=print, 
         if not looks_like_photo(item):
             skip(item, "not_a_photo")
             continue
-        if item["size"] is not None and item["size"] > LIMITS["full"] * 2:
+        if item["size"] is not None and item["size"] > most:
             skip(item, "too_large")
             continue
-        data = drive.download(item, LIMITS["full"] * 2)
+        closed = None       # the status with which Drive did not hand this file over
+        if item["id"] in ahead:
+            data = ahead.pop(item["id"])
+        else:
+            # A file that is not handed over for a passing reason is asked for again. The database hears of the import meanwhile.
+            for pause in (*pauses, None):
+                try:
+                    data, closed = drive.download(item, most), None
+                    handed += 1
+                    break
+                except Busy as busy:
+                    closed = busy.status
+                    if pause is None:
+                        break
+                    log(f"import: Drive did not hand a file over (HTTP {closed}); it is asked again in {pause:g} s")
+                    stands = word()
+                    if stands != "running":
+                        return stands
+                    sleep(pause)
+        if closed is not None:
+            # Drive limits how much this machine reads (403, 429): it then refuses most files and now and then lets one
+            # through, so no file tells anything about another. The run is over.
+            # Otherwise: is it this file, or all of Drive? Another file tells: the next one that waits, or else one the album holds.
+            limits = closed in (403, 429)
+            later = None if limits else next((other for other in waiting[position + 1:] if wanted(other) and other["id"] not in ahead), None)
+            other = None if limits else later or next((other for other in files if other["id"] != item["id"] and wanted(other)), None)
+            answers = False
+            if other is not None:
+                try:
+                    read = drive.download(other, most)
+                    answers = True
+                    handed += 1
+                    if later is not None:
+                        ahead[other["id"]] = read      # it is not read again when its turn comes
+                except Busy as busy:
+                    closed = busy.status
+            if answers:
+                # Drive hands files over: this one is asked for a last time.
+                try:
+                    data, closed = drive.download(item, most), None
+                    handed += 1
+                except Busy as busy:
+                    log(f"import: one file is not handed over while another is (HTTP {busy.status}); it is passed over")
+                    skip(item, "cannot_read")
+                    continue
+            else:
+                drive.closed = True     # to this run: no further import is taken by it
+                stands = store()
+                if stands != "running":
+                    return stands
+                if handed:
+                    log(f"import: Drive is closed to this run for now (HTTP {closed}); a later run goes on")
+                    return "closed"
+                # Nothing at all: the import ends, and says why. Asking for the folder again goes on where it stopped.
+                log(f"import: Drive handed nothing over to this run (HTTP {closed})")
+                return finish("failed", found, already, skipped, "drive_unreachable", notes)
         if data is None:
             skip(item, "cannot_read")
             continue
@@ -607,7 +725,12 @@ def _where(error: BaseException) -> int:
     return line
 
 
-def main(argv=None, environ=None, log=print) -> int:
+def say(line: str) -> None:
+    """A line of output, written at once: a run's log shows where a long import is."""
+    print(line, flush=True)
+
+
+def main(argv=None, environ=None, log=say) -> int:
     parser = argparse.ArgumentParser(description="Put the photos of shared Google Drive folders into gallery albums.")
     parser.add_argument("--waiting", action="store_true", help="print waiting=true or waiting=false, and do nothing else")
     parser.add_argument("--root", type=Path, default=ROOT, help="the site's files (the database's address is read from app/config.js)")
@@ -615,9 +738,14 @@ def main(argv=None, environ=None, log=print) -> int:
     parser.add_argument("--database-key", help="that database's public key")
     parser.add_argument("--drive", default=DRIVE, help="another address for the Drive API (a stand-in, in tests)")
     parser.add_argument("--minutes", type=float, default=240, help="stop taking photos after this long; a later run goes on")
+    parser.add_argument("--pauses", default=",".join(str(pause) for pause in BUSY_PAUSES),
+                        help="seconds before a file that Drive did not hand over is asked for again, one after another (shorter in tests)")
     arguments = parser.parse_args(argv)
     environ = os.environ if environ is None else environ
     try:
+        pauses = tuple(float(pause) for pause in arguments.pauses.split(",") if pause.strip())
+        if len(pauses) > 6 or any(not 0 <= pause <= 600 for pause in pauses):
+            raise ValueError("--pauses takes up to six numbers of seconds, each at most 600")
         url, key = (arguments.database, arguments.database_key) if arguments.database and arguments.database_key else api(arguments.root)
     except (OSError, ValueError) as error:
         log(f"import_gallery_photos: {error}")
@@ -649,12 +777,16 @@ def main(argv=None, environ=None, log=print) -> int:
             taken += 1
             log(f"import_gallery_photos: import {taken} taken")
             try:
-                ended = run_import(job, database, drive, log=log, until=until)
+                ended = run_import(job, database, drive, log=log, until=until, pauses=pauses)
             except Refused as refusal:
                 # Left as it is: it is taken up again when the database has not heard of it for ten minutes.
                 log(f"import_gallery_photos: the database refused a call ({refusal.code}); the import is left for a later run")
                 return 1
             log(f"import_gallery_photos: import {taken} ended as {ended}")
+            if getattr(drive, "closed", False):
+                # Drive is closed to this machine: another import would fare no better. A later run takes them.
+                log("import_gallery_photos: Drive is closed to this run; it takes no further import")
+                break
     except Refused as refusal:
         log(f"import_gallery_photos: the database refused a call ({refusal.code})")
         return 1

@@ -62,6 +62,15 @@ folder's photos are then put into the album by an importer, in the background.
   let in nowhere.
 - **The folder must be shared with "Anyone with the link".** A folder that is not is reported on
   the album's page: the import failed, with what to do in Drive.
+- **When Drive turns the importer away.** Read with an API key alone, a machine that has read
+  files for about three minutes is refused (HTTP 403 and a page for people) for longer than six
+  minutes: measured on 2026-12-11, in seven runs of seven. The importer asks for a file again
+  after 5, 30 and 90 seconds, and never passes a photo over for such a reason. If Drive stays
+  closed, it puts what is ready and leaves the import as it is; a run takes it up again once the
+  database has not heard of it for ten minutes, and goes on with the next file, so the photos
+  keep the order of their names. A run that was handed nothing ends the import as failed
+  ("Google Drive did not answer"); pasting the link again goes on where it stopped. So a large
+  folder arrives in parts, about fifty photos at a time, until the importer signs in to Drive.
 
 The rest of this page is about the first kind.
 
