@@ -6490,6 +6490,7 @@ def photographers_journey(c):
 
             if FEATURES["importer"]:
                 def folder_imported():
+                    nonlocal logged_sql
                     token = m.js("for (const key of Object.keys(localStorage)) { if (/auth-token$/.test(key)) { try { return JSON.parse(localStorage.getItem(key)).access_token || ''; }"
                                  " catch (error) { return ''; } } } return '';")
                     if not token:
@@ -6645,6 +6646,8 @@ def photographers_journey(c):
                     for name in store_names(f"gallery/{folder_of}/"):
                         store_ask("DELETE", f"/{STORE['bucket']}/{name}")
                     c.sql(f"delete from public.gallery_photos where album_id = '{second}'; delete from public.gallery_albums where id = '{second}'; delete from public.gallery_importer;")
+                    # The audit log keeps that deletion, which the journey did not make through a page: the later steps read the log without it.
+                    logged_sql += f" and row_id is distinct from '{second}'"
                     left = c.sql("select (select count(*) from public.gallery_imports) || ' imports, ' || (select count(*) from public.gallery_import_files) || ' remembered files, '"
                                  " || (select count(*) from public.gallery_importer) || ' token'")
                     r.note("afterwards the second album is deleted, with its photos; the database holds: " + left + "; the bucket holds " + str(len(store_names(f"gallery/{folder_of}/"))) + " objects of it")
