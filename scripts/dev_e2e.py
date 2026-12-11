@@ -135,6 +135,7 @@ FEATURES = {
     "album_games_fold": _has("app/views/albums.js", "data-album-game-summary"),          # a chosen game folds the form's three fields into one line
     "imports_db": _has("supabase/migrations/0022_gallery_imports.sql"),                   # the database keeps imports from a shared Drive folder (0022)
     "importer": _has("scripts/import_gallery_photos.py"),                                 # ... and the importer puts such a folder's photos into the album
+    "importer_waits": _has("scripts/import_gallery_photos.py", "BUSY_PAUSES"),          # ... and waits for a file Drive does not hand over
     "imports_page": _has("app/views/album.js", "data-album-drive-form"),               # ... and the album's page takes a folder's link
     "imports_new_album": _has("app/views/albums.js", "data-album-drive"),               # ... and so does the form of a new album
 }
@@ -894,6 +895,11 @@ class StorePublic(BaseHTTPRequestHandler):
 DRIVE_KEY = "e2e-drive-key-0001"
 DRIVE_FOLDERS = {}   # a folder's id -> its own entries: {"id", "name", "mimeType", and "bytes" for a file}
 DRIVE_LOG = []       # what was asked of the stand-in: (what, which, status)
+DRIVE_BUSY = {}      # a file's id -> the statuses with which it is not handed over, one for each time it is asked for, before it is
+DRIVE_CLOSED = {"after": None, "status": 403, "handed": 0}   # after so many files were handed over, every file is refused with this status
+# What Drive sends a machine it limits (measured on 2026-12-11): HTTP 403 and a page for people, not its own JSON.
+SORRY_PAGE = (b"<html><head><title>Sorry...</title></head><body><h1>We're sorry...</h1>"
+              b"<p>... but your computer or network may be sending automated queries.</p></body></html>")
 
 
 class DriveStandIn(BaseHTTPRequestHandler):
@@ -926,6 +932,17 @@ class DriveStandIn(BaseHTTPRequestHandler):
             DRIVE_LOG.append(("what it is", one[1], 200))
             return self.answer(200, {"id": one[1], "mimeType": "application/vnd.google-apps.folder"})
         if one and "bytes" in files.get(one[1], {}) and query.get("alt") == ["media"]:
+            refused = None
+            if DRIVE_CLOSED["after"] is not None and DRIVE_CLOSED["handed"] >= DRIVE_CLOSED["after"]:
+                refused = DRIVE_CLOSED["status"]
+            elif DRIVE_BUSY.get(one[1]):
+                refused = DRIVE_BUSY[one[1]].pop(0)
+            if refused is not None:
+                DRIVE_LOG.append(("bytes refused", one[1], refused))
+                if refused == 403:
+                    return self.answer(403, SORRY_PAGE, "text/html; charset=UTF-8")
+                return self.answer(refused, {"error": {"code": refused, "message": "invented"}})
+            DRIVE_CLOSED["handed"] += 1
             DRIVE_LOG.append(("bytes", one[1], 200))
             return self.answer(200, files[one[1]]["bytes"], files[one[1]]["mimeType"])
         if url.path == "/drive/v3/files":
@@ -6748,6 +6765,72 @@ def photographers_journey(c):
                     tidy(second, folder_of)
                 r.step("The importer: a shared Drive folder's photos are put into an album as the browser puts them; importing again adds only what is new; a folder that is not shared fails with the reason",
                        None, folder_imported)
+
+                if FEATURES["importer_waits"]:
+                    def drive_turns_away():
+                        k = import_kit()
+                        files = k["files"]
+                        folder = "E2EFOLDER_invented_0009"
+                        photo = lambda number: {"id": f"E2EFILE_w_photo_{number:05d}", "name": f"IMG_{number:04d}.jpg", "mimeType": "image/jpeg", "bytes": files[number % 2]["bytes"]}
+                        DRIVE_FOLDERS[folder] = [photo(number) for number in range(1, 7)]
+                        second, folder_of = second_album("Invented wait")
+                        token_set()
+                        order = lambda: c.sql("select coalesce(string_agg(right(f.file_id, 1), '' order by f.number), 'none') from public.gallery_import_files f"
+                                              f" where f.album_id = '{second}'")
+                        stands = lambda: c.sql("select status || ', found ' || coalesce(found::text, '?') || ', already ' || already || ', added ' || added || ', skipped ' || skipped"
+                                               f" || coalesce(', problem ' || problem, '') from public.gallery_imports where album_id = '{second}' order by created_at desc limit 1")
+                        waits = ("--pauses", "0.2,0.2,0.2")
+                        want = {"p_album": second, "p_folder": folder, "p_resource_key": None}
+                        # 1. The second file is refused twice before it is handed over. After four files Drive turns the machine away, as it does.
+                        ask("request_gallery_import", want)
+                        DRIVE_BUSY["E2EFILE_w_photo_00002"] = [429, 503]
+                        DRIVE_CLOSED.update(after=4, status=403, handed=0)
+                        before = len(DRIVE_LOG)
+                        code, said = importer(*waits)
+                        asked = [(which[-1], status) for what, which, status in DRIVE_LOG[before:] if what.startswith("bytes")]
+                        r.note("Drive refuses the second file twice, and after four files turns the machine away (HTTP 403 and a page for people). The importer's output: "
+                               + said.replace("\n", " / "))
+                        r.note("what it asked of Drive, file by file: " + ", ".join(f"{which}:{status}" for which, status in asked) + "; in the database: " + stands()
+                               + "; the photos' files in the order of their numbers: " + order())
+                        r.check(code == 0 and asked == [("1", 200), ("2", 429), ("2", 503), ("2", 200), ("3", 200), ("4", 200)] + [("5", 403)] * 4,
+                                "the second file should be asked for three times, the fifth four times, and no other file after it")
+                        r.check(stands() == "running, found 6, already 0, added 4, skipped 0" and order() == "1234",
+                                "four photos should be added in the order of their names, none passed over, and the import left at work")
+                        r.check("import: Drive is closed to this run for now (HTTP 403); a later run goes on" in said and "passed over" not in said and "takes no further import" in said,
+                                "the importer should say that Drive is closed to this run, and take no further import")
+                        code, waiting = importer("--waiting")
+                        r.check(waiting == "waiting=false", "an import that was heard of a moment ago should not be taken by another run")
+                        # 2. Ten minutes later, as the database sees it, another run takes the import up, and Drive is open to it.
+                        c.sql(f"update public.gallery_imports set seen_at = now() - interval '11 minutes' where album_id = '{second}' and status = 'running'")
+                        DRIVE_CLOSED.update(after=None, handed=0)
+                        before = len(DRIVE_LOG)
+                        code, said = importer(*waits)
+                        read = [which[-1] for what, which, status in DRIVE_LOG[before:] if what == "bytes"]
+                        r.note("eleven minutes later, as the database sees it, a run takes the import up: " + said.replace("\n", " / "))
+                        r.note("it read files " + ", ".join(read) + "; in the database: " + stands() + "; the photos' files in the order of their numbers: " + order())
+                        r.check(code == 0 and read == ["5", "6"] and stands() == "done, found 6, already 0, added 6, skipped 0" and order() == "123456",
+                                "the later run should read the two files that were left, and the album should hold the six photos in the order of their names")
+                        r.check(len(store_names(f"gallery/{folder_of}/")) == 12 and store_object(f"gallery/{folder_of}/full/005.jpg")[2] == files[1]["kept"]
+                                and store_object(f"gallery/{folder_of}/full/006.jpg")[2] == files[0]["kept"],
+                                "the bucket should hold the six photos' twelve objects, the fifth and the sixth being the folder's fifth and sixth files")
+                        # 3. A run that Drive hands nothing: the import fails and says why. Asked for again, it goes on.
+                        DRIVE_FOLDERS[folder].append(photo(7))
+                        ask("request_gallery_import", want)
+                        DRIVE_CLOSED.update(after=0, status=403, handed=0)
+                        code, said = importer(*waits)
+                        r.note("the folder gains a file, and Drive turns the next run away from its first file: " + said.replace("\n", " / ") + "; in the database: " + stands())
+                        r.check(code == 0 and stands() == "failed, found 7, already 6, added 0, skipped 0, problem drive_unreachable" and len(store_names(f"gallery/{folder_of}/")) == 12,
+                                "an import that Drive hands nothing should fail with the reason, and leave the album as it was")
+                        DRIVE_CLOSED.update(after=None, handed=0)
+                        ask("request_gallery_import", want)
+                        code, said = importer(*waits)
+                        r.note("asked for again, with Drive open: " + stands() + "; the photos' files in the order of their numbers: " + order())
+                        r.check(code == 0 and stands() == "done, found 7, already 6, added 1, skipped 0" and order() == "1234567",
+                                "asked for again, the import should add the one file that was left")
+                        quiet_output()
+                        tidy(second, folder_of)
+                    r.step("The importer and a Drive that turns it away: a file that is refused at first keeps its place; when Drive closes, the import is left and a later run goes on "
+                           "in order; a run that is handed nothing fails with the reason", None, drive_turns_away)
 
                 if FEATURES["imports_page"]:
                     def folder_pasted():
