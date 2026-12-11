@@ -93,6 +93,13 @@ Apply migrations in order, once each:
     Signature Version 4): one object, of one stated size, as a JPEG, for fifteen minutes. Needs 0019,
     0018 and the project's Vault. One table of settings no API role can touch, four helpers and three
     calls. No bucket and no key are set by it: until they are, no link is given.
+21. [0021_gallery_removal.sql](migrations/0021_gallery_removal.sql): the same ask, and the owner's ask of
+    2026-12-11 for a photo credit. Read the [gallery removal migration and test guide](0021-gallery-removal.md).
+    A photographer removes a photo they uploaded and an admin any photo: it is hidden at once, the
+    removal is written to the audit log, and the browser deletes its two files through links the
+    database signs. A published album keeps at least one photo. Every album now says who its photos
+    are by: the people who uploaded them, or a credit written by hand. Needs 0020. Two helpers, two
+    calls, and four released functions replaced with the same names, arguments and privileges.
 
 Migrations 0001–0004 have owner-reported scratch verification; PR #107 recorded the results and
 remaining manual coverage. Migration 0005 still needs its own owner-run execution checks. On a
@@ -152,8 +159,8 @@ python3 scripts/check_sql.py
 python3 -m unittest discover -s tests -v
 ```
 
-Default generation/checking now requires **0001 through 0020**. Sections 11 to 27 append
-forward-only verification, pickup, session, league-link, preset, date-of-birth, player-details, outside-team, opponent-and-address, names, report, league-template, delete, archive, photographer, gallery-album and gallery-upload changes without rewriting released sections. Future files require explicit repeatable
+Default generation/checking now requires **0001 through 0021**. Sections 11 to 28 append
+forward-only verification, pickup, session, league-link, preset, date-of-birth, player-details, outside-team, opponent-and-address, names, report, league-template, delete, archive, photographer, gallery-album, gallery-upload and gallery-removal changes without rewriting released sections. Future files require explicit repeatable
 `--target` selections; they are not silently created as part of this issue. `--check` never writes
 files or creates directories and fails if a required file is missing or different.
 
