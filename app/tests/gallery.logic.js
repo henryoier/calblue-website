@@ -82,7 +82,17 @@ export function galleryLogicTests(gallery, t) {
     const clean = gallery.galleryCleanAlbum;
     a.equal(JSON.stringify(clean(album(1))), JSON.stringify({ id: id(1), slug: "2026-12-05-invented-album-1", title: "Invented Album 1",
       competition: "Invented Cup", playedOn: "2026-12-05", photos: 0, cover: null, legacy: false, published: false, mine: true, canEdit: true,
-      updatedAt: version }));
+      updatedAt: version, credit: "", creditWritten: "" }));
+    // Who the photos are by, and the credit that was written by hand: text, or nothing.
+    const credited = clean(album(8, { photos: 2, cover: 1, credit: "Pat Invented, Sam Invented", credit_written: null }));
+    a.equal([credited.credit, credited.creditWritten].join("|"), "Pat Invented, Sam Invented|");
+    const written = clean(album(8, { credit: "Invented Studio", credit_written: "Invented Studio" }));
+    a.equal([written.credit, written.creditWritten].join("|"), "Invented Studio|Invented Studio");
+    a.equal(clean(album(8, { credit: null, credit_written: null })).credit, "", "no credit reads as an empty one");
+    for (const bad of [album(8, { credit: 7 }), album(8, { credit: "" }), album(8, { credit: ["Pat"] }), album(8, { credit: "x".repeat(2001) }),
+      album(8, { credit_written: "" }), album(8, { credit_written: true }), album(8, { credit_written: "x".repeat(2001) })]) {
+      a.equal(clean(bad), null, JSON.stringify(bad).slice(0, 120));
+    }
     a.equal(clean(album(2, { competition: null })).competition, "", "no competition reads as an empty one");
     const before = clean(album(3, { slug: "tiger", legacy: true, published: true, mine: false, can_edit: false, photos: 135, cover: 127 }));
     a.equal([before.legacy, before.published, before.mine, before.canEdit, before.photos, before.cover].join("/"), "true/true/false/false/135/127");
@@ -270,7 +280,20 @@ export function galleryLogicTests(gallery, t) {
     const double = client({ list_gallery_photos: () => answer() });
     const read = await made(double).photos(gallery.galleryCleanAlbum(album(1)));
     a.equal(JSON.stringify(double.calls), JSON.stringify([["list_gallery_photos", { p_album: id(1) }]]));
-    a.equal(JSON.stringify(read.photos), JSON.stringify([{ number: 1, mine: true }, { number: 3, mine: false }]));
+    a.equal(JSON.stringify(read.photos), JSON.stringify([{ number: 1, mine: true, removable: false }, { number: 3, mine: false, removable: false }]),
+      "a database from before removing says of no photo that it may be removed");
+    a.equal(JSON.stringify(read.removing), "[]");
+    // With removing: which photos the caller may remove, and the removals that are theirs to finish.
+    const later = await made(client({ list_gallery_photos: () => answer({ photos: [{ number: 1, mine: true, removable: true }, { number: 3, mine: false, removable: false }],
+      removing: [2, 7] }) })).photos(id(1));
+    a.equal(JSON.stringify(later.photos), JSON.stringify([{ number: 1, mine: true, removable: true }, { number: 3, mine: false, removable: false }]));
+    a.equal(later.removing.join(","), "2,7");
+    for (const [label, data] of [["a word on removing that is no yes or no", answer({ photos: [{ number: 1, mine: true, removable: "yes" }, { number: 3, mine: false }] })],
+      ["removals that are no numbers", answer({ removing: ["2"] })], ["a removal twice", answer({ removing: [2, 2] })],
+      ["a photo that is shown and being removed", answer({ removing: [3] })], ["a number on its way and being removed", answer({ removing: [4] })],
+      ["removals that are no list", answer({ removing: 2 })]]) {
+      await rejects(made(client({ list_gallery_photos: () => data })).photos(id(1)), "load_failed", a, label);
+    }
     a.equal([read.uploading, read.unfinished.join(","), read.album.photos, read.album.cover].join("|"), "true|4,5|2|1");
     // The page's address carries the album's id: that opens it too.
     a.equal((await made(client({ list_gallery_photos: () => answer() })).photos(id(1).toUpperCase())).album.id, id(1));
@@ -365,5 +388,89 @@ export function galleryLogicTests(gallery, t) {
     }
     await rejects(made(offline).confirm(held, [1], []), "unconfirmed", a);
     a.equal([gallery.GALLERY_LIMITS.full, gallery.GALLERY_LIMITS.thumb, gallery.GALLERY_LIMITS.batch].join("|"), "41943040|2097152|20", "the limits are the database's");
+  });
+
+  // ---- Removing photos, and the photo credit (migration 0021) ----------------------------------
+  const deletes = (number, slug = "2026-12-05-invented-album-1") => ({ number, full: link(slug, number, "full"), thumb: link(slug, number, "thumb") });
+
+  t.testAsync("[gallery service] removing photos: what is sent, what the links must be, and finishing", async (a) => {
+    const held = gallery.galleryCleanAlbum(album(1, { photos: 5, cover: 1, published: true }));
+    const answer = (photos = [deletes(2), deletes(4)], values = {}) => result({ album: album(1, { photos: 3, cover: 1, published: true }), seconds: 900, photos, ...values });
+    const double = client({ remove_gallery_photos: () => answer() });
+    const got = await made(double).removePhotos(held, [4, 2]);
+    a.equal(JSON.stringify(double.calls), JSON.stringify([["remove_gallery_photos", { p_album: id(1), p_numbers: [2, 4] }]]), "the numbers go in order");
+    a.equal([got.seconds, got.photos.map((photo) => photo.number).join(","), got.album.photos].join("|"), "900|2,4|3");
+    a.equal(got.photos[0].thumb, link("2026-12-05-invented-album-1", 2, "thumb"));
+    const silent = client({ remove_gallery_photos: () => answer(), forget_gallery_photos: () => result({ album: album(1), forgotten: [2] }) });
+    for (const kind of ["removePhotos", "forgetPhotos"]) {
+      for (const [label, numbers] of [["no numbers", []], ["twenty-one numbers", Array.from({ length: 21 }, (_, index) => index + 1)], ["a number twice", [2, 2]],
+        ["no number", [0]], ["over 9999", [10000]], ["a number in letters", ["2"]], ["not a list", 2], ["nothing", null]]) {
+        await rejects(made(silent)[kind](held, numbers), "invalid", a, `${kind}: ${label}`);
+      }
+      await rejects(made(silent)[kind]({ id: "one" }, [2]), "invalid", a, kind);
+    }
+    a.equal(silent.calls.length, 0);
+    // The answer: as many photos as were named, in order, each link naming its own file and signed.
+    for (const [label, wrong] of [["fewer than named", answer([deletes(2)])], ["other photos", answer([deletes(2), deletes(5)])], ["out of order", answer([deletes(4), deletes(2)])],
+      ["a link for another photo", answer([deletes(2), { ...deletes(4), full: link("2026-12-05-invented-album-1", 5, "full") }])],
+      ["a link for another album", answer([deletes(2), { ...deletes(4), thumb: link("tiger", 4, "thumb") }])],
+      ["a link without a signature", answer([deletes(2), { ...deletes(4), full: deletes(4).full.replace(/&X-Amz-Signature=.*/, "") }])],
+      ["another album", answer(undefined, { album: album(2, { photos: 3, cover: 1 }) })], ["no time", answer(undefined, { seconds: 0 })], ["nothing", result(null)]]) {
+      await rejects(made(client({ remove_gallery_photos: () => wrong })).removePhotos(held, [2, 4]), "unconfirmed", a, label);
+    }
+    for (const [error, code] of [[failure("P0001", "gallery_last_photo"), "last_photo"], [failure("P0001", "gallery_storage_missing"), "not_set_up"],
+      [failure("P0001", "gallery_conflict"), "conflict"], [failure("42501", "gallery_forbidden"), "access_denied"], [failure("22023", "gallery_invalid"), "invalid"],
+      [failure("XX000"), "unconfirmed"]]) {
+      await rejects(made(client({ remove_gallery_photos: () => error })).removePhotos(held, [2]), code, a, JSON.stringify(error));
+    }
+    await rejects(made(offline).removePhotos(held, [2]), "unconfirmed", a, "the photos may be hidden");
+    // Finishing.
+    const finish = client({ forget_gallery_photos: () => result({ album: album(1, { photos: 3, cover: 1, published: true }), forgotten: [2, 4] }) });
+    const after = await made(finish).forgetPhotos(held, [4, 2]);
+    a.equal(JSON.stringify(finish.calls), JSON.stringify([["forget_gallery_photos", { p_album: id(1), p_numbers: [2, 4] }]]));
+    a.equal(after.photos, 3);
+    for (const [label, wrong] of [["other numbers forgotten", result({ album: album(1), forgotten: [2, 5] })], ["fewer forgotten", result({ album: album(1), forgotten: [2] })],
+      ["another album", result({ album: album(2), forgotten: [2, 4] })], ["no word on what was forgotten", result({ album: album(1) })], ["nothing", result(null)]]) {
+      await rejects(made(client({ forget_gallery_photos: () => wrong })).forgetPhotos(held, [2, 4]), "unconfirmed", a, label);
+    }
+    for (const [error, code] of [[failure("P0001", "gallery_conflict"), "conflict"], [failure("42501", "gallery_forbidden"), "access_denied"]]) {
+      await rejects(made(client({ forget_gallery_photos: () => error })).forgetPhotos(held, [2]), code, a, JSON.stringify(error));
+    }
+    await rejects(made(offline).forgetPhotos(held, [2]), "unconfirmed", a);
+  });
+
+  t.testAsync("[gallery service] the photo credit: sent only when the form has one, and read back", async (a) => {
+    const today = "2026-12-10";
+    const details = (values) => gallery.galleryDetails({ title: "Invented Album", played_on: "2026-12-05", competition: "", ...values }, today);
+    a.equal(JSON.stringify(details({}).details), JSON.stringify({ title: "Invented Album", played_on: "2026-12-05", competition: null }), "no credit in the form: none is sent");
+    a.equal(details({ credit: "  Invented   Studio " }).details.credit, "Invented Studio", "tidied");
+    a.equal(details({ credit: "" }).details.credit, null, "an empty credit asks for the uploaders' names");
+    a.equal(details({ credit: "   " }).details.credit, null);
+    a.equal(details({ credit: null }).details.credit, null);
+    a.equal(details({ credit: "y".repeat(120) }).details.credit.length, 120);
+    for (const bad of ["y".repeat(121), 7, ["a"], "a\u0007b"]) a.equal(details({ credit: bad }).problem, "credit", JSON.stringify(bad).slice(0, 30));
+    a.equal(gallery.GALLERY_LIMITS.credit, 120);
+    // Created with a credit: the answer must hold the one that was written.
+    const made1 = client({ save_gallery_album: () => result(album(1, { credit: "Invented Studio", credit_written: "Invented Studio" })) });
+    const created = await made(made1).create({ title: "Invented Album 1", played_on: "2026-12-05", competition: "Invented Cup", credit: "Invented Studio" });
+    a.equal(JSON.stringify(made1.calls[0][1].p_details), JSON.stringify({ title: "Invented Album 1", played_on: "2026-12-05", competition: "Invented Cup",
+      credit: "Invented Studio" }));
+    a.equal(created.creditWritten, "Invented Studio");
+    await rejects(made(client({ save_gallery_album: () => result(album(1, { credit: "Somebody Else", credit_written: "Somebody Else" })) }))
+      .create({ title: "Invented Album 1", played_on: "2026-12-05", competition: "Invented Cup", credit: "Invented Studio" }), "unconfirmed", a, "another credit came back");
+    // Saved with an empty credit: the uploaders' names come back, and no written credit.
+    const held = gallery.galleryCleanAlbum(album(1, { credit: "Invented Studio", credit_written: "Invented Studio" }));
+    const saved = client({ save_gallery_album: () => result(album(1, { photos: 1, cover: 1, credit: "Pat Invented", credit_written: null })) });
+    const back = await made(saved).save(held, { title: "Invented Album 1", played_on: "2026-12-05", competition: "Invented Cup", credit: "" });
+    a.equal(saved.calls[0][1].p_details.credit, null);
+    a.equal([back.credit, back.creditWritten].join("|"), "Pat Invented|");
+    await rejects(made(client({ save_gallery_album: () => result(album(1, { credit: "Invented Studio", credit_written: "Invented Studio" })) }))
+      .save(held, { title: "Invented Album 1", played_on: "2026-12-05", competition: "Invented Cup", credit: "" }), "unconfirmed", a, "the written credit stayed");
+    // Saved without a word on the credit (the cover is chosen): none is sent, and whatever comes back is taken.
+    const cover = client({ save_gallery_album: () => result(album(1, { photos: 3, cover: 2, credit: "Invented Studio", credit_written: "Invented Studio" })) });
+    const chosen = await made(cover).save(gallery.galleryCleanAlbum(album(1, { photos: 3, cover: 1 })),
+      { title: "Invented Album 1", played_on: "2026-12-05", competition: "Invented Cup", cover: 2 });
+    a.equal("credit" in cover.calls[0][1].p_details, false);
+    a.equal([chosen.cover, chosen.creditWritten].join("|"), "2|Invented Studio");
   });
 }

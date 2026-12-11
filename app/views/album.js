@@ -1,4 +1,4 @@
-// One album's page: its photos, and adding photos to it.
+// One album's page: its photos, adding photos to it, removing photos, and choosing its cover.
 //
 // A photographer opens an album from the Photos page, chooses photos, and the page uploads them:
 // each is made ready in the browser (js/photo-files.js), given a number and two links by the
@@ -9,7 +9,7 @@ import { html, mount, toFragment } from "../js/dom.js";
 import { createNotice } from "../js/notice.js";
 import { GALLERY_LIMITS, galleryDayText, galleryPhotoPath } from "../js/gallery.js";
 import { photoPrepare, photoSizeText } from "../js/photo-files.js";
-import { createPhotoUploader, uploadPut } from "../js/photo-upload.js";
+import { createPhotoUploader, removeAlbumPhotos, uploadDelete, uploadPut } from "../js/photo-upload.js";
 import { albumCountText } from "./albums.js";
 
 function albumProblem(code) {
@@ -39,6 +39,18 @@ function fileProblem(code) {
     default: return "The upload did not get through. Check your connection and try again.";
   }
 }
+// Why photos were not removed, or not all of them.
+function removalProblem(code) {
+  switch (code) {
+    case "stale_request": case "stopped": return "";
+    case "last_photo": return "A published album keeps at least one photo. Take the album down first, on the Photos page.";
+    case "access_denied": return "You may not remove these photos. The album is reloaded.";
+    case "conflict": return "These photos changed, or are gone. The album is reloaded.";
+    case "not_set_up": return "Removing photos is not switched on.";
+    case "busy": return "A change is already in progress. Wait for its result.";
+    default: return "We could not confirm the removal. The album is reloaded; check it before trying again.";
+  }
+}
 // Why the whole queue stopped.
 function haltProblem(code) {
   switch (code) {
@@ -60,10 +72,11 @@ export function albumUploadSummary(added, failed) {
 
 /**
  * The page of the album with the id `album`. `service` is the album service; `mediaBase` is where
- * the photos are served from. `prepare` and `put` make a file ready and put a copy: the page's
- * tests hand in their own. Returns a function that stops the page.
+ * the photos are served from. `prepare`, `put` and `remove` make a file ready, put a copy and
+ * delete a file: the page's tests hand in their own. Returns a function that stops the page.
  */
-export function albumView(mainEl, { service, album: albumId, mediaBase = "", context = {}, prepare = photoPrepare, put = uploadPut } = {}) {
+export function albumView(mainEl, { service, album: albumId, mediaBase = "", context = {}, prepare = photoPrepare, put = uploadPut,
+  remove = uploadDelete } = {}) {
   mount(mainEl, html`
     <section class="app-sessions app-album" aria-labelledby="album-title">
       <p class="app-album-back"><a href="#/photos" data-album-back>Back to Photos</a></p>
@@ -79,11 +92,16 @@ export function albumView(mainEl, { service, album: albumId, mediaBase = "", con
   const notice = createNotice(section.querySelector("[data-sessions-status]"), section.querySelector("[data-sessions-error]"));
   const say = notice.say;
   const available = ["photos", "reserve", "confirm"].every((name) => typeof service?.[name] === "function");
+  const removes = ["removePhotos", "forgetPhotos"].every((name) => typeof service?.[name] === "function");
+  const covers = typeof service?.save === "function";
   const base = typeof mediaBase === "string" && /^https?:\/\/[^\s"'<>]+$/.test(mediaBase) ? mediaBase.replace(/\/+$/, "") : "";
   const controllers = new Set();
   let disposed = false;
   let generation = 0;
-  let held = null;        // { album, uploading, photos, unfinished }
+  let held = null;        // { album, uploading, photos, unfinished, removing }
+  const picked = new Set();   // the numbers of the photos that are selected
+  let asking = false;     // the question before a removal is on the page
+  let working = false;    // a removal, or a change of cover, is under way
   let uploader = null;
   let queue = null;       // the uploader's last state
   let drawn = "";         // what the queue's list was last drawn from
@@ -93,18 +111,57 @@ export function albumView(mainEl, { service, album: albumId, mediaBase = "", con
   const current = () => !disposed && !context.signal?.aborted && mainEl.contains(section)
     && (typeof context.isCurrent !== "function" || context.isCurrent());
   const signal = () => { const controller = new AbortController(); controllers.add(controller); return controller.signal; };
-  const busy = () => Boolean(queue?.running) || clearing;
+  const busy = () => Boolean(queue?.running) || clearing || working;
+  // A photo can be selected when something can be done with it: removed, or made the cover.
+  const pickable = (photo) => (removes && photo.removable) || (covers && held.album.canEdit);
 
   // ---- What is drawn ---------------------------------------------------------------------------
   const photoTile = (photo) => {
     const path = galleryPhotoPath(held.album.slug, photo.number, "thumb");
+    const picture = base && path ? html`<img src="${base}/${path}" alt="Photo ${photo.number}" loading="lazy" decoding="async">`
+      : html`<span class="app-album-tile-none" aria-hidden="true"></span>`;
     return html`
-      <li data-photo="${photo.number}" data-photo-mine="${photo.mine ? "yes" : "no"}">
-        ${base && path ? html`<img src="${base}/${path}" alt="Photo ${photo.number}" loading="lazy" decoding="async">`
-          : html`<span class="app-album-tile-none" aria-hidden="true"></span>`}
+      <li data-photo="${photo.number}" data-photo-mine="${photo.mine ? "yes" : "no"}" data-photo-picked="${picked.has(photo.number) ? "yes" : "no"}">
+        ${pickable(photo) ? html`<button type="button" class="app-album-tile" data-album-action="pick" aria-label="Photo ${photo.number}"
+          aria-pressed="${picked.has(photo.number) ? "true" : "false"}">${picture}</button>` : picture}
         <span class="app-album-number" translate="no">${photo.number}</span>
+        ${held.album.cover === photo.number ? html`<span class="app-album-cover-mark" data-photo-cover>Cover</span>` : null}
       </li>`;
   };
+  // What can be done with the photos that are selected: shown between the heading and the photos.
+  function renderSelection() {
+    const host = body.querySelector("[data-album-selection-host]");
+    if (!host) return;
+    const chosen = held.photos.filter((photo) => picked.has(photo.number));
+    for (const tile of body.querySelectorAll("[data-album-photos] [data-photo]")) {
+      const on = picked.has(Number(tile.dataset.photo));
+      tile.dataset.photoPicked = on ? "yes" : "no";
+      tile.querySelector('[data-album-action="pick"]')?.setAttribute("aria-pressed", on ? "true" : "false");
+    }
+    if (!chosen.length) { asking = false; mount(host, null); return; }
+    const one = chosen.length === 1 ? chosen[0] : null;
+    const removable = removes && chosen.every((photo) => photo.removable);
+    mount(host, html`
+      <div class="app-album-selection" data-album-selection role="group" aria-label="Selected photos">
+        <p data-album-selected>${`Selected: ${chosen.length}`}</p>
+        ${asking ? html`
+          <div class="app-albums-confirm" data-album-confirm="remove">
+            <p>Remove the selected photos? They are deleted from the gallery and cannot be brought back.</p>
+            <div class="app-pickup-actions">
+              <button type="button" class="app-button app-pickup-primary" data-album-action="take-out-yes">Remove</button>
+              <button type="button" class="app-button" data-album-action="take-out-no">Cancel</button>
+            </div>
+          </div>` : html`
+          ${removable ? null : html`<p class="app-muted" data-album-not-removable>A photo is removed by whoever uploaded it, or by an admin.</p>`}
+          <div class="app-pickup-actions">
+            ${one && covers && held.album.canEdit && held.album.cover !== one.number
+              ? html`<button type="button" class="app-button" data-album-action="cover">Use as cover</button>` : null}
+            ${removable ? html`<button type="button" class="app-button" data-album-action="take-out">Remove</button>` : null}
+            <button type="button" class="app-button" data-album-action="unpick">Clear selection</button>
+          </div>`}
+      </div>`);
+    controls();
+  }
   function statusText(item) {
     if (item.status === "waiting") return "Waiting";
     if (item.status === "preparing") return "Getting ready…";
@@ -163,10 +220,11 @@ export function albumView(mainEl, { service, album: albumId, mediaBase = "", con
 
   function controls() {
     const choose = body.querySelector('[data-album-action="choose"]');
-    if (choose) choose.disabled = clearing || !available;
-    const clear = body.querySelector('[data-album-action="give-up"]');
-    if (clear) clear.disabled = busy() || !available;
-    body.setAttribute("aria-busy", clearing ? "true" : "false");
+    if (choose) choose.disabled = clearing || working || !available;
+    for (const action of ["give-up", "finish", "cover", "take-out", "take-out-yes", "take-out-no", "unpick"]) {
+      for (const button of body.querySelectorAll(`[data-album-action="${action}"]`)) button.disabled = busy() || !available;
+    }
+    body.setAttribute("aria-busy", clearing || working ? "true" : "false");
   }
 
   function render() {
@@ -178,6 +236,7 @@ export function albumView(mainEl, { service, album: albumId, mediaBase = "", con
         ? html` <span class="app-albums-competition" translate="no" data-album-competition>${about.competition}</span>` : null}</p>
       <p data-album-standing data-album-state="${about.published ? "published" : "draft"}"><span class="app-albums-state" data-album-status>${about.published
         ? "Published" : "Draft"}</span> <span data-album-count>${albumCountText(about.photos)}</span></p>
+      ${about.credit ? html`<p class="app-muted" data-album-credit><span>Photos by</span> <span translate="no">${about.credit}</span></p>` : null}
       ${about.published ? null : html`<p class="app-muted" data-album-draft-note>Only its photographer and the admins see this album until it is published, on the Photos page.</p>`}
       <div class="app-album-add" data-album-add>
         ${held.uploading ? html`
@@ -192,11 +251,19 @@ export function albumView(mainEl, { service, album: albumId, mediaBase = "", con
           <p>If you are not uploading in another window, clear them.</p>
           <button type="button" class="app-button" data-album-action="give-up">Clear them</button>
         </div>` : null}
+      ${held.removing.length && removes ? html`
+        <div class="app-album-unfinished" data-album-removing>
+          <p data-album-removing-count>${`Photos that are hidden and whose files are still to delete: ${held.removing.length}.`}</p>
+          <button type="button" class="app-button" data-album-action="finish">Finish removing</button>
+        </div>` : null}
       <div data-album-queue-host></div>
       <h2 id="album-photos-title">Photos</h2>
+      ${held.photos.some(pickable) ? html`<p class="app-muted" data-album-pick-note>Tap a photo to select it.</p>` : null}
+      <div data-album-selection-host></div>
       ${held.photos.length ? html`<ul class="app-album-grid" data-album-photos aria-labelledby="album-photos-title">${held.photos.map(photoTile)}</ul>`
         : html`<p class="app-muted" data-album-none>No photos yet.</p>`}`);
     drawn = "";
+    renderSelection();
     renderQueue();
     controls();
   }
@@ -210,6 +277,7 @@ export function albumView(mainEl, { service, album: albumId, mediaBase = "", con
       const loaded = await service.photos(albumId, { signal: signal() });
       if (ticket !== generation || !current()) return;
       held = loaded;
+      for (const number of [...picked]) if (!held.photos.some((photo) => photo.number === number)) picked.delete(number);
       if (!uploader && held.uploading) {
         uploader = createPhotoUploader({ service, album: held.album, prepare, put, onChange: changed });
       }
@@ -231,7 +299,7 @@ export function albumView(mainEl, { service, album: albumId, mediaBase = "", con
       // The photos that arrived join the page at once, as the caller's own.
       const known = new Set(held.photos.map((photo) => photo.number));
       const last = held.photos.length ? held.photos[held.photos.length - 1].number : 0;
-      const fresh = event.added.filter((number) => !known.has(number)).map((number) => ({ number, mine: true }));
+      const fresh = event.added.filter((number) => !known.has(number)).map((number) => ({ number, mine: true, removable: true }));
       held = { ...held, album: state.album, photos: [...held.photos, ...fresh].sort((left, right) => left.number - right.number) };
       const grid = body.querySelector("[data-album-photos]");
       if (grid && fresh.every((photo) => photo.number > last)) {
@@ -286,17 +354,74 @@ export function albumView(mainEl, { service, album: albumId, mediaBase = "", con
     }
   }
 
+  // ---- Removing photos, and the cover ----------------------------------------------------------
+  // Remove photos, or finish a removal that was started. What is gone or hidden leaves the page;
+  // what is hidden with files still to delete is named, so that it can be finished.
+  async function takeOut(numbers, finishing) {
+    if (busy() || !removes || !numbers.length || !current()) return;
+    working = true; asking = false; renderSelection(); controls();
+    say(finishing ? "Finishing the removal…" : "Removing…");
+    const result = await removeAlbumPhotos({ service, album: held.album, numbers, remove, signal: signal() });
+    if (!current()) return;
+    working = false;
+    const hidden = new Set([...result.removed, ...result.left]);
+    held = { ...held, album: result.album, photos: held.photos.filter((photo) => !hidden.has(photo.number)),
+      removing: [...new Set([...held.removing.filter((number) => !result.removed.includes(number)), ...result.left])]
+        .sort((first, second) => first - second) };
+    for (const number of hidden) picked.delete(number);
+    render();
+    const told = removalProblem(result.problem);
+    if (result.problem && !told) return;
+    if (["conflict", "access_denied", "unconfirmed", "load_failed"].includes(result.problem)) { await load(told, true); return; }
+    if (result.problem) say(told, true, true);
+    else if (result.left.length) say(`Photos removed: ${result.removed.length}. Still to finish: ${result.left.length}.`, true, true);
+    else say(finishing ? "The removal is finished." : `Photos removed: ${result.removed.length}.`, false, true);
+  }
+
+  async function useAsCover(number) {
+    if (busy() || !covers || !held?.album.canEdit || !current()) return;
+    working = true; controls();
+    say("Saving…");
+    const about = held.album;
+    try {
+      const saved = await service.save(about, { title: about.title, played_on: about.playedOn, competition: about.competition, cover: number },
+        { signal: signal() });
+      if (!current()) return;
+      working = false; held = { ...held, album: saved }; picked.clear(); render();
+      say("The cover was changed.", false, true);
+    } catch (error) {
+      if (!current()) return;
+      working = false;
+      if (error?.code === "stale_request") { controls(); return; }
+      await load(["conflict", "access_denied"].includes(error?.code) ? "This album changed, or is gone. The album is reloaded."
+        : "The cover could not be changed. The album is reloaded; check it and try again.", true);
+    }
+  }
+
   section.addEventListener("click", (event) => {
     const button = event.target.closest("[data-album-action]");
     if (!button || !current() || !available) return;
     const action = button.dataset.albumAction;
     const key = Number(button.closest("[data-upload]")?.dataset.upload);
+    const number = Number(button.closest("[data-photo]")?.dataset.photo);
     if (action === "choose") body.querySelector("[data-album-files]")?.click();
     else if (action === "retry" && uploader) uploader.retry(key);
     else if (action === "retry-all" && uploader) uploader.retry();
     else if (action === "remove" && uploader) uploader.remove(key);
     else if (action === "clear" && uploader) uploader.clear();
     else if (action === "give-up") void giveUp();
+    else if (action === "finish") void takeOut([...held.removing], true);
+    else if (working) return;
+    else if (action === "pick" && held.photos.some((photo) => photo.number === number)) {
+      if (picked.has(number)) picked.delete(number); else picked.add(number);
+      asking = false; renderSelection();
+    } else if (action === "unpick") { picked.clear(); asking = false; renderSelection(); }
+    else if (action === "take-out" && !busy()) {
+      asking = true; renderSelection();
+      body.querySelector('[data-album-action="take-out-no"]')?.focus();
+    } else if (action === "take-out-no") { asking = false; renderSelection(); }
+    else if (action === "take-out-yes") void takeOut(held.photos.filter((photo) => picked.has(photo.number) && photo.removable).map((photo) => photo.number), false);
+    else if (action === "cover" && picked.size === 1) void useAsCover([...picked][0]);
   });
   section.addEventListener("change", (event) => {
     if (!event.target.matches("[data-album-files]")) return;

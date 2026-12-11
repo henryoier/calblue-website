@@ -99,7 +99,7 @@ adminDataTests({ adminSearchPattern, adminShownName, createAdminService }, { tes
 photographerLogicTests({ PHOTOGRAPHER_LIMITS, createPhotographerService, photographerCleanPerson, photographerCleanStatus, photographerDayText, photographerNote, photographerShownName }, { testAsync });
 galleryLogicTests({ GALLERY_LIMITS, createGalleryService, galleryCleanAlbum, galleryDay, galleryDayText, galleryDetails, galleryPhotoPath, galleryToday }, { testAsync });
 photoFileLogicTests({ PHOTO_LIMITS, photoJpeg, photoSizeText, photoSmallSize }, { testAsync });
-photoUploadLogicTests({ UPLOAD_LIMITS, createPhotoUploader, uploadPut }, { testAsync });
+photoUploadLogicTests({ UPLOAD_LIMITS, createPhotoUploader, removeAlbumPhotos, uploadPut }, { testAsync });
 (async () => {
   const records = [];
   for (const item of tests) {

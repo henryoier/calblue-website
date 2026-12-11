@@ -13,20 +13,41 @@ const settle = async () => { for (let turn = 0; turn < 8; turn += 1) await sessi
 // that are confirmed are the album's from then on.
 export function albumTestService(start = {}, overrides = {}) {
   let album = galleryTestAlbum(1, { photos: 0, cover: null, ...start.album });
-  let photos = (start.photos || []).map((photo) => ({ ...photo }));
+  // A photo of the caller's own is theirs to remove, unless a test says otherwise.
+  let photos = (start.photos || []).map((photo) => ({ removable: photo.mine === true, ...photo }));
   let unfinished = [...(start.unfinished || [])];
+  let removing = [...(start.removing || [])];
+  let version = 0;
+  // The cover that was chosen while it is among the photos; otherwise the first photo.
+  const cover = () => (photos.some((photo) => photo.number === album.cover) ? album.cover : photos.length ? photos[0].number : null);
   let next = start.next || (photos.length ? photos[photos.length - 1].number + 1 : 1);
   const uploading = start.uploading !== false;
-  album = { ...album, photos: photos.length, cover: photos.length ? photos[0].number : null };
-  const calls = { photos: [], reserve: [], confirm: [] };
+  album = { ...album, photos: photos.length, cover: cover() };
+  const calls = { photos: [], reserve: [], confirm: [], removePhotos: [], forgetPhotos: [], save: [] };
   const implementations = {
-    photos: async () => ({ album: { ...album }, uploading, photos: photos.map((photo) => ({ ...photo })), unfinished: [...unfinished] }),
+    photos: async () => ({ album: { ...album }, uploading, photos: photos.map((photo) => ({ ...photo })), unfinished: [...unfinished],
+      removing: [...removing] }),
+    // Hidden at once; the links name the photos' files.
+    removePhotos: async (_about, numbers) => {
+      const named = [...numbers].sort((left, right) => left - right);
+      photos = photos.filter((photo) => !named.includes(photo.number));
+      removing = [...new Set([...removing, ...named])].sort((left, right) => left - right);
+      album = { ...album, photos: photos.length, cover: cover() };
+      return { album: { ...album }, seconds: 900, photos: named.map((number) => ({ number, full: `delete-full-${number}`, thumb: `delete-thumb-${number}` })) };
+    },
+    forgetPhotos: async (_about, numbers) => { removing = removing.filter((number) => !numbers.includes(number)); return { ...album }; },
+    save: async (_about, details) => {
+      version += 1;
+      album = { ...album, cover: details.cover === undefined ? album.cover : details.cover,
+        updatedAt: `2026-12-11T04:00:${String(version).padStart(2, "0")}.000001+00:00` };
+      return { ...album };
+    },
     reserve: async (_about, sizes) => ({ album: { ...album }, seconds: 900,
       photos: sizes.map(() => { const number = next; next += 1; return { number, full: `full-${number}`, thumb: `thumb-${number}` }; }) }),
     confirm: async (_about, arrived, failed) => {
-      photos = [...photos, ...arrived.map((number) => ({ number, mine: true }))].sort((left, right) => left.number - right.number);
+      photos = [...photos, ...arrived.map((number) => ({ number, mine: true, removable: true }))].sort((left, right) => left.number - right.number);
       unfinished = unfinished.filter((number) => !failed.includes(number));
-      album = { ...album, photos: photos.length, cover: photos.length ? photos[0].number : null };
+      album = { ...album, photos: photos.length, cover: cover() };
       return { ...album };
     },
     ...overrides,
@@ -46,11 +67,18 @@ async function withAlbum(setup, run) {
   const main = document.createElement("main"); main.className = "app-main"; document.body.append(main);
   const service = setup.service === undefined ? albumTestService() : setup.service;
   const puts = [];
+  const deleted = [];
   const stop = albumView(main, { album: galleryTestAlbum(1).id, mediaBase: ALBUM_PAGE_BASE,
     prepare: async (one) => ({ full: { size: one.size }, thumb: { size: 10 } }),
-    put: async (url, _blob, { onProgress } = {}) => { puts.push(url); if (onProgress) onProgress(1); }, ...setup, service });
+    put: async (url, _blob, { onProgress } = {}) => { puts.push(url); if (onProgress) onProgress(1); },
+    remove: async (url) => { deleted.push(url); }, ...setup, service });
   const all = (selector) => [...main.querySelectorAll(selector)];
-  const view = { main, service, puts, stop, status: () => main.querySelector("[data-sessions-status]").textContent,
+  const view = { main, service, puts, deleted, stop, status: () => main.querySelector("[data-sessions-status]").textContent,
+    // Tap a photo, as a finger does; what is selected, and the buttons that are offered for it.
+    tap: async (number) => { main.querySelector(`[data-photo="${number}"] [data-album-action="pick"]`).click(); await settle(); },
+    press: async (action) => { main.querySelector(`[data-album-action="${action}"]`).click(); await settle(); },
+    picked: () => all('[data-photo][data-photo-picked="yes"]').map((tile) => tile.dataset.photo).join(","),
+    offered: () => all("[data-album-selection] button").map((button) => button.textContent.trim()).join("|"),
     error: () => (main.querySelector("[data-sessions-error]").hidden ? "" : main.querySelector("[data-sessions-error]").textContent),
     tiles: () => all("[data-album-photos] [data-photo]").map((tile) => tile.dataset.photo).join(","),
     rows: () => all("[data-upload]").map((row) => `${row.querySelector(".app-album-file-name").textContent}: ${row.querySelector("[data-upload-status]").textContent}`),
@@ -448,4 +476,192 @@ testAsync("[photo files] in a real browser: a PNG is saved as a JPEG of the same
   let read = false;
   await refused({ size: 90000000, name: "film.mov", arrayBuffer: async () => { read = true; return new ArrayBuffer(0); } }, "too_large", "90 MB");
   t.equal(read, false);
+});
+
+// ---- Removing photos, the cover and the credit --------------------------------------------------
+const THREE = [{ number: 1, mine: true }, { number: 2, mine: false }, { number: 3, mine: true }];
+
+testAsync("[album] photos are selected by tapping; what is offered depends on whose they are and whose the album is", async (t) => {
+  // The photographer's own published album: every photo can be selected (any of them can be the cover), their own can be removed.
+  await withAlbum({ service: albumTestService({ photos: THREE, album: { published: true } }) }, async (view) => {
+    t.equal(view.main.querySelector("[data-album-pick-note]").textContent, "Tap a photo to select it.");
+    t.equal(view.main.querySelectorAll('[data-album-action="pick"]').length, 3);
+    t.equal(view.main.querySelector("[data-album-selection]"), null, "nothing is selected at first");
+    const first = view.main.querySelector('[data-photo="1"] [data-album-action="pick"]');
+    t.equal([first.getAttribute("aria-label"), first.getAttribute("aria-pressed"), first.type].join("|"), "Photo 1|false|button");
+    t.equal(view.main.querySelector('[data-photo="1"] [data-photo-cover]').textContent, "Cover", "the album's cover is marked");
+    t.equal(view.main.querySelectorAll("[data-photo-cover]").length, 1);
+    await view.tap(1);
+    t.equal(view.picked(), "1");
+    t.equal(first.getAttribute("aria-pressed"), "true");
+    t.equal(view.main.querySelector("[data-album-selected]").textContent, "Selected: 1");
+    t.equal(view.main.querySelector("[data-album-selection]").getAttribute("aria-label"), "Selected photos");
+    t.equal(view.offered(), "Remove|Clear selection", "the cover is not offered as cover again");
+    await view.tap(3);
+    t.equal([view.picked(), view.main.querySelector("[data-album-selected]").textContent, view.offered()].join(" / "), "1,3 / Selected: 2 / Remove|Clear selection");
+    // Somebody else's photo among them: nothing is removed.
+    await view.tap(2);
+    t.equal(view.picked(), "1,2,3");
+    t.equal(view.offered(), "Clear selection");
+    t.equal(view.main.querySelector("[data-album-not-removable]").textContent, "A photo is removed by whoever uploaded it, or by an admin.");
+    // Tapped again, a photo is no longer selected.
+    await view.tap(1); await view.tap(3);
+    t.equal([view.picked(), view.offered()].join(" / "), "2 / Use as cover|Clear selection", "one photo of an album that may be changed can be made its cover");
+    await view.press("unpick");
+    t.equal(view.picked(), "");
+    t.equal(view.main.querySelector("[data-album-selection]"), null);
+    t.equal(first.getAttribute("aria-pressed"), "false");
+    t.equal(view.service.calls.removePhotos.length + view.service.calls.save.length, 0, "selecting sends nothing");
+  });
+  // Somebody else's album: only the caller's own photos can be selected, and only to remove them.
+  await withAlbum({ service: albumTestService({ photos: THREE, album: { published: true, mine: false, canEdit: false } }) }, async (view) => {
+    t.equal([...view.main.querySelectorAll('[data-album-action="pick"]')].map((button) => button.closest("[data-photo]").dataset.photo).join(","), "1,3");
+    t.equal(view.main.querySelector('[data-photo="2"] img') !== null && view.main.querySelector('[data-photo="2"] button') === null, true,
+      "a photo nothing can be done with is a picture, not a button");
+    await view.tap(3);
+    t.equal(view.offered(), "Remove|Clear selection", "no cover is chosen for an album that is not the caller's to change");
+  });
+  // An album of before, for a photographer: nothing to select, and no word about selecting.
+  await withAlbum({ service: albumTestService({ photos: [{ number: 1, mine: false }, { number: 2, mine: false }],
+    album: { legacy: true, published: true, mine: false, canEdit: false } }) }, async (view) => {
+    t.equal(view.main.querySelectorAll('[data-album-action="pick"]').length, 0);
+    t.equal(view.main.querySelector("[data-album-pick-note]"), null);
+  });
+  // For an admin every photo is theirs to remove.
+  await withAlbum({ service: albumTestService({ photos: [{ number: 1, mine: false, removable: true }, { number: 2, mine: false, removable: true }],
+    album: { legacy: true, published: true, mine: false, canEdit: false } }) }, async (view) => {
+    await view.tap(1); await view.tap(2);
+    t.equal(view.offered(), "Remove|Clear selection");
+  });
+});
+
+testAsync("[album] removing photos asks first, deletes their files, and takes them off the page", async (t) => {
+  await withAlbum({ service: albumTestService({ photos: THREE, album: { published: true } }) }, async (view) => {
+    await view.tap(1); await view.tap(3);
+    await view.press("take-out");
+    const question = view.main.querySelector('[data-album-confirm="remove"]');
+    t.equal(question.querySelector("p").textContent, "Remove the selected photos? They are deleted from the gallery and cannot be brought back.");
+    t.equal(view.offered(), "Remove|Cancel");
+    t.equal(document.activeElement.textContent.trim(), "Cancel", "the careful answer has the keyboard");
+    t.equal(view.service.calls.removePhotos.length, 0, "asking removes nothing");
+    await view.press("take-out-no");
+    t.equal([view.offered(), view.picked()].join(" / "), "Remove|Clear selection / 1,3", "Cancel leaves the photos selected");
+    await view.press("take-out");
+    await view.press("take-out-yes");
+    // The database hid them, their files were deleted (the small copy first), and the database forgot them.
+    t.equal(JSON.stringify(view.service.calls.removePhotos[0][1]), "[1,3]");
+    t.equal([...view.deleted].sort().join(","), "delete-full-1,delete-full-3,delete-thumb-1,delete-thumb-3");
+    for (const number of [1, 3]) {
+      t.assert(view.deleted.indexOf(`delete-thumb-${number}`) < view.deleted.indexOf(`delete-full-${number}`), `photo ${number}: the small copy first`);
+    }
+    t.equal(JSON.stringify(view.service.calls.forgetPhotos[0][1]), "[1,3]");
+    t.assert(view.service.calls.removePhotos[0][2].signal instanceof AbortSignal, "the calls carry a signal the database's client can take");
+    t.equal(view.tiles(), "2");
+    t.equal(view.main.querySelector("[data-album-count]").textContent, "1 photo");
+    t.equal(view.status(), "Photos removed: 2.");
+    t.equal(view.main.querySelector("[data-album-selection]"), null);
+    t.equal(view.main.querySelector("[data-album-removing]"), null);
+    t.equal(view.main.querySelector('[data-photo="2"] [data-photo-cover]').textContent, "Cover", "the album shows its first photo as cover again");
+    t.equal(view.service.calls.photos.length, 1, "the album is not read again for a removal that was confirmed");
+  });
+  // A file that cannot be deleted: its photo stays hidden, and the page offers to finish.
+  let stuck = true;
+  const deleted = [];
+  const remove = async (url) => { if (stuck && url === "delete-full-3") throw sessionTestError("upload_failed"); deleted.push(url); };
+  await withAlbum({ service: albumTestService({ photos: THREE, album: { published: true } }), remove }, async (view) => {
+    await view.tap(1); await view.tap(3);
+    await view.press("take-out");
+    await view.press("take-out-yes");
+    t.equal(JSON.stringify(view.service.calls.forgetPhotos.map((call) => call[1])), "[[1]]", "only the photo whose files are gone is forgotten");
+    t.equal(view.error(), "Photos removed: 1. Still to finish: 1.");
+    t.equal(view.tiles(), "2", "both are off the page: the database hid them");
+    const block = view.main.querySelector("[data-album-removing]");
+    t.equal(block.querySelector("[data-album-removing-count]").textContent, "Photos that are hidden and whose files are still to delete: 1.");
+    t.equal(view.buttons(block), "Finish removing");
+    stuck = false;
+    await view.press("finish");
+    t.equal(JSON.stringify(view.service.calls.removePhotos.map((call) => call[1])), "[[1,3],[3]]", "the database is asked for links again");
+    t.equal(JSON.stringify(view.service.calls.forgetPhotos.map((call) => call[1])), "[[1],[3]]");
+    t.equal(deleted.filter((url) => url.endsWith("-3")).join(","), "delete-thumb-3,delete-thumb-3,delete-full-3");
+    t.equal(view.status(), "The removal is finished.");
+    t.equal(view.main.querySelector("[data-album-removing]"), null);
+  });
+  // A removal that was left unfinished earlier is offered when the page opens.
+  await withAlbum({ service: albumTestService({ photos: [{ number: 1, mine: true }], removing: [5, 6] }) }, async (view) => {
+    t.equal(view.main.querySelector("[data-album-removing-count]").textContent, "Photos that are hidden and whose files are still to delete: 2.");
+    await view.press("finish");
+    t.equal(JSON.stringify(view.service.calls.removePhotos[0][1]), "[5,6]");
+    t.equal(view.status(), "The removal is finished.");
+    t.equal(view.tiles(), "1");
+  });
+});
+
+testAsync("[album] a removal the database refuses says why; where the page may be out of date it reads the album again", async (t) => {
+  for (const [code, message, reloads] of [
+    ["last_photo", "A published album keeps at least one photo. Take the album down first, on the Photos page.", false],
+    ["not_set_up", "Removing photos is not switched on.", false],
+    ["conflict", "These photos changed, or are gone. The album is reloaded.", true],
+    ["access_denied", "You may not remove these photos. The album is reloaded.", true],
+    ["unconfirmed", "We could not confirm the removal. The album is reloaded; check it before trying again.", true]]) {
+    const service = albumTestService({ photos: [{ number: 1, mine: true }], album: { published: true } },
+      { removePhotos: async () => { throw sessionTestError(code); } });
+    await withAlbum({ service }, async (view) => {
+      await view.tap(1);
+      await view.press("take-out");
+      await view.press("take-out-yes");
+      t.equal(view.error(), message, code);
+      t.equal(view.tiles(), "1", code);
+      t.equal(view.deleted.length, 0, code);
+      t.equal(view.service.calls.photos.length, reloads ? 2 : 1, code);
+      t.equal(view.main.querySelector('[data-album-confirm="remove"]'), null, "the question is closed: " + code);
+    });
+  }
+  // The files were deleted and the database did not confirm: the photo stays hidden and to finish, and the album is read again.
+  const service = albumTestService({ photos: THREE, album: { published: true } }, { forgetPhotos: async () => { throw sessionTestError("unconfirmed"); } });
+  await withAlbum({ service }, async (view) => {
+    await view.tap(1);
+    await view.press("take-out");
+    await view.press("take-out-yes");
+    t.equal(view.error(), "We could not confirm the removal. The album is reloaded; check it before trying again.");
+    t.equal(view.service.calls.photos.length, 2);
+    t.equal(view.tiles(), "2,3");
+    t.equal(view.main.querySelector("[data-album-removing-count]").textContent, "Photos that are hidden and whose files are still to delete: 1.");
+  });
+});
+
+testAsync("[album] one photo is made the album's cover; the credit says who the photos are by", async (t) => {
+  await withAlbum({ service: albumTestService({ photos: THREE, album: { published: true, competition: "Invented Cup", credit: "Pat Example, Sam Example" } }) }, async (view) => {
+    const credit = view.main.querySelector("[data-album-credit]");
+    t.equal(credit.textContent.replace(/\s+/g, " ").trim(), "Photos by Pat Example, Sam Example");
+    t.equal(credit.querySelector('[translate="no"]').textContent, "Pat Example, Sam Example", "the names are the people's own");
+    await view.tap(3);
+    t.equal(view.offered(), "Use as cover|Remove|Clear selection");
+    await view.press("cover");
+    const sent = view.service.calls.save[0];
+    t.equal(JSON.stringify(sent[1]), JSON.stringify({ title: "Invented Album 1", played_on: "2026-12-05", competition: "Invented Cup", cover: 3 }),
+      "the album's details as they are, and the cover: no word on the credit");
+    t.equal(sent[0].id, galleryTestAlbum(1).id);
+    t.equal(view.status(), "The cover was changed.");
+    t.equal([...view.main.querySelectorAll("[data-photo-cover]")].map((mark) => mark.closest("[data-photo]").dataset.photo).join(","), "3");
+    t.equal(view.picked(), "", "the selection is cleared");
+    // The next change is sent with the album's new version.
+    await view.tap(2);
+    await view.press("cover");
+    t.equal(view.service.calls.save[1][0].updatedAt, "2026-12-11T04:00:01.000001+00:00");
+    t.equal(view.service.calls.save[1][1].cover, 2);
+  });
+  // No credit: no line. An album that changed meanwhile is read again.
+  const service = albumTestService({ photos: THREE }, { save: async () => { throw sessionTestError("conflict"); } });
+  await withAlbum({ service }, async (view) => {
+    t.equal(view.main.querySelector("[data-album-credit]"), null);
+    await view.tap(2);
+    await view.press("cover");
+    t.equal(view.error(), "This album changed, or is gone. The album is reloaded.");
+    t.equal(view.service.calls.photos.length, 2);
+  });
+  await withAlbum({ service: albumTestService({ photos: THREE }, { save: async () => { throw sessionTestError("unconfirmed"); } }) }, async (view) => {
+    await view.tap(2);
+    await view.press("cover");
+    t.equal(view.error(), "The cover could not be changed. The album is reloaded; check it and try again.");
+  });
 });

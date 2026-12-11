@@ -7,9 +7,10 @@ request (see [R2_MEDIA.md](../R2_MEDIA.md)).
 This is being built in steps. **Step 1: who is a photographer. Step 2: the gallery's albums in
 the database** ([migration 0019](../supabase/0019-gallery-albums.md)). **Step 3: the albums on
 the Photos page. Step 4: links for putting photos into the media bucket**
-([migration 0020](../supabase/0020-gallery-uploads.md)). **Step 5, here: an album's own page,
-where photos are uploaded.** Removing photos and choosing a cover come next, and then the public
-gallery reads its albums from the database.
+([migration 0020](../supabase/0020-gallery-uploads.md)). **Step 5: an album's own page, where
+photos are uploaded. Step 6, here: removing photos, choosing an album's cover, and the photo
+credit** ([migration 0021](../supabase/0021-gallery-removal.md)). Next, the public gallery reads
+its albums from the database.
 
 ## The switch
 
@@ -111,8 +112,37 @@ browser asks before the window is closed in the middle.
 A photo's number is never given twice. A photo that was not added leaves its number unused.
 
 **The bucket must allow it.** A browser may put a photo into the bucket only if the bucket's CORS
-rule allows `PUT` with the header `content-type` from the app's address. The production bucket
-has that rule since 2026-12-11.
+rule allows `PUT` with the header `content-type` from the app's address, and delete one only if
+it allows `DELETE`. The production bucket has that rule since 2026-12-11.
+
+## An album's page: removing photos, the cover, the credit
+
+**Tap a photo to select it.** Several can be selected. What can be done with the selection
+stands above the photos:
+
+| Button | Offered when | What it does |
+|---|---|---|
+| **Use as cover** | One photo is selected, and the album is the caller's to change | The album shows that photo on its card and in the gallery. Without a chosen cover an album shows its first photo |
+| **Remove** | Every selected photo is the caller's to remove: a photographer's own uploads, and for an admin any photo | Asks first. Then the photos are hidden at once, their files are deleted from the bucket, and their numbers are never given again |
+| **Clear selection** | Always | |
+
+A removal cannot be undone. It takes three steps, as an upload does: the database hides the
+photos and gives a link for each file, the browser deletes the files through the links, and the
+database then forgets the photos. If the browser stops in between, the photos stay hidden, and
+the page says **Photos that are hidden and whose files are still to delete**, with **Finish
+removing**.
+
+| The page says | When |
+|---|---|
+| A published album keeps at least one photo | The selection is every photo of a published album. Take the album down first, on the Photos page |
+| A photo is removed by whoever uploaded it, or by an admin | The selection holds somebody else's photo: Remove is not offered |
+| Photos removed: N. Still to finish: M | A file could not be deleted. Finish removing tries again |
+
+**The photo credit.** An album says who its photos are by, on its card and on its page: "Photos
+by …". Unless a credit is written, it is the people who uploaded the photos the album shows, by
+the names they have on the club's lists, whoever uploaded first named first. The album's form
+has **Photo credit (optional)** for writing another one, for photos somebody else took. An empty
+field gives the uploaders' names again. The 19 albums of before have no credit.
 
 ## Code
 
@@ -122,15 +152,16 @@ has that rule since 2026-12-11.
 - `views/photos.js`, `views/photographers.js`: the two pages. The second takes the Admins
   page's service as `accounts`, for its search.
 - `js/gallery.js`: the album service (`list`, `create`, `save`, `publish`, `remove`, and for an
-  album's photos `photos`, `reserve`, `confirm`). It calls four functions of migration 0019 and
-  three of migration 0020, and reads each answer strictly: a link is accepted only if it names
-  the photo it was asked for and is signed. It sends an album's version back as the database
-  wrote it. No imports.
+  album's photos `photos`, `reserve`, `confirm`, `removePhotos`, `forgetPhotos`). It calls four
+  functions of migration 0019, three of migration 0020 and two of migration 0021, and reads each
+  answer strictly: a link is accepted only if it names the photo it was asked for and is signed.
+  It sends an album's version back as the database wrote it. No imports.
 - `js/photo-files.js`: a chosen file made ready. `photoJpeg` reads a JPEG's bytes and says which
   to keep; `photoPrepare` gives the two copies. The first half needs no browser.
 - `js/photo-upload.js`: the queue. It asks for numbers, puts the copies, confirms, and keeps each
-  file's state. No imports.
-- `views/album.js`: an album's page.
+  file's state. `removeAlbumPhotos` removes photos twenty at a time: hidden, files deleted,
+  forgotten. No imports.
+- `views/album.js`: an album's page: the upload, the selection, the removal and the cover.
 - `views/albums.js`: the albums, drawn into the Photos page for whoever may do what
   photographers do.
 - `js/layout.js`: `PHOTOS_NAV_ITEM`, in the menu when `photographersEnabled`.
@@ -161,10 +192,15 @@ has that rule since 2026-12-11.
 - `scripts/run_db_tests.py contract`: four calls for an album's photos: a photographer reads the
   photos of an album of before, is given a number and two links, says that the photo arrived,
   and reads the photos again. The links are signed for an invented bucket; nothing is sent.
+- Removing, the cover and the credit: `tests/gallery.logic.js` and `tests/photo-upload.logic.js`
+  (what is sent, what a link that deletes must be, a file that cannot be deleted, a refusal in
+  the middle); `tests/album.test.js` (the selection, the question, each refusal, finishing a
+  removal, the cover); `tests/albums.test.js` (the credit on the card and in the form).
+- `scripts/run_db_tests.py contract`: four calls more: a photographer removes the photo they put
+  in, reads the photos again while it is hidden, finishes the removal, and writes a credit.
 - `supabase/tests/0018_photographers_smoke.sql`: who may do what, on a real database.
 
 ## Not in this step
 
-Removing a photo and choosing an album's cover (the next step). HEIC photos, video, importing
-from a shared folder, captions and reordering. A member is not told by email when their request
+HEIC photos, video, importing from a shared folder, captions and reordering. A member is not told by email when their request
 is answered: they see it on the Photos page.

@@ -12,7 +12,7 @@ const ALBUM_TEST_BASE = "https://media.example.invalid";
 export function galleryTestAlbum(number, values = {}) {
   return { id: albumId(number), slug: `2026-12-05-invented-album-${number}`, title: `Invented Album ${number}`, competition: "Invented Cup",
     playedOn: "2026-12-05", photos: 0, cover: null, legacy: false, published: false, mine: true, canEdit: true,
-    updatedAt: "2026-12-11T02:55:05.651337+00:00", ...values };
+    updatedAt: "2026-12-11T02:55:05.651337+00:00", credit: "", creditWritten: "", ...values };
 }
 // Behaves like the real service for one photographer: an album is created as a draft, changed,
 // published, taken down and deleted, and each change gives the album a new version.
@@ -30,11 +30,15 @@ export function galleryTestService(albums = [], overrides = {}) {
   const implementations = {
     list: async () => held.map((album) => ({ ...album })),
     create: async (details) => {
-      const album = galleryTestAlbum(++made, { title: line(details.title), playedOn: details.played_on, competition: line(details.competition) });
+      const album = galleryTestAlbum(++made, { title: line(details.title), playedOn: details.played_on, competition: line(details.competition),
+        credit: line(details.credit), creditWritten: line(details.credit) });
       held = [album, ...held];
       return { ...album };
     },
-    save: async (album, details) => changed(album, { title: line(details.title), playedOn: details.played_on, competition: line(details.competition) }),
+    // A written credit is the album's credit; an empty one gives the uploaders' names, which this double calls "Invented Uploader".
+    save: async (album, details) => changed(album, { title: line(details.title), playedOn: details.played_on, competition: line(details.competition),
+      ...(details.credit === undefined ? {} : { creditWritten: line(details.credit),
+        credit: line(details.credit) || (held.find((one) => one.id === album.id).photos ? "Invented Uploader" : "") }) }),
     publish: async (album, published) => changed(album, { published }),
     remove: async (album) => { held = held.filter((one) => one.id !== album.id); return album.id; },
     ...overrides,
@@ -156,7 +160,7 @@ testAsync("[albums] creating an album: the form, what is sent, and the new draft
     t.equal(form.dataset.albumForm, "new");
     t.equal(form.querySelector("h3").textContent, "New album");
     t.equal(view.main.querySelector('[data-album-action="new"]').hidden, true, "one form at a time");
-    t.equal([...form.querySelectorAll("label")].map((label) => label.textContent).join("|"), "Title|Day|Competition (optional)");
+    t.equal([...form.querySelectorAll("label")].map((label) => label.textContent).join("|"), "Title|Day|Competition (optional)|Photo credit (optional)");
     const title = form.querySelector('[name="title"]');
     t.equal(document.activeElement, title, "the first field has the keyboard");
     t.equal(title.getAttribute("maxlength"), "120");
@@ -173,7 +177,7 @@ testAsync("[albums] creating an album: the form, what is sent, and the new draft
     view.fill({ title: "  Invented  Album 9 ", played_on: "2026-12-06", competition: "Invented League" });
     await view.submit();
     t.equal(view.service.calls.create.length, 1);
-    t.equal(JSON.stringify(view.service.calls.create[0][0]), JSON.stringify({ title: "  Invented  Album 9 ", played_on: "2026-12-06", competition: "Invented League" }),
+    t.equal(JSON.stringify(view.service.calls.create[0][0]), JSON.stringify({ title: "  Invented  Album 9 ", played_on: "2026-12-06", competition: "Invented League", credit: "" }),
       "what was typed goes to the service, which makes it ready");
     t.equal(view.status(), "The album was created. It is a draft.");
     t.equal(view.form(), null);
@@ -239,7 +243,8 @@ testAsync("[albums] changing an album: the form holds what the album has; saving
     t.equal(view.service.calls.save.length, 1);
     const [about, typed] = view.service.calls.save[0];
     t.equal([about.id, about.updatedAt].join("|"), [SHOWN.id, SHOWN.updatedAt].join("|"), "the album as the page last read it");
-    t.equal(JSON.stringify(typed), JSON.stringify({ title: "Invented Album 20", played_on: "2026-11-29", competition: "Invented League" }));
+    t.equal(JSON.stringify(typed), JSON.stringify({ title: "Invented Album 20", played_on: "2026-11-29", competition: "Invented League", credit: "" }),
+      "what was typed, with the credit field as it is: empty");
     t.equal(view.status(), "The album was saved.");
     t.equal(view.form(), null);
     t.equal(words(view.card(SHOWN).querySelector(".app-albums-text")).startsWith("Invented Album 20 Nov 29, 2026 Invented League Published 3 photos"), true,
@@ -439,4 +444,50 @@ testAsync("[photos] a photographer and an admin have the albums on the page; a m
   t.equal(main.querySelector("[data-albums]"), null);
   t.equal(main.querySelector("[data-photos-how]"), null, "and no word about albums");
   cleanup(); main.remove();
+});
+
+testAsync("[albums] the photo credit: a field of the form, sent with the details, and shown on the album's card", async (t) => {
+  const credited = galleryTestAlbum(6, { photos: 2, cover: 1, credit: "Pat Example, Sam Example" });
+  const written = galleryTestAlbum(7, { photos: 1, cover: 1, credit: "Invented Studio", creditWritten: "Invented Studio", playedOn: "2026-11-01" });
+  await withAlbums({ service: galleryTestService([DRAFT, credited, written]) }, async (view) => {
+    // The card says who the photos are by; an album nobody is known for says nothing.
+    const line = (album) => view.card(album).querySelector("[data-album-credit]");
+    t.equal(words(line(credited)), "Photos by Pat Example, Sam Example");
+    t.equal(line(credited).querySelector('[translate="no"]').textContent, "Pat Example, Sam Example", "the names are the people's own");
+    t.equal(words(line(written)), "Photos by Invented Studio");
+    t.equal(line(DRAFT), null);
+    // New album: the field is empty, and what is typed is sent.
+    await view.press("new");
+    const field = view.form().querySelector('[name="credit"]');
+    t.equal([field.value, field.getAttribute("maxlength"), field.type].join("|"), "|120|text");
+    t.equal(view.form().querySelector('label[for="album-credit"]').textContent, "Photo credit (optional)");
+    t.equal(view.form().querySelector("#album-credit-help").textContent, "Who took the photos. Leave it empty to name whoever uploads them.");
+    t.equal(field.getAttribute("aria-describedby"), "album-credit-help");
+    view.fill({ title: "Invented Album 30", played_on: "2026-12-06", credit: "  Invented   Friend " });
+    await view.submit();
+    t.equal(JSON.stringify(view.service.calls.create[0][0]), JSON.stringify({ title: "Invented Album 30", played_on: "2026-12-06", competition: "",
+      credit: "  Invented   Friend " }));
+    t.equal(words(view.main.querySelector("[data-albums-own] [data-album] [data-album-credit]")), "Photos by Invented Friend");
+    // Changing an album: the field holds the credit that was written, and not the uploaders' names.
+    await view.press("edit", credited);
+    t.equal(view.form().querySelector('[name="credit"]').value, "", "a credit that comes from the uploaders is not in the field");
+    await view.press("cancel");
+    await view.press("edit", written);
+    t.equal(view.form().querySelector('[name="credit"]').value, "Invented Studio");
+    // Emptied, the album names its uploaders again.
+    view.fill({ credit: "" });
+    await view.submit();
+    t.equal(view.service.calls.save[0][1].credit, "");
+    t.equal(words(line(written)), "Photos by Invented Uploader");
+    t.equal(view.status(), "The album was saved.");
+    // More than 120 characters cannot be typed; put there otherwise, it is refused at its field.
+    await view.press("edit", written);
+    view.form().querySelector('[name="credit"]').removeAttribute("maxlength");
+    view.fill({ credit: "y".repeat(121) });
+    await view.submit();
+    t.equal(view.error(), "The photo credit can be up to 120 characters.");
+    t.equal(view.form().querySelector('[name="credit"]').getAttribute("aria-invalid"), "true");
+    t.equal(document.activeElement, view.form().querySelector('[name="credit"]'));
+    t.equal(view.service.calls.save.length, 1, "nothing was sent");
+  });
 });
