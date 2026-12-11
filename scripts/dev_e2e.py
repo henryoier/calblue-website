@@ -6686,7 +6686,8 @@ def photographers_journey(c):
                 v.shot(r.out / "gallery-built.png")
                 # And the news page has the album's card.
                 v.get(SITE + "news.html")
-                news_card = v.wait("const a = [...document.querySelectorAll('.news-card a')].find((x) => x.getAttribute('href') === arguments[0]);"
+                # Two cards may lead to the album's page: the album's own, and the result of its game. The album's own is meant here.
+                news_card = v.wait("const a = [...document.querySelectorAll('.news-card a')].find((x) => x.getAttribute('href') === arguments[0] && /photos:/i.test(x.innerText));"
                                    " if (!a) return ''; a.scrollIntoView({ block: 'center', behavior: 'instant' });"
                                    " const i = a.querySelector('img'); return i && i.complete && i.naturalWidth > 0 ? a.innerText.replace(/\\s+/g, ' ').trim() : ''", 30,
                                    "the album's card on the news page, with its picture drawn", args=(built_page,))
@@ -6695,6 +6696,12 @@ def photographers_journey(c):
                 r.check("photos: saturday game: calblue vs invented united" in news_card.lower() and "open the album" in news_card.lower(), "the news page should show the album's card")
                 scroll_settled(v)
                 v.shot(r.out / "news-album.png")
+                if FEATURES["album_games"]:
+                    # The result of the album's game, on the same page, leads to the album too.
+                    result_card = v.js("const a = [...document.querySelectorAll('.news-card a')].find((x) => x.getAttribute('href') === arguments[0] && !/photos:/i.test(x.innerText));"
+                                       " return a ? a.innerText.replace(/\\s+/g, ' ').trim() : ''", built_page)
+                    r.note("the news page's card of that game's result: " + (result_card or "(none)"))
+                    r.check("invented united" in result_card.lower() and "see the photos" in result_card.lower(), "the result's card on the news page should lead to the album")
             r.step("The deploy's build: the album gets a page of its own that says its title and cover without a script; the gallery's card leads to it; the news page has its card", v, pages_built, full=True)
 
         if removing:
