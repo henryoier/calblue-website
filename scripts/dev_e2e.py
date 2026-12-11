@@ -5451,6 +5451,12 @@ def photographers_journey(c):
         r.check(standing() == "none", "a member who never asked is not offered to ask")
         r.note("the page says: " + m.js(PAGE_JS))
         r.check(c.sql(state_sql) == "false | no request", "the member should start as no photographer, with no request")
+        drawn = m.js("const f = document.querySelector('#photos-note'); const box = f.getBoundingClientRect(); const card = f.closest('.app-state').getBoundingClientRect();"
+                     " return { width: Math.round(box.width), height: Math.round(box.height), card: Math.round(card.width),"
+                     " label: getComputedStyle(document.querySelector('label[for=\"photos-note\"]')).fontWeight }")
+        r.note(f"the field for the line is {drawn['width']} px wide and {drawn['height']} px high in a card of {drawn['card']} px; its label's weight is {drawn['label']}")
+        r.check(drawn["width"] >= drawn["card"] - 80 and drawn["height"] >= 36 and drawn["label"] == "700",
+                "the field for the line is not drawn like the app's other fields: across the card, a finger high, with a bold label")
         scroll_settled(m)
         m.shot(r.out / "photos-ask.png")
         m.type("#photos-note", "I take photos at the Saturday games")
