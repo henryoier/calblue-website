@@ -136,6 +136,7 @@ FEATURES = {
     "imports_db": _has("supabase/migrations/0022_gallery_imports.sql"),                   # the database keeps imports from a shared Drive folder (0022)
     "importer": _has("scripts/import_gallery_photos.py"),                                 # ... and the importer puts such a folder's photos into the album
     "importer_waits": _has("scripts/import_gallery_photos.py", "BUSY_PAUSES"),          # ... and waits for a file Drive does not hand over
+    "importer_signs_in": _has("scripts/import_gallery_photos.py", "GOOGLE_DRIVE_SERVICE_ACCOUNT"),   # ... and signs in to Drive as a service account
     "imports_page": _has("app/views/album.js", "data-album-drive-form"),               # ... and the album's page takes a folder's link
     "imports_new_album": _has("app/views/albums.js", "data-album-drive"),               # ... and so does the form of a new album
 }
@@ -897,6 +898,10 @@ DRIVE_FOLDERS = {}   # a folder's id -> its own entries: {"id", "name", "mimeTyp
 DRIVE_LOG = []       # what was asked of the stand-in: (what, which, status)
 DRIVE_BUSY = {}      # a file's id -> the statuses with which it is not handed over, one for each time it is asked for, before it is
 DRIVE_CLOSED = {"after": None, "status": 403, "handed": 0}   # after so many files were handed over, every file is refused with this status
+# Signing in: the stand-in is Google's sign-in address too. `account` is what it knows of the invented service account: its address
+# and the public half of its key. It gives out tokens, and takes them in place of the key.
+DRIVE_SIGN_IN = {"account": None, "tokens": [], "asked": 0, "refuse": False, "reject_next": False, "problems": []}
+DRIVE_AUTH = []      # how each request to the stand-in's Drive came: "token" or "key"
 # What Drive sends a machine it limits (measured on 2026-12-11): HTTP 403 and a page for people, not its own JSON.
 SORRY_PAGE = (b"<html><head><title>Sorry...</title></head><body><h1>We're sorry...</h1>"
               b"<p>... but your computer or network may be sending automated queries.</p></body></html>")
@@ -920,12 +925,59 @@ class DriveStandIn(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def do_POST(self):
+        """Google's sign-in address: a statement signed by the service account is exchanged for an access token."""
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode("ascii", "replace")
+        sent = urllib.parse.parse_qs(body)
+        DRIVE_SIGN_IN["asked"] += 1
+        known = DRIVE_SIGN_IN["account"]
+        if urllib.parse.urlsplit(self.path).path != "/token" or not known:
+            return self.answer(404, {"error": "not_found"})
+        if DRIVE_SIGN_IN["refuse"]:
+            return self.answer(400, {"error": "invalid_grant", "error_description": "Invalid JWT Signature."})
+        problem = ""
+        try:
+            head, claims, signature = (sent.get("assertion") or [""])[0].split(".")
+            opened = lambda text: base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+            digest = hashlib.sha256(f"{head}.{claims}".encode("ascii")).digest()
+            padded = pow(int.from_bytes(opened(signature), "big"), known["e"], known["n"]).to_bytes(256, "big")
+            said = json.loads(opened(claims))
+            now = time.time()
+            if sent.get("grant_type") != ["urn:ietf:params:oauth:grant-type:jwt-bearer"]:
+                problem = "another grant type"
+            elif json.loads(opened(head)) != {"alg": "RS256", "typ": "JWT"}:
+                problem = "another header"
+            elif padded != b"\x00\x01" + b"\xff" * 202 + b"\x00" + bytes.fromhex("3031300d060960864801650304020105000420") + digest:
+                problem = "the signature is not the account's"
+            elif said.get("iss") != known["email"] or said.get("scope") != "https://www.googleapis.com/auth/drive.readonly" or said.get("aud") != "https://oauth2.googleapis.com/token":
+                problem = "who, what for or whom for is not as expected"
+            elif not (now - 120 < said.get("iat", 0) <= now + 5 and said.get("exp") == said.get("iat") + 3600) or set(said) != {"iss", "scope", "aud", "iat", "exp"}:
+                problem = "the times are not as expected"
+        except Exception as error:   # noqa: BLE001
+            problem = "not a signed statement: " + type(error).__name__
+        if problem:
+            DRIVE_SIGN_IN["problems"].append(problem)
+            return self.answer(400, {"error": "invalid_grant"})
+        token = f"ya29.e2e-access-token-{len(DRIVE_SIGN_IN['tokens']) + 1:04d}"
+        DRIVE_SIGN_IN["tokens"].append(token)
+        self.answer(200, {"access_token": token, "expires_in": 3599, "token_type": "Bearer"})
+
     def do_GET(self):
         url = urllib.parse.urlsplit(self.path)
         query = urllib.parse.parse_qs(url.query)
-        if query.get("key") != [DRIVE_KEY]:
+        bearer = self.headers.get("Authorization", "")
+        if bearer:
+            # Signed in: the newest token is the one that counts, and a key beside it is not wanted.
+            if DRIVE_SIGN_IN["reject_next"] or bearer != "Bearer " + (DRIVE_SIGN_IN["tokens"] or [""])[-1] or "key" in query:
+                rejected, DRIVE_SIGN_IN["reject_next"] = DRIVE_SIGN_IN["reject_next"], False
+                DRIVE_LOG.append(("a token that is not taken" if rejected or "key" not in query else "a token and a key", url.path, 401))
+                return self.answer(401, {"error": {"code": 401, "message": "Invalid Credentials"}})
+            DRIVE_AUTH.append("token")
+        elif query.get("key") != [DRIVE_KEY]:
             DRIVE_LOG.append(("without the key", url.path, 400))
             return self.answer(400, {"error": {"code": 400, "message": "API key not valid. Please pass a valid API key."}})
+        else:
+            DRIVE_AUTH.append("key")
         files = {entry["id"]: entry for entries in DRIVE_FOLDERS.values() for entry in entries}
         one = re.fullmatch(r"/drive/v3/files/([A-Za-z0-9_-]+)", url.path)
         if one and one[1] in DRIVE_FOLDERS and "alt" not in query:
@@ -983,12 +1035,28 @@ def drive_stand_in():
     return DRIVE_STARTED
 
 
-def run_importer(c, secret, *arguments):
-    """The importer as its workflow runs it, pointed at this run's database and at the stand-in: (exit code, what it printed)."""
+def run_importer(c, secret, *arguments, account=None):
+    """The importer as its workflow runs it, pointed at this run's database and at the stand-in: (exit code, what it printed).
+    With `account`, the text of a service account's key file, it also has that, and the stand-in as the place to sign in."""
+    signing = ["--sign-in", "http://127.0.0.1:9002/token"] if account else []
     done = subprocess.run([sys.executable, "-B", "scripts/import_gallery_photos.py", "--database", c.facts["api"], "--database-key", c.facts["key"],
-                           "--drive", "http://127.0.0.1:9002/drive/v3", *arguments], cwd=str(ROOT), capture_output=True, text=True, timeout=300,
-                          env={**os.environ, "GALLERY_IMPORT_TOKEN": secret, "GOOGLE_DRIVE_API_KEY": DRIVE_KEY})
+                           "--drive", "http://127.0.0.1:9002/drive/v3", *signing, *arguments], cwd=str(ROOT), capture_output=True, text=True, timeout=300,
+                          env={**os.environ, "GALLERY_IMPORT_TOKEN": secret, "GOOGLE_DRIVE_API_KEY": DRIVE_KEY, **({"GOOGLE_DRIVE_SERVICE_ACCOUNT": account} if account else {})})
     return done.returncode, (done.stdout + done.stderr).strip()
+
+
+def invented_account():
+    """An invented service account: the text of its key file, with a key that openssl makes for this run. The stand-in learns its public half."""
+    made = subprocess.run(["openssl", "genrsa", "2048"], capture_output=True, text=True)
+    if made.returncode != 0 or "PRIVATE KEY" not in made.stdout:
+        raise RuntimeError("openssl made no key: " + made.stderr[-200:])
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import import_gallery_photos
+    n, e, _ = import_gallery_photos.rsa_key(made.stdout)
+    email = "calblue-e2e@invented-project.iam.gserviceaccount.com"
+    DRIVE_SIGN_IN.update(account={"email": email, "n": n, "e": e}, tokens=[], asked=0, refuse=False, reject_next=False, problems=[])
+    return json.dumps({"type": "service_account", "project_id": "invented-project", "client_email": email, "token_uri": "https://oauth2.googleapis.com/token",
+                       "private_key": made.stdout})
 
 
 def start_store(facts):
@@ -6604,10 +6672,10 @@ def photographers_journey(c):
                     ]
                     return DRIVE_FOLDERS[folder]
 
-                def importer(*arguments):
+                def importer(*arguments, account=None):
                     """The importer as its workflow runs it, pointed at this run's database and at the stand-in."""
                     k = import_kit()
-                    code, said = run_importer(c, k["secret"], *arguments)
+                    code, said = run_importer(c, k["secret"], *arguments, account=account)
                     k["outputs"].append(said)
                     return code, said
 
@@ -6831,6 +6899,64 @@ def photographers_journey(c):
                         tidy(second, folder_of)
                     r.step("The importer and a Drive that turns it away: a file that is refused at first keeps its place; when Drive closes, the import is left and a later run goes on "
                            "in order; a run that is handed nothing fails with the reason", None, drive_turns_away)
+
+                if FEATURES["importer_signs_in"]:
+                    def signs_in():
+                        k = import_kit()
+                        files = k["files"]
+                        folder = "E2EFOLDER_invented_0011"
+                        photo = lambda number: {"id": f"E2EFILE_s_photo_{number:05d}", "name": f"IMG_{number:04d}.jpg", "mimeType": "image/jpeg", "bytes": files[number % 2]["bytes"]}
+                        DRIVE_FOLDERS[folder] = [photo(number) for number in range(1, 4)]
+                        second, folder_of = second_album("Invented sign-in")
+                        token_set()
+                        account = invented_account()
+                        want = {"p_album": second, "p_folder": folder, "p_resource_key": None}
+                        stands = lambda: c.sql("select status || ', found ' || coalesce(found::text, '?') || ', already ' || already || ', added ' || added || ', skipped ' || skipped"
+                                               f" || coalesce(', problem ' || problem, '') from public.gallery_imports where album_id = '{second}' order by created_at desc limit 1")
+
+                        def run(label):
+                            ask("request_gallery_import", want)
+                            came, signed, logged = len(DRIVE_AUTH), DRIVE_SIGN_IN["asked"], len(DRIVE_LOG)
+                            code, said = importer(account=account)
+                            how = DRIVE_AUTH[came:]
+                            refused = [what for what, _, status in DRIVE_LOG[logged:] if status == 401]
+                            r.note(f"{label}: signed in {DRIVE_SIGN_IN['asked'] - signed} time(s); {len(how)} requests to Drive, {how.count('token')} with the token, {how.count('key')} with the key"
+                                   + (f"; refused once: {', '.join(refused)}" if refused else "") + "; in the database: " + stands())
+                            return code, said, how, DRIVE_SIGN_IN["asked"] - signed, refused
+
+                        # 1. Signed in: one statement, signed with the account's key; every request to Drive carries the token, none the key.
+                        code, said, how, signed, refused = run("with a service account")
+                        r.note("the importer's output: " + said.replace("\n", " / "))
+                        r.check(code == 0 and signed == 1 and how and set(how) == {"token"} and not refused and not DRIVE_SIGN_IN["problems"],
+                                "the importer should sign in once, with a statement the stand-in takes, and send every request with the token: " + ", ".join(DRIVE_SIGN_IN["problems"]))
+                        r.check("import_gallery_photos: signed in to Drive as the service account" in said and stands() == "done, found 3, already 0, added 3, skipped 0",
+                                "signed in, the three photos should be imported, and the importer should say that it signed in")
+                        # 2. Drive does not take the token once: the importer signs in again, and goes on.
+                        DRIVE_FOLDERS[folder].append(photo(4))
+                        DRIVE_SIGN_IN["reject_next"] = True
+                        code, said, how, signed, refused = run("Drive does not take the token at the first request")
+                        r.check(code == 0 and signed == 2 and refused == ["a token that is not taken"] and set(how) == {"token"} and stands() == "done, found 4, already 3, added 1, skipped 0",
+                                "a token that is not taken should be asked for anew, once, and the import should go on signed in")
+                        # 3. Signing in is refused: the key is used, and the importer says so.
+                        DRIVE_FOLDERS[folder].append(photo(5))
+                        DRIVE_SIGN_IN["refuse"] = True
+                        code, said, how, signed, refused = run("signing in is refused")
+                        DRIVE_SIGN_IN["refuse"] = False
+                        r.note("the importer's output: " + said.replace("\n", " / "))
+                        r.check(code == 0 and set(how) == {"key"} and stands() == "done, found 5, already 4, added 1, skipped 0",
+                                "when signing in fails the folder should be read with the key, and the import should be done")
+                        r.check("import_gallery_photos: signing in to Drive failed (invalid_grant); it is read with the key" in said
+                                and f"import_gallery_photos: {len(how)} request(s) to Drive went with the key, because signing in failed (invalid_grant)" in said,
+                                "the importer should say that signing in failed, why, and how many requests went with the key")
+                        printed = "\n".join(k["outputs"])
+                        told = [word for word in ("ya29", "calblue-e2e", "invented-project", "PRIVATE KEY", "MII", "eyJ") if word in printed]
+                        r.note("of the account, its key or a token in the importer's output: " + (", ".join(told) or "nothing"))
+                        r.check(not told, "the importer's output should hold nothing of the service account, its key or a token")
+                        r.check(len(store_names(f"gallery/{folder_of}/")) == 10, "the bucket should hold the five photos' ten objects")
+                        quiet_output()
+                        tidy(second, folder_of)
+                    r.step("The importer signs in to Drive: with a service account every request carries its token and none the key; a token that is not taken is asked for anew; "
+                           "when signing in fails the key is used, and the importer says so", None, signs_in)
 
                 if FEATURES["imports_page"]:
                     def folder_pasted():
