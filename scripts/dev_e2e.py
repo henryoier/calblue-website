@@ -135,7 +135,7 @@ FEATURES = {
     "album_games_fold": _has("app/views/albums.js", "data-album-game-summary"),          # a chosen game folds the form's three fields into one line
     "imports_db": _has("supabase/migrations/0022_gallery_imports.sql"),                   # the database keeps imports from a shared Drive folder (0022)
     "importer": _has("scripts/import_gallery_photos.py"),                                 # ... and the importer puts such a folder's photos into the album
-    "imports_page": _has("app/views/album.js", "data-album-import-form"),               # ... and the album's page takes a folder's link
+    "imports_page": _has("app/views/album.js", "data-album-drive-form"),               # ... and the album's page takes a folder's link
 }
 # The words of the list's link for someone with no name yet, in Chinese.
 GO_ZH = "报名" if FEATURES["sessions_first"] else "填上你的名字"
@@ -6689,10 +6689,10 @@ def photographers_journey(c):
                         folder, unshared = "E2EFOLDER_invented_0003", "E2EFOLDER_not_shared_04"
                         entries = drive_folder(folder, "b")
                         second, folder_of = second_album("Invented folder")
-                        CARD_JS = ("const card = document.querySelector('[data-album-import-state]'); return card ? card.dataset.albumImportState + ': '"
-                                   " + [...card.querySelectorAll('[data-album-import-line]')].map((p) => p.textContent).join(' / ') : ''")
+                        CARD_JS = ("const card = document.querySelector('[data-album-drive-state]'); return card ? card.dataset.albumDriveState + ': '"
+                                   " + [...card.querySelectorAll('[data-album-drive-line]')].map((p) => p.textContent).join(' / ') : ''")
                         TILES_JS = "document.querySelectorAll('[data-album-photos] [data-photo]').length"
-                        BUTTONS_JS = ("return [...document.querySelectorAll('[data-album-import-state] button, [data-album-import-form] button')]"
+                        BUTTONS_JS = ("return [...document.querySelectorAll('[data-album-drive-state] button, [data-album-drive-form] button')]"
                                       ".map((b) => b.textContent.trim()).join(' | ')")
 
                         def card_when(state, photos, timeout, what):
@@ -6700,43 +6700,43 @@ def photographers_journey(c):
                                           timeout, what, args=(state + ":", photos))
 
                         def paste(link):
-                            m.wait("return Boolean(document.querySelector('[data-album-import-link]')) && !document.querySelector('[data-album-action=\"import\"]').disabled", 20,
+                            m.wait("return Boolean(document.querySelector('[data-album-drive-link]')) && !document.querySelector('[data-album-action=\"drive\"]').disabled", 20,
                                    "the field for a folder's link, with Import to press")
-                            m.type("[data-album-import-link]", link)
+                            m.type("[data-album-drive-link]", link)
 
                         # Importing is not switched on yet: the album's page offers Add photos, and no field for a link.
                         m.get(APP + "?lang=en#/photos/" + second)
                         m.wait(ALBUM_READY_JS, 30, "the second album's page")
                         time.sleep(1)
-                        r.note("before importing is switched on, the page offers a field for a link: " + str(m.exists("[data-album-import-form]")))
-                        r.check(not m.exists("[data-album-import-form]"), "without the importer's token the page should offer no import")
+                        r.note("before importing is switched on, the page offers a field for a link: " + str(m.exists("[data-album-drive-form]")))
+                        r.check(not m.exists("[data-album-drive-form]"), "without the importer's token the page should offer no import")
                         token_set()
                         m.reload()
-                        m.wait(ALBUM_READY_JS + " && Boolean(document.querySelector('[data-album-import-form]'))", 30, "the album's page, with the field for a folder's link")
+                        m.wait(ALBUM_READY_JS + " && Boolean(document.querySelector('[data-album-drive-form]'))", 30, "the album's page, with the field for a folder's link")
                         offered = m.js("return document.querySelector('[data-album-add]').innerText.replace(/\\s+/g, ' ').trim()")
                         r.note("with importing switched on, the page offers under Add photos: " + offered)
-                        r.check("Or import from a Google Drive folder" in offered and "Anyone with the link" in offered and m.js(BUTTONS_JS) == "Import",
+                        r.check("Or add photos from a Google Drive folder" in offered and "Anyone with the link" in offered and m.js(BUTTONS_JS) == "Import",
                                 "the page should offer the field for a folder's link, with what to do in Drive first")
                         m.js("document.querySelector('[data-album-add]').scrollIntoView({ block: 'start', behavior: 'instant' })")
                         scroll_settled(m)
                         m.shot(r.out / "album-import-form.png")
                         # A link to one file is refused at the field.
                         paste("https://drive.google.com/file/d/E2EFILE_b_upright_001_invented_0000/view?usp=sharing")
-                        m.click('[data-album-action="import"]')
-                        wrong = m.wait("return document.querySelector('[data-album-import-error]')?.textContent || ''", 10, "what is wrong with the link")
+                        m.click('[data-album-action="drive"]')
+                        wrong = m.wait("return document.querySelector('[data-album-drive-error]')?.textContent || ''", 10, "what is wrong with the link")
                         r.note("a link to one file is pasted: the field says “" + wrong + "”; in the database: " + c.sql("select count(*) from public.gallery_imports") + " imports")
                         r.check(wrong == "That is a link to one file. Paste the link of the folder that holds the photos." and c.sql("select count(*) from public.gallery_imports") == "0",
                                 "a link to one file should be refused at the field, and nothing asked of the database")
                         # The folder's link, as Drive's Share gives it.
                         paste(f"https://drive.google.com/drive/folders/{folder}?usp=sharing")
-                        fine, said = act(c, m, lambda: m.click('[data-album-action="import"]'))
+                        fine, said = act(c, m, lambda: m.click('[data-album-action="drive"]'))
                         r.check(fine and said == "The import was asked for. The photos arrive in the background.", "the page did not confirm that the import was asked for: " + str(said))
                         card = m.wait("return (() => {" + CARD_JS + "})()", 10, "how the import stands")
                         held = c.sql(f"select folder || ' | ' || coalesce(resource_key, 'no key') || ' | ' || status from public.gallery_imports where album_id = '{second}'")
                         r.note("the page says of the import: " + card + "; its buttons: " + m.js(BUTTONS_JS) + "; in the database: " + held.replace(folder, "(the folder's id)"))
                         r.check(card == "queued: Import from Google Drive: waiting to start. It usually starts within 10 minutes." and m.js(BUTTONS_JS) == "Refresh | Stop the import",
                                 "the page should say that the import waits, and offer Refresh and Stop")
-                        r.check(held == f"{folder} | no key | queued" and not m.exists("[data-album-import-form]"), "the database should hold the folder's id and nothing else of the link; the field should be away")
+                        r.check(held == f"{folder} | no key | queued" and not m.exists("[data-album-drive-form]"), "the database should hold the folder's id and nothing else of the link; the field should be away")
                         m.js("document.querySelector('[data-album-add]').scrollIntoView({ block: 'start', behavior: 'instant' })")
                         scroll_settled(m)
                         m.shot(r.out / "album-import-waiting.png")
@@ -6748,11 +6748,11 @@ def photographers_journey(c):
                         r.note(f"left alone, the page said after {time.time() - waited:.0f} s: " + card + "; photos on the page: " + str(m.js("return " + TILES_JS))
                                + "; " + m.js("return document.querySelector('[data-album-count]').textContent"))
                         r.check(card == "done: Import from Google Drive: done. Photos added: 3. / Not added: 3.", "the page should say what the import added and what it did not")
-                        notes = m.js("return [...document.querySelectorAll('[data-album-import-notes] li')].map((li) => [...li.children].map((x) => x.textContent).join(' — ')).join('; ')")
+                        notes = m.js("return [...document.querySelectorAll('[data-album-drive-notes] li')].map((li) => [...li.children].map((x) => x.textContent).join(' — ')).join('; ')")
                         r.note("not added, as the page lists them: " + notes)
                         r.check(sorted(notes.split("; ")) == sorted(["clip.MOV — not a photo", files[3]["name"] + " — not a photo", "Raw — a folder: what is inside a folder is not imported"]),
                                 "the page should name the clip, the text file and the folder inside, each with why")
-                        r.check(m.js(BUTTONS_JS) == "Import" and m.js("return document.querySelector('[data-album-import-link]').value") == "",
+                        r.check(m.js(BUTTONS_JS) == "Import" and m.js("return document.querySelector('[data-album-drive-link]').value") == "",
                                 "with the import over, the field should be back, and empty")
                         credit = m.js("return (document.querySelector('[data-album-credit]')?.innerText || '').replace(/\\s+/g, ' ').trim()")
                         r.note("who the photos are by, on the page: " + credit)
@@ -6763,10 +6763,10 @@ def photographers_journey(c):
                         m.shot(r.out / "album-import-done.png")
                         # The same page in Chinese.
                         m.get(APP + "?lang=zh#/photos/" + second)
-                        m.wait(ALBUM_READY_JS + " && Boolean(document.querySelector('[data-album-import-state]'))", 30, "the album's page in Chinese")
+                        m.wait(ALBUM_READY_JS + " && Boolean(document.querySelector('[data-album-drive-state]'))", 30, "the album's page in Chinese")
                         text = m.js(ALBUM_JS)
                         r.note("the page in Chinese: " + text[:520])
-                        left = re.findall(r"Import from|Or import|Anyone with the link|Not added|not a photo|a folder:|Import\b", text)
+                        left = re.findall(r"Import from|Or add photos|Anyone with the link|Not added|not a photo|a folder:|Import\b", text)
                         r.check(not left, "English is left on the Chinese page: " + ", ".join(left))
                         r.check("或者从 Google Drive 文件夹导入" in text and "从 Google Drive 导入：完成，已添加 3 张照片。" in text and "未添加：3 个文件。" in text and "不是照片" in text,
                                 "the Chinese page should offer the import and say how it ended")
@@ -6774,22 +6774,22 @@ def photographers_journey(c):
                         scroll_settled(m)
                         m.shot(r.out / "album-import-zh.png")
                         m.get(APP + "?lang=en#/photos/" + second)
-                        m.wait(ALBUM_READY_JS + " && Boolean(document.querySelector('[data-album-import-form]'))", 30, "the album's page in English again")
+                        m.wait(ALBUM_READY_JS + " && Boolean(document.querySelector('[data-album-drive-form]'))", 30, "the album's page in English again")
                         # The folder gains a photo and its link is pasted again: Refresh reads at once what the importer did.
                         entries.append({"id": "E2EFILE_b_later_00001", "name": "IMG_0003.jpg", "mimeType": "image/jpeg", "bytes": files[1]["bytes"]})
                         paste(f"https://drive.google.com/drive/u/0/folders/{folder}")
-                        fine, said = act(c, m, lambda: m.click('[data-album-action="import"]'))
+                        fine, said = act(c, m, lambda: m.click('[data-album-action="drive"]'))
                         code, _ = importer()
-                        m.js("document.querySelector('[data-album-action=\"import-refresh\"]')?.click()")
+                        m.js("document.querySelector('[data-album-action=\"drive-refresh\"]')?.click()")
                         card = card_when("done", 4, 30, "the page to show the fourth photo after Refresh")
                         r.note("the folder gains a photo and its link is pasted again; after Refresh the page says: " + card)
                         r.check(fine and code == 0 and card == "done: Import from Google Drive: done. Photos added: 1. / Already in the album: 3. / Not added: 3.",
                                 "pasted again, the folder should add its one new photo, and the page should say that three were there already")
                         # A folder that is not shared with everyone.
                         paste(f"https://drive.google.com/drive/folders/{unshared}?usp=drive_link")
-                        fine, said = act(c, m, lambda: m.click('[data-album-action="import"]'))
+                        fine, said = act(c, m, lambda: m.click('[data-album-action="drive"]'))
                         code, _ = importer()
-                        m.js("document.querySelector('[data-album-action=\"import-refresh\"]')?.click()")
+                        m.js("document.querySelector('[data-album-action=\"drive-refresh\"]')?.click()")
                         card = card_when("failed", 4, 30, "the page to say that the import failed")
                         r.note("a folder that is not shared with everyone: " + card)
                         r.check(fine and code == 0 and card == "failed: Import from Google Drive: the folder could not be opened. In Google Drive, share it with “Anyone with the link”, then import again.",
@@ -6799,8 +6799,8 @@ def photographers_journey(c):
                         m.shot(r.out / "album-import-failed.png")
                         # An import is stopped before the importer comes: the importer then finds nothing to do.
                         paste(f"https://drive.google.com/drive/folders/{folder}")
-                        fine, said = act(c, m, lambda: m.click('[data-album-action="import"]'))
-                        fine, said = act(c, m, lambda: m.click('[data-album-action="import-stop"]'))
+                        fine, said = act(c, m, lambda: m.click('[data-album-action="drive"]'))
+                        fine, said = act(c, m, lambda: m.click('[data-album-action="drive-stop"]'))
                         card = m.wait("const text = (() => {" + CARD_JS + "})(); return text.startsWith('stopped:') ? text : ''", 15, "the page to say that the import was stopped")
                         code, waits = importer("--waiting")
                         r.note(f"an import is asked for and stopped at once: the page says “{said}”, and: " + card + "; the importer's question afterwards: " + waits)
