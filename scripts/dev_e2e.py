@@ -5582,6 +5582,12 @@ def photographers_journey(c):
             m.js("const f = document.querySelector('#album-day'); f.value = arguments[0]; f.dispatchEvent(new Event('input', { bubbles: true }));"
                  " f.dispatchEvent(new Event('change', { bubbles: true }));", str(day))
             m.type("#album-competition", "Invented winter league")
+            still = m.js("return document.querySelectorAll('[data-album-form] [aria-invalid=\"true\"]').length")
+            r.check(still == 0, "a field that was put right should no longer be marked as wrong")
+            gap = m.js("const label = document.querySelector('label[for=\"album-title\"]').getBoundingClientRect();"
+                       " const field = document.querySelector('#album-title').getBoundingClientRect(); return Math.round(field.top - label.bottom)")
+            r.note(f"the title's field starts {gap} px under its label, with its hint between them")
+            r.check(gap <= 48, "the hint under the title's label leaves too much room")
             limits = m.js("const f = document.querySelector('#album-day'); return f.getAttribute('min') + ' to ' + f.getAttribute('max') + ', holds ' + f.value")
             r.note("the day can be " + limits)
             scroll_settled(m)
