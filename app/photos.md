@@ -66,7 +66,7 @@ Every album has **Open album**, which leads to the album's own page.
 
 | Button | What it does |
 |---|---|
-| **New album** | A form: title, day (from 1990, not after tomorrow), competition (optional). The album is created as a **draft**: only its photographer and the admins see it |
+| **New album** | A form: title, day (from 1990, not after tomorrow), competition (optional), photo credit (optional). Above them, **Game (optional)** offers the club's recent games; see below. The album is created as a **draft**: only its photographer and the admins see it |
 | **Edit** | The same form, holding the album's details. The album's address stays as it is |
 | **Publish** | Shown once the album has a photo. Asks first. Everyone can then see the album |
 | **Take down** | Asks first. The album is a draft again; its photos are kept |
@@ -78,6 +78,30 @@ so. A change that was confirmed is put on the page without reading the list agai
 
 An album's cover is drawn from `MEDIA_BASE_URL` in `config.js`: the media bucket, as the public
 site reads it.
+
+### The game of a new album
+
+The form of a new album offers the club's games of the last five weeks, the latest first, at
+most twelve. They are read from the schedules the public site publishes (`FIXTURE_SOURCES` in
+`config.js`: `data/nccsf.json`, `data/swpl.json`), the files the drafts screen reads the coming
+games from. Choosing a game fills in the form:
+
+| Field | Filled with |
+|---|---|
+| Title | `CalBlue vs <the other team>`, as the albums of before are titled |
+| Day | The day of the game |
+| Competition | As the schedule names it. A league game of the SWPL file, which that file only calls "League", gets `<year> SWPL Pacific Premier League` |
+
+What is filled in can be changed before the album is created. Nothing else is kept of the
+choice: an album has a title, a day and a competition, and no link to a game.
+
+Why it is there: the news feed links a result to the album of its game when the album has the
+game's day and the other team's name in its title after " vs " (`scripts/build_news.py`). A
+title typed another way still gives the album its own card in the news; only the link from the
+result is missing.
+
+Without a game in those five weeks, or when the schedules cannot be read, the form has no such
+field and says nothing about it. The form that changes an album never has it.
 
 ## An album's page: adding photos
 
@@ -167,7 +191,8 @@ field gives the uploaders' names again. The 19 albums of before have no credit.
   forgotten. No imports.
 - `views/album.js`: an album's page: the upload, the selection, the removal and the cover.
 - `views/albums.js`: the albums, drawn into the Photos page for whoever may do what
-  photographers do.
+  photographers do. `loadGames` gives the form of a new album the club's recent games:
+  `galleryLoadGames` and `galleryGames` in `js/gallery.js`.
 - `js/layout.js`: `PHOTOS_NAV_ITEM`, in the menu when `photographersEnabled`.
 - `js/admins.js`: the Admins page accepts an account whose roles include `photographer`.
 

@@ -97,7 +97,7 @@ feeLogicTests(fees, { test, assert, equal });
 feeDataTests(fees, { testAsync });
 adminDataTests({ adminSearchPattern, adminShownName, createAdminService }, { testAsync });
 photographerLogicTests({ PHOTOGRAPHER_LIMITS, createPhotographerService, photographerCleanPerson, photographerCleanStatus, photographerDayText, photographerNote, photographerShownName }, { testAsync });
-galleryLogicTests({ GALLERY_LIMITS, createGalleryService, galleryCleanAlbum, galleryDay, galleryDayText, galleryDetails, galleryPhotoPath, galleryToday }, { testAsync });
+galleryLogicTests({ GALLERY_LIMITS, createGalleryService, galleryCleanAlbum, galleryDay, galleryDayText, galleryDetails, galleryGames, galleryLoadGames, galleryPhotoPath, galleryToday }, { testAsync });
 photoFileLogicTests({ PHOTO_LIMITS, photoJpeg, photoSizeText, photoSmallSize }, { testAsync });
 photoUploadLogicTests({ UPLOAD_LIMITS, createPhotoUploader, removeAlbumPhotos, uploadPut }, { testAsync });
 (async () => {

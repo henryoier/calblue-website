@@ -491,3 +491,116 @@ testAsync("[albums] the photo credit: a field of the form, sent with the details
     t.equal(view.service.calls.save.length, 1, "nothing was sent");
   });
 });
+
+// What the form of a new album offers: the club's recent games, as galleryGames gives them.
+const ALBUM_TEST_GAMES = [
+  { id: "SWPL:s3", day: "2026-12-06", opponent: "Invented United", title: "CalBlue vs Invented United", competition: "2026 SWPL Pacific Premier League",
+    label: "2026-12-06 · CalBlue vs Invented United" },
+  { id: "NCCSF:n1", day: "2026-11-29", opponent: "Invented Rovers", title: "CalBlue vs Invented Rovers", competition: "",
+    label: "2026-11-29 · CalBlue vs Invented Rovers" },
+];
+const albumFormLabels = (view) => [...view.form().querySelectorAll("label")].map((label) => label.textContent).join("|");
+const albumFormValues = (view) => ["title", "played_on", "competition", "credit"].map((name) => view.form().querySelector(`[name="${name}"]`).value).join("|");
+function albumChooseGame(view, value) {
+  const select = view.form().querySelector('select[name="game"]');
+  select.value = value;
+  select.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+testAsync("[albums] the form of a new album offers the club's recent games: choosing one fills in the title, the day and the competition", async (t) => {
+  const asked = [];
+  await withAlbums({ loadGames: async (request) => { asked.push(request); return ALBUM_TEST_GAMES; } }, async (view) => {
+    t.equal(asked.length, 1, "the games are read once, when the albums are");
+    t.assert(asked[0].signal instanceof AbortSignal, "with a signal that ends with the page");
+    await view.press("new");
+    const form = view.form();
+    t.equal(albumFormLabels(view), "Game (optional)|Title|Day|Competition (optional)|Photo credit (optional)");
+    const select = form.querySelector('select[name="game"]');
+    t.equal([...select.options].map((option) => `${option.value}=${option.textContent}`).join("|"),
+      "=Type the details yourself|SWPL:s3=2026-12-06 · CalBlue vs Invented United|NCCSF:n1=2026-11-29 · CalBlue vs Invented Rovers");
+    t.equal([...select.options].slice(1).every((option) => option.getAttribute("translate") === "no"), true, "a game's line is the same in every language");
+    t.equal(form.querySelector(`#${select.getAttribute("aria-describedby")}`).textContent, "Choose a recent game to fill in the title, the day and the competition.");
+    t.equal(document.activeElement, form.querySelector('[name="title"]'), "the title still has the keyboard");
+    t.equal(getComputedStyle(form.querySelector('label[for="album-game"]')).fontWeight, "700", "drawn as the form's other fields are");
+    t.assert(select.getBoundingClientRect().height >= 36, `the list is a finger high: ${select.getBoundingClientRect().height}`);
+    // Choosing a game fills in the three fields, and takes a mark off them.
+    form.querySelector('[name="title"]').setAttribute("aria-invalid", "true");
+    albumChooseGame(view, "SWPL:s3");
+    t.equal(albumFormValues(view), "CalBlue vs Invented United|2026-12-06|2026 SWPL Pacific Premier League|");
+    t.equal(form.querySelector('[name="title"]').hasAttribute("aria-invalid"), false);
+    // Another game replaces them, an empty competition included.
+    albumChooseGame(view, "NCCSF:n1");
+    t.equal(albumFormValues(view), "CalBlue vs Invented Rovers|2026-11-29||");
+    // "Type the details yourself" leaves what is there, and so does a value that is no game.
+    albumChooseGame(view, "");
+    t.equal(albumFormValues(view), "CalBlue vs Invented Rovers|2026-11-29||");
+    // What was filled in can be changed before it is sent. The game itself is not sent: an album has a title, a day and a competition.
+    view.fill({ competition: "Invented League", credit: "Invented Studio" });
+    await view.submit();
+    t.equal(JSON.stringify(view.service.calls.create[0][0]),
+      JSON.stringify({ title: "CalBlue vs Invented Rovers", played_on: "2026-11-29", competition: "Invented League", credit: "Invented Studio" }));
+    t.equal(view.titles("own").split("|")[0], "CalBlue vs Invented Rovers");
+    // The form that changes an album offers no game: its title is the album's own.
+    await view.press("edit", DRAFT);
+    t.equal(view.form().dataset.albumForm, "edit");
+    t.equal(view.form().querySelector('select[name="game"]'), null);
+    t.equal(view.form().querySelector("[data-album-games]"), null);
+    await view.press("cancel");
+    // Opened again, the form is empty and offers the games again.
+    await view.press("new");
+    t.equal(view.form().querySelector('select[name="game"]').value, "");
+    t.equal(albumFormValues(view), "|||");
+    t.equal(asked.length, 1, "the games are not read again");
+  });
+});
+
+testAsync("[albums] without games the form is as it is without them; games that arrive late leave what was typed", async (t) => {
+  // No game in the last five weeks, schedules that cannot be read, an answer that is no list, nothing to ask: no field, and no message.
+  for (const [label, loadGames] of [["no game", async () => []], ["a failure", async () => { throw new Error("offline"); }], ["no list", async () => ({ games: ALBUM_TEST_GAMES })],
+    ["a failure at once", () => { throw new Error("offline"); }], ["nothing to ask", null]]) {
+    await withAlbums({ loadGames }, async (view) => {
+      await view.press("new");
+      t.equal(view.form().querySelector('select[name="game"]'), null, label);
+      t.equal(albumFormLabels(view), "Title|Day|Competition (optional)|Photo credit (optional)", label);
+      t.equal(view.error(), "", label);
+    });
+  }
+  // A game without an id or a line is not offered.
+  await withAlbums({ loadGames: async () => [null, { id: 7, label: "x" }, { id: "x" }, ALBUM_TEST_GAMES[1]] }, async (view) => {
+    await view.press("new");
+    t.equal(view.form().querySelector('select[name="game"]').options.length, 2);
+  });
+  // The games arrive after the form was opened and typed into.
+  const gate = sessionTestGate();
+  await withAlbums({ loadGames: () => gate.promise }, async (view) => {
+    await view.press("new");
+    t.equal(view.form().querySelector('select[name="game"]'), null);
+    view.fill({ title: "Invented Album 12", played_on: "2026-12-06", credit: "Invented Studio" });
+    gate.resolve(ALBUM_TEST_GAMES);
+    await sessionTestSettle();
+    t.equal(view.form().querySelector('select[name="game"]').options.length, 3, "the field appears in the open form");
+    t.equal(albumFormValues(view), "Invented Album 12|2026-12-06||Invented Studio", "what was typed stays");
+    albumChooseGame(view, "SWPL:s3");
+    t.equal(albumFormValues(view), "CalBlue vs Invented United|2026-12-06|2026 SWPL Pacific Premier League|Invented Studio", "the credit is the photographer's to write");
+  });
+  // While a change is on its way the list of games is off with the form's other fields.
+  const slow = sessionTestGate();
+  const service = galleryTestService([DRAFT], { create: () => slow.promise });
+  await withAlbums({ service, loadGames: async () => ALBUM_TEST_GAMES }, async (view) => {
+    await view.press("new");
+    albumChooseGame(view, "SWPL:s3");
+    await view.submit();
+    t.equal(view.status(), "Creating the album…");
+    t.equal(view.form().querySelector('select[name="game"]').disabled, true);
+    slow.resolve(galleryTestAlbum(77, { title: "CalBlue vs Invented United", playedOn: "2026-12-06", competition: "2026 SWPL Pacific Premier League" }));
+    await sessionTestSettle();
+    t.equal(view.form(), null);
+  });
+  // A page that was left before the games arrived draws nothing more.
+  const late = sessionTestGate();
+  let left = null;
+  await withAlbums({ loadGames: () => late.promise }, async (view) => { await view.press("new"); left = view; });
+  late.resolve(ALBUM_TEST_GAMES);
+  await sessionTestSettle();
+  t.equal(left.main.querySelector('select[name="game"]'), null);
+});
