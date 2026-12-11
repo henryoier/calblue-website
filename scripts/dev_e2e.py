@@ -6622,7 +6622,8 @@ def photographers_journey(c):
                                    " const i = a.querySelector('img'); return i && i.complete && i.naturalWidth > 0 ? a.innerText.replace(/\\s+/g, ' ').trim() : ''", 30,
                                    "the album's card on the news page, with its picture drawn", args=(built_page,))
                 r.note("the news page's card: " + news_card)
-                r.check("Photos: Saturday game: CalBlue vs Invented United" in news_card and "Open the album" in news_card, "the news page should show the album's card")
+                # The page's style writes a card's title in capitals.
+                r.check("photos: saturday game: calblue vs invented united" in news_card.lower() and "open the album" in news_card.lower(), "the news page should show the album's card")
                 scroll_settled(v)
                 v.shot(r.out / "news-album.png")
             r.step("The deploy's build: the album gets a page of its own that says its title and cover without a script; the gallery's card leads to it; the news page has its card", v, pages_built, full=True)
