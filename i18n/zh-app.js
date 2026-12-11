@@ -611,10 +611,13 @@ window.CALBLUE_ZH = {
     "Who took the photos. Leave it empty to name whoever uploads them.": "照片是谁拍的。留空则显示上传者的名字。",
     "The photo credit can be up to 120 characters.": "摄影署名最多 120 个字符。",
 
-    // ---- The club's recent games in the form of a new album (app/views/albums.js) ----
+    // ---- The club's games in the form of a new album (app/views/albums.js) ----
     "Game (optional)": "比赛（可选）",
-    "Choose a recent game to fill in the title, the day and the competition.": "选一场最近的比赛，标题、日期和赛事会自动填好。",
+    "Choose a game: its title, day and competition are filled in for you.": "选一场比赛，标题、日期和赛事会自动填好。",
     "Type the details yourself": "自己填写",
+    "Change the details": "修改这些信息",
+    "This game already has an album.": "这场比赛已经有相册了。",
+    "Open that album": "打开那本相册",
     "Tap a photo to select it.": "点一下照片可以选中。",
     "Selected photos": "已选照片",
     "Remove the selected photos? They are deleted from the gallery and cannot be brought back.": "删除选中的照片？照片会从相册里删除，无法恢复。",

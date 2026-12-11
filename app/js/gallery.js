@@ -91,31 +91,24 @@ export function galleryDetails(source, today = galleryToday()) {
   return { details };
 }
 
-// ---- The club's recent games, for the form of a new album ------------------------------------
+// ---- The club's games, for the form of a new album -------------------------------------------
 
-const GALLERY_GAME_DAYS = 35;   // how far back a game is offered
-const GALLERY_GAME_MOST = 12;   // how many games are offered
+const GALLERY_GAME_MOST = 60;   // how many games are offered: more than a season's schedules hold
 
-function galleryDayBefore(day, days) {
-  const [year, month, date] = day.split("-").map(Number);
-  const before = new Date(Date.UTC(year, month - 1, date - days));
-  return `${before.getUTCFullYear()}-${two(before.getUTCMonth() + 1)}-${two(before.getUTCDate())}`;
-}
 const galleryIsClub = (name) => name.toLowerCase().replace(/\s+/g, "").startsWith("calblue");
 
 /**
- * The club's games of the last five weeks, the latest first, from the schedule files the public
- * site publishes (data/swpl.json, data/nccsf.json). `schedules` is [{ label, data }]. Each game is
- * { id, day, opponent, title, competition, label }: `title`, `day` and `competition` are what the
- * form of a new album is filled with. The title is written as the albums of before are:
- * "CalBlue vs <the other team>", which is also how the news links a result to its album.
- * A game is offered once, whether its file lists it as played or as still to come. An entry
- * that is not a game of the club on a day of those five weeks is left out.
+ * The club's games up to today, the latest first, from the schedule files the public site
+ * publishes (data/swpl.json, data/nccsf.json): every game of the season those files hold.
+ * `schedules` is [{ label, data }]. Each game is { id, day, opponent, title, competition, label }:
+ * `title`, `day` and `competition` are what the form of a new album is filled with. The title is
+ * written as the albums of before are: "CalBlue vs <the other team>", which is also how the news
+ * links a result to its album. A game is offered once, whether its file lists it as played or
+ * as still to come. An entry that is not a game of the club on a day up to today is left out.
  */
 export function galleryGames(schedules, today = galleryToday()) {
   const last = galleryDay(today);
   if (!last || !Array.isArray(schedules)) return [];
-  const first = galleryDayBefore(last, GALLERY_GAME_DAYS);
   const games = new Map();
   for (const schedule of schedules) {
     const source = galleryLine(schedule?.label, 40);
@@ -127,7 +120,7 @@ export function galleryGames(schedules, today = galleryToday()) {
         const id = galleryLine(entry.id, 100);
         const home = galleryLine(entry.home?.name, 100);
         const away = galleryLine(entry.away?.name, 100);
-        if (!day || day < first || day > last || !id || !home || !away || galleryIsClub(home) === galleryIsClub(away)) continue;
+        if (!day || day > last || !id || !home || !away || galleryIsClub(home) === galleryIsClub(away)) continue;
         const opponent = galleryIsClub(home) ? away : home;
         const written = galleryLine(entry.competition ?? "", GALLERY_LIMITS.competition) || "";
         // The SWPL file calls a league game "League"; the albums of before name the league.
@@ -143,7 +136,7 @@ export function galleryGames(schedules, today = galleryToday()) {
 }
 
 /**
- * Reads the schedule files and gives the club's recent games. `sources` is [{ label, url }];
+ * Reads the schedule files and gives the club's games up to today. `sources` is [{ label, url }];
  * `fetcher` is the browser's fetch. A file that cannot be read is left out: the form then offers
  * fewer games, or none.
  */
