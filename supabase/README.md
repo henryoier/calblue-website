@@ -100,6 +100,14 @@ Apply migrations in order, once each:
     database signs. A published album keeps at least one photo. Every album now says who its photos
     are by: the people who uploaded them, or a credit written by hand. Needs 0020. Two helpers, two
     calls, and four released functions replaced with the same names, arguments and privileges.
+22. [0022_gallery_imports.sql](migrations/0022_gallery_imports.sql): the owner's ask of 2026-12-11.
+    Read the [gallery imports migration and test guide](0022-gallery-imports.md). A photographer
+    hands over a shared Google Drive folder instead of choosing files, and an importer outside the
+    database puts the folder's photos into the album: with the numbers and signed links a
+    photographer's browser is given, in the name of whoever asked. The importer has no account: it
+    is let in by a token, of which the database keeps the SHA-256. Needs 0021. Three tables no API
+    role can touch, four helpers, three calls for photographers and six for the importer. No token
+    is set by it: until one is, nobody can ask for an import.
 
 Migrations 0001–0004 have owner-reported scratch verification; PR #107 recorded the results and
 remaining manual coverage. Migration 0005 still needs its own owner-run execution checks. On a
@@ -159,8 +167,8 @@ python3 scripts/check_sql.py
 python3 -m unittest discover -s tests -v
 ```
 
-Default generation/checking now requires **0001 through 0021**. Sections 11 to 28 append
-forward-only verification, pickup, session, league-link, preset, date-of-birth, player-details, outside-team, opponent-and-address, names, report, league-template, delete, archive, photographer, gallery-album, gallery-upload and gallery-removal changes without rewriting released sections. Future files require explicit repeatable
+Default generation/checking now requires **0001 through 0022**. Sections 11 to 29 append
+forward-only verification, pickup, session, league-link, preset, date-of-birth, player-details, outside-team, opponent-and-address, names, report, league-template, delete, archive, photographer, gallery-album, gallery-upload, gallery-removal and gallery-import changes without rewriting released sections. Future files require explicit repeatable
 `--target` selections; they are not silently created as part of this issue. `--check` never writes
 files or creates directories and fails if a required file is missing or different.
 

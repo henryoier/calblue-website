@@ -89,10 +89,10 @@ class GalleryAlbumsArtifactTest(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(hashlib.sha256((ROOT / "supabase/migrations" / name).read_bytes()).hexdigest(), digest)
 
-    def test_generator_and_linter_agree_on_twenty_one_migrations(self):
+    def test_generator_and_linter_agree_on_twenty_two_migrations(self):
         generated = build_migrations.build()
         self.assertEqual(tuple(generated), check_sql.LANDED_TARGETS)
-        self.assertEqual(len(generated), 21)
+        self.assertEqual(len(generated), 22)
         self.assertEqual(generated[NAME], self.sql)
         self.assertEqual(build_migrations.PLAN[NAME][1], [26])
         self.assertEqual(check_sql.check_migrations(generated), [])
@@ -369,7 +369,7 @@ class GalleryAlbumsArtifactTest(unittest.TestCase):
         self.assertEqual(len(re.findall(r"```sql\n", guide)), 2, "the guide gives a preflight and a check, and no other SQL")
         self.assertIn("(migrations/0019_gallery_albums.sql)", index)
         self.assertIn("0019-gallery-albums.md", index)
-        self.assertTrue(re.search(r"\*\*0001 through 0021\*\*", index))
+        self.assertTrue(re.search(r"\*\*0001 through 0022\*\*", index))
 
 
 if __name__ == "__main__":

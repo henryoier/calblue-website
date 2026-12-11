@@ -40,8 +40,9 @@ PHOTOGRAPHERS = "0018_photographers.sql"
 GALLERY = "0019_gallery_albums.sql"
 UPLOADS = "0020_gallery_uploads.sql"
 REMOVAL = "0021_gallery_removal.sql"
+IMPORTS = "0022_gallery_imports.sql"
 LANDED_TARGETS = (CORE, MONEY, POLICIES, VERIFICATION, PICKUP, SESSIONS, LEAGUE, PRESETS, BIRTH, DETAILS, OUTSIDE, OPPONENT, NAMES,
-                  REPORT, TEMPLATE, DELETED, ARCHIVED, PHOTOGRAPHERS, GALLERY, UPLOADS, REMOVAL)
+                  REPORT, TEMPLATE, DELETED, ARCHIVED, PHOTOGRAPHERS, GALLERY, UPLOADS, REMOVAL, IMPORTS)
 CORE_TABLES = {
     "profiles", "players", "venues", "clubs", "teams", "competitions",
     "games", "role_grants", "competition_registrations", "game_registrations",
@@ -1859,6 +1860,188 @@ def removal_checks(scan, problems):
         problems.append(f"{REMOVAL}: installing must change no row")
 
 
+# 0022: photos imported from a shared Drive folder. Three tables no API role can touch (the
+# importer's token as its SHA-256, the imports that were asked for, and the files of Drive an
+# album holds), four helpers, three calls for photographers, and six calls the importer makes
+# without an account: one that anyone may make and that says only whether an import waits, and
+# five that check the importer's token before anything else. It replaces nothing that was released.
+IMPORT_CONTRACT = {
+    "helpers": {"gallery_importer_ok(text)", "gallery_import_ready()", "gallery_import_allowed(uuid,uuid)", "gallery_imports_json(uuid)"},
+    "invoker": set(),
+    "calls": {"request_gallery_import(uuid,text,text)", "list_gallery_imports(uuid)", "stop_gallery_import(uuid)"},
+    "open": {"gallery_import_waiting()", "claim_gallery_import(text)", "progress_gallery_import(text,uuid,integer,integer)",
+             "reserve_gallery_import_photos(text,uuid,jsonb)", "confirm_gallery_import_photos(text,uuid,jsonb,integer[])",
+             "finish_gallery_import(text,uuid,jsonb)"},
+    "replaced": {},
+    "ddl": (
+        r"create table public\.gallery_importer \(.*\)",
+        r"alter table public\.gallery_importer enable row level security",
+        r"revoke all on table public\.gallery_importer from public, anon, authenticated",
+        r"create table public\.gallery_imports \(.*\)",
+        r"create index gallery_imports_album_idx on public\.gallery_imports \(album_id, created_at desc\)",
+        r"create index gallery_imports_waiting_idx on public\.gallery_imports \(created_at\) where status in \('queued','running'\)",
+        r"alter table public\.gallery_imports enable row level security",
+        r"revoke all on table public\.gallery_imports from public, anon, authenticated",
+        r"create table public\.gallery_import_files \(.*\)",
+        r"alter table public\.gallery_import_files enable row level security",
+        r"revoke all on table public\.gallery_import_files from public, anon, authenticated",
+    ),
+}
+
+
+def import_checks(scan, problems):
+    """What 0022 must hold to: only the importer's token opens the importer's calls, and the
+    database keeps that token as a hash; only whoever may add photos to an album asks for an
+    import into it; the importer puts photos in the name of whoever asked, while that account
+    may still add to the album, within the limits a photographer's browser has; a file of Drive
+    is put into an album once; and an import that was stopped stays stopped."""
+    bodies = {}
+    for start, end, statement in statements(scan):
+        function = matches(FUNCTION, statement)
+        if function:
+            bodies[function_signature(function[1], function[2], declaration=True)] = re.sub(
+                r"\s+", " ", scan.comments_removed[start:end])
+    forbidden = "then raise exception 'gallery_forbidden' using errcode = '42501'; end if;"
+    conflict = "then raise exception 'gallery_conflict' using errcode = 'P0001'; end if;"
+    caller = "if auth.uid() is null or public.is_photographer() is not true " + forbidden
+    token = "if public.gallery_importer_ok(p_token) is not true " + forbidden
+    draft = "if not found or (album.published_at is null and public.gallery_editor(album.created_by) is not true) " + conflict
+    ok, ready, allowed, shown = ("gallery_importer_ok(text)", "gallery_import_ready()", "gallery_import_allowed(uuid,uuid)",
+                                 "gallery_imports_json(uuid)")
+    request, listed, stop = "request_gallery_import(uuid,text,text)", "list_gallery_imports(uuid)", "stop_gallery_import(uuid)"
+    waiting, claim, progress = "gallery_import_waiting()", "claim_gallery_import(text)", "progress_gallery_import(text,uuid,integer,integer)"
+    reserve, confirm, finish = ("reserve_gallery_import_photos(text,uuid,jsonb)", "confirm_gallery_import_photos(text,uuid,jsonb,integer[])",
+                                "finish_gallery_import(text,uuid,jsonb)")
+    importer = (claim, progress, reserve, confirm, finish)
+    stale = "(i.status = 'running' and coalesce(i.seen_at, i.started_at) < now() - interval '10 minutes')"
+    at_work = "if not found or job.status <> 'running' " + conflict
+    rules = [
+        (ok, "select p_token is not null and char_length(p_token) between 32 and 200 and exists (select 1 from public.gallery_importer g "
+             "where g.token_hash = encode(sha256(convert_to(p_token, 'UTF8')), 'hex'))", "must hold a token against the hash the database keeps, and nothing else"),
+        (ready, "select exists (select 1 from public.gallery_importer) and public.gallery_storage_ready()",
+         "must say whether the importer's token and the bucket are set, and no more"),
+        (allowed, "where p.id = p_account and p.roles && array['photographer','admin'] and (a.published_at is not null or 'admin' = any(p.roles) or a.created_by = p.id))",
+         "must hold an account to the rule a photographer's browser is held to"),
+        (shown, "'can_stop', i.status in ('queued','running') and public.gallery_editor(i.requested_by)) as item",
+         "must let an import be stopped by whoever asked for it and by an admin"),
+        (shown, "where i.album_id = p_album order by i.created_at desc limit 5) as one", "must show one album's imports, five at most"),
+        (request, caller, "must be for photographers and admins"),
+        (request, "or p_folder is null or p_folder !~ '^[A-Za-z0-9_-]{10,100}$' or (p_resource_key is not null and p_resource_key !~ '^[A-Za-z0-9_-]{1,100}$') then raise exception 'gallery_invalid'",
+         "must take a folder's id and a resource key, and nothing that could be an address"),
+        (request, "if public.gallery_import_ready() is not true then raise exception 'gallery_storage_missing'", "must refuse while importing is not set up"),
+        (request, "select a.* into album from public.gallery_albums a where a.id = p_album for update;", "must lock the album it asks for"),
+        (request, draft, "must not import into somebody else's draft"),
+        (request, "if exists (select 1 from public.gallery_imports i where i.album_id = p_album and i.status in ('queued','running')) then raise exception 'gallery_import_busy'",
+         "must hold an album to one import at a time"),
+        (request, "where i.requested_by = auth.uid() and i.status in ('queued','running')) >= 3 then raise exception 'gallery_too_many_imports'",
+         "must hold an account to three imports at a time"),
+        (request, "insert into public.gallery_imports (album_id, requested_by, folder, resource_key) values (p_album, auth.uid(), p_folder, p_resource_key);",
+         "must keep the import in the caller's name"),
+        (listed, caller, "must be for photographers and admins"),
+        (listed, draft, "must not show the imports of somebody else's draft"),
+        (stop, caller, "must be for photographers and admins"),
+        (stop, "if public.gallery_editor(job.requested_by) is not true " + forbidden, "must be for whoever asked for the import, and for admins"),
+        (stop, "if job.status in ('queued','running') then update public.gallery_imports i set status = 'stopped', finished_at = now() where i.id = p_import; end if;",
+         "must stop an import that waits or is at work, and change no other"),
+        (waiting, "select exists (select 1 from public.gallery_imports i where i.status = 'queued' or " + stale + ")",
+         "must say whether an import waits, and nothing else"),
+        (claim, "where i.status = 'queued' or " + stale + " order by i.created_at limit 1 for update skip locked;",
+         "must take the import that has waited longest, or one that has not been heard of for ten minutes"),
+        (claim, "if public.gallery_import_allowed(job.requested_by, job.album_id) is not true then update public.gallery_imports i "
+                "set status = 'failed', problem = 'not_allowed', finished_at = now() where i.id = job.id; continue; end if;",
+         "must fail an import whose asker may no longer add photos to the album"),
+        (progress, "if job.status = 'running' then update public.gallery_imports i set found = p_found, already = p_already, seen_at = now() where i.id = p_import; end if;",
+         "must change only an import that is at work"),
+        (reserve, at_work, "must give numbers only to an import that is at work"),
+        (reserve, "select a.* into album from public.gallery_albums a where a.id = job.album_id for update;", "must lock the album whose numbers it gives out"),
+        (reserve, "if public.gallery_import_allowed(job.requested_by, job.album_id) is not true then raise exception 'gallery_import_not_allowed'",
+         "must give numbers only while the asker may add photos to the album"),
+        (reserve, "join public.gallery_import_files f on f.album_id = job.album_id and f.file_id = photo.item ->> 'file') " + conflict,
+         "must not put a file into an album that holds it"),
+        (reserve, "or jsonb_array_length(p_photos) not between 1 and 20 or exists (select 1 from jsonb_array_elements(p_photos) as photo(item)",
+         "must give out twenty numbers at most"),
+        (reserve, "or (photo.item ->> 'full')::bigint > 41943040 or (photo.item ->> 'thumb')::bigint > 2097152)",
+         "must hold a photo to 40 MB and its small copy to 2 MB"),
+        (reserve, "if album.next_number + wanted - 1 > 9999 then raise exception 'gallery_full'", "must stop at photo 9999"),
+        (reserve, "where p.uploaded_by = job.requested_by and p.status = 'pending') + wanted > 60 then raise exception 'gallery_too_many_uploads'",
+         "must hold the asker to sixty photos on their way"),
+        (reserve, "first_number := album.next_number; update public.gallery_albums a set next_number = first_number + wanted where a.id = job.album_id;",
+         "must give each number once"),
+        (reserve, "select job.album_id, first_number + photo.place::integer - 1, 'pending', job.requested_by from jsonb_array_elements(p_photos) with ordinality as photo(item, place);",
+         "must keep each number as on its way, in the asker's name"),
+        (reserve, "(photo.item ->> 'full')::bigint, 900, moment)", "must sign the full-size copy for its stated size, for fifteen minutes"),
+        (reserve, "(photo.item ->> 'thumb')::bigint, 900, moment)", "must sign the small copy for its stated size, for fifteen minutes"),
+        (confirm, "if job.status <> 'running' then delete from public.gallery_photos p where p.album_id = job.album_id and p.number = any(named) "
+                  "and p.status = 'pending' and p.uploaded_by = job.requested_by; return jsonb_build_object('status', job.status, 'added', job.added); end if;",
+         "must show nothing more for an import that is no longer at work, and give its numbers up"),
+        (confirm, "where p.album_id = job.album_id and p.status = 'pending' and p.uploaded_by = job.requested_by and p.number = any(named)) <> cardinality(named) " + conflict,
+         "must take only numbers that the asker was given and that are on their way"),
+        (confirm, "into twice from jsonb_array_elements(p_arrived) as photo(item) join public.gallery_import_files f on f.album_id = job.album_id and f.file_id = photo.item ->> 'file';",
+         "must find the files the album came to hold meanwhile"),
+        (confirm, "update public.gallery_photos p set status = 'ready' where p.album_id = job.album_id and p.number = any(arrived) and p.number <> all(twice) and p.status = 'pending' and p.uploaded_by = job.requested_by;",
+         "must show only the asker's photos that were on their way, and no file twice"),
+        (confirm, "insert into public.gallery_import_files (album_id, file_id, number, import_id) select job.album_id, photo.item ->> 'file', (photo.item ->> 'number')::integer, p_import "
+                  "from jsonb_array_elements(p_arrived) as photo(item) on conflict (album_id, file_id) do nothing;",
+         "must remember each file with the photo it became"),
+        (confirm, "delete from public.gallery_photos p where p.album_id = job.album_id and p.number = any(p_failed || twice) and p.status = 'pending' and p.uploaded_by = job.requested_by;",
+         "must give up only numbers that never arrived, or whose file the album holds"),
+        (confirm, "update public.gallery_imports i set added = i.added + cardinality(arrived) - cardinality(twice), seen_at = now() where i.id = p_import;",
+         "must count a photo once"),
+        (finish, "if job.status <> 'running' then return jsonb_build_object('status', job.status); end if;", "must leave an import that was stopped as it is"),
+        (finish, "or jsonb_typeof(p_result -> 'status') is distinct from 'string' or (p_result ->> 'status') not in ('done','failed')",
+         "must end an import as done or as failed"),
+        # Read with what follows it, so that a longer number is not taken for the limit.
+        (finish, "or jsonb_typeof(p_result -> 'notes') is distinct from 'array' or jsonb_array_length(p_result -> 'notes') > 50 "
+                 "or exists (select 1 from jsonb_array_elements(p_result -> 'notes') as note(item)", "must keep fifty notes at most"),
+    ]
+    for signature, needle, rule in rules:
+        if bodies.get(signature, "").count(needle) != 1:
+            problems.append(f"{IMPORTS}: {signature} {rule}")
+    # The importer's five calls check its token before anything else.
+    for signature in importer:
+        if not re.search(r"\bbegin " + re.escape(token), bodies.get(signature, "")):
+            problems.append(f"{IMPORTS}: {signature} must check the importer's token before anything else")
+    whole = re.sub(r"\s+", " ", scan.comments_removed)
+    for signature, text in bodies.items():
+        # The token's hash is read in two places, both helpers. No function reads the bucket's key itself.
+        if ("public.gallery_importer " in text or "public.gallery_importer)" in text) != (signature in (ok, ready)):
+            problems.append(f"{IMPORTS}: only the two helpers that hold a token against its hash and say whether importing is set up may read the importer's row")
+        if "decrypted_secret" in text or "vault." in text:
+            problems.append(f"{IMPORTS}: {signature} must not read the bucket's key")
+        if not re.search(r"\bsecurity definer set search_path = ''", text):
+            problems.append(f"{IMPORTS}: {signature} must run as its owner with an empty search path")
+        if re.search(r"\braise\s+(?:notice|warning|log|info|debug)\b", text):
+            problems.append(f"{IMPORTS}: {signature} must not write to the log")
+        # A call a visitor can reach never reads who is signed in: the importer has no account.
+        if signature in importer + (waiting,) and re.search(r"\bauth\.uid\s*\(", text):
+            problems.append(f"{IMPORTS}: {signature} must not ask who is signed in")
+    # What each function writes. Nothing writes the importer's row, an account, or an album's details.
+    writes = {request: {"insert into public.gallery_imports": 1},
+              stop: {"update public.gallery_imports": 1},
+              claim: {"update public.gallery_imports": 2},
+              progress: {"update public.gallery_imports": 1},
+              reserve: {"delete from public.gallery_photos": 1, "update public.gallery_albums": 1, "insert into public.gallery_photos": 1,
+                        "update public.gallery_imports": 1},
+              confirm: {"update public.gallery_photos": 1, "insert into public.gallery_import_files": 1, "delete from public.gallery_photos": 2,
+                        "update public.gallery_imports": 1},
+              finish: {"update public.gallery_imports": 1}}
+    for signature, text in bodies.items():
+        found = {}
+        for verb, table in re.findall(r"\b(insert\s+into|update|delete\s+from)\s+(public\.[a-z_]+|vault\.[a-z_]+|auth\.[a-z_]+)", text):
+            key = re.sub(r"\s+", " ", verb) + " " + table
+            found[key] = found.get(key, 0) + 1
+        if found != writes.get(signature, {}):
+            problems.append(f"{IMPORTS}: {signature} writes in a way its contract does not name")
+    if re.search(r"update public\.gallery_albums a set (?!next_number = first_number \+ wanted where)", bodies.get(reserve, "")):
+        problems.append(f"{IMPORTS}: {reserve} must change nothing of an album but its next number")
+    for signature in (ok, ready, allowed, shown, listed, waiting):
+        if " stable security definer " not in bodies.get(signature, ""):
+            problems.append(f"{IMPORTS}: {signature} reads; it must be STABLE")
+    # No token is set while installing.
+    if re.search(r"\binsert\s+into\s+public\.gallery_importer\b|\bupdate\s+public\.gallery_importer\b", whole):
+        problems.append(f"{IMPORTS}: installing must set no token")
+
+
 def additive_checks(name, scan, problems, contract):
     """Bounded checks for a migration that adds functions for signed-in accounts to released tables.
 
@@ -2219,7 +2402,8 @@ def check_migrations(migrations, required_targets=LANDED_TARGETS):
                      else "photographers" if target == PHOTOGRAPHERS
                      else "gallery albums" if target == GALLERY
                      else "gallery uploads" if target == UPLOADS
-                     else "gallery removal" if target == REMOVAL else target)
+                     else "gallery removal" if target == REMOVAL
+                     else "gallery imports" if target == IMPORTS else target)
             problems.append(f"{target}: required {stage} migration is missing")
     seen, all_rls = set(), set()
     for name, sql in sorted(migrations.items()):
@@ -2307,6 +2491,9 @@ def check_migrations(migrations, required_targets=LANDED_TARGETS):
         if name == REMOVAL:
             additive_checks(name, scan, problems, REMOVAL_CONTRACT)
             removal_checks(scan, problems)
+        if name == IMPORTS:
+            additive_checks(name, scan, problems, IMPORT_CONTRACT)
+            import_checks(scan, problems)
     if POLICIES in migrations:
         for table in sorted(seen - all_rls):
             problems.append(f"{POLICIES}: public.{table} never has row-level security enabled")
