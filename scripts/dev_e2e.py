@@ -6780,7 +6780,7 @@ def photographers_journey(c):
                         paste(f"https://drive.google.com/drive/u/0/folders/{folder}")
                         fine, said = act(c, m, lambda: m.click('[data-album-action="import"]'))
                         code, _ = importer()
-                        m.js("document.querySelector('[data-album-action=\\"import-refresh\\"]')?.click()")
+                        m.js("document.querySelector('[data-album-action=\"import-refresh\"]')?.click()")
                         card = card_when("done", 4, 30, "the page to show the fourth photo after Refresh")
                         r.note("the folder gains a photo and its link is pasted again; after Refresh the page says: " + card)
                         r.check(fine and code == 0 and card == "done: Import from Google Drive: done. Photos added: 1. / Already in the album: 3. / Not added: 3.",
@@ -6789,7 +6789,7 @@ def photographers_journey(c):
                         paste(f"https://drive.google.com/drive/folders/{unshared}?usp=drive_link")
                         fine, said = act(c, m, lambda: m.click('[data-album-action="import"]'))
                         code, _ = importer()
-                        m.js("document.querySelector('[data-album-action=\\"import-refresh\\"]')?.click()")
+                        m.js("document.querySelector('[data-album-action=\"import-refresh\"]')?.click()")
                         card = card_when("failed", 4, 30, "the page to say that the import failed")
                         r.note("a folder that is not shared with everyone: " + card)
                         r.check(fine and code == 0 and card == "failed: Import from Google Drive: the folder could not be opened. In Google Drive, share it with “Anyone with the link”, then import again.",
