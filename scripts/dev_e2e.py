@@ -587,11 +587,17 @@ def build_site(target, key, sessions_on, passwords_on=False):
     config.write_text(text)
     if FEATURES["public_albums"]:
         # The public pages ask for photos where this run keeps them, never at the club's bucket: no real photo is drawn, or kept in a picture.
-        media = target / "media-config.js"
-        written, count = re.subn(r"baseUrl: '[^']*'", lambda _match: f"baseUrl: '{media_base()}'", media.read_text(encoding="utf-8"))
-        if count != 1:
+        real = re.search(r"baseUrl: '([^']+)'", (target / "media-config.js").read_text(encoding="utf-8"))
+        if not real:
             raise RuntimeError("media-config.js: expected one baseUrl")
-        media.write_text(written, encoding="utf-8")
+        changed = 0
+        for path in sorted(target.rglob("*")):
+            if path.is_file() and path.suffix in (".html", ".css", ".js", ".json") and "e2e-media" not in path.parts:
+                text = path.read_text(encoding="utf-8", errors="surrogateescape")
+                if real[1] in text:
+                    path.write_text(text.replace(real[1], media_base()), encoding="utf-8", errors="surrogateescape")
+                    changed += 1
+        print(f"site: {target.name}: the club's bucket is named in {changed} files; each now names this run's own store")
     if FEATURES["league"]:
         # The league's lists the site would publish: here, the invented league.
         (target / "data").mkdir(exist_ok=True)
@@ -6309,7 +6315,7 @@ def photographers_journey(c):
                         "the card should lead to the album's page and show the chosen cover")
                 v.wait("const i = document.querySelector('[data-gallery-latest] .album-card img'); i.scrollIntoView({ block: 'center' }); return i.complete && i.naturalWidth > 0", 20,
                        "the album's cover to be drawn on the gallery page")
-                v.js("document.querySelector('[data-gallery-latest]').scrollIntoView({ block: 'start' }); window.scrollBy(0, -80)")
+                v.js("document.querySelector('[data-gallery-latest]').scrollIntoView({ block: 'start', behavior: 'instant' }); window.scrollBy({ top: -96, behavior: 'instant' })")
                 scroll_settled(v)
                 v.shot(r.out / "gallery-latest.png")
                 # The card leads to the album's own page.
@@ -6325,7 +6331,7 @@ def photographers_journey(c):
                         "the page should draw the album's three photos, and its cover behind the title")
                 scroll_settled(v)
                 v.shot(r.out / "gallery-album.png")
-                v.js("document.querySelector('[data-album-grid]').scrollIntoView({ block: 'center' })")
+                v.js("document.querySelector('[data-album-grid]').scrollIntoView({ block: 'center', behavior: 'instant' })")
                 scroll_settled(v)
                 v.shot(r.out / "gallery-album-photos.png")
                 # A photo opens larger: the full-size copy, straight from the store.
@@ -6347,7 +6353,8 @@ def photographers_journey(c):
                 time.sleep(0.4)
                 zh = v.js("return document.querySelector('main').innerText.replace(/\\s+/g, ' ').trim()")
                 r.note("the album's page in Chinese: " + zh[:300])
-                typed = zh.replace("Saturday game: CalBlue vs Invented United", "").replace("Invented winter league", "").replace("Invented Studio", "")
+                # What the photographer typed stays as typed (the page's style writes some of it in capitals).
+                typed = re.sub("Saturday game: CalBlue vs Invented United|Invented winter league|Invented Studio", "", zh, flags=re.I)
                 left = re.findall(r"[A-Za-z]{3,}", typed)
                 r.check(not left, "English is left on the Chinese page: " + ", ".join(left))
                 r.check("摄影：" in zh and "3 张照片。" in zh and f"{day.year}年{day.month}月{day.day}日" in zh, "the Chinese page should say 摄影：, 3 张照片。 and the day in Chinese")
