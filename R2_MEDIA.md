@@ -49,11 +49,14 @@ folder's photos are then put into the album by an importer, in the background.
   database signs. It takes the folder's own files, in the order of their names, and not what is
   in folders inside it. A file over 40 MB, or one that is not a picture, is named on the album's
   page as not added.
-- **What it holds.** Two repository secrets, read by the one step that imports:
+- **What it holds.** Three repository secrets, read by the one step that imports:
   `GALLERY_IMPORT_TOKEN`, which lets it take imports from the database (the database keeps its
-  SHA-256), and `GOOGLE_DRIVE_API_KEY`, a Google API key that may use the Drive API. With that
-  key it reads folders that are shared with "Anyone with the link", and nothing else. It holds no
-  account and not the bucket's key.
+  SHA-256); `GOOGLE_DRIVE_SERVICE_ACCOUNT`, the key file of a service account of the club's
+  Google Cloud project, with which it signs in to Drive; and `GOOGLE_DRIVE_API_KEY`, a Google
+  API key that may use the Drive API, for when signing in fails. The service account has no role
+  in the project and is given no file: signed in or with the key, the importer reads folders
+  that are shared with "Anyone with the link", and nothing else. It asks Google for leave to
+  read only (`drive.readonly`). It holds no account of the site and not the bucket's key.
 - **Its log is public**, as every workflow log of this repository is. It prints counts and
   reasons: no folder, no file name, no link.
 - **Switching it on** is section 4 of the guide: the token's hash into the database, the two
@@ -69,8 +72,17 @@ folder's photos are then put into the album by an importer, in the background.
   closed, it puts what is ready and leaves the import as it is; a run takes it up again once the
   database has not heard of it for ten minutes, and goes on with the next file, so the photos
   keep the order of their names. A run that was handed nothing ends the import as failed
-  ("Google Drive did not answer"); pasting the link again goes on where it stopped. So a large
-  folder arrives in parts, about fifty photos at a time, until the importer signs in to Drive.
+  ("Google Drive did not answer"); pasting the link again goes on where it stopped.
+- **Signed in, Drive does not turn the importer away like that.** Measured on 2026-12-11:
+  three runners, signed in, each read for ten minutes as the importer reads (256 to 276 files,
+  2.1 GB and more each) and were refused nothing. So the importer signs in as the service
+  account, and a large folder arrives in one run. Should signing in
+  fail (the key file was deleted in Google Cloud, or Google is not reached), the importer says
+  so in its log, reads with the API key, and the folder arrives in parts: about fifty photos,
+  then a pause of ten minutes and more.
+- **To replace the service account's key:** in Google Cloud, IAM and admin, Service accounts,
+  the account `calblue-gallery-import`, Keys: add a JSON key, put the file's text into the
+  secret `GOOGLE_DRIVE_SERVICE_ACCOUNT`, then delete the old key there.
 
 The rest of this page is about the first kind.
 

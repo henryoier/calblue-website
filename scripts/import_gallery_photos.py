@@ -15,14 +15,23 @@ for the folder's photos what the photographer's browser does for files that are 
   * both copies are put into the media bucket through links the database signs, and the
     database is told which arrived.
 
-It holds two secrets, both read from the environment and never printed:
+It holds its secrets in the environment and never prints them:
 
-    GALLERY_IMPORT_TOKEN   lets it take imports from the database, which keeps its SHA-256
-    GOOGLE_DRIVE_API_KEY   a Google API key that may use the Drive API: it reads folders that
-                           are shared with "Anyone with the link", and nothing else
+    GALLERY_IMPORT_TOKEN          lets it take imports from the database, which keeps its SHA-256
+    GOOGLE_DRIVE_SERVICE_ACCOUNT  the key file (JSON) of a service account of the club's Google
+                                  Cloud project. The importer signs in to Drive with it. The
+                                  account has no role and is given no file: signed in, it reads
+                                  what is shared with "Anyone with the link", and nothing else
+    GOOGLE_DRIVE_API_KEY          a Google API key that may use the Drive API. It reads the same
+                                  folders without signing in. It is used when there is no
+                                  service account, or when signing in fails
 
-It holds no account and not the bucket's key. Its output is public (the log of a workflow run):
-it prints counts and reasons, and no folder, no file name, no link.
+One of the two for Drive is enough. Signed in is the way that works for a large folder: read with
+a key alone, Drive turns a machine away after about three minutes (see below); signed in, three
+runners read for ten minutes each and were refused nothing (measured 2026-12-11).
+
+It holds no account of the club's site and not the bucket's key. Its output is public (the log of
+a workflow run): it prints counts and reasons, and no folder, no file name, no link.
 
 Drive does not always hand a file over. Read with an API key alone, a machine that has read
 files for about three minutes is turned away for longer than six (measured 2026-12-11: seven
@@ -42,6 +51,8 @@ of a JPEG and --waiting need nothing but Python.
 from __future__ import annotations
 
 import argparse
+import base64
+import hashlib
 import io
 import json
 import math
@@ -67,6 +78,8 @@ MOST_NOTES = 50      # files named to the photographer as not added
 WORD_EVERY = 90      # seconds: the database hears of an import at work at least this often
 BUSY_PAUSES = (5, 30, 90)   # seconds before a file that Drive did not hand over is asked for again
 DOWNLOAD_SECONDS = 240      # one file's bytes are waited for this long, and no longer
+SIGN_IN = "https://oauth2.googleapis.com/token"                    # where a service account signs in
+SCOPE = "https://www.googleapis.com/auth/drive.readonly"           # what it asks for: to read, and nothing else
 PHOTO_NAMES = (".jpg", ".jpeg", ".png", ".heic", ".heif", ".webp")
 IDENTIFIER = re.compile(r"^[A-Za-z0-9_-]{10,100}$")
 RESOURCE_KEY = re.compile(r"^[A-Za-z0-9_-]{1,100}$")
@@ -360,6 +373,143 @@ class Database:
         raise Refused(message if isinstance(message, str) and REFUSAL.match(message) else f"http_{status}")
 
 
+# ---- Signing in to Google as a service account, with nothing but Python -----------------------
+# A service account signs a short statement (who it is, what it asks for, until when) with its
+# private key, RS256, and Google gives an access token for it. The key file holds an RSA key as
+# PEM; its numbers are read from the DER inside, and the signature is one modular power.
+
+_SHA256_INFO = bytes.fromhex("3031300d060960864801650304020105000420")   # DigestInfo of SHA-256 (RFC 8017, 9.2)
+_RSA = bytes.fromhex("2a864886f70d010101")                                # the object identifier of an RSA key
+
+
+def _element(data: bytes, at: int) -> tuple[int, int, int]:
+    """One DER element: (its tag, where its content starts, where it ends)."""
+    if at + 2 > len(data):
+        raise ValueError("cut off")
+    tag, length, start = data[at], data[at + 1], at + 2
+    if length & 0x80:
+        count = length & 0x7F
+        if not 1 <= count <= 4 or start + count > len(data):
+            raise ValueError("a length that cannot be read")
+        length, start = int.from_bytes(data[start:start + count], "big"), start + count
+    if start + length > len(data):
+        raise ValueError("cut off")
+    return tag, start, start + length
+
+
+def _inside(data: bytes, start: int, end: int) -> list[tuple[int, int, int]]:
+    found, at = [], start
+    while at < end:
+        tag, begins, ends = _element(data, at)
+        found.append((tag, begins, ends))
+        at = ends
+    return found
+
+
+def rsa_key(pem: str) -> tuple[int, int, int]:
+    """(n, e, d) of an RSA private key as Google hands it out: PEM, PKCS#8 ("BEGIN PRIVATE KEY")
+    or PKCS#1 ("BEGIN RSA PRIVATE KEY"). Raises ValueError for anything else. What it raises
+    names nothing of the key."""
+    found = re.search(r"-----BEGIN (RSA )?PRIVATE KEY-----(.+?)-----END (RSA )?PRIVATE KEY-----", pem if isinstance(pem, str) else "", re.S)
+    if not found:
+        raise ValueError("no private key")
+    try:
+        der = base64.b64decode(re.sub(r"\s+", "", found[2]), validate=True)
+    except ValueError:
+        raise ValueError("not a key") from None
+    tag, start, end = _element(der, 0)
+    if tag != 0x30:
+        raise ValueError("not a key")
+    parts = _inside(der, start, end)
+    if not found[1]:
+        # PKCS#8: a version, what kind of key it is, and the key itself inside an octet string.
+        if len(parts) < 3 or parts[2][0] != 0x04 or _RSA not in der[parts[1][1]:parts[1][2]]:
+            raise ValueError("not an RSA key")
+        der = der[parts[2][1]:parts[2][2]]
+        tag, start, end = _element(der, 0)
+        if tag != 0x30:
+            raise ValueError("not a key")
+        parts = _inside(der, start, end)
+    numbers = [int.from_bytes(der[begins:ends], "big") for tag, begins, ends in parts if tag == 0x02]
+    if len(numbers) < 4 or numbers[0] != 0:
+        raise ValueError("not an RSA key")
+    n, e, d = numbers[1:4]
+    if n.bit_length() < 2040 or e < 3 or d < 3:
+        raise ValueError("a key that is too short")
+    return n, e, d
+
+
+def rs256(message: bytes, key: tuple[int, int, int]) -> bytes:
+    """The signature of `message`: RSASSA-PKCS1-v1_5 with SHA-256. It is checked with the public
+    half before it is given out."""
+    n, e, d = key
+    size = (n.bit_length() + 7) // 8
+    digest = hashlib.sha256(message).digest()
+    padded = b"\x00\x01" + b"\xff" * (size - len(_SHA256_INFO) - len(digest) - 3) + b"\x00" + _SHA256_INFO + digest
+    wanted = int.from_bytes(padded, "big")
+    signed = pow(wanted, d, n)
+    if pow(signed, e, n) != wanted:
+        raise ValueError("the signature does not verify")
+    return signed.to_bytes(size, "big")
+
+
+def _b64url(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+class Account:
+    """The club's service account. `bearer()` gives an access token for reading Drive, signing in
+    when there is none or the one there is runs out. Raises ValueError when `text` is not the key
+    file of a service account."""
+
+    def __init__(self, text: str, address: str = SIGN_IN, fetch=fetch, sleep=time.sleep, clock=time.time):
+        details = read_json(text.encode("utf-8")) if isinstance(text, str) else None
+        if not isinstance(details, dict) or details.get("type") != "service_account":
+            raise ValueError("not the key file of a service account")
+        email = details.get("client_email")
+        if not isinstance(email, str) or not re.fullmatch(r"[a-z0-9-]{1,64}@[a-z0-9.-]{1,128}\.gserviceaccount\.com", email):
+            raise ValueError("no service account's address")
+        # The statement is signed for Google's own address and sent nowhere else, whatever the file names.
+        if details.get("token_uri") not in (None, SIGN_IN):
+            raise ValueError("another place to sign in than Google's")
+        self.email, self.key = email, rsa_key(details.get("private_key"))
+        self.address, self.fetch, self.sleep, self.clock = address, fetch, sleep, clock
+        self.token, self.until, self.failed, self.problem, self.signed_in = "", 0.0, None, "", 0
+
+    def forget(self) -> None:
+        """The token was not taken: the next request signs in again."""
+        self.token, self.until = "", 0.0
+
+    def bearer(self) -> str:
+        """An access token that is good for five minutes more at least. "" when signing in failed:
+        `problem` then says why, and it is not tried again for a minute."""
+        now = self.clock()
+        if self.token and now < self.until - 300:
+            return self.token
+        if self.failed is not None and now < self.failed + 60:
+            return ""
+        head = _b64url(json.dumps({"alg": "RS256", "typ": "JWT"}, separators=(",", ":")).encode("utf-8"))
+        issued = int(now) - 10      # a clock that is a little ahead of Google's
+        claims = _b64url(json.dumps({"iss": self.email, "scope": SCOPE, "aud": SIGN_IN, "iat": issued, "exp": issued + 3600},
+                                    separators=(",", ":")).encode("utf-8"))
+        signature = _b64url(rs256(f"{head}.{claims}".encode("ascii"), self.key))
+        body = urllib.parse.urlencode({"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer",
+                                       "assertion": f"{head}.{claims}.{signature}"}).encode("ascii")
+        status, answer = patient(lambda: self.fetch("POST", self.address, {"Content-Type": "application/x-www-form-urlencoded"}, body, 60), self.sleep)
+        said = read_json(answer)
+        said = said if isinstance(said, dict) else {}
+        token, lasts = said.get("access_token"), said.get("expires_in")
+        if status == 200 and isinstance(token, str) and re.fullmatch(r"[A-Za-z0-9._~+/=-]{20,4096}", token):
+            self.token = token
+            self.until = now + (lasts if isinstance(lasts, int) and not isinstance(lasts, bool) and 60 <= lasts <= 86400 else 3600)
+            self.failed, self.problem, self.signed_in = None, "", self.signed_in + 1
+            return token
+        why = said.get("error")
+        self.token, self.until, self.failed = "", 0.0, now
+        self.problem = why if isinstance(why, str) and re.fullmatch(r"[a-z_]{1,40}", why) else f"http_{status}"
+        return ""
+
+
 def limited(body: bytes) -> bool:
     """Whether a refusal (HTTP 403) is about how much is asked, and not about the file: Drive
     names a limit, a quota or a rate, or the answer is not Drive's own (a page for people)."""
@@ -372,18 +522,38 @@ def limited(body: bytes) -> bool:
 
 
 class Drive:
-    """Google Drive, read with an API key: what is shared with "Anyone with the link"."""
+    """Google Drive: what is shared with "Anyone with the link". Read signed in as `account`,
+    a service account, where there is one; else, or when signing in fails, with the API key."""
 
-    def __init__(self, key: str, base: str = DRIVE, fetch=fetch, sleep=time.sleep):
-        self.key, self.base, self.fetch, self.sleep = key, base.rstrip("/"), fetch, sleep
+    def __init__(self, key: str, base: str = DRIVE, fetch=fetch, sleep=time.sleep, account=None):
+        self.key, self.base, self.fetch, self.sleep, self.account = key, base.rstrip("/"), fetch, sleep, account
         self.closed = False     # set when it stopped handing files over to this run
+        self.with_key = 0       # requests that went with the key though there is an account
+
+    def _ask(self, path: str, query: dict, headers: dict, timeout: int, most: int | None = None):
+        """One request: (status, body). Signed in, it carries the account's token and not the key."""
+        token = self.account.bearer() if self.account else ""
+        if token:
+            url = f"{self.base}{path}?{urllib.parse.urlencode(query)}"
+            status, body = self.fetch("GET", url, {**headers, "Authorization": f"Bearer {token}"}, None, timeout, most)
+            if status != 401:
+                return status, body
+            # The token was not taken: sign in again, once.
+            self.account.forget()
+            token = self.account.bearer()
+            if token:
+                return self.fetch("GET", url, {**headers, "Authorization": f"Bearer {token}"}, None, timeout, most)
+        if not self.key:
+            return 401, b""
+        if self.account:
+            self.with_key += 1
+        return self.fetch("GET", f"{self.base}{path}?{urllib.parse.urlencode({**query, 'key': self.key})}", headers, None, timeout, most)
 
     def _get(self, path: str, query: dict, resource_keys=None, timeout: int = 60, most: int | None = None):
-        url = f"{self.base}{path}?{urllib.parse.urlencode({**query, 'key': self.key})}"
         headers = {}
         if resource_keys:
             headers["X-Goog-Drive-Resource-Keys"] = ",".join(f"{identifier}/{key}" for identifier, key in resource_keys)
-        return patient(lambda: self.fetch("GET", url, headers, None, timeout, most), self.sleep)
+        return patient(lambda: self._ask(path, query, headers, timeout, most), self.sleep)
 
     def files(self, folder: str, resource_key: str | None = None) -> list[dict]:
         """A folder's own entries: [{"id", "name", "mime", "size", "resource_key"}]. Raises Problem:
@@ -430,9 +600,8 @@ class Drive:
         """A file's bytes. None when the file cannot be read as it is: it is gone, it may not be
         downloaded, it is empty or longer than `most`. Raises Busy when Drive did not hand it
         over for a reason that passes. It asks once: whoever calls decides about asking again."""
-        url = f"{self.base}/files/{item['id']}?{urllib.parse.urlencode({'alt': 'media', 'supportsAllDrives': 'true', 'key': self.key})}"
         headers = {"X-Goog-Drive-Resource-Keys": f"{item['id']}/{item['resource_key']}"} if item.get("resource_key") else {}
-        status, body = self.fetch("GET", url, headers, None, DOWNLOAD_SECONDS, most)
+        status, body = self._ask(f"/files/{item['id']}", {"alt": "media", "supportsAllDrives": "true"}, headers, DOWNLOAD_SECONDS, most)
         if status == 200:
             if isinstance(item.get("size"), int) and item["size"] <= most and len(body) != item["size"]:
                 raise Busy(0)      # not the whole file: the answer broke off
@@ -737,6 +906,7 @@ def main(argv=None, environ=None, log=say) -> int:
     parser.add_argument("--database", help="another database's address, with --database-key (a database on this machine, in tests)")
     parser.add_argument("--database-key", help="that database's public key")
     parser.add_argument("--drive", default=DRIVE, help="another address for the Drive API (a stand-in, in tests)")
+    parser.add_argument("--sign-in", default=SIGN_IN, help="another address to sign in at (a stand-in, in tests)")
     parser.add_argument("--minutes", type=float, default=240, help="stop taking photos after this long; a later run goes on")
     parser.add_argument("--pauses", default=",".join(str(pause) for pause in BUSY_PAUSES),
                         help="seconds before a file that Drive did not hand over is asked for again, one after another (shorter in tests)")
@@ -757,16 +927,34 @@ def main(argv=None, environ=None, log=say) -> int:
             log("waiting=false")
         return 0
     token, drive_key = environ.get("GALLERY_IMPORT_TOKEN", ""), environ.get("GOOGLE_DRIVE_API_KEY", "")
-    if not token or not drive_key:
-        log("import_gallery_photos: GALLERY_IMPORT_TOKEN or GOOGLE_DRIVE_API_KEY is not set; nothing is imported")
+    account_text = environ.get("GOOGLE_DRIVE_SERVICE_ACCOUNT", "")
+    if not token or not (drive_key or account_text):
+        log("import_gallery_photos: GALLERY_IMPORT_TOKEN is not set, or neither GOOGLE_DRIVE_SERVICE_ACCOUNT nor GOOGLE_DRIVE_API_KEY is; nothing is imported")
         return 0
+    account = None
+    if account_text:
+        try:
+            account = Account(account_text, arguments.sign_in)
+        except ValueError as error:
+            # What is wrong with the key file, in the words of this file: nothing of the key.
+            log(f"import_gallery_photos: GOOGLE_DRIVE_SERVICE_ACCOUNT cannot be used ({error})")
+            if not drive_key:
+                return 1
     try:
         import PIL   # noqa: F401
     except Exception:
         log("import_gallery_photos: Pillow is not installed; nothing is imported")
         return 1
     log(f"import_gallery_photos: HEIC is {'read' if heic() else 'not read (pillow-heif is not installed)'}")
-    database, drive = Database(url, key, token), Drive(drive_key, arguments.drive)
+    database, drive = Database(url, key, token), Drive(drive_key, arguments.drive, account=account)
+    if account is None:
+        log("import_gallery_photos: Drive is read with the key alone, without signing in")
+    elif account.bearer():
+        log("import_gallery_photos: signed in to Drive as the service account")
+    else:
+        log(f"import_gallery_photos: signing in to Drive failed ({account.problem}); " + ("it is read with the key" if drive_key else "nothing is imported"))
+        if not drive_key:
+            return 1
     until = time.monotonic() + arguments.minutes * 60
     taken = 0
     try:
@@ -795,6 +983,8 @@ def main(argv=None, environ=None, log=say) -> int:
         # and the line it came up at are printed. The import is left for a later run.
         log(f"import_gallery_photos: stopped by an unexpected {type(error).__name__} at line {_where(error)}; an import that was taken is left for a later run")
         return 1
+    if account is not None and drive.with_key:
+        log(f"import_gallery_photos: {drive.with_key} request(s) to Drive went with the key, because signing in failed ({account.problem or 'earlier'})")
     log(f"import_gallery_photos: {taken} import(s) taken")
     return 0
 

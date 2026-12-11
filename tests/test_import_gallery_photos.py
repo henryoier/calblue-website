@@ -6,11 +6,16 @@ Drive, the database and the bucket are stand-ins here. The importer against a re
 real S3-compatible store and a stand-in for Drive over HTTP is the end-to-end run's part.
 """
 
+import base64
+import hashlib
 import io
 import json
 from pathlib import Path
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import types
 import unittest
 from unittest import mock
@@ -211,6 +216,67 @@ class NamesTest(unittest.TestCase):
 
 # ---- Stand-ins --------------------------------------------------------------------------------
 
+# An invented RSA key for these tests: two primes that were drawn for them. It signs nothing outside these tests, and no
+# key file is kept in the repository: the tests build one from the primes.
+KEY_P = int(
+    "d692626f98fa445d392882a26c863218b9ebc2c7809a3641dfb251845517ef0a"
+    "94a1c06abc6162e8dd2dee171db3044e2dcfb911277c7be67e1d6f53643fa9d0"
+    "b02dc5d38542c99459a72fb5cc309feeff28d856d1a54de865bc81cdc69b3bed"
+    "c6b2a87e34bf366fb99a8843c4ce2f98834183035ae4e4e4e8c08dece2de90f1", 16)
+KEY_Q = int(
+    "f544c3d665fc7984def6b1c8718a8c20cf8f34b9b8fa5d7c2aa5e4d5556da47a"
+    "b5e6fe01af893e6df451e8044be9c72cc8cc9a48d1d92688fb3e9eecb048e0bb"
+    "1df9500643491a9db7efde7b3d0e1d718059f9a4cfc9f69ffc0be33f623ca34c"
+    "b7c57698d3826fe00e05244c0cbb210352b42fda39ec100ba7b8bcb0b157d699", 16)
+KEY_N, KEY_E = KEY_P * KEY_Q, 65537
+KEY_D = pow(KEY_E, -1, (KEY_P - 1) * (KEY_Q - 1))
+
+
+def der(tag, content):
+    size = len(content)
+    return bytes([tag]) + (bytes([size]) if size < 128 else bytes([0x80 | len(size.to_bytes((size.bit_length() + 7) // 8, "big"))]) + size.to_bytes((size.bit_length() + 7) // 8, "big")) + content
+
+
+def der_number(value):
+    return der(0x02, value.to_bytes(value.bit_length() // 8 + 1, "big"))
+
+
+def key_pkcs1():
+    return der(0x30, b"".join(der_number(value) for value in (0, KEY_N, KEY_E, KEY_D, KEY_P, KEY_Q, KEY_D % (KEY_P - 1), KEY_D % (KEY_Q - 1), pow(KEY_Q, -1, KEY_P))))
+
+
+def key_pkcs8(inner=None, kind=bytes.fromhex("2a864886f70d010101")):
+    return der(0x30, der_number(0) + der(0x30, der(0x06, kind) + der(0x05, b"")) + der(0x04, key_pkcs1() if inner is None else inner))
+
+
+def pem(data, label="PRIVATE KEY"):
+    text = base64.b64encode(data).decode("ascii")
+    return f"-----BEGIN {label}-----\n" + "\n".join(text[at:at + 64] for at in range(0, len(text), 64)) + f"\n-----END {label}-----\n"
+
+
+ACCOUNT_EMAIL = "calblue-invented@invented-project.iam.gserviceaccount.com"
+
+
+def account_file(**changes):
+    details = {"type": "service_account", "project_id": "invented-project", "private_key_id": "0" * 40, "private_key": pem(key_pkcs8()),
+               "client_email": ACCOUNT_EMAIL, "client_id": "100000000000000000000", "token_uri": "https://oauth2.googleapis.com/token", **changes}
+    return json.dumps({name: value for name, value in details.items() if value is not None})
+
+
+def unpadded(text):
+    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+
+
+def verified(statement):
+    """The claims of a signed statement, when its signature is this key's (checked with the public half alone)."""
+    head, claims, signature = statement.split(".")
+    digest = hashlib.sha256(f"{head}.{claims}".encode("ascii")).digest()
+    opened = pow(int.from_bytes(unpadded(signature), "big"), KEY_E, KEY_N).to_bytes(256, "big")
+    assert opened == b"\x00\x01" + b"\xff" * 202 + b"\x00" + bytes.fromhex("3031300d060960864801650304020105000420") + digest, "the signature is not this key's"
+    assert json.loads(unpadded(head)) == {"alg": "RS256", "typ": "JWT"}
+    return json.loads(unpadded(claims))
+
+
 class Steps(list):
     """One answer after another, each (status, body); the last one is given again."""
 
@@ -408,6 +474,205 @@ class FetchTest(unittest.TestCase):
 
         with mock.patch.object(importer.urllib.request, "urlopen", broken):
             self.assertEqual(importer.fetch("GET", "https://drive.invalid/v3/files/FILE_aaaaaaaaaa01"), (0, b""))
+
+
+class KeyTest(unittest.TestCase):
+    def test_the_numbers_of_a_key_are_read_from_either_form_google_and_openssl_write(self):
+        for label, text in (("PKCS#8", pem(key_pkcs8())), ("PKCS#1", pem(key_pkcs1(), "RSA PRIVATE KEY")),
+                            ("with text around it and Windows line ends", "invented text\r\n" + pem(key_pkcs8()).replace("\n", "\r\n") + "more")):
+            self.assertEqual(importer.rsa_key(text), (KEY_N, KEY_E, KEY_D), label)
+
+    def test_what_is_no_rsa_key_is_refused_in_words_that_hold_nothing_of_it(self):
+        short = der(0x30, b"".join(der_number(value) for value in (0, 3233, 17, 413)))
+        for label, text in (
+                ("nothing", ""), ("no text", None), ("text", "an invented sentence"), ("a public key", pem(key_pkcs1(), "PUBLIC KEY")),
+                ("no base64", "-----BEGIN PRIVATE KEY-----\n!!!!\n-----END PRIVATE KEY-----"), ("an empty key", pem(b"")), ("cut off", pem(key_pkcs8()[:300])),
+                ("not a sequence", pem(der_number(7))), ("a key of another kind", pem(key_pkcs8(kind=bytes.fromhex("2a8648ce3d0201")))),
+                ("PKCS#8 around something else", pem(key_pkcs8(inner=der_number(7)))), ("too few numbers", pem(der(0x30, der_number(0) + der_number(KEY_N)), "RSA PRIVATE KEY")),
+                ("another version", pem(der(0x30, b"".join(der_number(value) for value in (1, KEY_N, KEY_E, KEY_D))), "RSA PRIVATE KEY")),
+                ("a key of 12 bits", pem(short, "RSA PRIVATE KEY")), ("a length that runs past the end", pem(b"\x30\x84\xff\xff\xff\xff\x02\x01\x00")),
+                ("a length of five bytes", pem(b"\x30\x85\x00\x00\x00\x00\x01\x00"))):
+            with self.assertRaises(ValueError, msg=label) as raised:
+                importer.rsa_key(text)
+            self.assertLess(len(str(raised.exception)), 40, label)
+            self.assertNotRegex(str(raised.exception), r"[0-9a-fA-F]{12}|BEGIN", label)
+
+    def test_a_signature_is_the_one_the_standard_names_and_verifies_with_the_public_half(self):
+        key = importer.rsa_key(pem(key_pkcs8()))
+        signature = importer.rs256(b"an invented message", key)
+        self.assertEqual(len(signature), 256)
+        digest = hashlib.sha256(b"an invented message").digest()
+        self.assertEqual(pow(int.from_bytes(signature, "big"), KEY_E, KEY_N).to_bytes(256, "big"),
+                         b"\x00\x01" + b"\xff" * 202 + b"\x00" + bytes.fromhex("3031300d060960864801650304020105000420") + digest)
+        self.assertEqual(importer.rs256(b"an invented message", key), signature, "the same message, the same signature")
+        self.assertNotEqual(importer.rs256(b"another invented message", key), signature)
+        # Numbers that do not belong together sign nothing.
+        with self.assertRaises(ValueError):
+            importer.rs256(b"an invented message", (KEY_N, KEY_E, KEY_D + 2))
+
+    @unittest.skipUnless(shutil.which("openssl"), "openssl is not installed here")
+    def test_openssl_reads_the_key_and_takes_the_signature(self):
+        with tempfile.TemporaryDirectory() as folder:
+            at = Path(folder)
+            (at / "key.pem").write_text(pem(key_pkcs8()), encoding="ascii")
+            (at / "message").write_bytes(b"an invented message")
+            (at / "signature").write_bytes(importer.rs256(b"an invented message", importer.rsa_key(pem(key_pkcs8()))))
+            public = subprocess.run(["openssl", "rsa", "-in", str(at / "key.pem"), "-pubout", "-out", str(at / "public.pem")], capture_output=True, text=True)
+            self.assertEqual(public.returncode, 0, public.stderr[-200:])
+            checked = subprocess.run(["openssl", "dgst", "-sha256", "-verify", str(at / "public.pem"), "-signature", str(at / "signature"), str(at / "message")],
+                                     capture_output=True, text=True)
+            self.assertEqual(checked.stdout.strip(), "Verified OK", checked.stderr[-200:])
+            theirs = subprocess.run(["openssl", "dgst", "-sha256", "-sign", str(at / "key.pem"), str(at / "message")], capture_output=True)
+            self.assertEqual(theirs.stdout, (at / "signature").read_bytes(), "the same bytes as openssl's own signature")
+
+
+class AccountTest(unittest.TestCase):
+    TOKEN = "ya29.invented-access-token_0001"
+
+    def account(self, answers, **options):
+        wire = Wire(answers)
+        self.now = 1797030000.0
+        return importer.Account(account_file(), fetch=wire, sleep=no_sleep, clock=lambda: self.now, **options), wire
+
+    def test_signing_in_sends_a_statement_signed_with_the_key_and_keeps_the_token_until_it_runs_out(self):
+        account, wire = self.account([("POST", r"^https://oauth2\.googleapis\.com/token$", 200, {"access_token": self.TOKEN, "expires_in": 3599, "token_type": "Bearer"})])
+        self.assertEqual(account.bearer(), self.TOKEN)
+        asked = wire.asked[0]
+        self.assertEqual((asked["method"], asked["url"], asked["headers"]), ("POST", "https://oauth2.googleapis.com/token", {"Content-Type": "application/x-www-form-urlencoded"}))
+        sent = urllib.parse.parse_qs(asked["body"].decode("ascii"))
+        self.assertEqual(sorted(sent), ["assertion", "grant_type"])
+        self.assertEqual(sent["grant_type"], ["urn:ietf:params:oauth:grant-type:jwt-bearer"])
+        self.assertEqual(verified(sent["assertion"][0]), {"iss": ACCOUNT_EMAIL, "scope": "https://www.googleapis.com/auth/drive.readonly",
+                                                          "aud": "https://oauth2.googleapis.com/token", "iat": 1797029990, "exp": 1797033590})
+        # It asks to read, and for nothing else.
+        self.assertEqual(importer.SCOPE, "https://www.googleapis.com/auth/drive.readonly")
+        # The token is kept: fifty minutes later it is still the one; five minutes before it runs out, another is asked for.
+        self.now += 50 * 60
+        self.assertEqual(account.bearer(), self.TOKEN)
+        self.assertEqual(len(wire.asked), 1)
+        self.now += 5 * 60
+        self.assertEqual(account.bearer(), self.TOKEN)
+        self.assertEqual(len(wire.asked), 2)
+        self.assertEqual(verified(urllib.parse.parse_qs(wire.asked[1]["body"].decode("ascii"))["assertion"][0])["iat"], 1797029990 + 55 * 60)
+        self.assertEqual(account.signed_in, 2)
+        account.forget()
+        self.assertEqual(account.bearer(), self.TOKEN)
+        self.assertEqual(len(wire.asked), 3, "a token that was not taken is asked for anew")
+
+    def test_a_refusal_is_named_and_not_asked_again_for_a_minute(self):
+        for status, body, problem in ((400, {"error": "invalid_grant", "error_description": "Invalid JWT Signature."}, "invalid_grant"),
+                                      (401, {"error": "invalid_client"}, "invalid_client"), (403, b"<html>", "http_403"), (0, b"", "http_0"),
+                                      (200, {"access_token": "short"}, "http_200"), (200, {"access_token": "has a space in it, and is long enough"}, "http_200"),
+                                      (200, {"access_token": "line\nbreak-in-a-token-that-is-long"}, "http_200"), (200, {"token_type": "Bearer"}, "http_200"),
+                                      (200, [], "http_200"), (400, {"error": "A sentence, not a code"}, "http_400")):
+            account, wire = self.account([("POST", r"/token$", status, body)])
+            self.assertEqual(account.bearer(), "", problem)
+            self.assertEqual(account.problem, problem)
+            asked = len(wire.asked)
+            self.assertEqual(asked, 3 if status == 0 else 1, "an address that is not reached is tried three times, a refusal once")
+            self.assertEqual(account.bearer(), "")
+            self.assertEqual(len(wire.asked), asked, "not again at once")
+            self.now += 61
+            account.bearer()
+            self.assertGreater(len(wire.asked), asked, "a minute later it is tried again")
+        # A refusal after a token: the token is gone.
+        account, wire = self.account([("POST", r"/token$", 0, Steps([(200, json.dumps({"access_token": self.TOKEN, "expires_in": 3599}).encode()), (400, b"{}")]))])
+        self.assertEqual(account.bearer(), self.TOKEN)
+        self.now += 3400
+        self.assertEqual(account.bearer(), "")
+        self.assertEqual(account.problem, "http_400")
+
+    def test_how_long_a_token_lasts_is_taken_from_the_answer_when_it_makes_sense(self):
+        for lasts, again_after in ((3599, 3300), (600, 301), (None, 3301), ("3599", 3301), (True, 3301), (5, 3301), (10 ** 9, 3301)):
+            account, wire = self.account([("POST", r"/token$", 200, {"access_token": self.TOKEN, **({} if lasts is None else {"expires_in": lasts})})])
+            account.bearer()
+            self.now += again_after - 2
+            account.bearer()
+            self.assertEqual(len(wire.asked), 1, lasts)
+            self.now += 3
+            account.bearer()
+            self.assertEqual(len(wire.asked), 2, lasts)
+
+    def test_what_is_no_service_accounts_key_file_is_refused_in_words_that_hold_nothing_of_it(self):
+        for label, text in (("nothing", ""), ("no JSON", "invented"), ("a list", "[]"), ("a user's file", account_file(type="authorized_user")),
+                            ("no address", account_file(client_email=None)), ("an address that is no service account's", account_file(client_email="invented@example.com")),
+                            ("an address with a line break", account_file(client_email="invented@invented-project.iam.gserviceaccount.com\nX: y")),
+                            ("another place to sign in", account_file(token_uri="https://sign-in.invalid/token")),
+                            ("no key", account_file(private_key=None)), ("a key that is none", account_file(private_key="invented")), ("no text", None)):
+            with self.assertRaises(ValueError, msg=label) as raised:
+                importer.Account(text)
+            self.assertLess(len(str(raised.exception)), 50, label)
+            self.assertNotIn("invented", str(raised.exception), label)
+        # A file that does not say where to sign in signs in at Google's.
+        self.assertEqual(importer.Account(account_file(token_uri=None)).address, "https://oauth2.googleapis.com/token")
+        self.assertEqual(importer.SIGN_IN, "https://oauth2.googleapis.com/token")
+
+    def test_the_statement_is_signed_for_googles_address_wherever_it_is_sent(self):
+        account, wire = self.account([("POST", r"^http://127\.0\.0\.1:9002/token$", 200, {"access_token": self.TOKEN})], address="http://127.0.0.1:9002/token")
+        self.assertEqual(account.bearer(), self.TOKEN)
+        self.assertEqual(verified(urllib.parse.parse_qs(wire.asked[0]["body"].decode("ascii"))["assertion"][0])["aud"], "https://oauth2.googleapis.com/token")
+
+
+class SignedInTest(unittest.TestCase):
+    FOLDER = "FOLDER_invented_0001"
+    TOKEN = "ya29.invented-access-token_0001"
+
+    def drive(self, answers, key=DRIVE_KEY, token=TOKEN):
+        wire = Wire(answers)
+        account = types.SimpleNamespace(tokens=[token] * 9 if isinstance(token, str) else list(token), forgotten=0, problem="invalid_grant")
+        account.bearer = lambda: account.tokens[0] if account.tokens else ""
+        account.forget = lambda: (account.tokens.pop(0), setattr(account, "forgotten", account.forgotten + 1))
+        return importer.Drive(key, "https://drive.invalid/v3", wire, no_sleep, account=account), wire, account
+
+    def test_signed_in_every_request_carries_the_token_and_not_the_key(self):
+        drive, wire, _ = self.drive([("GET", r"/files/FOLDER", 200, {"mimeType": importer.FOLDER}),
+                                     ("GET", r"/files\?", 200, {"files": [{"id": "FILE_aaaaaaaaaa01", "name": "IMG_1.jpg", "mimeType": "image/jpeg", "size": "100"}]}),
+                                     ("GET", r"/files/FILE_aaaaaaaaaa01\?", 200, b"x" * 100)])
+        files = drive.files(self.FOLDER, "0-KEY_folder")
+        self.assertEqual(drive.download(files[0], 1000), b"x" * 100)
+        self.assertEqual(len(wire.asked), 3)
+        for asked in wire.asked:
+            self.assertEqual(asked["headers"]["Authorization"], f"Bearer {self.TOKEN}")
+            self.assertNotIn("key", urllib.parse.parse_qs(urllib.parse.urlsplit(asked["url"]).query))
+            self.assertNotIn(DRIVE_KEY, asked["url"])
+        self.assertEqual(wire.asked[0]["headers"]["X-Goog-Drive-Resource-Keys"], f"{self.FOLDER}/0-KEY_folder", "a folder's resource key goes with it as before")
+        self.assertEqual(urllib.parse.parse_qs(urllib.parse.urlsplit(wire.asked[2]["url"]).query), {"alt": ["media"], "supportsAllDrives": ["true"]})
+        self.assertEqual(drive.with_key, 0)
+
+    def test_a_token_that_is_not_taken_is_asked_for_anew_once(self):
+        answers = [("GET", r"/files/FILE_aaaaaaaaaa01\?", 0, Steps([(401, b"{}"), (200, b"x" * 100)]))]
+        drive, wire, account = self.drive(answers, token=["ya29.the-first-invented-token", "ya29.the-second-invented-token"])
+        self.assertEqual(drive.download({"id": "FILE_aaaaaaaaaa01", "resource_key": None}, 1000), b"x" * 100)
+        self.assertEqual([asked["headers"]["Authorization"] for asked in wire.asked], ["Bearer ya29.the-first-invented-token", "Bearer ya29.the-second-invented-token"])
+        self.assertEqual(account.forgotten, 1)
+        # Refused again with the new token: that is the answer. The file cannot be read; it is not asked for a third time.
+        drive, wire, account = self.drive([("GET", r"/files/FILE_aaaaaaaaaa01\?", 401, b"{}")], key="", token=["ya29.the-first-invented-token", "ya29.the-second-invented-token"])
+        self.assertIsNone(drive.download({"id": "FILE_aaaaaaaaaa01", "resource_key": None}, 1000))
+        self.assertEqual(len(wire.asked), 2)
+
+    def test_when_signing_in_fails_the_key_is_used_and_counted_and_without_a_key_nothing_is_asked(self):
+        drive, wire, _ = self.drive([("GET", r"/files/FILE_aaaaaaaaaa01\?", 200, b"x" * 100)], token=[])
+        self.assertEqual(drive.download({"id": "FILE_aaaaaaaaaa01", "resource_key": None}, 1000), b"x" * 100)
+        self.assertNotIn("Authorization", wire.asked[0]["headers"])
+        self.assertEqual(urllib.parse.parse_qs(urllib.parse.urlsplit(wire.asked[0]["url"]).query)["key"], [DRIVE_KEY])
+        self.assertEqual(drive.with_key, 1)
+        drive, wire, _ = self.drive([("GET", r"/files/FOLDER", 200, {"mimeType": importer.FOLDER})], key="", token=[])
+        with self.assertRaises(importer.Problem) as raised:
+            drive.files(self.FOLDER)
+        self.assertEqual(raised.exception.code, "drive_refused")
+        self.assertEqual(wire.asked, [], "without a token and without a key there is nothing to ask with")
+
+    def test_signed_in_a_limit_comes_as_drives_own_refusal_and_is_a_passing_reason(self):
+        limit = {"error": {"code": 403, "errors": [{"domain": "usageLimits", "reason": "userRateLimitExceeded"}]}}
+        drive, _, _ = self.drive([("GET", r"/files/FILE_aaaaaaaaaa01\?", 403, limit)])
+        with self.assertRaises(importer.Busy):
+            drive.download({"id": "FILE_aaaaaaaaaa01", "resource_key": None}, 1000)
+        # Without an account everything is as it was: the key, and no word of a token.
+        wire = Wire([("GET", r"/files/FILE_aaaaaaaaaa01\?", 200, b"x" * 100)])
+        plain = importer.Drive(DRIVE_KEY, "https://drive.invalid/v3", wire, no_sleep)
+        self.assertEqual(plain.download({"id": "FILE_aaaaaaaaaa01", "resource_key": None}, 1000), b"x" * 100)
+        self.assertNotIn("Authorization", wire.asked[0]["headers"])
+        self.assertEqual(plain.with_key, 0)
 
 
 class DatabaseTest(unittest.TestCase):
@@ -877,10 +1142,12 @@ class MainTest(unittest.TestCase):
         return code, lines
 
     def test_without_its_secrets_nothing_is_imported_and_nothing_fails(self):
-        for environ in ({}, {"GALLERY_IMPORT_TOKEN": TOKEN}, {"GOOGLE_DRIVE_API_KEY": DRIVE_KEY}, {"GALLERY_IMPORT_TOKEN": "", "GOOGLE_DRIVE_API_KEY": ""}):
+        for environ in ({}, {"GALLERY_IMPORT_TOKEN": TOKEN}, {"GOOGLE_DRIVE_API_KEY": DRIVE_KEY}, {"GALLERY_IMPORT_TOKEN": "", "GOOGLE_DRIVE_API_KEY": ""},
+                        {"GOOGLE_DRIVE_SERVICE_ACCOUNT": account_file()}, {"GOOGLE_DRIVE_SERVICE_ACCOUNT": account_file(), "GOOGLE_DRIVE_API_KEY": DRIVE_KEY}):
             code, lines = self.run_main(["--database", "https://db.invalid", "--database-key", "K"], environ)
             self.assertEqual(code, 0)
-            self.assertEqual(lines, ["import_gallery_photos: GALLERY_IMPORT_TOKEN or GOOGLE_DRIVE_API_KEY is not set; nothing is imported"])
+            self.assertEqual(lines, ["import_gallery_photos: GALLERY_IMPORT_TOKEN is not set, or neither GOOGLE_DRIVE_SERVICE_ACCOUNT nor GOOGLE_DRIVE_API_KEY is; "
+                                     "nothing is imported"])
 
     def test_an_unexpected_error_is_named_by_its_kind_and_its_line_and_by_nothing_it_says(self):
         # What an error says can hold a file's id or name. The output is a public log.
@@ -896,12 +1163,12 @@ class MainTest(unittest.TestCase):
 
         lines = []
         with mock.patch.dict(sys.modules, {"PIL": types.ModuleType("PIL")}), mock.patch.object(importer, "heic", lambda: False), \
-                mock.patch.object(importer, "Database", Taken), mock.patch.object(importer, "Drive", lambda *_: None), \
+                mock.patch.object(importer, "Database", Taken), mock.patch.object(importer, "Drive", lambda *_, **__: None), \
                 mock.patch.object(importer, "run_import", broken):
             code = importer.main(["--database", "https://database.invalid", "--database-key", "invented-public-key"],
                                  {"GALLERY_IMPORT_TOKEN": "invented-token", "GOOGLE_DRIVE_API_KEY": "invented-key"}, lines.append)
         self.assertEqual(code, 1)
-        self.assertEqual(lines[1], "import_gallery_photos: import 1 taken")
+        self.assertEqual(lines[1:3], ["import_gallery_photos: Drive is read with the key alone, without signing in", "import_gallery_photos: import 1 taken"])
         self.assertRegex(lines[-1], r"^import_gallery_photos: stopped by an unexpected KeyError at line \d+; an import that was taken is left for a later run$")
         printed = "\n".join(lines)
         for word in ("INVENTED_FILE", "invented-name", "E2EFOLDER", "invented-token", "invented-key", "Traceback"):
@@ -928,7 +1195,7 @@ class MainTest(unittest.TestCase):
 
         lines = []
         with mock.patch.dict(sys.modules, {"PIL": types.ModuleType("PIL")}), mock.patch.object(importer, "heic", lambda: False), \
-                mock.patch.object(importer, "Database", Queue), mock.patch.object(importer, "Drive", lambda *_: types.SimpleNamespace(closed=False)), \
+                mock.patch.object(importer, "Database", Queue), mock.patch.object(importer, "Drive", lambda *_, **__: types.SimpleNamespace(closed=False)), \
                 mock.patch.object(importer, "run_import", closes):
             code = importer.main(["--database", "https://database.invalid", "--database-key", "invented-public-key", "--pauses", "1,2.5"],
                                  {"GALLERY_IMPORT_TOKEN": "invented-token", "GOOGLE_DRIVE_API_KEY": "invented-key"}, lines.append)
@@ -951,6 +1218,58 @@ class MainTest(unittest.TestCase):
             importer.say("import: 4 added so far")
         printed.assert_called_once_with("import: 4 added so far", flush=True)
         self.assertIs(importer.main.__defaults__[-1], importer.say)
+
+    def signed(self, environ, token_answer, argv=()):
+        """main, with an importer's token, no import waiting, and a place to sign in that answers `token_answer`: (code, lines, what was asked there)."""
+        asked = []
+
+        def sign_in(method, url, headers=None, body=None, timeout=60, most=None, **_):
+            asked.append(url)
+            return token_answer
+
+        class Nothing:
+            def __init__(self, *_):
+                pass
+
+            def call(self, name, **_):
+                return None
+
+        lines = []
+        with mock.patch.dict(sys.modules, {"PIL": types.ModuleType("PIL")}), mock.patch.object(importer, "heic", lambda: False), \
+                mock.patch.object(importer, "Database", Nothing), mock.patch.object(importer, "fetch", sign_in), mock.patch.object(importer.time, "sleep", no_sleep):
+            # Account takes `fetch` as a default when the class is made: hand it the stand-in.
+            with mock.patch.object(importer.Account.__init__, "__defaults__", (importer.SIGN_IN, sign_in, no_sleep, importer.time.time)):
+                code = importer.main(["--database", "https://database.invalid", "--database-key", "invented-public-key", *argv],
+                                     {"GALLERY_IMPORT_TOKEN": "invented-token", **environ}, lines.append)
+        return code, lines, asked
+
+    def test_with_a_service_account_it_signs_in_and_says_so_and_names_nothing_of_the_account(self):
+        token = json.dumps({"access_token": "ya29.invented-access-token_0001", "expires_in": 3599}).encode()
+        code, lines, asked = self.signed({"GOOGLE_DRIVE_SERVICE_ACCOUNT": account_file(), "GOOGLE_DRIVE_API_KEY": "invented-key"}, (200, token))
+        self.assertEqual((code, asked), (0, ["https://oauth2.googleapis.com/token"]))
+        self.assertEqual(lines[1:], ["import_gallery_photos: signed in to Drive as the service account", "import_gallery_photos: 0 import(s) taken"])
+        # The service account alone is enough; and another place to sign in can be named (a stand-in, in tests).
+        code, lines, asked = self.signed({"GOOGLE_DRIVE_SERVICE_ACCOUNT": account_file()}, (200, token), ["--sign-in", "http://127.0.0.1:9002/token"])
+        self.assertEqual((code, asked, lines[1]), (0, ["http://127.0.0.1:9002/token"], "import_gallery_photos: signed in to Drive as the service account"))
+        for line in lines:
+            for secret in ("ya29", "invented-project", "calblue-invented", "invented-token", "invented-key", "BEGIN", "MII"):
+                self.assertNotIn(secret, line)
+
+    def test_when_signing_in_fails_it_says_why_and_reads_with_the_key_or_stops_without_one(self):
+        refusal = (400, json.dumps({"error": "invalid_grant", "error_description": "Invalid JWT Signature for invented-project"}).encode())
+        code, lines, _ = self.signed({"GOOGLE_DRIVE_SERVICE_ACCOUNT": account_file(), "GOOGLE_DRIVE_API_KEY": "invented-key"}, refusal)
+        self.assertEqual((code, lines[1]), (0, "import_gallery_photos: signing in to Drive failed (invalid_grant); it is read with the key"))
+        code, lines, _ = self.signed({"GOOGLE_DRIVE_SERVICE_ACCOUNT": account_file()}, refusal)
+        self.assertEqual((code, lines[1:]), (1, ["import_gallery_photos: signing in to Drive failed (invalid_grant); nothing is imported"]))
+        # A key file that is none: said in words that hold nothing of it; with a key the import goes on without signing in.
+        code, lines, asked = self.signed({"GOOGLE_DRIVE_SERVICE_ACCOUNT": account_file(private_key="invented"), "GOOGLE_DRIVE_API_KEY": "invented-key"}, refusal)
+        self.assertEqual((code, asked), (0, []))
+        self.assertEqual(lines[:1] + lines[2:3], ["import_gallery_photos: GOOGLE_DRIVE_SERVICE_ACCOUNT cannot be used (no private key)",
+                                                  "import_gallery_photos: Drive is read with the key alone, without signing in"])
+        code, lines, _ = self.signed({"GOOGLE_DRIVE_SERVICE_ACCOUNT": "not a key file"}, refusal)
+        self.assertEqual((code, lines), (1, ["import_gallery_photos: GOOGLE_DRIVE_SERVICE_ACCOUNT cannot be used (not the key file of a service account)"]))
+        for line in lines:
+            self.assertNotIn("invented", line)
 
     def test_a_tree_without_the_apps_configuration_says_so(self):
         code, lines = self.run_main(["--root", str(ROOT / "tests"), "--waiting"], {})
@@ -982,11 +1301,11 @@ class WorkflowTest(unittest.TestCase):
         steps = re.split(r"\n      - name: ", self.workflow.split("\n    steps:\n", 1)[1])
         names = [step.splitlines()[0].replace("      - name: ", "").strip() for step in steps]
         self.assertEqual(names, ["Check out source", "Ask whether an import waits", "Set up Python for the importer", "Install what reads pictures", "Import"])
-        self.assertEqual(sorted(set(re.findall(r"secrets\.([A-Z_]+)", self.workflow))), ["GALLERY_IMPORT_TOKEN", "GOOGLE_DRIVE_API_KEY"])
+        self.assertEqual(sorted(set(re.findall(r"secrets\.([A-Z_]+)", self.workflow))), ["GALLERY_IMPORT_TOKEN", "GOOGLE_DRIVE_API_KEY", "GOOGLE_DRIVE_SERVICE_ACCOUNT"])
         for step in steps[:-1]:
             self.assertNotIn("secrets.", step)
             self.assertNotIn("env:", step)
-        self.assertEqual(steps[-1].count("secrets."), 2)
+        self.assertEqual(steps[-1].count("secrets."), 3)
         # The two steps that use an action go on when the action fails; every command ends in a warning instead of a failure.
         for step in steps:
             if "uses: " in step:

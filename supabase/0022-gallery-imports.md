@@ -173,9 +173,11 @@ It goes to two places, and is written into no file of this repository:
    ```
 
 2. **The importer gets the token itself**: the repository's Actions secret
-   `GALLERY_IMPORT_TOKEN`. The importer also needs `GOOGLE_DRIVE_API_KEY`, a Google API key
-   that may use the Drive API: with it the importer reads folders that are shared with "Anyone
-   with the link", and nothing else.
+   `GALLERY_IMPORT_TOKEN`. To read Drive the importer also needs
+   `GOOGLE_DRIVE_SERVICE_ACCOUNT`, the key file of a service account with which it signs in,
+   or `GOOGLE_DRIVE_API_KEY`, a Google API key that may use the Drive API; it takes both, and
+   signs in where it can. Either way it reads folders that are shared with "Anyone with the
+   link", and nothing else ([R2_MEDIA.md](../R2_MEDIA.md) says why it signs in).
 
 Importing also needs the bucket and its key (0020, section 4).
 
