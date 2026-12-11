@@ -37,8 +37,9 @@ TEMPLATE = "0015_league_template.sql"
 DELETED = "0016_delete_cancelled.sql"
 ARCHIVED = "0017_archived_sessions.sql"
 PHOTOGRAPHERS = "0018_photographers.sql"
+GALLERY = "0019_gallery_albums.sql"
 LANDED_TARGETS = (CORE, MONEY, POLICIES, VERIFICATION, PICKUP, SESSIONS, LEAGUE, PRESETS, BIRTH, DETAILS, OUTSIDE, OPPONENT, NAMES,
-                  REPORT, TEMPLATE, DELETED, ARCHIVED, PHOTOGRAPHERS)
+                  REPORT, TEMPLATE, DELETED, ARCHIVED, PHOTOGRAPHERS, GALLERY)
 CORE_TABLES = {
     "profiles", "players", "venues", "clubs", "teams", "competitions",
     "games", "role_grants", "competition_registrations", "game_registrations",
@@ -1450,6 +1451,122 @@ def photographer_checks(scan, problems):
             problems.append(f"{PHOTOGRAPHERS}: {signature} reads; it must be STABLE and write nothing")
 
 
+# 0019: the gallery's albums and their photos. Two tables no API role can touch, three helpers,
+# four calls for photographers and two reads for everyone; the albums that exist today are listed.
+# It replaces nothing that was released.
+GALLERY_CONTRACT = {
+    "helpers": {"gallery_editor(uuid)", "gallery_album_json(uuid)", "gallery_album_managed(uuid)"},
+    "invoker": set(),
+    "calls": {"list_gallery_albums_to_manage()", "save_gallery_album(uuid,timestamptz,jsonb)",
+              "set_gallery_album_published(uuid,timestamptz,boolean)", "delete_gallery_album(uuid,timestamptz)"},
+    "open": {"list_gallery_albums()", "gallery_album(text)"},
+    "replaced": {},
+    "ddl": (
+        r"create table public\.gallery_albums \(.*\)",
+        r"alter table public\.gallery_albums enable row level security",
+        r"revoke all on table public\.gallery_albums from public, anon, authenticated",
+        r"create table public\.gallery_photos \(.*\)",
+        r"alter table public\.gallery_photos enable row level security",
+        r"revoke all on table public\.gallery_photos from public, anon, authenticated",
+        r"insert into public\.gallery_albums \(slug, title, competition, played_on, cover_number, legacy, next_number, published_at\) values .*",
+        r"insert into public\.gallery_photos \(album_id, number, status\) select a\.id, listed\.number, 'ready' "
+        r"from public\.gallery_albums a cross join lateral generate_series\(1, a\.next_number - 1\) as listed\(number\) where a\.legacy",
+        r"create trigger audit_gallery_albums after update on public\.gallery_albums for each row when "
+        r"\(\(old\.title, old\.competition, old\.played_on, old\.cover_number, old\.published_at\) is distinct from "
+        r"\(new\.title, new\.competition, new\.played_on, new\.cover_number, new\.published_at\)\) execute function public\.audit_row\(\)",
+        r"create trigger audit_gallery_albums_deleted after delete on public\.gallery_albums for each row execute function public\.audit_row\(\)",
+    ),
+}
+
+
+def gallery_checks(scan, problems):
+    """What 0019 must hold to: visitors read published albums and ready photos only; only a
+    photographer creates an album; only its creator or an admin changes, publishes or deletes
+    it, as last seen; and the albums of before are listed and left alone."""
+    bodies = {}
+    for start, end, statement in statements(scan):
+        function = matches(FUNCTION, statement)
+        if function:
+            bodies[function_signature(function[1], function[2], declaration=True)] = re.sub(
+                r"\s+", " ", scan.comments_removed[start:end])
+    forbidden = "then raise exception 'gallery_forbidden' using errcode = '42501'; end if;"
+    conflict = "then raise exception 'gallery_conflict' using errcode = 'P0001'; end if;"
+    caller = "if auth.uid() is null or public.is_photographer() is not true " + forbidden
+    locked = "select a.* into previous from public.gallery_albums a where a.id = p_album for update;"
+    right = "if previous.legacy or public.gallery_editor(previous.created_by) is not true " + forbidden
+    seen = "if previous.updated_at is distinct from p_expected_updated_at " + conflict
+    save, publish, delete = ("save_gallery_album(uuid,timestamptz,jsonb)", "set_gallery_album_published(uuid,timestamptz,boolean)",
+                             "delete_gallery_album(uuid,timestamptz)")
+    rules = [
+        ("list_gallery_albums()", "where a.published_at is not null order by", "must list published albums only"),
+        ("gallery_album(text)", "where a.slug = p_slug and a.published_at is not null;", "must find a published album only"),
+        ("gallery_album(text)", "where p.album_id = found_id and p.status = 'ready'", "must give the numbers of photos that have arrived, and no other"),
+        ("gallery_album(text)", "if p_slug is null or char_length(p_slug) > 80 or p_slug !~ '^[a-z0-9]+(-[a-z0-9]+)*$' then raise exception 'gallery_invalid'",
+         "must refuse what is not a slug"),
+        ("gallery_album_json(uuid)", "'photos', (select count(*) from public.gallery_photos p where p.album_id = a.id and p.status = 'ready')",
+         "must count the photos that have arrived, and no other"),
+        ("gallery_editor(uuid)", "where p.id = auth.uid() and ('admin' = any(p.roles) or ('photographer' = any(p.roles) and p.id = p_created_by)))",
+         "must read the caller's own row: an admin, or the photographer who created the album"),
+        ("gallery_album_managed(uuid)", "'can_edit', not a.legacy and public.gallery_editor(a.created_by))",
+         "must offer no change to an album of before"),
+        ("list_gallery_albums_to_manage()", caller, "must be for photographers and admins"),
+        ("list_gallery_albums_to_manage()", "where a.published_at is not null or public.gallery_editor(a.created_by) order by",
+         "must show a draft only to whoever may change it"),
+        (save, caller, "must be for photographers and admins"),
+        (save, "values (candidate, new_title, new_competition, new_day, auth.uid()) returning id into saved_id;",
+         "must create the album as the caller's own, unpublished"),
+        (save, "where a.created_by = auth.uid() and a.published_at is null) >= 20 then raise exception 'gallery_limit'",
+         "must hold a photographer to twenty drafts"),
+        (save, "where p.album_id = p_album and p.number = new_cover and p.status = 'ready') then raise exception 'gallery_invalid'",
+         "must take as cover only a photo of that album that has arrived"),
+        (save, "if new_day > (now() at time zone 'America/Los_Angeles')::date + 1 then raise exception 'gallery_invalid'",
+         "must refuse a day that is still to come"),
+        (publish, caller, "must be for photographers and admins"),
+        (publish, "where p.album_id = p_album and p.status = 'ready') then raise exception 'gallery_empty'",
+         "must not publish an album without a photo"),
+        (delete, caller, "must be for photographers and admins"),
+        (delete, "if exists (select 1 from public.gallery_photos p where p.album_id = p_album) then raise exception 'gallery_not_empty'",
+         "must not delete an album that has photos"),
+        (delete, "delete from public.gallery_albums a where a.id = p_album and a.updated_at = p_expected_updated_at;",
+         "must delete that one album, as the caller last saw it"),
+    ]
+    for signature in (save, publish, delete):
+        rules += [(signature, locked, "must lock the album it changes"),
+                  (signature, right, "must ask for the right to that album, and leave the albums of before alone"),
+                  (signature, seen, "must refuse an album that changed since the caller read it")]
+    for signature, needle, rule in rules:
+        if bodies.get(signature, "").count(needle) != 1:
+            problems.append(f"{GALLERY}: {signature} {rule}")
+    for signature in (save, publish, delete):
+        body = bodies.get(signature, "")
+        # The caller, the album's lock, the right to it and the version are checked, in that order, before anything is written.
+        order = [body.find(needle) for needle in (caller, locked, right, seen)]
+        written = [found.start() for found in re.finditer(r"\b(?:update|delete from) public\.gallery_albums\b", body)]
+        if -1 not in order and (order != sorted(order) or not written or min(written) < order[-1]):
+            problems.append(f"{GALLERY}: {signature} must check the caller, the album, the right to it and its version before it writes")
+    # What each function writes: an album's own row, and nothing else. No function writes a photo here.
+    writes = {save: (1, 1, 0), publish: (0, 1, 0), delete: (0, 0, 1)}
+    for signature, text in bodies.items():
+        found = (len(re.findall(r"\binsert\s+into\s+public\.gallery_albums\b", text)), len(re.findall(r"\bupdate\s+public\.gallery_albums\b", text)),
+                 len(re.findall(r"\bdelete\s+from\s+public\.gallery_albums\b", text)))
+        if found != writes.get(signature, (0, 0, 0)):
+            problems.append(f"{GALLERY}: {signature} writes albums in a way its contract does not name")
+        if re.search(r"\b(?:insert\s+into|update|delete\s+from)\s+public\.(?!gallery_albums\b)", text) or re.search(r"\bauth\.users\b", text):
+            problems.append(f"{GALLERY}: {signature} must write nothing but an album's own row")
+        if not re.search(r"\bsecurity definer set search_path = ''", text):
+            problems.append(f"{GALLERY}: {signature} must run as its owner with an empty search path")
+    for signature in ("gallery_editor(uuid)", "gallery_album_json(uuid)", "gallery_album_managed(uuid)", "list_gallery_albums()", "gallery_album(text)",
+                      "list_gallery_albums_to_manage()"):
+        if " stable security definer " not in bodies.get(signature, ""):
+            problems.append(f"{GALLERY}: {signature} reads; it must be STABLE")
+    # The albums of before: every listed row is marked as one, and is published.
+    whole = re.sub(r"\s+", " ", scan.comments_removed)
+    listed = re.search(r"insert into public\.gallery_albums \(slug, title, competition, played_on, cover_number, legacy, next_number, published_at\) values (.*?);", whole)
+    rows = re.findall(r"\('[a-z0-9-]+', '[^']+', '[^']+', date '\d{4}-\d{2}-\d{2}', \d+, true, \d+, now\(\)\)", listed[1]) if listed else []
+    if not listed or not rows or ", ".join(rows) != listed[1].strip():
+        problems.append(f"{GALLERY}: every album listed while installing must be an album of before, published, with its day and its number of photos")
+
+
 def additive_checks(name, scan, problems, contract):
     """Bounded checks for a migration that adds functions for signed-in accounts to released tables.
 
@@ -1467,8 +1584,10 @@ def additive_checks(name, scan, problems, contract):
     if any(matches(r"^(begin|commit|rollback|start\s+transaction)\b", text) for text in plain[1:-1]):
         problems.append(f"{name}: transaction boundaries cannot appear inside installation")
     helpers, invoker, calls = contract["helpers"], contract["invoker"], contract["calls"]
+    # `open`: the calls a visitor may make as well as a signed-in account (public reads). Most contracts have none.
+    open_calls = contract.get("open", set())
     replaced, ddl_patterns = contract["replaced"], contract["ddl"]
-    created = helpers | calls
+    created = helpers | calls | open_calls
     functions, revoked, granted = set(), {}, set()
     ddl_seen = [0] * len(ddl_patterns)
     for start, end, statement in parts:
@@ -1528,8 +1647,9 @@ def additive_checks(name, scan, problems, contract):
                     if "authenticated" in roles:
                         granted.discard(target)
                 continue
-            if not (kind == "function" and set(targets) <= calls and privileges == [("execute", ())]
-                    and set(roles) == {"authenticated"}):
+            for_accounts = set(targets) <= calls and set(roles) == {"authenticated"}
+            for_everyone = bool(open_calls) and set(targets) <= open_calls and set(roles) == {"anon", "authenticated"}
+            if not (kind == "function" and privileges == [("execute", ())] and (for_accounts or for_everyone)):
                 problems.append(f"{name}: privileges may let signed-in accounts execute this migration's calls, "
                                 "and nothing else")
                 continue
@@ -1546,7 +1666,7 @@ def additive_checks(name, scan, problems, contract):
     for signature in sorted(created):
         if revoked.get(signature, set()) != API_ROLES:
             problems.append(f"{name}: {signature} must revoke PUBLIC/anon/authenticated")
-    if granted != calls:
+    if granted != calls | open_calls:
         problems.append(f"{name}: signed-in accounts must be able to execute exactly this migration's calls")
     for pattern, seen in zip(ddl_patterns, ddl_seen):
         if seen != 1:
@@ -1804,7 +1924,8 @@ def check_migrations(migrations, required_targets=LANDED_TARGETS):
                      else "league template" if target == TEMPLATE
                      else "delete cancelled" if target == DELETED
                      else "archived sessions" if target == ARCHIVED
-                     else "photographers" if target == PHOTOGRAPHERS else target)
+                     else "photographers" if target == PHOTOGRAPHERS
+                     else "gallery albums" if target == GALLERY else target)
             problems.append(f"{target}: required {stage} migration is missing")
     seen, all_rls = set(), set()
     for name, sql in sorted(migrations.items()):
@@ -1883,6 +2004,9 @@ def check_migrations(migrations, required_targets=LANDED_TARGETS):
         if name == PHOTOGRAPHERS:
             additive_checks(name, scan, problems, PHOTOGRAPHER_CONTRACT)
             photographer_checks(scan, problems)
+        if name == GALLERY:
+            additive_checks(name, scan, problems, GALLERY_CONTRACT)
+            gallery_checks(scan, problems)
     if POLICIES in migrations:
         for table in sorted(seen - all_rls):
             problems.append(f"{POLICIES}: public.{table} never has row-level security enabled")

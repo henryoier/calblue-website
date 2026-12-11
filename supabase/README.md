@@ -80,6 +80,13 @@ Apply migrations in order, once each:
     a member asks and an admin approves, or an admin gives it directly; needs 0001 and 0003. One more
     value the roles of an account may hold, one table no API role can touch, and five calls. Nobody
     becomes a photographer by it, and a photographer can do nothing more yet.
+19. [0019_gallery_albums.sql](migrations/0019_gallery_albums.sql): the same ask. Read the
+    [gallery album migration and test guide](0019-gallery-albums.md). The list of the gallery's albums
+    and of each album's photo numbers moves into the database; needs 0018 and 0002. Two tables no API
+    role can touch, two reads for everyone (the published albums), four calls for photographers and
+    admins (create, change, publish, delete), and the 19 albums that exist today with their 1,951
+    photos, as the site's code lists them. The photos themselves stay in the media bucket. Nothing
+    reads these functions yet.
 
 Migrations 0001–0004 have owner-reported scratch verification; PR #107 recorded the results and
 remaining manual coverage. Migration 0005 still needs its own owner-run execution checks. On a
@@ -139,8 +146,8 @@ python3 scripts/check_sql.py
 python3 -m unittest discover -s tests -v
 ```
 
-Default generation/checking now requires **0001 through 0018**. Sections 11 to 25 append
-forward-only verification, pickup, session, league-link, preset, date-of-birth, player-details, outside-team, opponent-and-address, names, report, league-template, delete, archive and photographer changes without rewriting released sections. Future files require explicit repeatable
+Default generation/checking now requires **0001 through 0019**. Sections 11 to 26 append
+forward-only verification, pickup, session, league-link, preset, date-of-birth, player-details, outside-team, opponent-and-address, names, report, league-template, delete, archive, photographer and gallery-album changes without rewriting released sections. Future files require explicit repeatable
 `--target` selections; they are not silently created as part of this issue. `--check` never writes
 files or creates directories and fails if a required file is missing or different.
 
