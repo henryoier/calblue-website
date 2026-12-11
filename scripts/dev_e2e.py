@@ -6920,7 +6920,7 @@ def photographers_journey(c):
                             code, said = importer(account=account)
                             how = DRIVE_AUTH[came:]
                             refused = [what for what, _, status in DRIVE_LOG[logged:] if status == 401]
-                            r.note(f"{label}: signed in {DRIVE_SIGN_IN['asked'] - signed} time(s); {len(how)} requests to Drive, {how.count('token')} with the token, {how.count('key')} with the key"
+                            r.note(f"{label}: asked to sign in {DRIVE_SIGN_IN['asked'] - signed} time(s); {len(how)} requests to Drive, {how.count('token')} with the token, {how.count('key')} with the key"
                                    + (f"; refused once: {', '.join(refused)}" if refused else "") + "; in the database: " + stands())
                             return code, said, how, DRIVE_SIGN_IN["asked"] - signed, refused
 
