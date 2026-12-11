@@ -177,6 +177,13 @@ The field is there only where the database says importing is set up. Where it is
 importer's token is not set, or the database is from before migration 0022) the page is as it is
 without it.
 
+**In the form of a new album** the same link can be pasted, into **Google Drive folder
+(optional)**. **Create album** then creates the album, asks for the folder's photos, and opens
+the album's page, which says how they are coming. So an album from a game and a Drive folder
+takes: New album, choose the game, paste the link, Create album. A link that cannot be used is
+refused at its field before anything is created. When the album was created and its folder
+could not be asked for, the page says so, and the album's own page takes the link again.
+
 | The page says | When |
 |---|---|
 | That is a link to one file | The link is to a file or a document, not to a folder |
@@ -279,7 +286,9 @@ field gives the uploaders' names again. The 19 albums of before have no credit.
 - Photos from a Drive folder: `tests/gallery.logic.js` (which links name a folder, and which do
   not; how an album's imports are read; what is sent and every refusal); `tests/album.test.js`
   (where the field is offered, what is refused at it, an import from asking to its end with the
-  photos joining the page, stopping, each refusal, each sentence).
+  photos joining the page, stopping, each refusal, each sentence); `tests/albums.test.js` (the
+  link in the form of a new album: where the field is, what is refused, what is sent, the page
+  that opens).
 - `scripts/run_db_tests.py contract`: four calls more: a photographer reads an album's imports,
   asks for one, reads them again, and stops it. No importer runs.
 - `supabase/tests/0018_photographers_smoke.sql`: who may do what, on a real database.

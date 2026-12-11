@@ -20,7 +20,8 @@ export function galleryTestService(albums = [], overrides = {}) {
   let held = albums.map((album) => ({ ...album }));
   let made = 100;
   let tick = 0;
-  const calls = { list: [], create: [], save: [], publish: [], remove: [] };
+  // A test that hands in `imports` gets a service that knows imports from a shared folder.
+  const calls = { list: [], create: [], save: [], publish: [], remove: [], ...(overrides.imports ? { imports: [], requestImport: [] } : {}) };
   const line = (text) => String(text || "").replace(/\s+/g, " ").trim();
   const changed = (album, values) => {
     const saved = { ...held.find((one) => one.id === album.id), ...values, updatedAt: `2026-12-11T03:00:${String(++tick).padStart(2, "0")}.000001+00:00` };
@@ -676,3 +677,140 @@ testAsync("[albums] without games the form is as it is without them; games that 
   await sessionTestSettle();
   t.equal(left.main.querySelector('select[name="game"]'), null);
 });
+
+// ---- A Drive folder's link in the form of a new album --------------------------------------------
+const DRIVE_FOLDER = "1INVENTEDfolder_0000000000-0000001";
+const DRIVE_LINK = `https://drive.google.com/drive/folders/${DRIVE_FOLDER}?usp=sharing`;
+const driveOn = (overrides = {}) => ({ imports: async () => ({ importing: true, imports: [] }),
+  requestImport: async () => ({ importing: true, imports: [] }), ...overrides });
+const driveLabels = (view) => [...view.form().querySelectorAll("label")].map((label) => label.textContent).join("|");
+
+testAsync("[albums] where photos can come from a Drive folder, the form of a new album takes its link: the album is created, its photos asked for, its page opened", async (t) => {
+  const opened = [];
+  const service = galleryTestService([DRAFT, SHOWN, READY, BEFORE, THEIRS], driveOn());
+  await withAlbums({ service, open: (id) => opened.push(id) }, async (view) => {
+    t.equal(JSON.stringify(service.calls.imports.map((call) => call[0])), JSON.stringify([DRAFT.id]), "whether it is set up is asked once, with the first album of the list");
+    await view.press("new");
+    t.equal(driveLabels(view), "Title|Day|Competition (optional)|Photo credit (optional)|Google Drive folder (optional)");
+    const field = view.form().querySelector('[name="drive"]');
+    t.equal([field.type, field.getAttribute("translate"), field.getAttribute("autocomplete"), field.maxLength].join("|"), "url|no|off|2000");
+    t.equal(view.form().querySelector(`#${field.getAttribute("aria-describedby")}`).textContent,
+      "Paste the link of a folder that is shared with “Anyone with the link”: its photos are added to the new album in the background.");
+    t.assert(field.compareDocumentPosition(view.form().querySelector('[name="credit"]')) & Node.DOCUMENT_POSITION_PRECEDING, "after the photo credit");
+    t.assert(field.compareDocumentPosition(view.form().querySelector('button[type="submit"]')) & Node.DOCUMENT_POSITION_FOLLOWING, "before Create album");
+    view.fill({ title: "Invented Album 9", played_on: "2026-12-06", drive: DRIVE_LINK });
+    await view.submit();
+    await sessionTestSettle();
+    t.equal(service.calls.create.length, 1);
+    t.equal(JSON.stringify(service.calls.create[0][0]), JSON.stringify({ title: "Invented Album 9", played_on: "2026-12-06", competition: "", credit: "" }),
+      "the link is no detail of the album");
+    const created = service.held()[0];
+    t.equal(created.title, "Invented Album 9");
+    t.equal(JSON.stringify(service.calls.requestImport.map((call) => call.slice(0, 2))), JSON.stringify([[created.id, { folder: DRIVE_FOLDER, resourceKey: "" }]]),
+      "the new album and the folder's id");
+    t.equal(JSON.stringify(opened), JSON.stringify([created.id]), "the album's own page is opened: it says how the photos are coming");
+    t.equal(view.status(), "The album was created. It is a draft.", "what this page says on its way out is true");
+    t.equal(view.form(), null);
+    t.equal(view.titles("own").split("|")[0], "Invented Album 9");
+    t.equal(service.calls.imports.length, 1, "it is not asked again");
+    // Without a link the form is as it was: the album is created, nothing is asked for, no page is opened.
+    await view.press("new");
+    view.fill({ title: "Invented Album 10", played_on: "2026-12-06", drive: "   " });
+    await view.submit();
+    t.equal(service.calls.create.length, 2);
+    t.equal(service.calls.requestImport.length, 1);
+    t.equal(opened.length, 1);
+    t.equal(view.status(), "The album was created. It is a draft.");
+    // Changing an album has no such field.
+    await view.press("edit", DRAFT);
+    t.equal(driveLabels(view), "Title|Day|Competition (optional)|Photo credit (optional)");
+    t.equal(view.form().querySelector('[name="drive"]'), null);
+  });
+});
+
+testAsync("[albums] a link that is not a folder's is refused at its field before anything is created; a folder that cannot be asked for leaves the album", async (t) => {
+  const opened = [];
+  const service = galleryTestService([DRAFT], driveOn());
+  await withAlbums({ service, open: (id) => opened.push(id) }, async (view) => {
+    await view.press("new");
+    const field = () => view.form().querySelector('[name="drive"]');
+    view.fill({ title: "Invented Album 9", played_on: "2026-12-06", drive: "https://drive.google.com/file/d/1INVENTEDfile_000000000000000001/view?usp=sharing" });
+    await view.submit();
+    t.equal(view.error(), "That is a link to one file. Paste the link of the folder that holds the photos.");
+    t.equal(field().getAttribute("aria-invalid"), "true");
+    t.equal(document.activeElement, field());
+    view.fill({ drive: "https://invented.example/album" });
+    field().dispatchEvent(new Event("input", { bubbles: true }));
+    t.equal(field().hasAttribute("aria-invalid"), false, "typing takes the mark back");
+    await view.submit();
+    t.equal(view.error(), "That is not a link to a Google Drive folder. In Google Drive, open the folder, choose Share, then Copy link.");
+    t.equal(service.calls.create.length, 0, "no album was created for a link that cannot be used");
+    t.equal(view.form().querySelector('[name="title"]').value, "Invented Album 9", "what was typed stays");
+    // A title that cannot be sent is named first, as before.
+    view.fill({ title: "", drive: DRIVE_LINK });
+    await view.submit();
+    t.equal(view.error(), "Give the album a title of up to 120 characters.");
+    t.equal(service.calls.create.length, 0);
+  });
+  // The album is created, and then its folder cannot be asked for: the album is there, and the page says where the link goes.
+  for (const code of ["not_set_up", "unconfirmed", "access_denied", "too_many_imports"]) {
+    const refusing = galleryTestService([DRAFT], driveOn({ requestImport: async () => { throw sessionTestError(code); } }));
+    const went = [];
+    await withAlbums({ service: refusing, open: (id) => went.push(id) }, async (view) => {
+      await view.press("new");
+      view.fill({ title: "Invented Album 9", played_on: "2026-12-06", drive: DRIVE_LINK });
+      await view.submit();
+      await sessionTestSettle();
+      t.equal(view.error(), "The album was created, but its folder's photos could not be asked for. Open the album and paste the link there.", code);
+      t.equal(view.titles("own").split("|")[0], "Invented Album 9", `${code}: the album is on the list`);
+      t.equal(went.length, 0, `${code}: no page is opened`);
+      t.equal(view.form(), null);
+    });
+  }
+  // An album that could not be created says so as before, and nothing is asked for.
+  const failing = galleryTestService([DRAFT], driveOn({ create: async () => { throw sessionTestError("limit"); } }));
+  await withAlbums({ service: failing, open: () => {} }, async (view) => {
+    await view.press("new");
+    view.fill({ title: "Invented Album 9", played_on: "2026-12-06", drive: DRIVE_LINK });
+    await view.submit();
+    await sessionTestSettle();
+    t.equal(view.error(), "You have twenty drafts. Publish or delete one before starting another.");
+    t.equal(failing.calls.requestImport.length, 0);
+    t.equal(view.form().querySelector('[name="drive"]').value, DRIVE_LINK, "the form stays, with the link");
+  });
+});
+
+testAsync("[albums] where photos cannot come from a Drive folder the form has no such field; an answer that comes late adds it and leaves what was typed", async (t) => {
+  for (const [label, overrides] of [["a service from before", {}], ["importing is not set up", driveOn({ imports: async () => ({ importing: false, imports: [] }) })],
+    ["the answer cannot be read", driveOn({ imports: async () => { throw sessionTestError("load_failed"); } })]]) {
+    const service = galleryTestService([DRAFT, SHOWN], overrides);
+    await withAlbums({ service }, async (view) => {
+      await view.press("new");
+      t.equal(driveLabels(view), "Title|Day|Competition (optional)|Photo credit (optional)", label);
+      view.fill({ title: "Invented Album 9", played_on: "2026-12-06" });
+      await view.submit();
+      t.equal(view.status(), "The album was created. It is a draft.", label);
+    });
+  }
+  // A photographer without any album to ask about: no field, and nothing is asked.
+  const empty = galleryTestService([], driveOn());
+  await withAlbums({ service: empty }, async (view) => {
+    await view.press("new");
+    t.equal(driveLabels(view), "Title|Day|Competition (optional)|Photo credit (optional)");
+    t.equal(empty.calls.imports.length, 0);
+  });
+  // The answer comes after the form was opened and typed into.
+  const gate = sessionTestGate();
+  const late = galleryTestService([DRAFT], driveOn({ imports: async () => { await gate.promise; return { importing: true, imports: [] }; } }));
+  await withAlbums({ service: late, open: () => {} }, async (view) => {
+    await view.press("new");
+    view.fill({ title: "Invented Album 9" });
+    t.equal(view.form().querySelector('[name="drive"]'), null);
+    gate.resolve();
+    await sessionTestSettle();
+    await sessionTestSettle();
+    t.assert(view.form().querySelector('[name="drive"]'), "the field is there now");
+    t.equal(view.form().querySelector('[name="title"]').value, "Invented Album 9", "what was typed stays");
+  });
+});
+

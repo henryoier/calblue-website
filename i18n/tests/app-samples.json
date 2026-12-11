@@ -333,7 +333,9 @@
     ["Not added: 3.", "未添加：3 个文件。"],
     ["And 2 more.", "另外还有 2 个。"],
     ["Import from Google Drive: the folder could not be opened. In Google Drive, share it with “Anyone with the link”, then import again.", "从 Google Drive 导入：打不开这个文件夹。请在 Google Drive 里把它共享给“知道链接的任何人”，然后重新导入。"],
-    ["not a photo", "不是照片"]
+    ["not a photo", "不是照片"],
+    ["Google Drive folder (optional)", "Google Drive 文件夹（选填）"],
+    ["The album was created, but its folder's photos could not be asked for. Open the album and paste the link there.", "相册已创建，但没能提交文件夹照片的导入请求。请打开相册，在那里粘贴链接。"]
   ],
   "unchanged": [
     "Sam Example",

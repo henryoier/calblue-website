@@ -14,7 +14,7 @@ import { createNotice } from "../js/notice.js";
 import { GALLERY_LIMITS, galleryDayText, galleryFolder, galleryPhotoPath } from "../js/gallery.js";
 import { photoPrepare, photoSizeText } from "../js/photo-files.js";
 import { createPhotoUploader, removeAlbumPhotos, uploadDelete, uploadPut } from "../js/photo-upload.js";
-import { albumCountText } from "./albums.js";
+import { albumCountText, albumLinkProblem } from "./albums.js";
 
 function albumProblem(code) {
   switch (code) {
@@ -68,14 +68,6 @@ function haltProblem(code) {
   }
 }
 
-// What is wrong with the link in the field.
-function linkProblem(code) {
-  switch (code) {
-    case "empty": return "Paste the link of a Google Drive folder.";
-    case "a_file": return "That is a link to one file. Paste the link of the folder that holds the photos.";
-    default: return "That is not a link to a Google Drive folder. In Google Drive, open the folder, choose Share, then Copy link.";
-  }
-}
 // Why an import was not asked for, or not stopped.
 function importProblem(code) {
   switch (code) {
@@ -85,7 +77,7 @@ function importProblem(code) {
     case "not_set_up": return "Importing is not switched on.";
     case "access_denied": return "You may not add photos to this album.";
     case "conflict": return "This album changed, or is gone. Reload the page.";
-    case "invalid": return linkProblem("not_a_folder_link");
+    case "invalid": return albumLinkProblem("not_a_folder_link");
     case "busy": return "A change is already in progress. Wait for its result.";
     default: return "We could not confirm that. Check below how the import stands before trying again.";
   }
@@ -397,7 +389,7 @@ export function albumView(mainEl, { service, album: albumId, mediaBase = "", con
     if (busy() || !importing || !imports?.importing || importActive(imports.imports[0]) || !current()) return;
     const folder = galleryFolder(linkText);
     if (folder.problem) {
-      linkError = linkProblem(folder.problem);
+      linkError = albumLinkProblem(folder.problem);
       renderImport();
       body.querySelector("[data-album-drive-link]")?.focus();
       return;
