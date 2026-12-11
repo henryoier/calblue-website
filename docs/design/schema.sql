@@ -7512,3 +7512,471 @@ create trigger audit_gallery_albums after update on public.gallery_albums
   for each row when ((old.title, old.competition, old.played_on, old.cover_number, old.published_at, old.credit)
                      is distinct from (new.title, new.competition, new.played_on, new.cover_number, new.published_at, new.credit))
   execute function public.audit_row();
+
+-- =====================================================================
+-- 29. GALLERY IMPORTS FROM A SHARED DRIVE FOLDER  (the owner's ask of 2026-12-11 — additive after 0021)
+-- =====================================================================
+
+-- A photographer hands over a Google Drive folder instead of choosing
+-- files. The folder's photos are then put into the album in the
+-- background, by an importer that runs outside the database and outside
+-- anybody's browser.
+--
+-- The database does three things for it.
+--   * It keeps what was asked: one row for each import, with what became
+--     of it.
+--   * It lets the importer, and nobody else, take an import and put its
+--     photos into the bucket: with the numbers and the signed links a
+--     photographer's browser is given (section 27), in the name of whoever
+--     asked, and only while that account may still add photos to the album.
+--   * It remembers which files of Drive an album already holds, so that a
+--     folder that is imported again adds only what is new.
+--
+-- The importer says who it is with a token. The database keeps the
+-- token's SHA-256, in the one row of gallery_importer. The token itself is
+-- not in the database and not in this file. Until that row is set, and the
+-- bucket's key with it, nobody can ask for an import, and nothing else
+-- changes.
+--
+-- The rules:
+--   * whoever may add photos to an album may ask for an import into it;
+--   * an album has one import waiting or at work at a time, an account
+--     three;
+--   * an import that is at work and has not been heard of for ten minutes
+--     is taken up again. What it added stays, and is not added twice;
+--   * whoever asked, or an admin, may stop an import. What it added stays.
+create table public.gallery_importer (
+  only_row   boolean primary key default true check (only_row),
+  token_hash text not null check (token_hash ~ '^[0-9a-f]{64}$'),
+  updated_at timestamptz not null default now()
+);
+alter table public.gallery_importer enable row level security;
+revoke all on table public.gallery_importer from public, anon, authenticated;
+
+-- One row for each import that was asked for. 'queued' waits for the
+-- importer; 'running' is at work; 'done', 'failed' and 'stopped' are over.
+-- folder is the Drive folder's id; resource_key is the key some older
+-- links carry. found is how many photos the folder holds, already how
+-- many of them the album held before, added how many were put into it,
+-- skipped how many could not be. notes names up to fifty of those.
+create table public.gallery_imports (
+  id           uuid primary key default gen_random_uuid(),
+  album_id     uuid not null references public.gallery_albums(id) on delete cascade,
+  requested_by uuid not null references public.profiles(id) on delete cascade,
+  folder       text not null check (folder ~ '^[A-Za-z0-9_-]{10,100}$'),
+  resource_key text check (resource_key ~ '^[A-Za-z0-9_-]{1,100}$'),
+  status       text not null default 'queued' check (status in ('queued','running','done','failed','stopped')),
+  found        integer check (found between 0 and 99999),
+  already      integer not null default 0 check (already between 0 and 99999),
+  added        integer not null default 0 check (added between 0 and 9999),
+  skipped      integer not null default 0 check (skipped between 0 and 99999),
+  problem      text check (problem ~ '^[a-z_]{1,40}$'),
+  notes        jsonb not null default '[]'::jsonb check (jsonb_typeof(notes) = 'array'),
+  created_at   timestamptz not null default now(),
+  started_at   timestamptz,
+  seen_at      timestamptz,
+  finished_at  timestamptz
+);
+create index gallery_imports_album_idx on public.gallery_imports (album_id, created_at desc);
+create index gallery_imports_waiting_idx on public.gallery_imports (created_at) where status in ('queued','running');
+alter table public.gallery_imports enable row level security;
+revoke all on table public.gallery_imports from public, anon, authenticated;
+
+-- The files of Drive an album holds, each with the photo it became.
+create table public.gallery_import_files (
+  album_id   uuid not null references public.gallery_albums(id) on delete cascade,
+  file_id    text not null check (file_id ~ '^[A-Za-z0-9_-]{10,100}$'),
+  number     integer not null check (number between 1 and 9999),
+  import_id  uuid references public.gallery_imports(id) on delete set null,
+  created_at timestamptz not null default now(),
+  primary key (album_id, file_id)
+);
+alter table public.gallery_import_files enable row level security;
+revoke all on table public.gallery_import_files from public, anon, authenticated;
+
+-- Whether p_token is the importer's token.
+create function public.gallery_importer_ok(p_token text) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select p_token is not null and char_length(p_token) between 32 and 200
+     and exists (select 1 from public.gallery_importer g
+                  where g.token_hash = encode(sha256(convert_to(p_token, 'UTF8')), 'hex'))
+$$;
+
+-- Whether importing is set up: the importer's token is known, and the
+-- bucket and its key are set.
+create function public.gallery_import_ready() returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.gallery_importer) and public.gallery_storage_ready()
+$$;
+
+-- Whether the account p_account may add photos to the album p_album: the
+-- rule of reserve_gallery_photos, for an account that is not the caller.
+create function public.gallery_import_allowed(p_account uuid, p_album uuid) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (
+    select 1 from public.profiles p join public.gallery_albums a on a.id = p_album
+     where p.id = p_account and p.roles && array['photographer','admin']
+       and (a.published_at is not null or 'admin' = any(p.roles) or a.created_by = p.id))
+$$;
+
+-- An album's imports as its page reads them: the latest first, five at
+-- most. 'importing' says whether importing is set up. An import can be
+-- stopped by whoever asked for it, and by an admin.
+create function public.gallery_imports_json(p_album uuid) returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object('importing', public.gallery_import_ready(),
+    'imports', coalesce((select jsonb_agg(one.item order by one.created_at desc) from (
+        select i.created_at, jsonb_build_object('id', i.id, 'status', i.status, 'found', i.found, 'already', i.already,
+                 'added', i.added, 'skipped', i.skipped, 'problem', i.problem, 'notes', i.notes,
+                 'asked_at', i.created_at, 'finished_at', i.finished_at,
+                 'mine', coalesce(i.requested_by = auth.uid(), false),
+                 'can_stop', i.status in ('queued','running') and public.gallery_editor(i.requested_by)) as item
+          from public.gallery_imports i
+         where i.album_id = p_album
+         order by i.created_at desc limit 5) as one), '[]'::jsonb))
+$$;
+
+-- For photographers: ask for the photos of a Drive folder to be put into
+-- an album. p_folder is the folder's id, as its link names it;
+-- p_resource_key is the key some older links carry, or null.
+create function public.request_gallery_import(p_album uuid, p_folder text, p_resource_key text) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare album public.gallery_albums;
+begin
+  if auth.uid() is null or public.is_photographer() is not true then
+    raise exception 'gallery_forbidden' using errcode = '42501';
+  end if;
+  if p_album is null or p_folder is null or p_folder !~ '^[A-Za-z0-9_-]{10,100}$'
+     or (p_resource_key is not null and p_resource_key !~ '^[A-Za-z0-9_-]{1,100}$') then
+    raise exception 'gallery_invalid' using errcode = '22023';
+  end if;
+  if public.gallery_import_ready() is not true then
+    raise exception 'gallery_storage_missing' using errcode = 'P0001';
+  end if;
+  select a.* into album from public.gallery_albums a where a.id = p_album for update;
+  -- Somebody else's draft is, for the caller, no album at all.
+  if not found or (album.published_at is null and public.gallery_editor(album.created_by) is not true) then
+    raise exception 'gallery_conflict' using errcode = 'P0001';
+  end if;
+  if exists (select 1 from public.gallery_imports i where i.album_id = p_album and i.status in ('queued','running')) then
+    raise exception 'gallery_import_busy' using errcode = 'P0001';
+  end if;
+  if (select count(*) from public.gallery_imports i
+       where i.requested_by = auth.uid() and i.status in ('queued','running')) >= 3 then
+    raise exception 'gallery_too_many_imports' using errcode = 'P0001';
+  end if;
+  insert into public.gallery_imports (album_id, requested_by, folder, resource_key)
+  values (p_album, auth.uid(), p_folder, p_resource_key);
+  return public.gallery_imports_json(p_album);
+end $$;
+
+-- For photographers: the imports of one album they may add to.
+create function public.list_gallery_imports(p_album uuid) returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare album public.gallery_albums;
+begin
+  if auth.uid() is null or public.is_photographer() is not true then
+    raise exception 'gallery_forbidden' using errcode = '42501';
+  end if;
+  if p_album is null then
+    raise exception 'gallery_invalid' using errcode = '22023';
+  end if;
+  select a.* into album from public.gallery_albums a where a.id = p_album;
+  if not found or (album.published_at is null and public.gallery_editor(album.created_by) is not true) then
+    raise exception 'gallery_conflict' using errcode = 'P0001';
+  end if;
+  return public.gallery_imports_json(p_album);
+end $$;
+
+-- Stop an import that waits or is at work: whoever asked for it, or an
+-- admin. The photos it added stay.
+create function public.stop_gallery_import(p_import uuid) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare job public.gallery_imports;
+begin
+  if auth.uid() is null or public.is_photographer() is not true then
+    raise exception 'gallery_forbidden' using errcode = '42501';
+  end if;
+  if p_import is null then
+    raise exception 'gallery_invalid' using errcode = '22023';
+  end if;
+  select i.* into job from public.gallery_imports i where i.id = p_import for update;
+  if not found then
+    raise exception 'gallery_conflict' using errcode = 'P0001';
+  end if;
+  if public.gallery_editor(job.requested_by) is not true then
+    raise exception 'gallery_forbidden' using errcode = '42501';
+  end if;
+  if job.status in ('queued','running') then
+    update public.gallery_imports i set status = 'stopped', finished_at = now() where i.id = p_import;
+  end if;
+  return public.gallery_imports_json(job.album_id);
+end $$;
+
+-- Whether an import waits to be taken: one that was asked for, or one
+-- that is at work and has not been heard of for ten minutes. Anyone may
+-- ask this. It says nothing else.
+create function public.gallery_import_waiting() returns boolean
+language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.gallery_imports i
+                  where i.status = 'queued'
+                     or (i.status = 'running' and coalesce(i.seen_at, i.started_at) < now() - interval '10 minutes'))
+$$;
+
+-- For the importer: take the import that has waited longest. It answers
+-- null when none waits. 'files' are the files of Drive the album already
+-- holds. An import whose asker may no longer add photos to the album
+-- fails here, and the next one is taken.
+create function public.claim_gallery_import(p_token text) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare job public.gallery_imports; album public.gallery_albums;
+begin
+  if public.gallery_importer_ok(p_token) is not true then
+    raise exception 'gallery_forbidden' using errcode = '42501';
+  end if;
+  loop
+    select i.* into job from public.gallery_imports i
+     where i.status = 'queued'
+        or (i.status = 'running' and coalesce(i.seen_at, i.started_at) < now() - interval '10 minutes')
+     order by i.created_at limit 1 for update skip locked;
+    if not found then
+      return null;
+    end if;
+    if public.gallery_import_allowed(job.requested_by, job.album_id) is not true then
+      update public.gallery_imports i set status = 'failed', problem = 'not_allowed', finished_at = now() where i.id = job.id;
+      continue;
+    end if;
+    select a.* into album from public.gallery_albums a where a.id = job.album_id;
+    update public.gallery_imports i set status = 'running', started_at = coalesce(i.started_at, now()), seen_at = now()
+     where i.id = job.id;
+    return jsonb_build_object('import', job.id, 'folder', job.folder, 'resource_key', job.resource_key,
+      'album', jsonb_build_object('slug', album.slug, 'title', album.title), 'added', job.added,
+      'files', coalesce((select jsonb_agg(f.file_id order by f.file_id)
+                           from public.gallery_import_files f where f.album_id = job.album_id), '[]'::jsonb));
+  end loop;
+end $$;
+
+-- For the importer: say how many photos the folder holds, and how many
+-- of them the album held before. It answers whether the import is still
+-- at work: one that was stopped is given up.
+create function public.progress_gallery_import(p_token text, p_import uuid, p_found integer, p_already integer) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare job public.gallery_imports;
+begin
+  if public.gallery_importer_ok(p_token) is not true then
+    raise exception 'gallery_forbidden' using errcode = '42501';
+  end if;
+  if p_import is null or p_found is null or p_found not between 0 and 99999
+     or p_already is null or p_already not between 0 and p_found then
+    raise exception 'gallery_invalid' using errcode = '22023';
+  end if;
+  select i.* into job from public.gallery_imports i where i.id = p_import for update;
+  if not found then
+    raise exception 'gallery_conflict' using errcode = 'P0001';
+  end if;
+  if job.status = 'running' then
+    update public.gallery_imports i set found = p_found, already = p_already, seen_at = now() where i.id = p_import;
+  end if;
+  return jsonb_build_object('status', job.status);
+end $$;
+
+-- For the importer: numbers and links for up to twenty photos of an
+-- import's album, as reserve_gallery_photos gives them, in the name of
+-- whoever asked for the import. p_photos: [{"file": the file's id in
+-- Drive, "full": bytes, "thumb": bytes}, ...].
+create function public.reserve_gallery_import_photos(p_token text, p_import uuid, p_photos jsonb) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare job public.gallery_imports; album public.gallery_albums; wanted integer; first_number integer; moment timestamptz := clock_timestamp();
+begin
+  if public.gallery_importer_ok(p_token) is not true then
+    raise exception 'gallery_forbidden' using errcode = '42501';
+  end if;
+  if p_import is null or p_photos is null or jsonb_typeof(p_photos) <> 'array'
+     or jsonb_array_length(p_photos) not between 1 and 20
+     or exists (select 1 from jsonb_array_elements(p_photos) as photo(item)
+                 where jsonb_typeof(photo.item) <> 'object'
+                    or exists (select 1 from jsonb_object_keys(photo.item) as given(name) where given.name not in ('file','full','thumb'))
+                    or jsonb_typeof(photo.item -> 'file') is distinct from 'string'
+                    or (photo.item ->> 'file') !~ '^[A-Za-z0-9_-]{10,100}$'
+                    or jsonb_typeof(photo.item -> 'full') is distinct from 'number'
+                    or jsonb_typeof(photo.item -> 'thumb') is distinct from 'number'
+                    or (photo.item ->> 'full') !~ '^[1-9][0-9]{0,8}$' or (photo.item ->> 'thumb') !~ '^[1-9][0-9]{0,8}$'
+                    or (photo.item ->> 'full')::bigint > 41943040 or (photo.item ->> 'thumb')::bigint > 2097152)
+     or (select count(distinct photo.item ->> 'file') from jsonb_array_elements(p_photos) as photo(item)) <> jsonb_array_length(p_photos) then
+    raise exception 'gallery_invalid' using errcode = '22023';
+  end if;
+  select i.* into job from public.gallery_imports i where i.id = p_import for update;
+  if not found or job.status <> 'running' then
+    raise exception 'gallery_conflict' using errcode = 'P0001';
+  end if;
+  select a.* into album from public.gallery_albums a where a.id = job.album_id for update;
+  -- Whoever asked must still be allowed to add photos to the album.
+  if public.gallery_import_allowed(job.requested_by, job.album_id) is not true then
+    raise exception 'gallery_import_not_allowed' using errcode = 'P0001';
+  end if;
+  -- A file the album already holds is not put into it again.
+  if exists (select 1 from jsonb_array_elements(p_photos) as photo(item)
+               join public.gallery_import_files f on f.album_id = job.album_id and f.file_id = photo.item ->> 'file') then
+    raise exception 'gallery_conflict' using errcode = 'P0001';
+  end if;
+  -- Numbers given out long ago for photos that never arrived are given up. They are not given again.
+  delete from public.gallery_photos p
+   where p.album_id = job.album_id and p.status = 'pending' and p.created_at < now() - interval '1 hour';
+  wanted := jsonb_array_length(p_photos);
+  if album.next_number + wanted - 1 > 9999 then
+    raise exception 'gallery_full' using errcode = 'P0001';
+  end if;
+  if (select count(*) from public.gallery_photos p
+       where p.uploaded_by = job.requested_by and p.status = 'pending') + wanted > 60 then
+    raise exception 'gallery_too_many_uploads' using errcode = 'P0001';
+  end if;
+  first_number := album.next_number;
+  update public.gallery_albums a set next_number = first_number + wanted where a.id = job.album_id;
+  insert into public.gallery_photos (album_id, number, status, uploaded_by)
+  select job.album_id, first_number + photo.place::integer - 1, 'pending', job.requested_by
+    from jsonb_array_elements(p_photos) with ordinality as photo(item, place);
+  update public.gallery_imports i set seen_at = now() where i.id = p_import;
+  return jsonb_build_object('seconds', 900,
+    'photos', (select jsonb_agg(jsonb_build_object('number', first_number + photo.place::integer - 1, 'file', photo.item ->> 'file',
+        'full', public.gallery_signed_url(public.gallery_object(album.slug, first_number + photo.place::integer - 1, 'full'),
+                  (photo.item ->> 'full')::bigint, 900, moment),
+        'thumb', public.gallery_signed_url(public.gallery_object(album.slug, first_number + photo.place::integer - 1, 'thumb'),
+                  (photo.item ->> 'thumb')::bigint, 900, moment)) order by photo.place)
+      from jsonb_array_elements(p_photos) with ordinality as photo(item, place)));
+end $$;
+
+-- For the importer: say what became of numbers it was given. p_arrived:
+-- [{"number": n, "file": the file's id in Drive}, ...] are shown from now
+-- on, and the album remembers their files; p_failed are given up. An
+-- import that is no longer at work (it was stopped meanwhile) shows
+-- nothing more: every number that is named is given up, and the answer
+-- says how the import stands. A file the album came to hold meanwhile
+-- (an import that was taken up again can be at work twice) is not shown
+-- twice: its number is given up.
+create function public.confirm_gallery_import_photos(p_token text, p_import uuid, p_arrived jsonb, p_failed integer[]) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare job public.gallery_imports; arrived integer[]; named integer[]; twice integer[];
+begin
+  if public.gallery_importer_ok(p_token) is not true then
+    raise exception 'gallery_forbidden' using errcode = '42501';
+  end if;
+  if p_import is null or p_arrived is null or p_failed is null or jsonb_typeof(p_arrived) <> 'array'
+     or coalesce(array_ndims(p_failed), 1) <> 1 or jsonb_array_length(p_arrived) > 20
+     or exists (select 1 from jsonb_array_elements(p_arrived) as photo(item)
+                 where jsonb_typeof(photo.item) <> 'object'
+                    or exists (select 1 from jsonb_object_keys(photo.item) as given(name) where given.name not in ('number','file'))
+                    or jsonb_typeof(photo.item -> 'file') is distinct from 'string'
+                    or (photo.item ->> 'file') !~ '^[A-Za-z0-9_-]{10,100}$'
+                    or jsonb_typeof(photo.item -> 'number') is distinct from 'number'
+                    or (photo.item ->> 'number') !~ '^[1-9][0-9]{0,3}$')
+     or (select count(distinct photo.item ->> 'file') from jsonb_array_elements(p_arrived) as photo(item)) <> jsonb_array_length(p_arrived) then
+    raise exception 'gallery_invalid' using errcode = '22023';
+  end if;
+  select coalesce(array_agg((photo.item ->> 'number')::integer), array[]::integer[]) into arrived
+    from jsonb_array_elements(p_arrived) as photo(item);
+  named := arrived || p_failed;
+  if cardinality(named) not between 1 and 20
+     or exists (select 1 from unnest(named) as given(number) where given.number is null or given.number not between 1 and 9999)
+     or (select count(distinct given.number) from unnest(named) as given(number)) <> cardinality(named) then
+    raise exception 'gallery_invalid' using errcode = '22023';
+  end if;
+  select i.* into job from public.gallery_imports i where i.id = p_import for update;
+  if not found then
+    raise exception 'gallery_conflict' using errcode = 'P0001';
+  end if;
+  if job.status <> 'running' then
+    delete from public.gallery_photos p
+     where p.album_id = job.album_id and p.number = any(named) and p.status = 'pending' and p.uploaded_by = job.requested_by;
+    return jsonb_build_object('status', job.status, 'added', job.added);
+  end if;
+  -- Only numbers that this import's asker was given, and that are still on their way.
+  if (select count(*) from public.gallery_photos p
+       where p.album_id = job.album_id and p.status = 'pending' and p.uploaded_by = job.requested_by
+         and p.number = any(named)) <> cardinality(named) then
+    raise exception 'gallery_conflict' using errcode = 'P0001';
+  end if;
+  select coalesce(array_agg((photo.item ->> 'number')::integer), array[]::integer[]) into twice
+    from jsonb_array_elements(p_arrived) as photo(item)
+    join public.gallery_import_files f on f.album_id = job.album_id and f.file_id = photo.item ->> 'file';
+  update public.gallery_photos p set status = 'ready'
+   where p.album_id = job.album_id and p.number = any(arrived) and p.number <> all(twice) and p.status = 'pending' and p.uploaded_by = job.requested_by;
+  insert into public.gallery_import_files (album_id, file_id, number, import_id)
+  select job.album_id, photo.item ->> 'file', (photo.item ->> 'number')::integer, p_import
+    from jsonb_array_elements(p_arrived) as photo(item)
+  on conflict (album_id, file_id) do nothing;
+  delete from public.gallery_photos p
+   where p.album_id = job.album_id and p.number = any(p_failed || twice) and p.status = 'pending' and p.uploaded_by = job.requested_by;
+  update public.gallery_imports i set added = i.added + cardinality(arrived) - cardinality(twice), seen_at = now() where i.id = p_import;
+  return jsonb_build_object('status', 'running', 'added', job.added + cardinality(arrived) - cardinality(twice));
+end $$;
+
+-- For the importer: say how an import ended. p_result: {"status": 'done'
+-- or 'failed', "found", "already", "skipped": counts, "problem": why it
+-- failed or null, "notes": up to fifty [{"name": a file's name, "reason":
+-- why it was not added}]}. An import that was stopped stays stopped.
+create function public.finish_gallery_import(p_token text, p_import uuid, p_result jsonb) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare job public.gallery_imports;
+begin
+  if public.gallery_importer_ok(p_token) is not true then
+    raise exception 'gallery_forbidden' using errcode = '42501';
+  end if;
+  if p_import is null or p_result is null or jsonb_typeof(p_result) <> 'object'
+     or exists (select 1 from jsonb_object_keys(p_result) as given(name)
+                 where given.name not in ('status','found','already','skipped','problem','notes'))
+     or jsonb_typeof(p_result -> 'status') is distinct from 'string' or (p_result ->> 'status') not in ('done','failed')
+     or jsonb_typeof(p_result -> 'found') is distinct from 'number' or (p_result ->> 'found') !~ '^(0|[1-9][0-9]{0,4})$'
+     or jsonb_typeof(p_result -> 'already') is distinct from 'number' or (p_result ->> 'already') !~ '^(0|[1-9][0-9]{0,4})$'
+     or jsonb_typeof(p_result -> 'skipped') is distinct from 'number' or (p_result ->> 'skipped') !~ '^(0|[1-9][0-9]{0,4})$'
+     or jsonb_typeof(p_result -> 'problem') is null or jsonb_typeof(p_result -> 'problem') not in ('null','string')
+     or (jsonb_typeof(p_result -> 'problem') = 'string' and (p_result ->> 'problem') !~ '^[a-z_]{1,40}$')
+     or ((p_result ->> 'status') = 'failed') <> (jsonb_typeof(p_result -> 'problem') = 'string')
+     or jsonb_typeof(p_result -> 'notes') is distinct from 'array' or jsonb_array_length(p_result -> 'notes') > 50
+     or exists (select 1 from jsonb_array_elements(p_result -> 'notes') as note(item)
+                 where jsonb_typeof(note.item) <> 'object'
+                    or exists (select 1 from jsonb_object_keys(note.item) as given(name) where given.name not in ('name','reason'))
+                    or jsonb_typeof(note.item -> 'name') is distinct from 'string'
+                    or char_length(note.item ->> 'name') not between 1 and 200 or (note.item ->> 'name') ~ '[[:cntrl:]]'
+                    or jsonb_typeof(note.item -> 'reason') is distinct from 'string'
+                    or (note.item ->> 'reason') !~ '^[a-z_]{1,40}$') then
+    raise exception 'gallery_invalid' using errcode = '22023';
+  end if;
+  select i.* into job from public.gallery_imports i where i.id = p_import for update;
+  if not found then
+    raise exception 'gallery_conflict' using errcode = 'P0001';
+  end if;
+  if job.status <> 'running' then
+    return jsonb_build_object('status', job.status);
+  end if;
+  update public.gallery_imports i
+     set status = p_result ->> 'status', found = (p_result ->> 'found')::integer, already = (p_result ->> 'already')::integer,
+         skipped = (p_result ->> 'skipped')::integer, problem = p_result ->> 'problem', notes = p_result -> 'notes',
+         finished_at = now(), seen_at = now()
+   where i.id = p_import;
+  return jsonb_build_object('status', p_result ->> 'status');
+end $$;
+
+revoke all on function public.gallery_importer_ok(text) from public, anon, authenticated;
+revoke all on function public.gallery_import_ready() from public, anon, authenticated;
+revoke all on function public.gallery_import_allowed(uuid, uuid) from public, anon, authenticated;
+revoke all on function public.gallery_imports_json(uuid) from public, anon, authenticated;
+revoke all on function public.request_gallery_import(uuid, text, text) from public, anon, authenticated;
+revoke all on function public.list_gallery_imports(uuid) from public, anon, authenticated;
+revoke all on function public.stop_gallery_import(uuid) from public, anon, authenticated;
+revoke all on function public.gallery_import_waiting() from public, anon, authenticated;
+revoke all on function public.claim_gallery_import(text) from public, anon, authenticated;
+revoke all on function public.progress_gallery_import(text, uuid, integer, integer) from public, anon, authenticated;
+revoke all on function public.reserve_gallery_import_photos(text, uuid, jsonb) from public, anon, authenticated;
+revoke all on function public.confirm_gallery_import_photos(text, uuid, jsonb, integer[]) from public, anon, authenticated;
+revoke all on function public.finish_gallery_import(text, uuid, jsonb) from public, anon, authenticated;
+grant execute on function public.request_gallery_import(uuid, text, text) to authenticated;
+grant execute on function public.list_gallery_imports(uuid) to authenticated;
+grant execute on function public.stop_gallery_import(uuid) to authenticated;
+-- The importer has no account: it is let in by its token, which each of
+-- its five calls checks first.
+grant execute on function public.gallery_import_waiting() to anon, authenticated;
+grant execute on function public.claim_gallery_import(text) to anon, authenticated;
+grant execute on function public.progress_gallery_import(text, uuid, integer, integer) to anon, authenticated;
+grant execute on function public.reserve_gallery_import_photos(text, uuid, jsonb) to anon, authenticated;
+grant execute on function public.confirm_gallery_import_photos(text, uuid, jsonb, integer[]) to anon, authenticated;
+grant execute on function public.finish_gallery_import(text, uuid, jsonb) to anon, authenticated;
