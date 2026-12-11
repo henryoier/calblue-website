@@ -32,6 +32,37 @@ two ways:
 An album that is taken down is gone from the gallery at once, and its own page is gone after the
 next deploy.
 
+## Photos from a shared Drive folder
+
+A photographer can hand over the link of a Google Drive folder instead of choosing files
+(migration 0022, [supabase/0022-gallery-imports.md](supabase/0022-gallery-imports.md)). The
+folder's photos are then put into the album by an importer, in the background.
+
+- **What runs.** `.github/workflows/import-gallery-photos.yml` starts every ten minutes (GitHub
+  starts scheduled runs late when it is busy). It asks the database whether an import waits, as
+  any visitor could ask. Only when one does, it installs Pillow and runs
+  `scripts/import_gallery_photos.py`. A run without work takes a few seconds. No step can fail
+  the run; what went wrong is a warning on the run's page.
+- **What the importer does with a photo** is what a photographer's browser does: a JPEG keeps its
+  picture data byte for byte and loses what is beside the picture; a PNG, a HEIC or a WebP is
+  saved as a JPEG of its size; a small copy is made; both go into the bucket through links the
+  database signs. It takes the folder's own files, in the order of their names, and not what is
+  in folders inside it. A file over 40 MB, or one that is not a picture, is named on the album's
+  page as not added.
+- **What it holds.** Two repository secrets, read by the one step that imports:
+  `GALLERY_IMPORT_TOKEN`, which lets it take imports from the database (the database keeps its
+  SHA-256), and `GOOGLE_DRIVE_API_KEY`, a Google API key that may use the Drive API. With that
+  key it reads folders that are shared with "Anyone with the link", and nothing else. It holds no
+  account and not the bucket's key.
+- **Its log is public**, as every workflow log of this repository is. It prints counts and
+  reasons: no folder, no file name, no link.
+- **Switching it on** is section 4 of the guide: the token's hash into the database, the two
+  secrets into the repository. **Switching it off at once:** delete the row of
+  `gallery_importer` in the database. Nobody can then ask for an import, and the importer is
+  let in nowhere.
+- **The folder must be shared with "Anyone with the link".** A folder that is not is reported on
+  the album's page: the import failed, with what to do in Drive.
+
 The rest of this page is about the first kind.
 
 ## Prepare the Drive originals
