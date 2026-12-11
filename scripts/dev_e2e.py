@@ -934,7 +934,7 @@ def upload_files(folder):
     return files
 
 
-def picture_facts(data):
+def jpeg_facts(data):
     """What a JPEG is, read with a second decoder: (width, height) as stored, and a way to read a point."""
     from PIL import Image
     image = Image.open(io.BytesIO(data))
@@ -6078,8 +6078,8 @@ def photographers_journey(c):
                     status, kind, full = store_object(f"gallery/{slug}/full/00{number}.jpg")
                     small_status, small_kind, small = store_object(f"gallery/{slug}/thumb/00{number}.jpg")
                     r.check(status == 200 and small_status == 200 and kind == "image/jpeg" and small_kind == "image/jpeg", f"photo {number}: both copies should be kept as image/jpeg")
-                    form, size, _ = picture_facts(full)
-                    small_form, small_size, pixels = picture_facts(small)
+                    form, size, _ = jpeg_facts(full)
+                    small_form, small_size, pixels = jpeg_facts(small)
                     white, colour = pixels.getpixel(file["white"]), pixels.getpixel(file["colour"])
                     same = file["kept"] is not None and full == file["kept"]
                     r.note(f"photo {number} ({file['name']}, {len(file['bytes']):,} bytes as chosen): full-size copy {len(full):,} bytes, {form} {size[0]}x{size[1]}"
