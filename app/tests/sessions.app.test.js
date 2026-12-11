@@ -8,6 +8,8 @@ import { sessionRunTestService, sessionRunTestPeople } from "./session-run.test.
 import { feeTestService, reportTestService } from "./session-admin.test.js";
 import { pickupTestService, pickupTestRow } from "./pickup.test.js";
 import { adminTestService } from "./admins.test.js";
+import { photoTestService } from "./photos.test.js";
+import { photographerTestService } from "./photographers.test.js";
 import { draftTestService } from "./session-drafts.test.js";
 import { leagueTestService } from "./league-picker.test.js";
 import { presetTestService } from "./presets.test.js";
@@ -47,7 +49,7 @@ function sessionAppFixture({ hash = "#/sessions", session = sessionAppSession(),
   client = {}, enabled = true, peopleFactory = null, feeFactory = null, pickupFactory = null, preview = null,
   adminFactory = null, loadFixtures = null, identityFactory = null, leagueFactory = null, leagueLink = false,
   presetFactory = null, sessionPresets = false, shareTools = "shipped", sessionFinish = true, profileRequired = false,
-  accountLists = false, register = false } = {}) {
+  accountLists = false, register = false, photographers = false, photographerFactory = null } = {}) {
   const originalUrl = location.href; const originalTitle = document.title; const previousFocus = document.activeElement;
   history.replaceState(null, "", hash);
   const root = document.createElement("div");
@@ -69,6 +71,10 @@ function sessionAppFixture({ hash = "#/sessions", session = sessionAppSession(),
   if (pickupFactory) options.createPickup = pickupFactory;
   if (preview) options.preview = preview;
   if (adminFactory) options.createAdmins = adminFactory;
+  if (photographerFactory) options.createPhotographers = photographerFactory;
+  // Most of these tests run without the photographers' pages; "shipped" leaves the switch out,
+  // which proves what app/config.js does on its own.
+  if (photographers !== "shipped") options.photographers = photographers;
   if (identityFactory) options.createIdentity = identityFactory;
   // The tests never fetch the public site's league lists: without a double there is no league service.
   options.createLeague = leagueFactory || (() => null);
@@ -981,4 +987,127 @@ testAsync("[sessions app] Manage sessions has the presets for an admin when they
       }
     } finally { view.dispose(); }
   }
+});
+
+testAsync("[sessions app] as shipped, the photographers' pages are switched off: no entry in the menu, no page, no link", async (t) => {
+  const built = [];
+  const factory = (scope) => { const service = photoTestService({ photographer: true, allowed: true }); built.push({ scope, service }); return service; };
+  for (const hash of ["#/photos", "#/admin/photographers"]) {
+    const shipped = sessionAppFixture({ hash, photographers: "shipped", photographerFactory: factory,
+      session: sessionAppSession({ authenticated: true, roles: ["admin", "photographer"] }) });
+    try {
+      await shipped.app.start(); await sessionTestSettle();
+      t.equal(shipped.main.querySelector("h1").textContent, "Page not found", hash);
+      t.equal(shipped.menu(), "Sessions|My identity|Manage", hash);
+    } finally { shipped.dispose(); }
+  }
+  t.equal(built.length, 0, "nothing is asked of the database");
+  const manage = sessionAppFixture({ hash: "#/manage", photographers: "shipped", pickupFactory: () => pickupTestService([]),
+    session: sessionAppSession({ authenticated: true, roles: ["admin"] }) });
+  try {
+    await manage.app.start(); await sessionTestSettle(); await sessionTestSettle();
+    t.equal([...manage.main.querySelectorAll("[data-manage-links] a")].map((link) => link.textContent.trim()).join("|"), "Attendance|Fees|Admins");
+  } finally { manage.dispose(); }
+  // Without the session screens the switch alone shows nothing.
+  const alone = sessionAppFixture({ hash: "#/photos", enabled: false, photographers: true, photographerFactory: factory,
+    session: sessionAppSession({ authenticated: true, roles: ["photographer"] }) });
+  try {
+    await alone.app.start(); await sessionTestSettle();
+    t.equal(alone.main.querySelector("h1").textContent, "Page not found");
+  } finally { alone.dispose(); }
+  t.equal(built.length, 0);
+});
+
+testAsync("[sessions app] switched on, every signed-in account opens Photos to see where it stands; the menu has it for a photographer and an admin", async (t) => {
+  const built = [];
+  const factory = (standing) => (scope) => { const service = photoTestService(standing); built.push({ scope, service }); return service; };
+  const member = sessionAppFixture({ hash: "#/photos", photographers: true, photographerFactory: factory({}),
+    session: sessionAppSession({ authenticated: true }) });
+  try {
+    await member.app.start(); await sessionTestSettle();
+    t.equal(member.main.querySelector("h1").textContent, "Photos");
+    t.equal(document.title.startsWith("Photos"), true, document.title);
+    t.equal(member.menu(), "Sessions|My identity", "a member reaches the page from My identity, not from the menu");
+    t.equal(member.main.querySelector("[data-photos-state]").dataset.photosState, "none");
+    t.equal(built.length, 1);
+    t.equal(typeof built[0].scope.client, "object");
+    t.equal(built[0].scope.isCurrent(), true);
+    t.equal(built[0].service.calls.status.length, 1);
+    // The service is bound to the account that opened the page.
+    member.session.set({ accountId: SESSION_APP_ACCOUNT_B });
+    t.equal(built[0].scope.isCurrent(), false, "another account is not served by this page's service");
+  } finally { member.dispose(); }
+  const photographer = sessionAppFixture({ hash: "#/photos", photographers: true, photographerFactory: factory({ photographer: true, allowed: true }),
+    session: sessionAppSession({ authenticated: true, roles: ["photographer"] }) });
+  try {
+    await photographer.app.start(); await sessionTestSettle();
+    t.equal(photographer.menu(), "Sessions|My identity|Photos");
+    t.equal(photographer.root.querySelector('#app-nav a[href="#/photos"]').getAttribute("aria-current"), "page");
+    t.equal(photographer.main.querySelector("[data-photos-state]").dataset.photosState, "photographer");
+  } finally { photographer.dispose(); }
+  const admin = sessionAppFixture({ hash: "#/photos", photographers: true, photographerFactory: factory({ admin: true, allowed: true }),
+    session: sessionAppSession({ authenticated: true, roles: ["admin"] }) });
+  try {
+    await admin.app.start(); await sessionTestSettle();
+    t.equal(admin.menu(), "Sessions|My identity|Photos|Manage");
+    t.equal(admin.main.querySelector("[data-photos-admin]").getAttribute("href"), "#/admin/photographers");
+  } finally { admin.dispose(); }
+  const visitor = sessionAppFixture({ hash: "#/photos", photographers: true, photographerFactory: factory({}) });
+  const before = built.length;
+  try {
+    await visitor.app.start(); await sessionTestSettle();
+    t.equal(visitor.main.querySelector("h1").textContent, "Sign in required");
+    t.equal(built.length, before, "nothing is asked for a visitor");
+  } finally { visitor.dispose(); }
+  // My identity says where to ask, for every signed-in account.
+  const identityFactory = () => ({ list: async () => ({ own: null, children: [] }) });
+  const identity = sessionAppFixture({ hash: "#/identity", photographers: true, photographerFactory: factory({}), identityFactory,
+    session: sessionAppSession({ authenticated: true }) });
+  try {
+    await identity.app.start(); await sessionTestSettle();
+    t.equal(identity.main.querySelector("[data-identity-photos] a")?.getAttribute("href"), "#/photos");
+  } finally { identity.dispose(); }
+  // Switched off, as shipped, My identity has no such line.
+  const plain = sessionAppFixture({ hash: "#/identity", photographers: "shipped", identityFactory, session: sessionAppSession({ authenticated: true }) });
+  try {
+    await plain.app.start(); await sessionTestSettle();
+    t.equal(plain.main.querySelector("h1").textContent, "My identity");
+    t.equal(plain.main.querySelector("[data-identity-photos]"), null);
+  } finally { plain.dispose(); }
+});
+
+testAsync("[sessions app] switched on, the Photographers page is for admins only, and finds accounts with the Admins page's search", async (t) => {
+  const member = sessionAppFixture({ hash: "#/admin/photographers", photographers: true,
+    session: sessionAppSession({ authenticated: true, roles: ["photographer"] }) });
+  try {
+    await member.app.start(); await sessionTestSettle();
+    t.equal(member.main.querySelector("h1").textContent, "You do not have access", "a photographer is not an admin");
+  } finally { member.dispose(); }
+  const built = { photographers: [], accounts: [] };
+  const admin = sessionAppFixture({ hash: "#/admin/photographers", photographers: true,
+    session: sessionAppSession({ authenticated: true, roles: ["admin"] }),
+    photographerFactory: (scope) => { const service = photographerTestService(); built.photographers.push({ scope, service }); return service; },
+    adminFactory: (scope) => { const service = adminTestService(); built.accounts.push({ scope, service }); return service; } });
+  try {
+    await admin.app.start(); await sessionTestSettle();
+    t.equal(admin.main.querySelector("h1").textContent, "Photographers");
+    t.equal(document.title.startsWith("Photographers"), true, document.title);
+    t.equal(built.photographers.length, 1);
+    t.equal(built.accounts.length, 1, "the account search is the Admins page's");
+    t.equal(built.photographers[0].service.calls.list.length, 1);
+    t.equal(admin.main.querySelectorAll("[data-photographer-request]").length, 2);
+    t.equal(admin.root.querySelector('#app-nav a[href="#/manage"]').getAttribute("aria-current"), "true", "the page belongs to Manage");
+    // The services work only while that admin is signed in as an admin.
+    t.equal(built.photographers[0].scope.isCurrent(), true);
+    admin.session.set({ roles: [] });
+    t.equal(built.photographers[0].scope.isCurrent(), false);
+    t.equal(built.accounts[0].scope.isCurrent(), false);
+  } finally { admin.dispose(); }
+  const manage = sessionAppFixture({ hash: "#/manage", photographers: true, pickupFactory: () => pickupTestService([]),
+    session: sessionAppSession({ authenticated: true, roles: ["admin"] }) });
+  try {
+    await manage.app.start(); await sessionTestSettle(); await sessionTestSettle();
+    t.equal([...manage.main.querySelectorAll("[data-manage-links] a")].map((link) => `${link.textContent.trim()} ${link.getAttribute("href")}`).join("|"),
+      "Attendance #/admin/attendance|Fees #/admin/fees|Admins #/admin/admins|Photographers #/admin/photographers");
+  } finally { manage.dispose(); }
 });

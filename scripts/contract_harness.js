@@ -1,5 +1,5 @@
 // Runs after the app's own modules (app/js/sessions.js, fees.js, pickup.js, device.js, admins.js, drafts.js, league.js,
-// presets.js), with:
+// presets.js, photographers.js), with:
 //   SAMPLES     what the real database answered for each call, by name
 //   FACTS       the ids and dates the calls used
 //   SIGNATURES  the parameter names of each database function, read from the database
@@ -371,6 +371,55 @@ const { open, played, cancelled, sam, pat, lee, guest, from, to, teams, black, w
   });
   await accepted("draft.listed", (data) => gamesToSuggest(data), {
     "once the draft exists the fixture is not suggested again": (suggestions) => suggestions.length === 0,
+  });
+  // Photographers (migration 0018): the app's photographer service reads each answer.
+  const photographersFor = (name, data) => createPhotographerService({ client: answering({ [name]: data }) });
+  const standing = (data) => photographersFor("photographer_status", data).status();
+  await accepted("photographer.status.member", standing, {
+    "a member who has not asked": (status) => status.photographer === false && status.admin === false && status.request === "none"
+      && status.requestedAt === null && status.allowed === false,
+  });
+  await accepted("photographer.request", (data) => photographersFor("request_photographer", data).request("I take photos at the games"), {
+    "the request waits, with the moment it was made": (status) => status.request === "pending" && Number.isFinite(Date.parse(status.requestedAt))
+      && status.photographer === false,
+  });
+  await accepted("photographer.status.pending", standing, {
+    "still waiting, and the day it was asked can be shown": (status) => status.request === "pending" && status.allowed === false
+      && /^[A-Z][a-z]{2} \d{1,2}, \d{4}$/.test(photographerDayText(status.requestedAt)),
+  });
+  await accepted("photographer.list", (data) => photographersFor("list_photographers", data).list(), {
+    "one request, named as the sign-up lists name its account": (list) => list.requests.length === 1
+      && list.requests[0].id === FACTS.pat_account && list.requests[0].player === "Pat Example" && list.requests[0].alias === FACTS.pat_chinese
+      && photographerShownName(list.requests[0]) === "Pat Example" && list.requests[0].email.startsWith("contract-33@"),
+    "with the line the member wrote": (list) => list.requests[0].note === "I take photos at the games",
+    "nobody is a photographer yet": (list) => list.photographers.length === 0,
+  });
+  await accepted("photographer.approve", (data) => photographersFor("set_photographer", data).set(FACTS.pat_account, true), {
+    "the account is a photographer": (person) => person.id === FACTS.pat_account && person.photographer === true,
+  });
+  await accepted("photographer.status.holder", standing, {
+    "a photographer, with no open request": (status) => status.photographer === true && status.allowed === true && status.request === "none",
+  });
+  await accepted("photographer.list.after", (data) => photographersFor("list_photographers", data).list(), {
+    "no request waits": (list) => list.requests.length === 0,
+    "one photographer, since a moment that can be shown as a day": (list) => list.photographers.length === 1
+      && list.photographers[0].id === FACTS.pat_account && photographerDayText(list.photographers[0].since) !== "",
+  });
+  await accepted("photographer.request.second", (data) => photographersFor("request_photographer", data).request(""), {
+    "asked without a line": (status) => status.request === "pending",
+  });
+  await accepted("photographer.decline", (data) => photographersFor("decline_photographer_request", data).decline(FACTS.kim_account), {
+    "the request of that account was turned down": (person) => person.id === FACTS.kim_account && person.photographer === false,
+  });
+  await accepted("photographer.status.declined", standing, {
+    "turned down, and no photographer": (status) => status.request === "declined" && status.allowed === false && status.requestedAt === null,
+  });
+  await accepted("photographer.remove", (data) => photographersFor("set_photographer", data).set(FACTS.pat_account, false), {
+    "the account is no photographer any more": (person) => person.id === FACTS.pat_account && person.photographer === false,
+  });
+  await accepted("photographer.status.admin", standing, {
+    "an admin may do what photographers do, without the role": (status) => status.admin === true && status.photographer === false
+      && status.allowed === true,
   });
   process.stdout.write(JSON.stringify(results));
 })().catch((error) => { process.stderr.write(String(error && error.stack ? error.stack : error)); process.exitCode = 1; });

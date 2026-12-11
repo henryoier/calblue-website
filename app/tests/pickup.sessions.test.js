@@ -118,6 +118,14 @@ testAsync("[manage sessions] for an admin the page links to Attendance, Fees and
     t.assert(view.main.querySelector("header").contains(links), "they stand with the heading");
     t.equal(view.main.querySelector("header").textContent.replace(/\s+/g, " ").trim(), "Manage sessions Attendance Fees Admins");
   });
+  // Where the photographers' pages are on, an admin has one more link; nobody else has any.
+  await withManage({ service: pickupTestService([typed(1, "pickup")]), sessions: true, admin: true, photographers: true }, async (view) => {
+    t.equal([...view.main.querySelectorAll("[data-manage-links] a")].map((link) => `${link.textContent} ${link.getAttribute("href")}`).join("|"),
+      "Attendance #/admin/attendance|Fees #/admin/fees|Admins #/admin/admins|Photographers #/admin/photographers");
+  });
+  await withManage({ service: pickupTestService([typed(1, "pickup")]), sessions: true, photographers: true }, async (view) => {
+    t.equal(view.main.querySelector("[data-manage-links]"), null);
+  });
   // Without the session screens the page is the pickup page, whoever opens it.
   await withManage({ service: pickupTestService([pickupTestRow(1)]), admin: true }, async (view) => {
     t.equal(view.main.querySelector("[data-manage-links]"), null);

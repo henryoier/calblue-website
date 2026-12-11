@@ -75,6 +75,11 @@ Apply migrations in order, once each:
     session is no longer removed: it is marked archived, keeps its sign-ups and its teams, and no list
     and no page shows it to anyone. Needs 0016. One column on `games`, the table's public read, and
     five released functions replaced in place; no function, privilege or row is added or removed.
+18. [0018_photographers.sql](migrations/0018_photographers.sql): the owner's ask of 2026-12-10. Read the
+    [photographer migration and test guide](0018-photographers.md). A new club-wide role, photographer:
+    a member asks and an admin approves, or an admin gives it directly; needs 0001 and 0003. One more
+    value the roles of an account may hold, one table no API role can touch, and five calls. Nobody
+    becomes a photographer by it, and a photographer can do nothing more yet.
 
 Migrations 0001–0004 have owner-reported scratch verification; PR #107 recorded the results and
 remaining manual coverage. Migration 0005 still needs its own owner-run execution checks. On a
@@ -134,8 +139,8 @@ python3 scripts/check_sql.py
 python3 -m unittest discover -s tests -v
 ```
 
-Default generation/checking now requires **0001 through 0017**. Sections 11 to 24 append
-forward-only verification, pickup, session, league-link, preset, date-of-birth, player-details, outside-team, opponent-and-address, names, report, league-template, delete and archive changes without rewriting released sections. Future files require explicit repeatable
+Default generation/checking now requires **0001 through 0018**. Sections 11 to 25 append
+forward-only verification, pickup, session, league-link, preset, date-of-birth, player-details, outside-team, opponent-and-address, names, report, league-template, delete, archive and photographer changes without rewriting released sections. Future files require explicit repeatable
 `--target` selections; they are not silently created as part of this issue. `--check` never writes
 files or creates directories and fails if a required file is missing or different.
 

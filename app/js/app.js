@@ -9,9 +9,11 @@ import { createSessionService, createSessionPeopleService } from "./sessions.js"
 import { createFeeService } from "./fees.js";
 import { sessionDeviceFromPage } from "./device.js";
 import { createAdminService } from "./admins.js";
+import { createPhotographerService } from "./photographers.js";
 import { draftLoadFixtures } from "./drafts.js";
 import { createLeagueService } from "./league.js";
-import { ACCOUNT_LISTS_ENABLED, FIXTURE_SOURCES, LEAGUE_LINK_ENABLED, LEAGUE_SOURCE, PASSWORD_SIGN_IN_ENABLED, PROFILE_REQUIRED_ENABLED, SESSIONS_ENABLED,
+import { ACCOUNT_LISTS_ENABLED, FIXTURE_SOURCES, LEAGUE_LINK_ENABLED, LEAGUE_SOURCE, PASSWORD_SIGN_IN_ENABLED, PHOTOGRAPHERS_ENABLED,
+  PROFILE_REQUIRED_ENABLED, SESSIONS_ENABLED,
   SESSION_FINISH_ENABLED, SESSION_PRESETS_ENABLED, SIGN_IN_CODE_ENABLED } from "../config.js";
 import { createPresetService } from "./presets.js";
 import { shareToolsFromPage } from "./share.js";
@@ -29,6 +31,8 @@ import { sessionPoster } from "../views/session-poster.js";
 import { sessionsRunView, sessionCheckInView } from "../views/session-run.js";
 import { feesView, attendanceView } from "../views/session-admin.js";
 import { adminsView } from "../views/admins.js";
+import { photosView } from "../views/photos.js";
+import { photographersView } from "../views/photographers.js";
 import { sessionDraftsView } from "../views/session-drafts.js";
 import { placeholderView } from "../views/placeholder.js";
 
@@ -43,6 +47,7 @@ export function createApp({ root = document, session = defaultSession, loadClien
   createLeague = (options) => createLeagueService({ fetcher: (url, init) => fetch(url, init), url: LEAGUE_SOURCE, ...options }),
   sessionPresets = SESSION_PRESETS_ENABLED, createPresets = createPresetService, sessionFinish = SESSION_FINISH_ENABLED,
   profileRequired = PROFILE_REQUIRED_ENABLED, accountLists = ACCOUNT_LISTS_ENABLED,
+  photographers = PHOTOGRAPHERS_ENABLED, createPhotographers = createPhotographerService,
   shareTools = () => shareToolsFromPage(globalThis, { poster: sessionPoster }) } = {}) {
   // The session screens are shown when they are switched on for everyone, or when this browser
   // asked to preview them (js/preview.js). Either way the database decides what an account may do.
@@ -56,6 +61,9 @@ export function createApp({ root = document, session = defaultSession, loadClien
   // Finishing each session, with its charges, is a part of the session screens that the first
   // version leaves switched off (app/config.js).
   const finishEnabled = sessionsEnabled && sessionFinish === true;
+  // The photographers' pages (migration 0018) belong to the short menu of the session screens,
+  // and are shown where they are switched on (app/config.js).
+  const photographersEnabled = sessionsEnabled && photographers === true;
   // Creating the flow captures and removes callback credentials BEFORE getClient.
   // auth-js 2.65.0 can auto-exchange PKCE even with detectSessionInUrl: false.
   const headerEl = root.querySelector("#app-header");
@@ -123,6 +131,8 @@ export function createApp({ root = document, session = defaultSession, loadClien
       required: sessionsEnabled === true && profileRequired === true,
       // "#/identity?finish=1&returnTo=…": sent here by a sign-up that asked for a finished profile.
       finish: query?.finish === "1", returnTo: query?.returnTo ? safeReturnTo(query.returnTo) : "",
+      // Where the photographers' pages are on, the page says where to ask to become one.
+      photos: photographersEnabled,
       email: session.getSession()?.user?.email || "" });
   }
 
@@ -163,7 +173,7 @@ export function createApp({ root = document, session = defaultSession, loadClien
       try { presets = createPresets({ client: pickupClient, isCurrent: pickupContext.isCurrent }); } catch { presets = null; }
     }
     const cleanup = pickupView(mainEl, { service, context: pickupContext, sessions: sessionsEnabled === true, presets,
-      admin: session.getRoles().includes("admin") });
+      admin: session.getRoles().includes("admin"), photographers: photographersEnabled });
     activePickup = { context: pickupContext, refreshAccess: cleanup.refreshAccess };
     return cleanup;
   }
@@ -247,6 +257,24 @@ export function createApp({ root = document, session = defaultSession, loadClien
     return view(mainEl, { service, context: adminContext, self: accountId, ...(extra ? extra(adminClient, adminContext) : {}) });
   }
   const renderAdmins = (_params, _query, context) => sessionAdminScreen(adminsView, createAdmins, context);
+  // The admins' Photographers page finds accounts with the search of the Admins page.
+  const renderPhotographers = (_params, _query, context) => sessionAdminScreen(photographersView, createPhotographers, context,
+    (adminClient, adminContext) => {
+      let accounts = null;
+      if (adminClient) { try { accounts = createAdmins({ client: adminClient, isCurrent: adminContext.isCurrent }); } catch { accounts = null; } }
+      return { accounts };
+    });
+  // Photos is every signed-in account's page: it says where the account stands, and takes its
+  // request. The database decides who is a photographer; the page asks it, and not the token.
+  function renderPhotos(_params, _query, context) {
+    const accountId = session.getSession()?.user?.id;
+    const photoClient = client;
+    const photoContext = { ...context, isCurrent: () => context.isCurrent() && client === photoClient
+      && session.isAuthenticated() && session.getSession()?.user?.id === accountId };
+    let service = null;
+    if (photoClient) { try { service = createPhotographers({ client: photoClient, isCurrent: photoContext.isCurrent }); } catch { service = null; } }
+    return photosView(mainEl, { service, context: photoContext });
+  }
   // Attendance works out what each player owes: the fee list gives it the prices to start from.
   const renderAttendance = (_params, _query, context) => sessionAdminScreen(attendanceView, createSessions, context,
     (adminClient, adminContext) => {
@@ -342,6 +370,10 @@ export function createApp({ root = document, session = defaultSession, loadClien
       { pattern: "/admin/attendance", title: "Attendance", auth: true, roles: ["admin"], view: renderAttendance },
       { pattern: "/admin/fees", title: "Fees", auth: true, roles: ["admin"], view: renderFees },
       { pattern: "/admin/admins", title: "Admins", auth: true, roles: ["admin"], view: renderAdmins },
+      ...(photographersEnabled ? [
+        { pattern: "/photos", title: "Photos", auth: true, view: renderPhotos },
+        { pattern: "/admin/photographers", title: "Photographers", auth: true, roles: ["admin"], view: renderPhotographers },
+      ] : []),
       { pattern: "/manage/drafts", title: "Drafts from the schedule", auth: true, view: renderDrafts },
       // The menu's Manage entry opens the sessions themselves: creating and publishing them is what
       // is done there most. For an admin the page links to Attendance, Fees and Admins.
@@ -379,7 +411,7 @@ export function createApp({ root = document, session = defaultSession, loadClien
       authenticated: session.isAuthenticated(), roles: session.getRoles(),
       profile: session.getProfile(), session: session.getSession(), supabaseConfigured: configured(),
       signInHref: signInHref(), refreshing, refreshMessage, refreshFailed,
-      onRefreshAccess: () => { void refreshAccess(); }, sessionsEnabled, previewing,
+      onRefreshAccess: () => { void refreshAccess(); }, sessionsEnabled, photographersEnabled, previewing,
       onEndPreview: () => { if (typeof preview?.end === "function") preview.end(); },
     });
     renderConnectionStatus(statusEl, {

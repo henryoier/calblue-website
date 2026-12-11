@@ -1149,3 +1149,22 @@ testAsync("[identity view] not sent here, or sent with an address outside the ap
     }
   }
 });
+
+testAsync("[identity view] where the photographers' pages are on, the page says where to ask to become one", async (t) => {
+  for (const simple of [true, false]) {
+    await withIdentity({ photos: true, simple, sessions: true }, async (view) => {
+      await settleIdentity();
+      const line = view.main.querySelector("[data-identity-photos]");
+      t.equal(line.textContent.replace(/\s+/g, " ").trim(), "Photos: for the club's photographers, and to ask to become one.");
+      t.equal(line.querySelector("a").getAttribute("href"), "#/photos");
+      t.equal(line.parentElement, view.main.querySelector(".app-identity"), "it stands at the end of the page");
+      t.equal(view.main.querySelector(".app-identity").lastElementChild, line);
+    });
+    for (const off of [{}, { photos: false }, { photos: "yes" }]) {
+      await withIdentity({ ...off, simple, sessions: true }, async (view) => {
+        await settleIdentity();
+        t.equal(view.main.querySelector("[data-identity-photos]"), null, JSON.stringify(off));
+      });
+    }
+  }
+});

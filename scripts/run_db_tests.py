@@ -25,7 +25,8 @@ race   Apply every migration, then make real simultaneous calls from separate co
        the database afterwards, so give this command a database of its own.
 contract  Apply every migration, add a few sessions and accounts, and make every call a screen
        makes: signed out, as a member, as a parent and as an admin. Each real answer is then
-       handed to the app's own code (app/js/sessions.js, fees.js, pickup.js, drafts.js, league.js, presets.js), which refuses any
+       handed to the app's own code (app/js/sessions.js, fees.js, pickup.js, drafts.js, league.js, presets.js,
+       photographers.js), which refuses any
        answer that is not exactly what it expects. This is the only check that joins the two
        halves: the SQL checks never run the screens' code, and the screens' tests use invented
        answers. Needs Node as well as psql. The fixtures stay in the database afterwards.
@@ -171,7 +172,9 @@ CONTRACT_FUNCTIONS = ("list_sessions", "session_detail", "sign_up_for_session", 
                       "move_session_player", "sign_up_by_name", "cancel_sign_up_by_name",
                       "preview_session_charges", "finalise_session", "list_managed_sessions", "pickup_game_options",
                       "save_pickup_game", "link_league_player",
-                      "list_session_presets", "save_session_preset", "delete_session_preset")
+                      "list_session_presets", "save_session_preset", "delete_session_preset",
+                      "photographer_status", "request_photographer", "list_photographers", "set_photographer",
+                      "decline_photographer_request")
 CONTRACT_SIGNATURES = (
     "select replace(coalesce(json_object_agg(p.proname, coalesce(to_json(p.proargnames[1:p.pronargs]), '[]'::json)), "
     "'{}'::json)::text, E'\\n', '') from pg_catalog.pg_proc p join pg_catalog.pg_namespace n on n.oid = p.pronamespace "
@@ -179,7 +182,7 @@ CONTRACT_SIGNATURES = (
     + ",".join(f"'{name}'" for name in CONTRACT_FUNCTIONS) + "])")
 # The app modules the contract harness runs, in the order they are loaded.
 CONTRACT_SOURCES = ("app/js/sessions.js", "app/js/fees.js", "app/js/pickup.js", "app/js/device.js", "app/js/admins.js",
-                    "app/js/drafts.js", "app/js/league.js", "app/js/presets.js")
+                    "app/js/drafts.js", "app/js/league.js", "app/js/presets.js", "app/js/photographers.js")
 
 
 def contract_draft(today):
@@ -332,6 +335,20 @@ def contract_calls(today):
         ("preset.list", 31, admin, answer("public.list_session_presets()")),
         # No API role can read the table, so the preset's id is asked from the list.
         ("preset.delete", 31, admin, answer("public.delete_session_preset((public.list_session_presets() -> 0 ->> 'id')::uuid)")),
+        # Photographers (migration 0018). Pat asks with a line, an admin reads the list and approves; Kim asks
+        # without one and is turned down; then the role is taken from Pat again. Each account reads where it stands.
+        ("photographer.status.member", 33, [], answer("public.photographer_status()")),
+        ("photographer.request", 33, [], answer("public.request_photographer('I take photos at the games')")),
+        ("photographer.status.pending", 33, [], answer("public.photographer_status()")),
+        ("photographer.list", 31, admin, answer("public.list_photographers()")),
+        ("photographer.approve", 31, admin, answer(f"public.set_photographer('{race_id(33)}', true)")),
+        ("photographer.status.holder", 33, [], answer("public.photographer_status()")),
+        ("photographer.list.after", 31, admin, answer("public.list_photographers()")),
+        ("photographer.request.second", 36, [], answer("public.request_photographer(null)")),
+        ("photographer.decline", 31, admin, answer(f"public.decline_photographer_request('{race_id(36)}')")),
+        ("photographer.status.declined", 36, [], answer("public.photographer_status()")),
+        ("photographer.remove", 31, admin, answer(f"public.set_photographer('{race_id(33)}', false)")),
+        ("photographer.status.admin", 31, admin, answer("public.photographer_status()")),
         # Drafts from the schedule: the draft the app builds for a league fixture, saved by the database.
         ("draft.save", 31, admin, rows(f"select * from public.save_pickup_game(null, null, '{draft}'::jsonb)")),
         ("draft.listed", 31, admin, rows("select * from public.list_managed_sessions(0)")),
@@ -345,6 +362,7 @@ def contract_facts(today):
     return {"draft_fixture": fixture, "draft_details": details, "now_ms": int(noon.timestamp() * 1000),"teams": CONTRACT_TEAMS, "black": CONTRACT_BLACK, "white": CONTRACT_WHITE, "phone": CONTRACT_PHONE,
             "name_1": race_id(3501), "name_2": race_id(3502), "kim": player(36), "picture": CONTRACT_PICTURE,
             "admin_account": race_id(31), "sam_account": race_id(32), "pat_account": race_id(33), "pat_chinese": "帕特",
+            "kim_account": race_id(36),
             "open": CONTRACT_OPEN, "played": CONTRACT_PLAYED, "cancelled": CONTRACT_CANCELLED,
             "sam": player(32), "pat": player(33), "lee": player(34), "guest": player(35),
             "from": str(today - datetime.timedelta(days=40)), "to": str(today + datetime.timedelta(days=40))}

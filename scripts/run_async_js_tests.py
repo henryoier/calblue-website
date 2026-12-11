@@ -44,6 +44,8 @@ SOURCES = [
     "app/tests/presets.logic.js",
     "app/js/admins.js",
     "app/tests/admins.data.test.js",
+    "app/js/photographers.js",
+    "app/tests/photographers.logic.js",
     "app/js/fees.js",
     "app/tests/fees.logic.js",
     "app/tests/fees.data.test.js",
@@ -88,6 +90,7 @@ const fees = { FEE_LIMITS, FEE_TYPES, createFeeService, feeAmount, feeDate, feeD
 feeLogicTests(fees, { test, assert, equal });
 feeDataTests(fees, { testAsync });
 adminDataTests({ adminSearchPattern, adminShownName, createAdminService }, { testAsync });
+photographerLogicTests({ PHOTOGRAPHER_LIMITS, createPhotographerService, photographerCleanPerson, photographerCleanStatus, photographerDayText, photographerNote, photographerShownName }, { testAsync });
 (async () => {
   const records = [];
   for (const item of tests) {

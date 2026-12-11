@@ -114,6 +114,9 @@ function run(argv) {
   evaluate(source("app/js/admins.js"));
   evaluate(source("app/tests/admins.data.test.js"));
   evaluate(`adminDataTests({ adminSearchPattern, adminShownName, createAdminService }, { testAsync });`);
+  evaluate(source("app/js/photographers.js"));
+  evaluate(source("app/tests/photographers.logic.js"));
+  evaluate(`photographerLogicTests({ PHOTOGRAPHER_LIMITS, createPhotographerService, photographerCleanPerson, photographerCleanStatus, photographerDayText, photographerNote, photographerShownName }, { testAsync });`);
   evaluate(source("app/js/fees.js"));
   evaluate(source("app/tests/fees.logic.js"));
   evaluate(source("app/tests/fees.data.test.js"));

@@ -184,4 +184,18 @@ export function adminDataTests(admins, t) {
     try { admins.createAdminService({ client: {} }); } catch (caught) { error = caught; }
     a.equal(error?.code, "load_failed");
   });
+
+  t.testAsync("[admins data] an account that is a photographer is an account like any other; a role nobody defined is still refused", async (a) => {
+    const client = table(result([account(other, "Zed", { roles: ["admin", "photographer"] })]), result([]));
+    const admins_ = await service(client).list();
+    a.equal(admins_.length, 1);
+    a.equal(JSON.stringify(admins_[0].roles), JSON.stringify(["admin", "photographer"]));
+    a.equal(admins_[0].admin, true);
+    await rejects(service(table(result([account(other, "Zed", { roles: ["admin", "wizard"] })]), result([]))).list(), "load_failed", a);
+    // Making a photographer an admin keeps the other role, and the saved row is accepted.
+    const saved = table(result([account(other, "Sam", { roles: ["photographer", "admin"] })]));
+    const answer = await service(saved).setAdmin(other, true, { roles: ["photographer"], self: me });
+    a.equal(answer.admin, true);
+    a.equal(JSON.stringify(saved.queries[0].find((step) => step[0] === "update")[1]), JSON.stringify({ roles: ["photographer", "admin"] }));
+  });
 }

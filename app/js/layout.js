@@ -27,11 +27,17 @@ export const SESSIONS_NAV_ITEM = { href: "#/sessions", path: "/sessions", label:
 // and each screen behind it refuses whoever has no right to it.
 export const MANAGE_NAV_ITEM = { href: "#/manage", path: "/manage", label: "Manage", roles: ["admin"] };
 const SESSIONS_MENU = [SESSIONS_NAV_ITEM, NAV_ITEMS.find((item) => item.path === "/identity"), MANAGE_NAV_ITEM];
+// Photos (migration 0018) is the photographers' page, and the admins', who may do what
+// photographers do. It is in the menu only where the photographers' pages are switched on
+// (app/config.js). A member who is not a photographer reaches the page from My identity, to ask.
+export const PHOTOS_NAV_ITEM = { href: "#/photos", path: "/photos", label: "Photos", roles: ["photographer", "admin"] };
+const SESSIONS_MENU_WITH_PHOTOS = [SESSIONS_MENU[0], SESSIONS_MENU[1], PHOTOS_NAV_ITEM, MANAGE_NAV_ITEM];
 
-export function visibleNavItems({ authenticated = false, roles = [], sessionsEnabled = false } = {}) {
+export function visibleNavItems({ authenticated = false, roles = [], sessionsEnabled = false, photographersEnabled = false } = {}) {
   // Match the exact, typed JWT role array accepted by migration 0003.
   const available = new Set(Array.isArray(roles) && roles.every((role) => typeof role === "string") ? roles : []);
-  return (sessionsEnabled === true ? SESSIONS_MENU : NAV_ITEMS).filter((item) => {
+  const menu = sessionsEnabled !== true ? NAV_ITEMS : photographersEnabled === true ? SESSIONS_MENU_WITH_PHOTOS : SESSIONS_MENU;
+  return menu.filter((item) => {
     if (item.auth && !authenticated) return false;
     if (!item.roles || item.roles.length === 0) return true;
     return authenticated && item.roles.some((role) => available.has(role));
@@ -67,10 +73,11 @@ export function renderLayout({
   refreshFailed = false,
   onRefreshAccess,
   sessionsEnabled = false,
+  photographersEnabled = false,
   previewing = false,
   onEndPreview,
 }) {
-  const items = visibleNavItems({ authenticated, roles, sessionsEnabled });
+  const items = visibleNavItems({ authenticated, roles, sessionsEnabled, photographersEnabled });
   const section = navSection(currentPath, sessionsEnabled);
   // With the session screens on, "/" is the list of sessions: the page the Sessions entry opens.
   const here = sessionsEnabled === true && currentPath === "/" ? SESSIONS_NAV_ITEM.path : currentPath;

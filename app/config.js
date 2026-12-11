@@ -52,6 +52,12 @@ export const PROFILE_REQUIRED_ENABLED = true;
 // name only where a session has a team of another club, and only for such a team. Off, a typed
 // name joins any list, as before. The database follows with a migration of its own.
 export const ACCOUNT_LISTS_ENABLED = true;
+// Photographers (migration 0018): the Photos page, where a member asks to be a photographer and
+// sees where they stand, and the admins' Photographers page, where a request is answered and
+// the role is given or taken away. Off until a photographer has something to do: creating albums
+// and uploading photos are being built, and until then the pages would offer a role that does
+// nothing. The database has the role and its functions either way.
+export const PHOTOGRAPHERS_ENABLED = false;
 // Sign-in with a password, and creating an account with one. On since the try-out of December
 // 2026. The project must confirm new addresses ("Confirm email" on) and send its emails through
 // a mail service that delivers: app/sign-in.md, "Sign-in with a password".

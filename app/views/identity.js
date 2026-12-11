@@ -93,7 +93,8 @@ function field(name, type = "text", hint = "", needed = false) {
 // account's address. With it, the page has a block to set one (views/password.js).
 // `makePicture(file)` turns a chosen photo into the small picture an identity keeps (views/picture.js).
 export function identityView(mainEl, { service, context = {}, sessions = false, league = null, setPassword = null,
-  email = "", makePicture = pictureFromFile, simple = false, required = false, finish = false, returnTo = "" } = {}) {
+  email = "", makePicture = pictureFromFile, simple = false, required = false, finish = false, returnTo = "",
+  photos = false } = {}) {
   // `simple` is the page of the first version (the owner's request of 2026-12-08): the heading, the
   // person's own identity with its picture and names, and a short form: the name, the Chinese
   // name, the picture, the WeChat ID and the phone number. Everything else the form has is under
@@ -147,6 +148,7 @@ export function identityView(mainEl, { service, context = {}, sessions = false, 
       ${short ? null : html`<div data-identity-password></div>`}
       <section class="app-state app-identity-detail" data-identity-detail aria-label="Private identity details" tabindex="-1"></section>
       ${short ? html`<div data-identity-password></div>${toolbar}` : null}
+      ${photos === true ? html`<p class="app-muted" data-identity-photos><a href="#/photos">Photos</a>: for the club's photographers, and to ask to become one.</p>` : null}
     </section>
   `);
   const section = mainEl.querySelector(".app-identity");
