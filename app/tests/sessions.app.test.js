@@ -80,7 +80,7 @@ function sessionAppFixture({ hash = "#/sessions", session = sessionAppSession(),
   // No test of the app decodes a picture or sends one: files are made ready and put by stand-ins.
   options.albumTools = { prepare: async (file) => ({ full: { size: file.size }, thumb: { size: 10 } }), put: async () => {} };
   // Most of these tests run without the photographers' pages; "shipped" leaves the switch out,
-  // which proves what app/config.js does on its own.
+  // which proves what app/config.js does on its own (the pages are on since December 11, 2026).
   if (photographers !== "shipped") options.photographers = photographers;
   if (identityFactory) options.createIdentity = identityFactory;
   // The tests never fetch the public site's league lists: without a double there is no league service.
@@ -996,20 +996,42 @@ testAsync("[sessions app] Manage sessions has the presets for an admin when they
   }
 });
 
-testAsync("[sessions app] as shipped, the photographers' pages are switched off: no entry in the menu, no page, no link", async (t) => {
+testAsync("[sessions app] the photographers' pages ship switched on; switched off there is no entry in the menu, no page, no link", async (t) => {
   const built = [];
   const factory = (scope) => { const service = photoTestService({ photographer: true, allowed: true }); built.push({ scope, service }); return service; };
+  const both = () => sessionAppSession({ authenticated: true, roles: ["admin", "photographer"] });
+  // As shipped: the switch is left to app/config.js, and the pages are there.
+  const shippedPhotos = sessionAppFixture({ hash: "#/photos", photographers: "shipped", photographerFactory: factory, session: both() });
+  try {
+    await shippedPhotos.app.start(); await sessionTestSettle();
+    t.equal(shippedPhotos.main.querySelector("h1").textContent, "Photos");
+    t.equal(shippedPhotos.menu(), "Sessions|My identity|Photos|Manage");
+  } finally { shippedPhotos.dispose(); }
+  const shippedAdmin = sessionAppFixture({ hash: "#/admin/photographers", photographers: "shipped", session: both(),
+    photographerFactory: () => photographerTestService(), adminFactory: () => adminTestService() });
+  try {
+    await shippedAdmin.app.start(); await sessionTestSettle();
+    t.equal(shippedAdmin.main.querySelector("h1").textContent, "Photographers");
+    t.equal(shippedAdmin.menu(), "Sessions|My identity|Photos|Manage");
+  } finally { shippedAdmin.dispose(); }
+  const linked = sessionAppFixture({ hash: "#/manage", photographers: "shipped", pickupFactory: () => pickupTestService([]),
+    session: sessionAppSession({ authenticated: true, roles: ["admin"] }) });
+  try {
+    await linked.app.start(); await sessionTestSettle(); await sessionTestSettle();
+    t.equal([...linked.main.querySelectorAll("[data-manage-links] a")].map((link) => link.textContent.trim()).join("|"), "Attendance|Fees|Admins|Photographers");
+  } finally { linked.dispose(); }
+  // Switched off: no page, no entry in the menu, no link, and nothing is asked of the database.
+  built.length = 0;
   for (const hash of ["#/photos", "#/admin/photographers"]) {
-    const shipped = sessionAppFixture({ hash, photographers: "shipped", photographerFactory: factory,
-      session: sessionAppSession({ authenticated: true, roles: ["admin", "photographer"] }) });
+    const off = sessionAppFixture({ hash, photographers: false, photographerFactory: factory, session: both() });
     try {
-      await shipped.app.start(); await sessionTestSettle();
-      t.equal(shipped.main.querySelector("h1").textContent, "Page not found", hash);
-      t.equal(shipped.menu(), "Sessions|My identity|Manage", hash);
-    } finally { shipped.dispose(); }
+      await off.app.start(); await sessionTestSettle();
+      t.equal(off.main.querySelector("h1").textContent, "Page not found", hash);
+      t.equal(off.menu(), "Sessions|My identity|Manage", hash);
+    } finally { off.dispose(); }
   }
   t.equal(built.length, 0, "nothing is asked of the database");
-  const manage = sessionAppFixture({ hash: "#/manage", photographers: "shipped", pickupFactory: () => pickupTestService([]),
+  const manage = sessionAppFixture({ hash: "#/manage", photographers: false, pickupFactory: () => pickupTestService([]),
     session: sessionAppSession({ authenticated: true, roles: ["admin"] }) });
   try {
     await manage.app.start(); await sessionTestSettle(); await sessionTestSettle();
@@ -1074,8 +1096,8 @@ testAsync("[sessions app] switched on, every signed-in account opens Photos to s
     await identity.app.start(); await sessionTestSettle();
     t.equal(identity.main.querySelector("[data-identity-photos] a")?.getAttribute("href"), "#/photos");
   } finally { identity.dispose(); }
-  // Switched off, as shipped, My identity has no such line.
-  const plain = sessionAppFixture({ hash: "#/identity", photographers: "shipped", identityFactory, session: sessionAppSession({ authenticated: true }) });
+  // Switched off, My identity has no such line.
+  const plain = sessionAppFixture({ hash: "#/identity", photographers: false, identityFactory, session: sessionAppSession({ authenticated: true }) });
   try {
     await plain.app.start(); await sessionTestSettle();
     t.equal(plain.main.querySelector("h1").textContent, "My identity");
@@ -1188,10 +1210,10 @@ testAsync("[sessions app] switched on, an album has a page of its own under Phot
     t.equal(visitor.main.querySelector("h1").textContent, "Sign in required");
     t.equal(built.length, before);
   } finally { visitor.dispose(); }
-  const shipped = sessionAppFixture({ hash: `#/photos/${album.id}`, photographers: "shipped", galleryFactory,
+  const off = sessionAppFixture({ hash: `#/photos/${album.id}`, photographers: false, galleryFactory,
     session: sessionAppSession({ authenticated: true, roles: ["photographer"] }) });
   try {
-    await shipped.app.start(); await sessionTestSettle();
-    t.equal(shipped.main.querySelector("h1").textContent, "Page not found");
-  } finally { shipped.dispose(); }
+    await off.app.start(); await sessionTestSettle();
+    t.equal(off.main.querySelector("h1").textContent, "Page not found");
+  } finally { off.dispose(); }
 });
