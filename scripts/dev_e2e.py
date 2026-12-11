@@ -135,6 +135,7 @@ FEATURES = {
     "album_games_fold": _has("app/views/albums.js", "data-album-game-summary"),          # a chosen game folds the form's three fields into one line
     "imports_db": _has("supabase/migrations/0022_gallery_imports.sql"),                   # the database keeps imports from a shared Drive folder (0022)
     "importer": _has("scripts/import_gallery_photos.py"),                                 # ... and the importer puts such a folder's photos into the album
+    "imports_page": _has("app/views/album.js", "data-album-import-form"),               # ... and the album's page takes a folder's link
 }
 # The words of the list's link for someone with no name yet, in Chinese.
 GO_ZH = "报名" if FEATURES["sessions_first"] else "填上你的名字"
@@ -6489,75 +6490,115 @@ def photographers_journey(c):
             r.step("The database's own link is taken by the bucket only for what it was given for: another size, type or photo is refused", None, links_refused)
 
             if FEATURES["importer"]:
-                def folder_imported():
-                    nonlocal logged_sql
+                kit = {}
+
+                def import_kit():
+                    """What the steps about importing share: the photographer's own token, a stand-in for Drive, and the importer's token."""
+                    if kit:
+                        return kit
                     token = m.js("for (const key of Object.keys(localStorage)) { if (/auth-token$/.test(key)) { try { return JSON.parse(localStorage.getItem(key)).access_token || ''; }"
                                  " catch (error) { return ''; } } } return '';")
                     if not token:
                         raise RuntimeError("the photographer's session was not found in the browser's storage")
-                    mine = {"apikey": key, "Authorization": "Bearer " + token}
-                    api = c.facts["api"] + "/rest/v1/rpc/"
-                    files = uploaded["files"]
-                    started = serve_handler(DriveStandIn, 9002)
-                    folder, unshared = "E2EFOLDER_invented_0001", "E2EFOLDER_not_shared_02"
+                    kit.update(mine={"apikey": key, "Authorization": "Bearer " + token}, api=c.facts["api"] + "/rest/v1/rpc/", files=uploaded["files"],
+                               secret="e2e-importer-token-" + os.urandom(18).hex(), outputs=[], started=serve_handler(DriveStandIn, 9002))
+                    return kit
+
+                def drive_folder(folder, tag):
+                    """A folder of the stand-in: the four files a photographer might choose, a clip, and a folder inside."""
+                    files = import_kit()["files"]
                     DRIVE_FOLDERS[folder] = [
-                        {"id": "E2EFILE_poster_00001", "name": files[2]["name"], "mimeType": "image/png", "bytes": files[2]["bytes"]},
-                        {"id": "E2EFILE_raw_folder_1", "name": "Raw", "mimeType": "application/vnd.google-apps.folder"},
-                        {"id": "E2EFILE_upright_0001", "name": files[0]["name"], "mimeType": "image/jpeg", "bytes": files[0]["bytes"]},
-                        {"id": "E2EFILE_clip_0000001", "name": "clip.MOV", "mimeType": "video/quicktime", "bytes": b"INVENTED VIDEO " * 200},
-                        {"id": "E2EFILE_notes_000001", "name": files[3]["name"], "mimeType": "image/jpeg", "bytes": files[3]["bytes"]},
-                        {"id": "E2EFILE_level_000001", "name": files[1]["name"], "mimeType": "image/jpeg", "bytes": files[1]["bytes"]},
+                        {"id": f"E2EFILE_{tag}_poster_0001", "name": files[2]["name"], "mimeType": "image/png", "bytes": files[2]["bytes"]},
+                        {"id": f"E2EFILE_{tag}_raw_folder1", "name": "Raw", "mimeType": "application/vnd.google-apps.folder"},
+                        {"id": f"E2EFILE_{tag}_upright_001", "name": files[0]["name"], "mimeType": "image/jpeg", "bytes": files[0]["bytes"]},
+                        {"id": f"E2EFILE_{tag}_clip_000001", "name": "clip.MOV", "mimeType": "video/quicktime", "bytes": b"INVENTED VIDEO " * 200},
+                        {"id": f"E2EFILE_{tag}_notes_00001", "name": files[3]["name"], "mimeType": "image/jpeg", "bytes": files[3]["bytes"]},
+                        {"id": f"E2EFILE_{tag}_level_00001", "name": files[1]["name"], "mimeType": "image/jpeg", "bytes": files[1]["bytes"]},
                     ]
-                    r.note(f"a stand-in for the Drive API listens on port 9002 ({', '.join(started)}); its folder holds, in the order Drive gives them: "
-                           + ", ".join(entry["name"] for entry in DRIVE_FOLDERS[folder]))
-                    secret = "e2e-importer-token-" + os.urandom(18).hex()
-                    outputs = []
+                    return DRIVE_FOLDERS[folder]
 
-                    def importer(*arguments):
-                        """The importer as its workflow runs it, pointed at this run's database and at the stand-in."""
-                        done = subprocess.run([sys.executable, "-B", "scripts/import_gallery_photos.py", "--database", c.facts["api"], "--database-key", key,
-                                               "--drive", "http://127.0.0.1:9002/drive/v3", *arguments], cwd=str(ROOT), capture_output=True, text=True, timeout=300,
-                                              env={**os.environ, "GALLERY_IMPORT_TOKEN": secret, "GOOGLE_DRIVE_API_KEY": DRIVE_KEY})
-                        said = (done.stdout + done.stderr).strip()
-                        outputs.append(said)
-                        return done.returncode, said
+                def importer(*arguments):
+                    """The importer as its workflow runs it, pointed at this run's database and at the stand-in."""
+                    k = import_kit()
+                    done = subprocess.run([sys.executable, "-B", "scripts/import_gallery_photos.py", "--database", c.facts["api"], "--database-key", key,
+                                           "--drive", "http://127.0.0.1:9002/drive/v3", *arguments], cwd=str(ROOT), capture_output=True, text=True, timeout=300,
+                                          env={**os.environ, "GALLERY_IMPORT_TOKEN": k["secret"], "GOOGLE_DRIVE_API_KEY": DRIVE_KEY})
+                    said = (done.stdout + done.stderr).strip()
+                    k["outputs"].append(said)
+                    return done.returncode, said
 
-                    def ask(name, body, who=None):
-                        status, text = fetch(api + name, "POST", body, who or mine)
-                        try:
-                            return status, json.loads(text)
-                        except ValueError:
-                            return status, text
+                def ask(name, body, who=None):
+                    k = import_kit()
+                    status, text = fetch(k["api"] + name, "POST", body, who or k["mine"])
+                    try:
+                        return status, json.loads(text)
+                    except ValueError:
+                        return status, text
 
-                    def imports(album):
-                        status, answer = ask("list_gallery_imports", {"p_album": album})
-                        if status != 200:
-                            raise RuntimeError("the album's imports could not be read: " + str(answer)[:200])
-                        return answer
+                def imports(album):
+                    status, answer = ask("list_gallery_imports", {"p_album": album})
+                    if status != 200:
+                        raise RuntimeError("the album's imports could not be read: " + str(answer)[:200])
+                    return answer
 
-                    def line(one):
-                        return (f"{one['status']}: found {one['found']}, already {one['already']}, added {one['added']}, skipped {one['skipped']}"
-                                + (f", problem {one['problem']}" if one["problem"] else "")
-                                + ("; not added: " + ", ".join(f"{note['name']} ({note['reason']})" for note in one["notes"]) if one["notes"] else ""))
+                def line(one):
+                    return (f"{one['status']}: found {one['found']}, already {one['already']}, added {one['added']}, skipped {one['skipped']}"
+                            + (f", problem {one['problem']}" if one["problem"] else "")
+                            + ("; not added: " + ", ".join(f"{note['name']} ({note['reason']})" for note in one["notes"]) if one["notes"] else ""))
 
-                    # A second album, a draft of the photographer's, made as the page makes one.
-                    status, album = ask("save_gallery_album", {"p_album": None, "p_expected_updated_at": None, "p_details": {"title": "Invented import", "played_on": str(day)}})
+                def second_album(title):
+                    """A second album, a draft of the photographer's, made as the page makes one: (id, folder)."""
+                    status, album = ask("save_gallery_album", {"p_album": None, "p_expected_updated_at": None, "p_details": {"title": title, "played_on": str(day)}})
                     if status != 200:
                         raise RuntimeError("the second album could not be made: " + str(album)[:200])
-                    second, folder_of = album["id"], album["slug"]
-                    r.note(f"the photographer has a second draft, “{album['title']}”, in the folder {folder_of}")
+                    r.note(f"the photographer has a second draft, “{album['title']}”, in the folder {album['slug']}")
+                    return album["id"], album["slug"]
+
+                def token_set():
+                    """The importer's token, as the owner sets it: the database gets its SHA-256."""
+                    c.sql(f"insert into public.gallery_importer (token_hash) values (encode(sha256(convert_to('{import_kit()['secret']}', 'UTF8')), 'hex'))")
+
+                def tidy(second, folder_of):
+                    """The second album goes again, with what the importer put: the journey goes on with the first."""
+                    nonlocal logged_sql
+                    for name in store_names(f"gallery/{folder_of}/"):
+                        store_ask("DELETE", f"/{STORE['bucket']}/{name}")
+                    c.sql(f"delete from public.gallery_photos where album_id = '{second}'; delete from public.gallery_albums where id = '{second}'; delete from public.gallery_importer;")
+                    # The audit log keeps that deletion, which the journey did not make through a page: the later steps read the log without it.
+                    logged_sql += f" and row_id is distinct from '{second}'"
+                    left = c.sql("select (select count(*) from public.gallery_imports) || ' imports, ' || (select count(*) from public.gallery_import_files) || ' remembered files, '"
+                                 " || (select count(*) from public.gallery_importer) || ' token'")
+                    r.note("afterwards the second album is deleted, with its photos; the database holds: " + left + "; the bucket holds " + str(len(store_names(f"gallery/{folder_of}/"))) + " objects of it")
+                    r.check(left == "0 imports, 0 remembered files, 0 token", "the second album's imports should go with it")
+
+                def quiet_output():
+                    """The importer's output is public (a workflow's log): no name, no folder, no link, and neither secret."""
+                    k = import_kit()
+                    printed = "\n".join(k["outputs"])
+                    told = [word for word in (k["secret"], DRIVE_KEY, "E2EFILE", "E2EFOLDER", "IMG_0", "poster", "clip", "Raw", "X-Amz", "localhost:9000", "invented-") if word in printed]
+                    r.note(f"the importer's output over its {len(k['outputs'])} runs so far: {len(printed.splitlines())} lines; names, folders, links or secrets in it: " + (", ".join(told) or "none"))
+                    r.check(not told, "the importer's output should name no file, no folder, no link and no secret")
+                    r.check(not [entry for entry in DRIVE_LOG if entry[0] == "without the key"], "every request to Drive should carry the key")
+
+                def folder_imported():
+                    k = import_kit()
+                    files, headers_of_a_visitor = k["files"], headers
+                    folder, unshared = "E2EFOLDER_invented_0001", "E2EFOLDER_not_shared_02"
+                    entries = drive_folder(folder, "a")
+                    r.note(f"a stand-in for the Drive API listens on port 9002 ({', '.join(k['started'])}); its folder holds, in the order Drive gives them: "
+                           + ", ".join(entry["name"] for entry in entries))
+                    second, folder_of = second_album("Invented import")
                     # Before the importer's token is set, nobody can ask, and nothing waits.
                     status, answer = ask("request_gallery_import", {"p_album": second, "p_folder": folder, "p_resource_key": None})
                     code, said = importer("--waiting")
                     r.note(f"before the importer's token is set: asking for an import is HTTP {status} {answer.get('message') if isinstance(answer, dict) else ''}; the importer's question: {said}")
                     r.check(status == 400 and isinstance(answer, dict) and answer.get("message") == "gallery_storage_missing", "without the importer's token an import should be refused")
                     r.check(code == 0 and said == "waiting=false", "the importer should say that nothing waits")
-                    # The token, as the owner sets it: the database gets its SHA-256.
-                    c.sql(f"insert into public.gallery_importer (token_hash) values (encode(sha256(convert_to('{secret}', 'UTF8')), 'hex'))")
+                    token_set()
                     status, answer = ask("request_gallery_import", {"p_album": second, "p_folder": folder, "p_resource_key": None})
                     r.check(status == 200 and answer["importing"] is True and [one["status"] for one in answer["imports"]] == ["queued"],
                             "with the token set, the photographer's import should wait: " + str(answer)[:200])
-                    status, answer = ask("claim_gallery_import", {"p_token": "not-the-importers-token-" + "x" * 20}, headers)
+                    status, answer = ask("claim_gallery_import", {"p_token": "not-the-importers-token-" + "x" * 20}, headers_of_a_visitor)
                     r.note(f"a visitor who tries to take the import with another token: HTTP {status} {answer.get('message') if isinstance(answer, dict) else ''}")
                     r.check(status in (401, 403), "another token should not take an import")
                     code, said = importer("--waiting")
@@ -6575,9 +6616,9 @@ def photographers_journey(c):
                             == sorted([("Raw", "a_folder"), ("clip.MOV", "not_a_photo"), (files[3]["name"], "not_a_photo")]),
                             "the folder inside, the clip and the text file should be named as not added")
                     asked = DRIVE_LOG[before:]
-                    r.note("what the importer asked of Drive: " + ", ".join(f"{what} {which.replace('E2EFILE_', '').replace('E2EFOLDER_', 'folder ')}" for what, which, _ in asked))
+                    r.note("what the importer asked of Drive: " + ", ".join(f"{what} {which.replace('E2EFILE_a_', '').replace('E2EFOLDER_', 'folder ')}" for what, which, _ in asked))
                     r.check(all(status == 200 for _, _, status in asked) and [which for what, which, _ in asked if what == "bytes"]
-                            == ["E2EFILE_level_000001", "E2EFILE_upright_0001", "E2EFILE_notes_000001", "E2EFILE_poster_00001"],
+                            == ["E2EFILE_a_level_00001", "E2EFILE_a_upright_001", "E2EFILE_a_notes_00001", "E2EFILE_a_poster_0001"],
                             "the importer should read the four files that look like photos, in the order of their names, and neither the clip nor the folder")
                     # What reached the bucket: the same as when the photographer's browser uploads the same files.
                     names = store_names(f"gallery/{folder_of}/")
@@ -6615,13 +6656,13 @@ def photographers_journey(c):
                     r.check(listed["album"].get("credit") and listed["album"].get("credit") == first["album"].get("credit"),
                             "the imported photos should be credited as the photos the photographer uploaded are")
                     # The folder gains a photo and is imported again: only the new photo is added.
-                    DRIVE_FOLDERS[folder].append({"id": "E2EFILE_later_000001", "name": "IMG_0003.jpg", "mimeType": "image/jpeg", "bytes": files[1]["bytes"]})
+                    entries.append({"id": "E2EFILE_a_later_00001", "name": "IMG_0003.jpg", "mimeType": "image/jpeg", "bytes": files[1]["bytes"]})
                     status, answer = ask("request_gallery_import", {"p_album": second, "p_folder": folder, "p_resource_key": None})
                     before = len(DRIVE_LOG)
                     code, said = importer()
                     one = imports(second)["imports"][0]
                     r.note("the folder gains IMG_0003.jpg and is imported again: " + line(one)
-                           + "; read from Drive this time: " + ", ".join(which.replace("E2EFILE_", "") for what, which, _ in DRIVE_LOG[before:] if what == "bytes"))
+                           + "; read from Drive this time: " + ", ".join(which.replace("E2EFILE_a_", "") for what, which, _ in DRIVE_LOG[before:] if what == "bytes"))
                     r.check(status == 200 and code == 0 and (one["status"], one["found"], one["already"], one["added"], one["skipped"]) == ("done", 7, 3, 1, 3),
                             "imported again, the folder should add its one new photo and nothing twice")
                     names = store_names(f"gallery/{folder_of}/")
@@ -6636,24 +6677,143 @@ def photographers_journey(c):
                     r.check(len(store_names(f"gallery/{folder_of}/")) == 8, "a failed import should leave the album as it was")
                     code, said = importer("--waiting")
                     r.check(said == "waiting=false", "nothing should wait any more")
-                    # Its output is public (a workflow's log): no name, no folder, no link, and neither secret.
-                    printed = "\n".join(outputs)
-                    told = [word for word in (secret, DRIVE_KEY, "E2EFILE", "E2EFOLDER", "IMG_0", "poster", "clip", "Raw", "X-Amz", "localhost:9000", folder_of, second) if word in printed]
-                    r.note(f"the importer's output over its {len(outputs)} runs: {len(printed.splitlines())} lines; names, folders, links or secrets in it: " + (", ".join(told) or "none"))
-                    r.check(not told, "the importer's output should name no file, no folder, no link and no secret")
-                    r.check(not [entry for entry in DRIVE_LOG if entry[0] == "without the key"], "every request to Drive should carry the key")
-                    # The second album goes again, with what the importer put: the journey goes on with the first.
-                    for name in store_names(f"gallery/{folder_of}/"):
-                        store_ask("DELETE", f"/{STORE['bucket']}/{name}")
-                    c.sql(f"delete from public.gallery_photos where album_id = '{second}'; delete from public.gallery_albums where id = '{second}'; delete from public.gallery_importer;")
-                    # The audit log keeps that deletion, which the journey did not make through a page: the later steps read the log without it.
-                    logged_sql += f" and row_id is distinct from '{second}'"
-                    left = c.sql("select (select count(*) from public.gallery_imports) || ' imports, ' || (select count(*) from public.gallery_import_files) || ' remembered files, '"
-                                 " || (select count(*) from public.gallery_importer) || ' token'")
-                    r.note("afterwards the second album is deleted, with its photos; the database holds: " + left + "; the bucket holds " + str(len(store_names(f"gallery/{folder_of}/"))) + " objects of it")
-                    r.check(left == "0 imports, 0 remembered files, 0 token", "the second album's imports should go with it")
+                    quiet_output()
+                    tidy(second, folder_of)
                 r.step("The importer: a shared Drive folder's photos are put into an album as the browser puts them; importing again adds only what is new; a folder that is not shared fails with the reason",
                        None, folder_imported)
+
+                if FEATURES["imports_page"]:
+                    def folder_pasted():
+                        k = import_kit()
+                        files = k["files"]
+                        folder, unshared = "E2EFOLDER_invented_0003", "E2EFOLDER_not_shared_04"
+                        entries = drive_folder(folder, "b")
+                        second, folder_of = second_album("Invented folder")
+                        CARD_JS = ("const card = document.querySelector('[data-album-import-state]'); return card ? card.dataset.albumImportState + ': '"
+                                   " + [...card.querySelectorAll('[data-album-import-line]')].map((p) => p.textContent).join(' / ') : ''")
+                        TILES_JS = "document.querySelectorAll('[data-album-photos] [data-photo]').length"
+                        BUTTONS_JS = ("return [...document.querySelectorAll('[data-album-import-state] button, [data-album-import-form] button')]"
+                                      ".map((b) => b.textContent.trim()).join(' | ')")
+
+                        def card_when(state, photos, timeout, what):
+                            return m.wait("const text = (() => {" + CARD_JS + "})(); return text.startsWith(arguments[0]) && " + TILES_JS + " === arguments[1] ? text : ''",
+                                          timeout, what, args=(state + ":", photos))
+
+                        def paste(link):
+                            m.wait("return Boolean(document.querySelector('[data-album-import-link]')) && !document.querySelector('[data-album-action=\"import\"]').disabled", 20,
+                                   "the field for a folder's link, with Import to press")
+                            m.type("[data-album-import-link]", link)
+
+                        # Importing is not switched on yet: the album's page offers Add photos, and no field for a link.
+                        m.get(APP + "?lang=en#/photos/" + second)
+                        m.wait(ALBUM_READY_JS, 30, "the second album's page")
+                        time.sleep(1)
+                        r.note("before importing is switched on, the page offers a field for a link: " + str(m.exists("[data-album-import-form]")))
+                        r.check(not m.exists("[data-album-import-form]"), "without the importer's token the page should offer no import")
+                        token_set()
+                        m.reload()
+                        m.wait(ALBUM_READY_JS + " && Boolean(document.querySelector('[data-album-import-form]'))", 30, "the album's page, with the field for a folder's link")
+                        offered = m.js("return document.querySelector('[data-album-add]').innerText.replace(/\\s+/g, ' ').trim()")
+                        r.note("with importing switched on, the page offers under Add photos: " + offered)
+                        r.check("Or import from a Google Drive folder" in offered and "Anyone with the link" in offered and m.js(BUTTONS_JS) == "Import",
+                                "the page should offer the field for a folder's link, with what to do in Drive first")
+                        m.js("document.querySelector('[data-album-add]').scrollIntoView({ block: 'start', behavior: 'instant' })")
+                        scroll_settled(m)
+                        m.shot(r.out / "album-import-form.png")
+                        # A link to one file is refused at the field.
+                        paste("https://drive.google.com/file/d/E2EFILE_b_upright_001_invented_0000/view?usp=sharing")
+                        m.click('[data-album-action="import"]')
+                        wrong = m.wait("return document.querySelector('[data-album-import-error]')?.textContent || ''", 10, "what is wrong with the link")
+                        r.note("a link to one file is pasted: the field says “" + wrong + "”; in the database: " + c.sql("select count(*) from public.gallery_imports") + " imports")
+                        r.check(wrong == "That is a link to one file. Paste the link of the folder that holds the photos." and c.sql("select count(*) from public.gallery_imports") == "0",
+                                "a link to one file should be refused at the field, and nothing asked of the database")
+                        # The folder's link, as Drive's Share gives it.
+                        paste(f"https://drive.google.com/drive/folders/{folder}?usp=sharing")
+                        fine, said = act(c, m, lambda: m.click('[data-album-action="import"]'))
+                        r.check(fine and said == "The import was asked for. The photos arrive in the background.", "the page did not confirm that the import was asked for: " + str(said))
+                        card = m.wait("return (() => {" + CARD_JS + "})()", 10, "how the import stands")
+                        held = c.sql(f"select folder || ' | ' || coalesce(resource_key, 'no key') || ' | ' || status from public.gallery_imports where album_id = '{second}'")
+                        r.note("the page says of the import: " + card + "; its buttons: " + m.js(BUTTONS_JS) + "; in the database: " + held.replace(folder, "(the folder's id)"))
+                        r.check(card == "queued: Import from Google Drive: waiting to start. It usually starts within 10 minutes." and m.js(BUTTONS_JS) == "Refresh | Stop the import",
+                                "the page should say that the import waits, and offer Refresh and Stop")
+                        r.check(held == f"{folder} | no key | queued" and not m.exists("[data-album-import-form]"), "the database should hold the folder's id and nothing else of the link; the field should be away")
+                        m.js("document.querySelector('[data-album-add]').scrollIntoView({ block: 'start', behavior: 'instant' })")
+                        scroll_settled(m)
+                        m.shot(r.out / "album-import-waiting.png")
+                        # The importer runs. The page is left alone: it looks every fifteen seconds, and finds out by itself.
+                        code, said = importer()
+                        r.check(code == 0, "the importer should end without an error: " + said[-200:])
+                        waited = time.time()
+                        card = card_when("done", 3, 45, "the page to find out by itself that the import is done, and to show its three photos")
+                        r.note(f"left alone, the page said after {time.time() - waited:.0f} s: " + card + "; photos on the page: " + str(m.js("return " + TILES_JS))
+                               + "; " + m.js("return document.querySelector('[data-album-count]').textContent"))
+                        r.check(card == "done: Import from Google Drive: done. Photos added: 3. / Not added: 3.", "the page should say what the import added and what it did not")
+                        notes = m.js("return [...document.querySelectorAll('[data-album-import-notes] li')].map((li) => [...li.children].map((x) => x.textContent).join(' — ')).join('; ')")
+                        r.note("not added, as the page lists them: " + notes)
+                        r.check(sorted(notes.split("; ")) == sorted(["clip.MOV — not a photo", files[3]["name"] + " — not a photo", "Raw — a folder: what is inside a folder is not imported"]),
+                                "the page should name the clip, the text file and the folder inside, each with why")
+                        r.check(m.js(BUTTONS_JS) == "Import" and m.js("return document.querySelector('[data-album-import-link]').value") == "",
+                                "with the import over, the field should be back, and empty")
+                        credit = m.js("return (document.querySelector('[data-album-credit]')?.innerText || '').replace(/\\s+/g, ' ').trim()")
+                        r.note("who the photos are by, on the page: " + credit)
+                        r.check(credit == "Photos by Mason Member", "the imported photos should be credited to whoever pasted the link")
+                        m.wait("return [...document.querySelectorAll('[data-album-photos] img')].every((i) => i.complete && i.naturalWidth > 0)", 30, "the three photos drawn from the bucket")
+                        m.js("document.querySelector('[data-album-add]').scrollIntoView({ block: 'start', behavior: 'instant' })")
+                        scroll_settled(m)
+                        m.shot(r.out / "album-import-done.png")
+                        # The same page in Chinese.
+                        m.get(APP + "?lang=zh#/photos/" + second)
+                        m.wait(ALBUM_READY_JS + " && Boolean(document.querySelector('[data-album-import-state]'))", 30, "the album's page in Chinese")
+                        text = m.js(ALBUM_JS)
+                        r.note("the page in Chinese: " + text[:520])
+                        left = re.findall(r"Import from|Or import|Anyone with the link|Not added|not a photo|a folder:|Import\b", text)
+                        r.check(not left, "English is left on the Chinese page: " + ", ".join(left))
+                        r.check("或者从 Google Drive 文件夹导入" in text and "从 Google Drive 导入：完成，已添加 3 张照片。" in text and "未添加：3 个文件。" in text and "不是照片" in text,
+                                "the Chinese page should offer the import and say how it ended")
+                        m.js("document.querySelector('[data-album-add]').scrollIntoView({ block: 'start', behavior: 'instant' })")
+                        scroll_settled(m)
+                        m.shot(r.out / "album-import-zh.png")
+                        m.get(APP + "?lang=en#/photos/" + second)
+                        m.wait(ALBUM_READY_JS + " && Boolean(document.querySelector('[data-album-import-form]'))", 30, "the album's page in English again")
+                        # The folder gains a photo and its link is pasted again: Refresh reads at once what the importer did.
+                        entries.append({"id": "E2EFILE_b_later_00001", "name": "IMG_0003.jpg", "mimeType": "image/jpeg", "bytes": files[1]["bytes"]})
+                        paste(f"https://drive.google.com/drive/u/0/folders/{folder}")
+                        fine, said = act(c, m, lambda: m.click('[data-album-action="import"]'))
+                        code, _ = importer()
+                        m.js("document.querySelector('[data-album-action=\\"import-refresh\\"]')?.click()")
+                        card = card_when("done", 4, 30, "the page to show the fourth photo after Refresh")
+                        r.note("the folder gains a photo and its link is pasted again; after Refresh the page says: " + card)
+                        r.check(fine and code == 0 and card == "done: Import from Google Drive: done. Photos added: 1. / Already in the album: 3. / Not added: 3.",
+                                "pasted again, the folder should add its one new photo, and the page should say that three were there already")
+                        # A folder that is not shared with everyone.
+                        paste(f"https://drive.google.com/drive/folders/{unshared}?usp=drive_link")
+                        fine, said = act(c, m, lambda: m.click('[data-album-action="import"]'))
+                        code, _ = importer()
+                        m.js("document.querySelector('[data-album-action=\\"import-refresh\\"]')?.click()")
+                        card = card_when("failed", 4, 30, "the page to say that the import failed")
+                        r.note("a folder that is not shared with everyone: " + card)
+                        r.check(fine and code == 0 and card == "failed: Import from Google Drive: the folder could not be opened. In Google Drive, share it with “Anyone with the link”, then import again.",
+                                "the page should say that the folder could not be opened, and what to do in Drive")
+                        m.js("document.querySelector('[data-album-add]').scrollIntoView({ block: 'start', behavior: 'instant' })")
+                        scroll_settled(m)
+                        m.shot(r.out / "album-import-failed.png")
+                        # An import is stopped before the importer comes: the importer then finds nothing to do.
+                        paste(f"https://drive.google.com/drive/folders/{folder}")
+                        fine, said = act(c, m, lambda: m.click('[data-album-action="import"]'))
+                        fine, said = act(c, m, lambda: m.click('[data-album-action="import-stop"]'))
+                        card = m.wait("const text = (() => {" + CARD_JS + "})(); return text.startsWith('stopped:') ? text : ''", 15, "the page to say that the import was stopped")
+                        code, waits = importer("--waiting")
+                        r.note(f"an import is asked for and stopped at once: the page says “{said}”, and: " + card + "; the importer's question afterwards: " + waits)
+                        r.check(fine and said == "The import was stopped." and card == "stopped: Import from Google Drive: stopped." and waits == "waiting=false",
+                                "a stopped import should be said to be stopped, and the importer should find nothing waiting")
+                        r.check(m.js("return " + TILES_JS) == 4 and len(store_names(f"gallery/{folder_of}/")) == 8, "the album should keep its four photos, and the bucket their eight objects")
+                        quiet_output()
+                        tidy(second, folder_of)
+                        m.get(APP + "?lang=en#/photos")
+                        m.wait("return document.querySelector(arguments[0] + ' [data-album-count]')?.textContent === '3 photos'", 30,
+                               "the Photos page again, with the first album and its three photos", args=(own,))
+                    r.step("The album's page: a Drive folder's link is pasted, the page says how the import stands and shows the photos it adds; pasted again; a folder that is not shared; and stopping",
+                           m, folder_pasted, full=True)
 
             def album_in_chinese():
                 m.get(APP + "?lang=zh#/photos/" + uploaded["id"])
