@@ -162,4 +162,99 @@ export function photoUploadLogicTests(upload, t) {
     a.equal(odd.state.items.length, 2);
     a.equal((await run({ files: null })).state.items.length, 0);
   });
+
+  // ---- Removing photos --------------------------------------------------------------------------
+  // An album service that hides photos and forgets them, and remembers what it was asked.
+  function remover({ refuse, forget } = {}) {
+    const calls = { removePhotos: [], forgetPhotos: [] };
+    let shown = 50;
+    return { calls,
+      removePhotos(about, numbers, options) {
+        calls.removePhotos.push({ numbers, signal: options?.signal, photos: about.photos });
+        const refused = refuse ? refuse(calls.removePhotos.length) : "";
+        if (refused) return Promise.reject(error(refused));
+        shown -= numbers.length;
+        return Promise.resolve({ album: { ...about, photos: shown }, seconds: 900,
+          photos: numbers.map((number) => ({ number, full: `delete-full-${number}`, thumb: `delete-thumb-${number}` })) });
+      },
+      forgetPhotos(about, numbers, options) {
+        calls.forgetPhotos.push({ numbers, signal: options?.signal });
+        const refused = forget ? forget(calls.forgetPhotos.length) : "";
+        if (refused) return Promise.reject(error(refused));
+        return Promise.resolve({ ...about, forgotten: (about.forgotten || 0) + numbers.length });
+      } };
+  }
+
+  t.testAsync("[photo upload] removing photos: hidden, their files deleted, then forgotten; twenty at a time", async (a) => {
+    const deleted = [];
+    const made = remover();
+    const done = await upload.removeAlbumPhotos({ service: made, album: album(50), numbers: [7, 3, 7, 5], remove: async (url) => { deleted.push(url); } });
+    a.equal(JSON.stringify(made.calls.removePhotos.map((call) => call.numbers)), "[[3,5,7]]", "each number once, in order");
+    a.equal(JSON.stringify(made.calls.forgetPhotos.map((call) => call.numbers)), "[[3,5,7]]");
+    a.equal([...deleted].sort().join(","), "delete-full-3,delete-full-5,delete-full-7,delete-thumb-3,delete-thumb-5,delete-thumb-7");
+    for (const number of [3, 5, 7]) a.assert(deleted.indexOf(`delete-thumb-${number}`) < deleted.indexOf(`delete-full-${number}`), "the small copy goes first");
+    a.equal(JSON.stringify([done.removed, done.left, done.problem, done.album.photos, done.album.forgotten]), JSON.stringify([[3, 5, 7], [], "", 47, 3]));
+    // Forty-five photos go in three requests, each finished before the next begins.
+    const many = remover();
+    const order = [];
+    const numbers = Array.from({ length: 45 }, (_, index) => index + 1);
+    const all = await upload.removeAlbumPhotos({ service: { removePhotos: (...args) => { order.push("hide"); return many.removePhotos(...args); },
+      forgetPhotos: (...args) => { order.push("forget"); return many.forgetPhotos(...args); } }, album: album(50), numbers, remove: async () => {} });
+    a.equal(many.calls.removePhotos.map((call) => call.numbers.length).join(","), "20,20,5");
+    a.equal(many.calls.removePhotos.map((call) => call.photos).join(","), "50,30,10", "each request is made with the album as the last answer gave it");
+    a.equal(order.join(","), "hide,forget,hide,forget,hide,forget");
+    a.equal([all.removed.length, all.left.length, all.problem, all.album.photos, all.album.forgotten].join("|"), "45|0||5|45");
+    // A file that cannot be deleted leaves its photo hidden and unforgotten; the others are finished.
+    const partly = remover();
+    const part = await upload.removeAlbumPhotos({ service: partly, album: album(50), numbers: [1, 2, 3],
+      remove: async (url) => { if (url === "delete-full-2") throw error("upload_failed"); } });
+    a.equal(JSON.stringify(partly.calls.forgetPhotos.map((call) => call.numbers)), "[[1,3]]");
+    a.equal(JSON.stringify([part.removed, part.left, part.problem]), JSON.stringify([[1, 3], [2], ""]));
+    // A small copy that cannot be deleted: the full-size copy of that photo is not tried.
+    const tried = [];
+    await upload.removeAlbumPhotos({ service: remover(), album: album(50), numbers: [9],
+      remove: async (url) => { tried.push(url); throw error("upload_failed"); } });
+    a.equal(tried.join(","), "delete-thumb-9");
+    // No file could be deleted: nothing is forgotten.
+    const none = remover();
+    const nothing = await upload.removeAlbumPhotos({ service: none, album: album(50), numbers: [1, 2], remove: async () => { throw error("link_refused"); } });
+    a.equal(none.calls.forgetPhotos.length, 0);
+    a.equal(JSON.stringify([nothing.removed, nothing.left, nothing.problem, nothing.album.photos]), JSON.stringify([[], [1, 2], "", 48]));
+  });
+
+  t.testAsync("[photo upload] removing photos: a refusal stops it, says why, and keeps what was removed", async (a) => {
+    // Refused at once: nothing is deleted.
+    for (const code of ["last_photo", "access_denied", "conflict", "not_set_up", "unconfirmed", "busy"]) {
+      const deleted = [];
+      const made = remover({ refuse: () => code });
+      const done = await upload.removeAlbumPhotos({ service: made, album: album(50), numbers: [1], remove: async (url) => { deleted.push(url); } });
+      a.equal(JSON.stringify([done.removed, done.left, done.problem, deleted.length, made.calls.forgetPhotos.length, done.album.photos]),
+        JSON.stringify([[], [], code, 0, 0, 50]), code);
+    }
+    // Refused at the second request: the first twenty stay removed.
+    const second = remover({ refuse: (count) => (count === 2 ? "last_photo" : "") });
+    const numbers = Array.from({ length: 25 }, (_, index) => index + 1);
+    const part = await upload.removeAlbumPhotos({ service: second, album: album(50), numbers, remove: async () => {} });
+    a.equal([part.removed.length, part.left.length, part.problem, part.album.photos, part.album.forgotten].join("|"), "20|0|last_photo|30|20");
+    // The database does not confirm that it forgot them: they are hidden, and still to finish.
+    const lost = remover({ forget: () => "unconfirmed" });
+    const unsure = await upload.removeAlbumPhotos({ service: lost, album: album(50), numbers: [4, 2], remove: async () => {} });
+    a.equal(JSON.stringify([unsure.removed, unsure.left, unsure.problem, unsure.album.photos]), JSON.stringify([[], [2, 4], "unconfirmed", 48]));
+    // A failure without a code is not confirmed; and nothing is thrown.
+    const odd = await upload.removeAlbumPhotos({ service: { removePhotos: () => Promise.reject(new Error("no code")) }, album: album(1), numbers: [1], remove: async () => {} });
+    a.equal(odd.problem, "unconfirmed");
+    // The signal is handed on to the calls and to what deletes a file.
+    const signals = [];
+    const watched = remover();
+    const mark = typeof AbortController === "function" ? new AbortController().signal : undefined;
+    await upload.removeAlbumPhotos({ service: watched, album: album(50), numbers: [1], signal: mark, remove: async (_url, options) => { signals.push(options.signal); } });
+    a.equal(signals.length, 2);
+    a.assert([...signals, watched.calls.removePhotos[0].signal, watched.calls.forgetPhotos[0].signal].every((signal) => signal === mark), "one signal for all of it");
+    // No numbers: nothing is asked.
+    const idle = remover();
+    for (const numbers of [[], null, undefined]) {
+      const empty = await upload.removeAlbumPhotos({ service: idle, album: album(50), numbers, remove: async () => {} });
+      a.equal(JSON.stringify([empty.removed, empty.left, empty.problem, idle.calls.removePhotos.length]), JSON.stringify([[], [], "", 0]));
+    }
+  });
 }

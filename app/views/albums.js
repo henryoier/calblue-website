@@ -25,8 +25,9 @@ const FIELD_PROBLEMS = {
   title: "Give the album a title of up to 120 characters.",
   day: "Choose the day: from 1990, and not after tomorrow.",
   competition: "The competition can be up to 120 characters.",
+  credit: "The photo credit can be up to 120 characters.",
 };
-const FIELD_NAMES = { title: "title", day: "played_on", competition: "competition" };
+const FIELD_NAMES = { title: "title", day: "played_on", competition: "competition", credit: "credit" };
 // What is asked before a change that others see, or that cannot be undone.
 const QUESTIONS = {
   publish: { ask: "Publish this album? Everyone can then see it in the club's gallery.", verb: "Publish", working: "Publishing…",
@@ -124,6 +125,7 @@ export function albumsPanel(host, { service, say = () => {}, context = {}, media
           ? html` <span class="app-albums-competition" translate="no" data-album-competition>${album.competition}</span>` : null}</p>
         <p><span class="app-albums-state" data-album-status>${album.published ? "Published" : "Draft"}</span>
           <span data-album-count>${albumCountText(album.photos)}</span></p>
+        ${album.credit ? html`<p class="app-muted" data-album-credit><span>Photos by</span> <span translate="no">${album.credit}</span></p>` : null}
         <p><a href="#/photos/${album.id}" data-album-open>Open album</a></p>
         ${actions(album)}
       </div>
@@ -146,6 +148,10 @@ export function albumsPanel(host, { service, say = () => {}, context = {}, media
         <div class="app-sessions-field"><label for="album-competition">Competition (optional)</label>
           <input id="album-competition" name="competition" type="text" autocomplete="off" maxlength="${GALLERY_LIMITS.competition}"
             value="${album ? album.competition : ""}"></div>
+        <div class="app-sessions-field"><label for="album-credit">Photo credit (optional)</label>
+          <p id="album-credit-help" class="app-muted">Who took the photos. Leave it empty to name whoever uploads them.</p>
+          <input id="album-credit" name="credit" type="text" autocomplete="off" maxlength="${GALLERY_LIMITS.credit}"
+            aria-describedby="album-credit-help" value="${album ? album.creditWritten : ""}"></div>
         <p class="app-muted" data-album-form-note>${album ? "The album's address stays as it is."
           : "The album starts as a draft: only you and the admins see it until you publish it."}</p>
         <div class="app-pickup-actions">
@@ -263,7 +269,7 @@ export function albumsPanel(host, { service, say = () => {}, context = {}, media
     if (busy || !current() || !available || !form || !event.target.matches("[data-album-form]")) return;
     const fields = event.target.elements;
     const typed = { title: fields.namedItem("title").value, played_on: fields.namedItem("played_on").value,
-      competition: fields.namedItem("competition").value };
+      competition: fields.namedItem("competition").value, credit: fields.namedItem("credit").value };
     for (const name of Object.values(FIELD_NAMES)) fields.namedItem(name).removeAttribute("aria-invalid");
     const ready = galleryDetails(typed, today());
     if (!ready.details) {

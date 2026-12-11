@@ -181,7 +181,8 @@ CONTRACT_FUNCTIONS = ("list_sessions", "session_detail", "sign_up_for_session", 
                       "photographer_status", "request_photographer", "list_photographers", "set_photographer",
                       "decline_photographer_request",
                       "list_gallery_albums_to_manage", "save_gallery_album", "set_gallery_album_published", "delete_gallery_album",
-                      "list_gallery_photos", "reserve_gallery_photos", "confirm_gallery_photos")
+                      "list_gallery_photos", "reserve_gallery_photos", "confirm_gallery_photos",
+                      "remove_gallery_photos", "forget_gallery_photos")
 CONTRACT_SIGNATURES = (
     "select replace(coalesce(json_object_agg(p.proname, coalesce(to_json(p.proargnames[1:p.pronargs]), '[]'::json)), "
     "'{}'::json)::text, E'\\n', '') from pg_catalog.pg_proc p join pg_catalog.pg_namespace n on n.oid = p.pronamespace "
@@ -222,6 +223,7 @@ def contract_calls(today):
                                  f"{one_line('row_to_json(written)')} from written")
     player = lambda number: race_id(1000 + number)
     album, album_changed = contract_album(today)
+    album_credited = {**album_changed, "credit": CONTRACT_CREDIT}
     # The caller's own album, read from the list a photographer may read: no API role reads the table.
     own_album = ("(select listed.album from jsonb_array_elements(public.list_gallery_albums_to_manage() -> 'albums') listed(album) "
                  "where listed.album ->> 'mine' = 'true') own")
@@ -376,6 +378,15 @@ def contract_calls(today):
         ("gallery.reserve", 33, [], answer(f"public.reserve_gallery_photos({tiger}, '[{{\"full\": 4567890, \"thumb\": 98765}}]'::jsonb)")),
         ("gallery.confirm", 33, [], answer(f"public.confirm_gallery_photos({tiger}, array[136], array[]::integer[])")),
         ("gallery.photos.after", 33, [], answer(f"public.list_gallery_photos({tiger})")),
+        # Removing a photo, and the photo credit (migration 0021). Pat removes the photo they put in, reads the
+        # photos again (it is hidden, and named as a removal to finish), and finishes. Then Pat writes the credit
+        # of their own draft by hand. Nothing is sent to the bucket.
+        ("gallery.removePhotos", 33, [], answer(f"public.remove_gallery_photos({tiger}, array[136])")),
+        ("gallery.photos.removing", 33, [], answer(f"public.list_gallery_photos({tiger})")),
+        ("gallery.forgetPhotos", 33, [], answer(f"public.forget_gallery_photos({tiger}, array[136])")),
+        ("gallery.save.credit", 33, [], f"select '{CONTRACT_MARK}' || replace(public.save_gallery_album((own.album ->> 'id')::uuid, "
+                                        f"(own.album ->> 'updated_at')::timestamptz, '{json.dumps(album_credited)}'::jsonb)::text, E'\\n', '') "
+                                        f"from {own_album}"),
         ("gallery.delete", 33, [], f"select '{CONTRACT_MARK}' || replace(to_json(public.delete_gallery_album((own.album ->> 'id')::uuid, "
                                    f"(own.album ->> 'updated_at')::timestamptz))::text, E'\\n', '') from {own_album}"),
         ("photographer.request.second", 36, [], answer("public.request_photographer(null)")),
@@ -387,6 +398,9 @@ def contract_calls(today):
         ("draft.save", 31, admin, rows(f"select * from public.save_pickup_game(null, null, '{draft}'::jsonb)")),
         ("draft.listed", 31, admin, rows("select * from public.list_managed_sessions(0)")),
     ]
+
+
+CONTRACT_CREDIT = "Contract Studio"   # the credit the contract writes on its album by hand
 
 
 def contract_album(today):
@@ -406,6 +420,7 @@ def contract_facts(today):
             "admin_account": race_id(31), "sam_account": race_id(32), "pat_account": race_id(33), "pat_chinese": "帕特",
             "kim_account": race_id(36),
             "album_details": album, "album_changed": album_changed, "album_slug": album["played_on"] + "-contract-album",
+            "album_credited": {**album_changed, "credit": CONTRACT_CREDIT},
             "open": CONTRACT_OPEN, "played": CONTRACT_PLAYED, "cancelled": CONTRACT_CANCELLED,
             "sam": player(32), "pat": player(33), "lee": player(34), "guest": player(35),
             "from": str(today - datetime.timedelta(days=40)), "to": str(today + datetime.timedelta(days=40))}

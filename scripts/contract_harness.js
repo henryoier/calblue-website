@@ -427,6 +427,7 @@ const { open, played, cancelled, sam, pat, lee, guest, from, to, teams, black, w
   await accepted("gallery.list", albumsList, {
     "the nineteen albums of before: published, not the caller's to change, each with photos and a cover": (albums) => albums.length === 19
       && albums.every((album) => album.legacy && album.published && !album.mine && !album.canEdit && album.photos > 0 && album.cover !== null),
+    "none of them has a photo credit": (albums) => albums.every((album) => album.credit === "" && album.creditWritten === ""),
     "the latest first": (albums) => albums.every((album, index) => index === 0 || albums[index - 1].playedOn >= album.playedOn),
     "1,951 photos in all": (albums) => albums.reduce((sum, album) => sum + album.photos, 0) === 1951,
     "a cover has its place in the bucket, and a day can be shown": (albums) => /^gallery\/[a-z0-9-]+\/thumb\/\d{3}\.jpg$/.test(
@@ -457,6 +458,8 @@ const { open, played, cancelled, sam, pat, lee, guest, from, to, teams, black, w
     "its 135 photos by number, none of them the caller's own, nothing unfinished, and uploading is set up": (read) => read.photos.length === 135
       && read.photos.every((photo, index) => photo.number === index + 1 && photo.mine === false) && read.unfinished.length === 0 && read.uploading === true
       && read.album.photos === 135 && read.album.cover === 127,
+    "a photographer may remove none of the photos of before, and no removal waits": (read) => read.photos.every((photo) => photo.removable === false)
+      && read.removing.length === 0,
   });
   await accepted("gallery.reserve", (data) => galleryFor("reserve_gallery_photos", data).reserve(tiger, [{ full: 4567890, thumb: 98765 }]), {
     "the next number after the album's last, with a link for each of its two copies, good for fifteen minutes": (given) => given.photos.length === 1
@@ -475,6 +478,31 @@ const { open, played, cancelled, sam, pat, lee, guest, from, to, teams, black, w
   await accepted("gallery.photos.after", (data) => galleryFor("list_gallery_photos", data).photos(tiger), {
     "the new photo is listed last, as the caller's own": (read) => read.photos.length === 136 && read.photos[135].number === 136
       && read.photos[135].mine === true && read.photos[134].mine === false,
+    "and it is the one photo the caller may remove": (read) => read.photos.filter((photo) => photo.removable).map((photo) => photo.number).join(",") === "136",
+  });
+  // Removing a photo, and the photo credit (migration 0021).
+  await accepted("gallery.removePhotos", (data) => galleryFor("remove_gallery_photos", data).removePhotos(tiger, [136]), {
+    "the photo is hidden at once, and each of its two files has a link, good for fifteen minutes": (given) => given.photos.length === 1
+      && given.photos[0].number === 136 && given.seconds === 900 && given.album.photos === 135 && given.album.cover === 127
+      && given.photos[0].full.startsWith("https://contract-store.example.invalid/contract-bucket/gallery/tiger/full/136.jpg?X-Amz-Algorithm=AWS4-HMAC-SHA256"
+        + "&X-Amz-Credential=CONTRACTACCESSKEY01%2F")
+      && given.photos[0].thumb.startsWith("https://contract-store.example.invalid/contract-bucket/gallery/tiger/thumb/136.jpg?"),
+    "a link that deletes signs the address alone, and does not hold the key": (given) => [given.photos[0].full, given.photos[0].thumb].every((link) =>
+      /&X-Amz-Expires=900&X-Amz-SignedHeaders=host&X-Amz-Signature=[0-9a-f]{64}$/.test(link)
+      && !link.includes("contract/secret") && !link.includes("contract%2Fsecret") && !link.includes("tests/only")),
+  });
+  await accepted("gallery.photos.removing", (data) => galleryFor("list_gallery_photos", data).photos(tiger), {
+    "the photo is no longer listed, and is named as a removal the caller may finish": (read) => read.photos.length === 135
+      && read.removing.join(",") === "136" && read.photos.every((photo) => photo.removable === false) && read.album.photos === 135,
+  });
+  await accepted("gallery.forgetPhotos", (data) => galleryFor("forget_gallery_photos", data).forgetPhotos(tiger, [136]), {
+    "the album is as it was before the photo": (album) => tiger !== null && album.id === tiger.id && album.photos === 135 && album.cover === 127
+      && album.credit === "",
+  });
+  await accepted("gallery.save.credit", (data) => galleryFor("save_gallery_album", data).save(albumSaved, FACTS.album_credited), {
+    "the credit that was written is the album's credit": (album) => albumSaved !== null && album.id === albumSaved.id
+      && album.credit === FACTS.album_credited.credit && album.creditWritten === FACTS.album_credited.credit
+      && album.title === FACTS.album_changed.title,
   });
   await accepted("gallery.delete", (data) => galleryFor("delete_gallery_album", data).remove(albumSaved), {
     "the album that is gone is the one that was asked": (gone) => albumSaved !== null && gone === albumSaved.id,

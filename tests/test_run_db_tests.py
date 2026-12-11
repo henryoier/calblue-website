@@ -385,11 +385,11 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(code, 0, text)
         self.assertEqual(scratch.log[:5], ["apply 0001_core.sql", "apply 0002_money.sql", "apply 0003_rls.sql",
                                            "apply 0004_player_verification.sql", "contract fixtures"])
-        self.assertEqual(scratch.log[5:], ["contract call"] * 90)
-        self.assertIn("ok    90 calls answered by the database, as signed out, a member, a parent and an admin", text)
-        self.assertIn("ok    89 answers accepted and read correctly by the code the screens use, "
+        self.assertEqual(scratch.log[5:], ["contract call"] * 94)
+        self.assertIn("ok    94 calls answered by the database, as signed out, a member, a parent and an admin", text)
+        self.assertIn("ok    93 answers accepted and read correctly by the code the screens use, "
                       "each call sent with the parameter names the database function has", text)
-        self.assertIn("run_db_tests: ok — contract: 4 migrations applied; 90 database answers, "
+        self.assertIn("run_db_tests: ok — contract: 4 migrations applied; 94 database answers, "
                       "each accepted by the screens' own code", text)
 
     def test_contract_can_save_the_answers_it_was_given(self):
@@ -400,7 +400,7 @@ class RunnerTests(unittest.TestCase):
                      "--node", str(scratch.node), "--save", str(saved)], out=out)
         self.assertEqual(code, 0, out.getvalue())
         written = json.loads(saved.read_text(encoding="utf-8"))
-        self.assertEqual(len(written["samples"]), 90)
+        self.assertEqual(len(written["samples"]), 94)
         self.assertEqual(written["samples"]["list.signed_out"], {"answered": True})
         self.assertEqual(written["facts"]["today"], "2026-12-01")
         self.assertEqual(written["facts"]["open"], race_id(3001))
@@ -422,7 +422,7 @@ class RunnerTests(unittest.TestCase):
     def test_contract_fails_when_the_screens_refuse_or_misread_an_answer(self):
         code, text = self.scratch("contract screen refuses", "contract misread").run("contract")
         self.assertEqual(code, 1)
-        self.assertIn("2 of 89 database answers are not what the screens accept", text)
+        self.assertIn("2 of 93 database answers are not what the screens accept", text)
         self.assertIn("    list.signed_out: the screen code refused the answer (load_failed)", text)
         self.assertIn("    detail.signed_out: read wrongly: no names for a signed-out visitor", text)
 
@@ -469,8 +469,8 @@ class RunnerTests(unittest.TestCase):
         for call in (signed_out, admin):
             self.assertTrue(call.startswith("begin; ") and call.endswith(" commit;"), call)
         calls = contract_calls(datetime.date(2026, 12, 1))
-        self.assertEqual(len(calls), 90)
-        self.assertEqual(len({name for name, *_ in calls}), 90)
+        self.assertEqual(len(calls), 94)
+        self.assertEqual(len({name for name, *_ in calls}), 94)
         for name, account, roles, statement in calls:
             self.assertEqual(statement.count(f"'{CONTRACT_MARK}' ||"), 1, name)
             # One line per answer: raw line breaks are removed from the JSON text.
@@ -499,7 +499,8 @@ class RunnerTests(unittest.TestCase):
                                          "decline_photographer_request"})
         gallery = set(re.findall(r'call\("([a-z_]+)"', (ROOT / "app/js/gallery.js").read_text(encoding="utf-8")))
         self.assertEqual(gallery, {"list_gallery_albums_to_manage", "save_gallery_album", "set_gallery_album_published", "delete_gallery_album",
-                                   "list_gallery_photos", "reserve_gallery_photos", "confirm_gallery_photos"})
+                                   "list_gallery_photos", "reserve_gallery_photos", "confirm_gallery_photos",
+                                   "remove_gallery_photos", "forget_gallery_photos"})
         for name in sorted(called | managing | league | presets | photographers | gallery):
             self.assertIn(f"public.{name}(", statements, name)
         self.assertEqual(set(CONTRACT_FUNCTIONS), called | managing | league | presets | photographers | gallery)

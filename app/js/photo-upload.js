@@ -1,4 +1,4 @@
-// Uploading photos to an album: the queue behind the album's page.
+// Uploading photos to an album, and removing them: the queue behind the album's page.
 //
 // A chosen file is made ready in the browser (js/photo-files.js), the database gives it a number
 // and two links (migration 0020), the browser puts its small copy and its full-size copy to the
@@ -39,6 +39,61 @@ export function uploadPut(url, blob, { onProgress, signal } = {}) {
     if (signal) signal.addEventListener("abort", () => request.abort(), { once: true });
     request.send(blob);
   });
+}
+
+/**
+ * Delete one file of the bucket through its link. Resolves when the bucket says it is gone (it
+ * says so too when the file was not there). Fails with link_refused, upload_failed or stopped.
+ */
+export function uploadDelete(url, { signal } = {}) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) { reject(uploadError("stopped")); return; }
+    const request = new XMLHttpRequest();
+    request.open("DELETE", url);
+    request.onload = () => {
+      if (request.status >= 200 && request.status < 300) resolve();
+      else reject(uploadError(request.status === 403 || request.status === 400 ? "link_refused" : "upload_failed"));
+    };
+    request.onerror = () => reject(uploadError("upload_failed"));
+    request.onabort = () => reject(uploadError("stopped"));
+    if (signal) signal.addEventListener("abort", () => request.abort(), { once: true });
+    request.send();
+  });
+}
+
+/**
+ * Remove photos of an album, twenty at a time: the database hides them and gives links, their
+ * files are deleted through the links, and the database then forgets their rows. Answers
+ * { album, removed, left, problem }: the album as it is afterwards, the numbers that are gone,
+ * the numbers that are hidden with files still to delete, and "" or the code that stopped it
+ * (the album service's: last_photo, access_denied, conflict, not_set_up, unconfirmed, ...).
+ * It never throws: what was removed before a refusal stays removed.
+ */
+export async function removeAlbumPhotos({ service, album, numbers, remove = uploadDelete, signal } = {}) {
+  let current = album;
+  const removed = [];
+  const left = [];
+  const wanted = [...new Set(numbers || [])].sort((first, second) => first - second);
+  const code = (error) => (typeof error?.code === "string" ? error.code : "unconfirmed");
+  for (let start = 0; start < wanted.length; start += 20) {
+    let given;
+    try { given = await service.removePhotos(current, wanted.slice(start, start + 20), { signal }); }
+    catch (error) { return { album: current, removed, left, problem: code(error) }; }
+    current = given.album;
+    const gone = [];
+    await Promise.all(given.photos.map(async (photo) => {
+      // The small copy first: it is what the pages show.
+      try { await remove(photo.thumb, { signal }); await remove(photo.full, { signal }); gone.push(photo.number); }
+      catch { left.push(photo.number); }
+    }));
+    gone.sort((first, second) => first - second);
+    if (gone.length) {
+      try { current = await service.forgetPhotos(current, gone, { signal }); removed.push(...gone); }
+      catch (error) { left.push(...gone); left.sort((first, second) => first - second); return { album: current, removed, left, problem: code(error) }; }
+    }
+  }
+  left.sort((first, second) => first - second);
+  return { album: current, removed, left, problem: "" };
 }
 
 /**
