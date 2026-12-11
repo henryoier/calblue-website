@@ -130,6 +130,7 @@ FEATURES = {
     "removal": _has("app/js/photo-upload.js", "export async function removeAlbumPhotos"),   # photos are removed, a cover chosen, a credit written
     "public_albums": _has("gallery-albums.js"),                                    # the public gallery reads the albums photographers added
     "static_albums": _has("scripts/build_gallery_albums.py"),                      # the deploy builds a page for each such album
+    "photos_on": _has("app/config.js", "export const PHOTOGRAPHERS_ENABLED = true;"),   # the tree ships the photographers' pages switched on
 }
 # The words of the list's link for someone with no name yet, in Chinese.
 GO_ZH = "报名" if FEATURES["sessions_first"] else "填上你的名字"
@@ -1988,9 +1989,12 @@ def organiser(c):
         if FEATURES["manage_one"]:
             places = b.js("return [...document.querySelectorAll('[data-manage-links] a')].map((a) => a.textContent.trim())")
             r.note("Manage opens on: " + (b.text("#app h1") or "") + " · its links for an admin: " + " · ".join(places))
-            r.check((b.text("#app h1") or "").strip() == "Manage sessions" and places == ["Attendance", "Fees", "Admins"],
-                    "Manage does not open on the sessions with links to Attendance, Fees and Admins")
-            r.check(b.js("return document.querySelectorAll('#app-nav .app-nav-list a[href^=\"#/\"]').length") == 3, "the menu does not have 3 entries")
+            # With the photographers' pages on, an admin also has Photographers among the links and Photos in the menu.
+            links = ["Attendance", "Fees", "Admins"] + (["Photographers"] if FEATURES["photos_on"] else [])
+            entries = 4 if FEATURES["photos_on"] else 3
+            r.check((b.text("#app h1") or "").strip() == "Manage sessions" and places == links,
+                    "Manage does not open on the sessions with links to " + ", ".join(links))
+            r.check(b.js("return document.querySelectorAll('#app-nav .app-nav-list a[href^=\"#/\"]').length") == entries, f"the menu does not have {entries} entries")
         elif FEATURES["manage_menu"]:
             places = b.js("return [...document.querySelectorAll('[data-manage] .app-manage-list li')].map((li) => li.innerText.replace(/\\s+/g, ' ').trim())")
             r.note("the Manage page: " + " / ".join(places))
@@ -4349,6 +4353,8 @@ def league(c):
                                " + (a.getAttribute('aria-current') ? '=' + a.getAttribute('aria-current') : ''))")
                 r.note("on the Admins page the menu reads: " + " · ".join(menu))
                 wanted = (["活动", "我的资料", "管理=true"] if FEATURES["slim_top"] else ["首页", "活动", "我的资料", "管理=true"])
+                if FEATURES["photos_on"]:
+                    wanted.insert(len(wanted) - 1, "照片")   # an admin does what photographers do
                 r.check(menu == wanted, "the Chinese menu is not " + " · ".join(wanted) + ", with 管理 marked for the Admins page")
                 boss.click('#app-nav a[href="#/manage"]')
                 if FEATURES["manage_one"]:
@@ -4356,7 +4362,8 @@ def league(c):
                               20, "Manage sessions, with its links and its list")
                     places = boss.js("return [...document.querySelectorAll('[data-manage-links] a')].map((a) => a.textContent.trim())")
                     r.note("Manage in Chinese: " + (boss.text("#app h1") or "") + " · " + " · ".join(places))
-                    r.check(places == ["出勤", "费用", "管理员"] and (boss.text("#app h1") or "") == "管理活动", "Manage in Chinese does not open on 管理活动 with 出勤 · 费用 · 管理员")
+                    links_zh = ["出勤", "费用", "管理员"] + (["摄影师"] if FEATURES["photos_on"] else [])
+                    r.check(places == links_zh and (boss.text("#app h1") or "") == "管理活动", "Manage in Chinese does not open on 管理活动 with " + " · ".join(links_zh))
                 else:
                     boss.wait("return Boolean(document.querySelector('[data-manage]'))", 20, "the Manage page")
                     places = boss.js("return [...document.querySelectorAll('[data-manage] .app-manage-list li')].map((li) => li.innerText.replace(/\\s+/g, ' ').trim())")
