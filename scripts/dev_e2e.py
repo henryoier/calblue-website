@@ -6748,6 +6748,9 @@ def photographers_journey(c):
                         r.note(f"left alone, the page said after {time.time() - waited:.0f} s: " + card + "; photos on the page: " + str(m.js("return " + TILES_JS))
                                + "; " + m.js("return document.querySelector('[data-album-count]').textContent"))
                         r.check(card == "done: Import from Google Drive: done. Photos added: 3. / Not added: 3.", "the page should say what the import added and what it did not")
+                        bar = m.js(BAR_JS)
+                        r.note("and at the foot of the screen: " + bar[2:])
+                        r.check(bar == "S:Import from Google Drive: done. Photos added: 3.", "the page should say at the foot of the screen that the import it watched has ended")
                         notes = m.js("return [...document.querySelectorAll('[data-album-drive-notes] li')].map((li) => [...li.children].map((x) => x.textContent).join(' — ')).join('; ')")
                         r.note("not added, as the page lists them: " + notes)
                         r.check(sorted(notes.split("; ")) == sorted(["clip.MOV — not a photo", files[3]["name"] + " — not a photo", "Raw — a folder: what is inside a folder is not imported"]),
@@ -6791,7 +6794,7 @@ def photographers_journey(c):
                         code, _ = importer()
                         m.js("document.querySelector('[data-album-action=\"drive-refresh\"]')?.click()")
                         card = card_when("failed", 4, 30, "the page to say that the import failed")
-                        r.note("a folder that is not shared with everyone: " + card)
+                        r.note("a folder that is not shared with everyone: " + card + "; at the foot of the screen, as a problem: " + str(m.js(BAR_JS).startswith("E:Import from Google Drive: the folder could not be opened.")))
                         r.check(fine and code == 0 and card == "failed: Import from Google Drive: the folder could not be opened. In Google Drive, share it with “Anyone with the link”, then import again.",
                                 "the page should say that the folder could not be opened, and what to do in Drive")
                         m.js("document.querySelector('[data-album-add]').scrollIntoView({ block: 'start', behavior: 'instant' })")
