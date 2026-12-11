@@ -1,5 +1,5 @@
 // Runs after the app's own modules (app/js/sessions.js, fees.js, pickup.js, device.js, admins.js, drafts.js, league.js,
-// presets.js, photographers.js), with:
+// presets.js, photographers.js, gallery.js), with:
 //   SAMPLES     what the real database answered for each call, by name
 //   FACTS       the ids and dates the calls used
 //   SIGNATURES  the parameter names of each database function, read from the database
@@ -420,6 +420,39 @@ const { open, played, cancelled, sam, pat, lee, guest, from, to, teams, black, w
   await accepted("photographer.status.admin", standing, {
     "an admin may do what photographers do, without the role": (status) => status.admin === true && status.photographer === false
       && status.allowed === true,
+  });
+  // The gallery's albums (migration 0019): the app's gallery service reads each answer.
+  const galleryFor = (name, data) => createGalleryService({ client: answering({ [name]: data }) });
+  const albumsList = (data) => galleryFor("list_gallery_albums_to_manage", data).list();
+  await accepted("gallery.list", albumsList, {
+    "the nineteen albums of before: published, not the caller's to change, each with photos and a cover": (albums) => albums.length === 19
+      && albums.every((album) => album.legacy && album.published && !album.mine && !album.canEdit && album.photos > 0 && album.cover !== null),
+    "the latest first": (albums) => albums.every((album, index) => index === 0 || albums[index - 1].playedOn >= album.playedOn),
+    "1,951 photos in all": (albums) => albums.reduce((sum, album) => sum + album.photos, 0) === 1951,
+    "a cover has its place in the bucket, and a day can be shown": (albums) => /^gallery\/[a-z0-9-]+\/thumb\/\d{3}\.jpg$/.test(
+      galleryPhotoPath(albums[0].slug, albums[0].cover)) && /^[A-Z][a-z]{2} \d{1,2}, \d{4}$/.test(galleryDayText(albums[0].playedOn)),
+  });
+  await accepted("gallery.create", (data) => galleryFor("save_gallery_album", data).create(FACTS.album_details), {
+    "a draft of the caller's own, without photos, in a folder named by its day and title": (album) => !album.published && album.mine
+      && album.canEdit && !album.legacy && album.photos === 0 && album.cover === null && album.slug === FACTS.album_slug,
+  });
+  const albumCreated = galleryCleanAlbum(SAMPLES["gallery.create"]);
+  await accepted("gallery.save", (data) => galleryFor("save_gallery_album", data).save(albumCreated, FACTS.album_changed), {
+    "the same album with its new details, in the same folder, with another version": (album) => albumCreated !== null
+      && album.id === albumCreated.id && album.slug === albumCreated.slug && album.title === FACTS.album_changed.title
+      && album.playedOn === FACTS.album_changed.played_on && album.competition === "" && album.updatedAt !== albumCreated.updatedAt,
+  });
+  const albumSaved = galleryCleanAlbum(SAMPLES["gallery.save"]);
+  await accepted("gallery.takedown", (data) => galleryFor("set_gallery_album_published", data).publish(albumSaved, false), {
+    "a draft that is asked to be taken down is answered as it is": (album) => albumSaved !== null && album.id === albumSaved.id
+      && album.published === false && album.updatedAt === albumSaved.updatedAt,
+  });
+  await accepted("gallery.list.mine", albumsList, {
+    "the draft is listed with the nineteen, as the caller's own": (albums) => albums.length === 20
+      && albums.filter((album) => album.mine && album.canEdit && !album.published && album.slug === FACTS.album_slug).length === 1,
+  });
+  await accepted("gallery.delete", (data) => galleryFor("delete_gallery_album", data).remove(albumSaved), {
+    "the album that is gone is the one that was asked": (gone) => albumSaved !== null && gone === albumSaved.id,
   });
   process.stdout.write(JSON.stringify(results));
 })().catch((error) => { process.stderr.write(String(error && error.stack ? error.stack : error)); process.exitCode = 1; });

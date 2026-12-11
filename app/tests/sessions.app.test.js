@@ -10,6 +10,7 @@ import { pickupTestService, pickupTestRow } from "./pickup.test.js";
 import { adminTestService } from "./admins.test.js";
 import { photoTestService } from "./photos.test.js";
 import { photographerTestService } from "./photographers.test.js";
+import { galleryTestAlbum, galleryTestService } from "./albums.test.js";
 import { draftTestService } from "./session-drafts.test.js";
 import { leagueTestService } from "./league-picker.test.js";
 import { presetTestService } from "./presets.test.js";
@@ -49,7 +50,7 @@ function sessionAppFixture({ hash = "#/sessions", session = sessionAppSession(),
   client = {}, enabled = true, peopleFactory = null, feeFactory = null, pickupFactory = null, preview = null,
   adminFactory = null, loadFixtures = null, identityFactory = null, leagueFactory = null, leagueLink = false,
   presetFactory = null, sessionPresets = false, shareTools = "shipped", sessionFinish = true, profileRequired = false,
-  accountLists = false, register = false, photographers = false, photographerFactory = null } = {}) {
+  accountLists = false, register = false, photographers = false, photographerFactory = null, galleryFactory = null } = {}) {
   const originalUrl = location.href; const originalTitle = document.title; const previousFocus = document.activeElement;
   history.replaceState(null, "", hash);
   const root = document.createElement("div");
@@ -72,6 +73,9 @@ function sessionAppFixture({ hash = "#/sessions", session = sessionAppSession(),
   if (preview) options.preview = preview;
   if (adminFactory) options.createAdmins = adminFactory;
   if (photographerFactory) options.createPhotographers = photographerFactory;
+  // The albums of the Photos page: an in-memory service without albums unless a test brings its own. No test asks for a picture.
+  options.createGallery = galleryFactory || (() => galleryTestService([]));
+  options.mediaBase = "";
   // Most of these tests run without the photographers' pages; "shipped" leaves the switch out,
   // which proves what app/config.js does on its own.
   if (photographers !== "shipped") options.photographers = photographers;
@@ -1110,4 +1114,33 @@ testAsync("[sessions app] switched on, the Photographers page is for admins only
     t.equal([...manage.main.querySelectorAll("[data-manage-links] a")].map((link) => `${link.textContent.trim()} ${link.getAttribute("href")}`).join("|"),
       "Attendance #/admin/attendance|Fees #/admin/fees|Admins #/admin/admins|Photographers #/admin/photographers");
   } finally { manage.dispose(); }
+});
+
+testAsync("[sessions app] switched on, the Photos page of a photographer holds the albums, asked for the account that opened it; a member's asks for none", async (t) => {
+  const built = [];
+  const galleryFactory = (scope) => { const service = galleryTestService([galleryTestAlbum(1)]); built.push({ scope, service }); return service; };
+  const photographer = sessionAppFixture({ hash: "#/photos", photographers: true, galleryFactory,
+    photographerFactory: () => photoTestService({ photographer: true, allowed: true }),
+    session: sessionAppSession({ authenticated: true, roles: ["photographer"] }) });
+  try {
+    await photographer.app.start(); await sessionTestSettle(); await sessionTestSettle();
+    t.equal(built.length, 1);
+    t.equal(typeof built[0].scope.client, "object");
+    t.equal(built[0].scope.isCurrent(), true);
+    t.equal(built[0].service.calls.list.length, 1);
+    t.equal(photographer.main.querySelectorAll("[data-albums] [data-album]").length, 1);
+    t.equal(photographer.main.querySelector("[data-albums] h4").textContent, "Invented Album 1");
+    t.equal(photographer.main.querySelector("img"), null, "no picture is asked for in a test");
+    // The service is bound to the account that opened the page.
+    photographer.session.set({ accountId: SESSION_APP_ACCOUNT_B });
+    t.equal(built[0].scope.isCurrent(), false, "another account is not served by this page's service");
+  } finally { photographer.dispose(); }
+  const member = sessionAppFixture({ hash: "#/photos", photographers: true, galleryFactory, photographerFactory: () => photoTestService({}),
+    session: sessionAppSession({ authenticated: true }) });
+  try {
+    await member.app.start(); await sessionTestSettle(); await sessionTestSettle();
+    t.equal(member.main.querySelector("[data-photos-state]").dataset.photosState, "none");
+    t.equal(member.main.querySelector("[data-albums]"), null);
+    t.equal(built[built.length - 1].service.calls.list.length, 0, "nothing is asked about albums for a member");
+  } finally { member.dispose(); }
 });

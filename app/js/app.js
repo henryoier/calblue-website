@@ -10,9 +10,10 @@ import { createFeeService } from "./fees.js";
 import { sessionDeviceFromPage } from "./device.js";
 import { createAdminService } from "./admins.js";
 import { createPhotographerService } from "./photographers.js";
+import { createGalleryService } from "./gallery.js";
 import { draftLoadFixtures } from "./drafts.js";
 import { createLeagueService } from "./league.js";
-import { ACCOUNT_LISTS_ENABLED, FIXTURE_SOURCES, LEAGUE_LINK_ENABLED, LEAGUE_SOURCE, PASSWORD_SIGN_IN_ENABLED, PHOTOGRAPHERS_ENABLED,
+import { ACCOUNT_LISTS_ENABLED, FIXTURE_SOURCES, LEAGUE_LINK_ENABLED, LEAGUE_SOURCE, MEDIA_BASE_URL, PASSWORD_SIGN_IN_ENABLED, PHOTOGRAPHERS_ENABLED,
   PROFILE_REQUIRED_ENABLED, SESSIONS_ENABLED,
   SESSION_FINISH_ENABLED, SESSION_PRESETS_ENABLED, SIGN_IN_CODE_ENABLED } from "../config.js";
 import { createPresetService } from "./presets.js";
@@ -48,6 +49,7 @@ export function createApp({ root = document, session = defaultSession, loadClien
   sessionPresets = SESSION_PRESETS_ENABLED, createPresets = createPresetService, sessionFinish = SESSION_FINISH_ENABLED,
   profileRequired = PROFILE_REQUIRED_ENABLED, accountLists = ACCOUNT_LISTS_ENABLED,
   photographers = PHOTOGRAPHERS_ENABLED, createPhotographers = createPhotographerService,
+  createGallery = createGalleryService, mediaBase = MEDIA_BASE_URL,
   shareTools = () => shareToolsFromPage(globalThis, { poster: sessionPoster }) } = {}) {
   // The session screens are shown when they are switched on for everyone, or when this browser
   // asked to preview them (js/preview.js). Either way the database decides what an account may do.
@@ -272,8 +274,10 @@ export function createApp({ root = document, session = defaultSession, loadClien
     const photoContext = { ...context, isCurrent: () => context.isCurrent() && client === photoClient
       && session.isAuthenticated() && session.getSession()?.user?.id === accountId };
     let service = null;
+    let gallery = null;
     if (photoClient) { try { service = createPhotographers({ client: photoClient, isCurrent: photoContext.isCurrent }); } catch { service = null; } }
-    return photosView(mainEl, { service, context: photoContext });
+    if (photoClient) { try { gallery = createGallery({ client: photoClient, isCurrent: photoContext.isCurrent }); } catch { gallery = null; } }
+    return photosView(mainEl, { service, gallery, mediaBase, context: photoContext });
   }
   // Attendance works out what each player owes: the fee list gives it the prices to start from.
   const renderAttendance = (_params, _query, context) => sessionAdminScreen(attendanceView, createSessions, context,

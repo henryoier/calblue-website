@@ -58,6 +58,9 @@ export const ACCOUNT_LISTS_ENABLED = true;
 // and uploading photos are being built, and until then the pages would offer a role that does
 // nothing. The database has the role and its functions either way.
 export const PHOTOGRAPHERS_ENABLED = false;
+// Where the gallery's photos are served from: the club's media bucket, as the public site reads
+// it (media-config.js). The Photos page draws an album's cover from here.
+export const MEDIA_BASE_URL = "https://pub-b8191960f89b4ae5905ae36de27a508e.r2.dev";
 // Sign-in with a password, and creating an account with one. On since the try-out of December
 // 2026. The project must confirm new addresses ("Confirm email" on) and send its emails through
 // a mail service that delivers: app/sign-in.md, "Sign-in with a password".

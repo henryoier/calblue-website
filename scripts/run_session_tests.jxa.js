@@ -117,6 +117,9 @@ function run(argv) {
   evaluate(source("app/js/photographers.js"));
   evaluate(source("app/tests/photographers.logic.js"));
   evaluate(`photographerLogicTests({ PHOTOGRAPHER_LIMITS, createPhotographerService, photographerCleanPerson, photographerCleanStatus, photographerDayText, photographerNote, photographerShownName }, { testAsync });`);
+  evaluate(source("app/js/gallery.js"));
+  evaluate(source("app/tests/gallery.logic.js"));
+  evaluate(`galleryLogicTests({ GALLERY_LIMITS, createGalleryService, galleryCleanAlbum, galleryDay, galleryDayText, galleryDetails, galleryPhotoPath, galleryToday }, { testAsync });`);
   evaluate(source("app/js/fees.js"));
   evaluate(source("app/tests/fees.logic.js"));
   evaluate(source("app/tests/fees.data.test.js"));

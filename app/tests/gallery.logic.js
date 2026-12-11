@@ -1,0 +1,260 @@
+// The gallery's albums: what the app accepts from the database, and what it sends. Invented
+// albums. Shared by the browser page and the command line. No network or database call is made.
+export function galleryLogicTests(gallery, t) {
+  const id = (number) => `c0490000-0000-4000-8000-${String(number).padStart(12, "0")}`;
+  const version = "2026-12-11T02:55:05.651337+00:00";
+  const later = "2026-12-11T02:56:10.000001+00:00";
+  const album = (number, values = {}) => ({ id: id(number), slug: `2026-12-05-invented-album-${number}`, title: `Invented Album ${number}`,
+    competition: "Invented Cup", played_on: "2026-12-05", legacy: false, photos: 0, cover: null, published: false, mine: true,
+    can_edit: true, updated_at: version, ...values });
+  const result = (data) => ({ data, error: null });
+  const failure = (code, message = "") => ({ data: null, error: { code, message } });
+  const client = (answers) => {
+    const calls = [];
+    return { calls, rpc(name, parameters) { calls.push([name, parameters]); return Promise.resolve(answers[name]()); } };
+  };
+  const made = (double, values = {}) => gallery.createGalleryService({ client: double, ...values });
+  const offline = { rpc() { throw new Error("offline"); } };
+  const details = (values = {}) => ({ title: "Invented Album 1", played_on: "2026-12-05", competition: "Invented Cup", ...values });
+  async function rejects(promise, code, a, label = "") {
+    let caught = null;
+    try { await promise; } catch (error) { caught = error; }
+    a.equal(caught?.code, code, label);
+  }
+
+  t.testAsync("[gallery] a day is a day of the calendar, from 1990 on", async (a) => {
+    for (const day of ["2026-12-06", "2024-02-29", "1990-01-01", "1996-05-04", "2026-01-31", "2099-12-31"]) a.equal(gallery.galleryDay(day), day, day);
+    for (const bad of ["2026-02-29", "2026-02-30", "2026-04-31", "2026-13-01", "2026-00-10", "2026-12-00", "1989-12-31", "2100-01-01", "2026-12-6",
+      "26-12-06", " 2026-12-06", "2026-12-06T00:00:00Z", "", null, undefined, 20261206, {}, ["2026-12-06"]]) {
+      a.equal(gallery.galleryDay(bad), null, JSON.stringify(bad));
+    }
+    a.equal(gallery.GALLERY_LIMITS.firstYear, 1990);
+  });
+
+  t.testAsync("[gallery] today, and a day as it is shown, follow the club's calendar", async (a) => {
+    a.equal(gallery.galleryToday(Date.parse("2026-12-11T03:30:00Z")), "2026-12-10", "half past seven in the evening in California");
+    a.equal(gallery.galleryToday(Date.parse("2026-07-01T06:59:00Z")), "2026-06-30");
+    a.equal(gallery.galleryToday(Date.parse("2027-01-01T08:00:00Z")), "2027-01-01");
+    a.equal(gallery.galleryDayText("2026-12-06"), "Dec 6, 2026");
+    a.equal(gallery.galleryDayText("1996-05-04"), "May 4, 1996");
+    a.equal(gallery.galleryDayText("2026-01-01"), "Jan 1, 2026", "the first of a month stays in that month");
+    for (const bad of [null, undefined, "", "yesterday", "2026-02-30", 5, {}]) a.equal(gallery.galleryDayText(bad), "", JSON.stringify(bad));
+  });
+
+  t.testAsync("[gallery] an album's details are made ready as the database keeps them", async (a) => {
+    const ready = (source, today = "2026-12-10") => gallery.galleryDetails(source, today);
+    a.equal(JSON.stringify(ready({ title: "  Invented  Album\n1 ", played_on: "2026-12-05", competition: " Invented\tCup " })),
+      JSON.stringify({ details: { title: "Invented Album 1", played_on: "2026-12-05", competition: "Invented Cup" } }));
+    for (const none of ["", "   ", null, undefined]) {
+      a.equal(ready(details({ competition: none })).details.competition, null, "no competition: " + JSON.stringify(none));
+    }
+    a.equal(ready(details({ title: "x".repeat(120) })).details.title.length, 120);
+    a.equal(ready(details({ title: "周六友谊赛" })).details.title, "周六友谊赛");
+    for (const bad of ["", "   ", "x".repeat(121), "bell\u0007", null, undefined, 7, ["Invented"]]) {
+      a.equal(ready(details({ title: bad })).problem, "title", JSON.stringify(bad));
+    }
+    // The day: one of the calendar, from 1990 on, and not after tomorrow on the club's calendar.
+    a.equal(ready(details({ played_on: "2026-12-11" })).details.played_on, "2026-12-11", "tomorrow is allowed");
+    a.equal(ready(details({ played_on: "2027-01-01" }), "2026-12-31").details.played_on, "2027-01-01", "tomorrow, over the end of a year");
+    a.equal(ready(details({ played_on: "1996-05-04" })).details.played_on, "1996-05-04");
+    for (const bad of ["2026-12-12", "2027-01-01", "2026-02-30", "1989-12-31", "", null, undefined, "12/05/2026"]) {
+      a.equal(ready(details({ played_on: bad })).problem, "day", JSON.stringify(bad));
+    }
+    a.equal(ready(details(), "not a day").problem, "day", "without knowing today no day is accepted");
+    for (const bad of ["x".repeat(121), "bell\u0007", 5, ["Cup"]]) a.equal(ready(details({ competition: bad })).problem, "competition", JSON.stringify(bad));
+    // The first field that cannot be sent is named.
+    a.equal(ready({ title: "", played_on: "", competition: "x".repeat(121) }).problem, "title");
+    a.equal(ready(null).problem, "title");
+    a.equal(typeof gallery.galleryDetails(details({ played_on: "1996-05-04" })).details, "object", "today is read from the clock when it is not given");
+  });
+
+  t.testAsync("[gallery] a photo's place in the media bucket", async (a) => {
+    a.equal(gallery.galleryPhotoPath("tiger", 7), "gallery/tiger/thumb/007.jpg");
+    a.equal(gallery.galleryPhotoPath("tiger", 127, "full"), "gallery/tiger/full/127.jpg");
+    a.equal(gallery.galleryPhotoPath("2026-12-05-invented-album-1", 1000), "gallery/2026-12-05-invented-album-1/thumb/1000.jpg");
+    for (const [slug, number, kind] of [["Not A Slug", 1, "thumb"], ["tiger/..", 1, "thumb"], ["", 1, "thumb"], [null, 1, "thumb"], ["tiger", 0, "thumb"],
+      ["tiger", 1.5, "thumb"], ["tiger", "7", "thumb"], ["tiger", 10000, "thumb"], ["tiger", 1, "raw"], ["tiger", 1, ""]]) {
+      a.equal(gallery.galleryPhotoPath(slug, number, kind), "", JSON.stringify([slug, number, kind]));
+    }
+  });
+
+  t.testAsync("[gallery] an album is read strictly", async (a) => {
+    const clean = gallery.galleryCleanAlbum;
+    a.equal(JSON.stringify(clean(album(1))), JSON.stringify({ id: id(1), slug: "2026-12-05-invented-album-1", title: "Invented Album 1",
+      competition: "Invented Cup", playedOn: "2026-12-05", photos: 0, cover: null, legacy: false, published: false, mine: true, canEdit: true,
+      updatedAt: version }));
+    a.equal(clean(album(2, { competition: null })).competition, "", "no competition reads as an empty one");
+    const before = clean(album(3, { slug: "tiger", legacy: true, published: true, mine: false, can_edit: false, photos: 135, cover: 127 }));
+    a.equal([before.legacy, before.published, before.mine, before.canEdit, before.photos, before.cover].join("/"), "true/true/false/false/135/127");
+    a.equal(clean(album(4, { id: id(4).toUpperCase() })).id, id(4), "an id is kept in small letters");
+    a.equal(clean(album(5)).updatedAt, version, "the version is kept as the database wrote it, to the last digit");
+    const { can_edit: _left, ...withoutRight } = album(6);
+    for (const bad of [null, undefined, [], "album", withoutRight, album(7, { id: "seven" }), album(7, { slug: "Not A Slug" }), album(7, { slug: "x".repeat(81) }),
+      album(7, { title: "" }), album(7, { title: "x".repeat(121) }), album(7, { title: 7 }), album(7, { competition: "" }),
+      album(7, { competition: "x".repeat(121) }), album(7, { competition: 7 }), album(7, { played_on: "2026-02-30" }), album(7, { played_on: null }),
+      album(7, { legacy: "no" }), album(7, { published: 1 }), album(7, { mine: null }), album(7, { can_edit: "true" }), album(7, { photos: -1 }),
+      album(7, { photos: 1.5 }), album(7, { photos: "2" }), album(7, { photos: 10000 }), album(7, { photos: 2, cover: 0 }),
+      album(7, { photos: 2, cover: 1.5 }), album(7, { photos: 2, cover: "1" }), album(7, { photos: 0, cover: 3 }), album(7, { photos: 2, cover: null }),
+      album(7, { updated_at: "soon" }), album(7, { updated_at: null })]) {
+      a.equal(clean(bad), null, JSON.stringify(bad));
+    }
+  });
+
+  t.testAsync("[gallery service] the list: what it asks, what it accepts, what it refuses", async (a) => {
+    const rows = [album(1, { published: true, photos: 2, cover: 1 }), album(2), album(3, { slug: "tiger", legacy: true, published: true, mine: false,
+      can_edit: false, photos: 135, cover: 127 })];
+    const double = client({ list_gallery_albums_to_manage: () => result({ albums: rows }) });
+    const albums = await made(double).list();
+    a.equal(JSON.stringify(double.calls), JSON.stringify([["list_gallery_albums_to_manage", {}]]));
+    a.equal(albums.map((one) => one.slug).join("|"), "2026-12-05-invented-album-1|2026-12-05-invented-album-2|tiger", "in the database's order");
+    a.equal((await made(client({ list_gallery_albums_to_manage: () => result({ albums: [] }) })).list()).length, 0);
+    for (const [label, data] of [["not an object", [rows[0]]], ["no list", {}], ["a list that is not one", { albums: "none" }],
+      ["an album that is not one", { albums: [rows[0], { ...rows[1], photos: -1 }] }], ["the same album twice", { albums: [rows[0], rows[0]] }],
+      ["two albums in one folder", { albums: [rows[0], { ...rows[1], slug: rows[0].slug }] }], ["null", null]]) {
+      await rejects(made(client({ list_gallery_albums_to_manage: () => result(data) })).list(), "load_failed", a, label);
+    }
+    await rejects(made(client({ list_gallery_albums_to_manage: () => failure("42501", "gallery_forbidden") })).list(), "access_denied", a);
+    for (const error of [failure("P0001", "gallery_conflict"), failure("22023", "gallery_invalid"), failure("XX000"), { error: null }, undefined]) {
+      await rejects(made(client({ list_gallery_albums_to_manage: () => error })).list(), "load_failed", a, JSON.stringify(error));
+    }
+    await rejects(made(offline).list(), "load_failed", a);
+    let error;
+    try { gallery.createGalleryService({ client: {} }); } catch (caught) { error = caught; }
+    a.equal(error?.code, "load_failed");
+  });
+
+  t.testAsync("[gallery service] creating an album: what is sent, and what confirms it", async (a) => {
+    const double = client({ save_gallery_album: () => result(album(1)) });
+    const created = await made(double).create({ title: "  Invented  Album 1 ", played_on: "2026-12-05", competition: " Invented Cup " });
+    a.equal(JSON.stringify(double.calls), JSON.stringify([["save_gallery_album", { p_album: null, p_expected_updated_at: null,
+      p_details: { title: "Invented Album 1", played_on: "2026-12-05", competition: "Invented Cup" } }]]));
+    a.equal(created.id, id(1));
+    const bare = client({ save_gallery_album: () => result(album(1, { competition: null })) });
+    await made(bare).create(details({ competition: "" }));
+    a.equal(bare.calls[0][1].p_details.competition, null, "no competition is sent as none");
+    // Details that cannot be sent are refused before anything is asked.
+    const silent = client({ save_gallery_album: () => result(album(1)) });
+    for (const bad of [details({ title: "" }), details({ played_on: "2026-02-30" }), details({ played_on: "2099-01-01" }),
+      details({ competition: "x".repeat(121) }), null]) {
+      await rejects(made(silent).create(bad), "invalid", a, JSON.stringify(bad));
+    }
+    a.equal(silent.calls.length, 0);
+    // The answer must be that album: a draft of the caller's own, without photos, with the details sent.
+    for (const [label, answer] of [["published", album(1, { published: true, photos: 1, cover: 1 })], ["an album of before", album(1, { legacy: true })],
+      ["with a photo", album(1, { photos: 1, cover: 1 })], ["somebody else's", album(1, { mine: false })], ["not changeable", album(1, { can_edit: false })],
+      ["another title", album(1, { title: "Invented Album 9" })], ["another day", album(1, { played_on: "2026-12-04" })],
+      ["another competition", album(1, { competition: null })], ["not an album", { id: id(1) }], ["nothing", null]]) {
+      await rejects(made(client({ save_gallery_album: () => result(answer) })).create(details()), "unconfirmed", a, label);
+    }
+    for (const [error, code] of [[failure("42501", "gallery_forbidden"), "access_denied"], [failure("22023", "gallery_invalid"), "invalid"],
+      [failure("P0001", "gallery_limit"), "limit"], [failure("P0001", "something_else"), "unconfirmed"], [failure("XX000"), "unconfirmed"]]) {
+      await rejects(made(client({ save_gallery_album: () => error })).create(details()), code, a, JSON.stringify(error));
+    }
+    await rejects(made(offline).create(details()), "unconfirmed", a, "no answer to a change is not a failure that can be trusted");
+  });
+
+  t.testAsync("[gallery service] changing an album's details and its cover: sent with the version last read", async (a) => {
+    const held = gallery.galleryCleanAlbum(album(1, { photos: 3, cover: 1 }));
+    const answer = (values = {}) => result(album(1, { photos: 3, cover: 1, title: "Invented Album 8", played_on: "2026-12-06", updated_at: later, ...values }));
+    const change = { title: "Invented Album 8", played_on: "2026-12-06", competition: "Invented Cup" };
+    const double = client({ save_gallery_album: () => answer() });
+    const saved = await made(double).save(held, change);
+    a.equal(JSON.stringify(double.calls), JSON.stringify([["save_gallery_album", { p_album: id(1), p_expected_updated_at: version, p_details: change }]]),
+      "the version goes back as the database wrote it, and no cover is named");
+    a.equal([saved.title, saved.playedOn, saved.updatedAt].join("|"), "Invented Album 8|2026-12-06|" + later);
+    const covered = client({ save_gallery_album: () => answer({ cover: 3 }) });
+    a.equal((await made(covered).save(held, { ...change, cover: 3 })).cover, 3);
+    a.equal(covered.calls[0][1].p_details.cover, 3);
+    const cleared = client({ save_gallery_album: () => answer({ cover: 1 }) });
+    await made(cleared).save(held, { ...change, cover: null });
+    a.equal(cleared.calls[0][1].p_details.cover, null, "naming no cover asks for the first photo");
+    a.assert(Object.prototype.hasOwnProperty.call(cleared.calls[0][1].p_details, "cover"));
+    const silent = client({ save_gallery_album: () => answer() });
+    for (const [label, about, values] of [["a cover of zero", held, { ...change, cover: 0 }], ["a cover in letters", held, { ...change, cover: "3" }],
+      ["a cover between two photos", held, { ...change, cover: 1.5 }], ["no title", held, { ...change, title: "" }],
+      ["no album", null, change], ["an album without a version", { id: id(1) }, change], ["an album without an id", { updatedAt: version }, change]]) {
+      await rejects(made(silent).save(about, values), "invalid", a, label);
+    }
+    a.equal(silent.calls.length, 0);
+    for (const [label, wrong] of [["another album", result(album(2, { title: "Invented Album 8", played_on: "2026-12-06" }))],
+      ["another title", answer({ title: "Invented Album 1" })], ["another day", answer({ played_on: "2026-12-05" })],
+      ["another competition", answer({ competition: null })], ["not an album", result({ id: id(1) })]]) {
+      await rejects(made(client({ save_gallery_album: () => wrong })).save(held, change), "unconfirmed", a, label);
+    }
+    await rejects(made(client({ save_gallery_album: () => answer({ cover: 1 }) })).save(held, { ...change, cover: 3 }), "unconfirmed", a, "another cover");
+    for (const [error, code] of [[failure("P0001", "gallery_conflict"), "conflict"], [failure("42501", "gallery_forbidden"), "access_denied"],
+      [failure("22023", "gallery_invalid"), "invalid"], [failure("XX000"), "unconfirmed"]]) {
+      await rejects(made(client({ save_gallery_album: () => error })).save(held, change), code, a, JSON.stringify(error));
+    }
+  });
+
+  t.testAsync("[gallery service] publishing and taking down", async (a) => {
+    const held = gallery.galleryCleanAlbum(album(1, { photos: 2, cover: 1 }));
+    const double = client({ set_gallery_album_published: () => result(album(1, { photos: 2, cover: 1, published: true, updated_at: later })) });
+    const shown = await made(double).publish(held, true);
+    a.equal(JSON.stringify(double.calls), JSON.stringify([["set_gallery_album_published", { p_album: id(1), p_expected_updated_at: version, p_published: true }]]));
+    a.equal([shown.published, shown.updatedAt].join("|"), "true|" + later);
+    // Asked for the state it is in, the database answers the album unchanged: that confirms it too.
+    const same = client({ set_gallery_album_published: () => result(album(1, { photos: 2, cover: 1 })) });
+    a.equal((await made(same).publish(held, false)).updatedAt, version);
+    a.equal(same.calls[0][1].p_published, false);
+    const silent = client({ set_gallery_album_published: () => result(album(1)) });
+    for (const bad of ["yes", 1, null, undefined]) await rejects(made(silent).publish(held, bad), "invalid", a, JSON.stringify(bad));
+    await rejects(made(silent).publish({ id: id(1) }, true), "invalid", a);
+    a.equal(silent.calls.length, 0);
+    await rejects(made(client({ set_gallery_album_published: () => result(album(1, { photos: 2, cover: 1 })) })).publish(held, true), "unconfirmed", a,
+      "an answer that is not published does not confirm publishing");
+    await rejects(made(client({ set_gallery_album_published: () => result(album(2, { published: true, photos: 2, cover: 1 })) })).publish(held, true),
+      "unconfirmed", a, "another album");
+    for (const [error, code] of [[failure("P0001", "gallery_empty"), "empty"], [failure("P0001", "gallery_conflict"), "conflict"],
+      [failure("42501", "gallery_forbidden"), "access_denied"], [failure("22023", "gallery_invalid"), "invalid"]]) {
+      await rejects(made(client({ set_gallery_album_published: () => error })).publish(held, true), code, a, JSON.stringify(error));
+    }
+    await rejects(made(offline).publish(held, true), "unconfirmed", a);
+  });
+
+  t.testAsync("[gallery service] deleting an album without photos", async (a) => {
+    const held = gallery.galleryCleanAlbum(album(1));
+    const double = client({ delete_gallery_album: () => result(id(1)) });
+    a.equal(await made(double).remove(held), id(1));
+    a.equal(JSON.stringify(double.calls), JSON.stringify([["delete_gallery_album", { p_album: id(1), p_expected_updated_at: version }]]));
+    for (const wrong of [id(2), null, "", { id: id(1) }, true]) {
+      await rejects(made(client({ delete_gallery_album: () => result(wrong) })).remove(held), "unconfirmed", a, JSON.stringify(wrong));
+    }
+    for (const [error, code] of [[failure("P0001", "gallery_not_empty"), "not_empty"], [failure("P0001", "gallery_conflict"), "conflict"],
+      [failure("42501", "gallery_forbidden"), "access_denied"]]) {
+      await rejects(made(client({ delete_gallery_album: () => error })).remove(held), code, a, JSON.stringify(error));
+    }
+    const silent = client({ delete_gallery_album: () => result(id(1)) });
+    await rejects(made(silent).remove(null), "invalid", a);
+    await rejects(made(silent).remove({ id: "one", updatedAt: version }), "invalid", a);
+    a.equal(silent.calls.length, 0);
+  });
+
+  t.testAsync("[gallery service] one change at a time, and nothing for an account that is no longer the one signed in", async (a) => {
+    let release;
+    const waiting = new Promise((resolve) => { release = resolve; });
+    const calls = [];
+    const slow = { rpc(name) { calls.push(name); return waiting.then(() => result(album(1))); } };
+    const service = made(slow);
+    const first = service.create(details());
+    await rejects(service.create(details()), "busy", a);
+    await rejects(service.remove(gallery.galleryCleanAlbum(album(1))), "busy", a);
+    a.equal(calls.length, 1, "the second change is not sent");
+    release();
+    a.equal((await first).id, id(1));
+    a.equal((await service.create(details())).id, id(1), "after the answer the next change goes through");
+    // Another account, or a page that was left: nothing is asked.
+    const double = client({ list_gallery_albums_to_manage: () => result({ albums: [] }), save_gallery_album: () => result(album(1)) });
+    const stale = made(double, { isCurrent: () => false });
+    await rejects(stale.list(), "stale_request", a);
+    await rejects(stale.create(details()), "stale_request", a);
+    await rejects(made(double, { isCurrent: () => { throw new Error("gone"); } }).list(), "stale_request", a);
+    await rejects(made(double).list({ signal: { aborted: true } }), "stale_request", a);
+    a.equal(double.calls.length, 0);
+    // The account changes while a change is on its way: its answer is not trusted.
+    let current = true;
+    const leaving = { rpc() { current = false; return Promise.resolve(result(album(1))); } };
+    await rejects(made(leaving, { isCurrent: () => current }).create(details()), "unconfirmed", a);
+  });
+}

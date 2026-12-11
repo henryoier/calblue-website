@@ -700,6 +700,33 @@ body {
 .app-photos .app-sessions-field { flex: 1 1 100%; }
 .app-photos input { font: inherit; padding: 0.5rem 0.65rem; border: 1px solid #94a3b8; border-radius: 0.4rem; min-width: 0; max-width: 100%; background: #fff; }
 .app-photos label { font-weight: 700; }
+/* The albums on the Photos page: a heading with its button, a form, and one card for each album:
+   its cover on the left, its facts and its buttons beside it. */
+.app-albums { margin-top: 1.5rem; }
+.app-albums-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.5rem 1rem; }
+.app-albums-head h2 { margin: 0; }
+.app-albums h3 { margin: 1.25rem 0 0.5rem; }
+.app-albums-form { padding: 1rem; border: 1px solid #cbd5e1; border-radius: 0.5rem; background: #f8fafc; margin-top: 1rem; }
+.app-albums-form h3 { margin-top: 0; }
+.app-albums-form .app-sessions-field { margin-bottom: 0.75rem; }
+.app-albums-form .app-sessions-field p { margin: 0; }
+.app-albums-form input { width: 100%; box-sizing: border-box; }
+.app-albums-form input[type="date"] { width: auto; min-width: 11rem; }
+.app-albums-form input[aria-invalid="true"] { border-color: #b91c1c; outline: 2px solid #fecaca; }
+.app-albums-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.6rem; }
+.app-albums-row { display: flex; gap: 0.8rem; align-items: flex-start; min-width: 0; padding: 0.75rem; border: 1px solid #e5e7eb;
+  border-radius: 0.5rem; background: #fff; }
+.app-albums-cover { flex: 0 0 auto; width: 6rem; height: 4rem; border-radius: 0.35rem; object-fit: cover; background: #e2e8f0; display: block; }
+.app-albums-text { flex: 1 1 auto; min-width: 0; }
+.app-albums-text h4 { margin: 0 0 0.2rem; font-size: 1rem; overflow-wrap: anywhere; }
+.app-albums-text p { margin-block: 0.2rem; }
+.app-albums-competition::before { content: "· "; }
+.app-albums-state { display: inline-block; padding: 0.05rem 0.5rem; margin-right: 0.4rem; border-radius: 999px; font-size: 0.85rem; font-weight: 700;
+  background: #e2e8f0; color: #1e293b; }
+.app-albums-row[data-album-state="published"] .app-albums-state { background: #dcfce7; color: #14532d; }
+.app-albums-row .app-pickup-actions { margin-block: 0.5rem 0; gap: 0.5rem; }
+.app-albums-confirm { margin-top: 0.5rem; padding: 0.6rem 0.75rem; border-left: 3px solid var(--navy, #071b3f); background: #f1f5f9; }
+.app-albums-confirm p { margin: 0 0 0.4rem; }
 .app-sessions-scroll { overflow-x: auto; max-width: 100%; }
 /* Whole words only: a narrow screen scrolls the table sideways instead of breaking "Pickup" in two. */
 .app-sessions-table { border-collapse: collapse; width: 100%; }
