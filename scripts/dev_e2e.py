@@ -7881,7 +7881,7 @@ def photographers_journey(c):
         phone.wait("return Boolean(document.querySelector('[data-sessions-list]'))", 30, "the app, opened again as the tree ships it")
 
 
-RUN_INTRO = False    # the pictures of the captains' introduction: on for the run that takes them, off again afterwards
+RUN_INTRO = True     # the pictures of the captains' introduction: on for the run that takes them, off again afterwards
 
 
 def intro_journey(c):
@@ -7990,7 +7990,11 @@ def intro_journey(c):
         buttons = v.js("return [...document.querySelectorAll('[data-session-name-form] button')].map((x) => x.textContent.trim())")
         said = v.js("return [...document.querySelectorAll('[data-session-names-note], [data-session-sign-in], [data-session-names-full]')].map((x) => x.innerText.replace(/\\s+/g, ' ').trim())")
         r.note("a phone without an account is offered: " + ", ".join(buttons) + " · the page says: " + " | ".join(said))
-        r.check(buttons == ["加入 友队 A"], "a name without an account should be offered the one other club's team that has room")
+        if FEATURES["team_waiting"]:
+            r.check(buttons == ["加入 友队 A", "加入 友队 B 的候补"],
+                    "a name without an account should be offered the other club's team that has room, and the line of the one that is full")
+        else:
+            r.check(buttons == ["加入 友队 A"], "a name without an account should be offered the one other club's team that has room")
         picture(v, "03-form", "[data-session-name-form]", 70)
         v.type("#session-name", "阿凯")
         fine, text = act(c, v, lambda: v.click(f'[data-name-team="{kept["teams"]["友队 A"]}"]'))
@@ -8049,7 +8053,53 @@ def intro_journey(c):
         picture(w, "12-waiting-mine", "[data-player-line]", 70)
         picture(w, "13-waiting-list", "[data-session-waiting]", 110)
         whole(w, "14-page-full", "[data-session-places]")
-    r.step("Intro: with every place taken, a second phone's name goes on the waitlist", w, full_then_waiting, full=True)
+    def waits_for_team():
+        """友队 B is full and the other teams are not: two names from a second phone wait for 友队 B. Then the other lists fill."""
+        r.note("友队 B is full, the other teams are not: " + counts())
+        w.get(APP + f"?lang=zh#/sessions/{kept['game']}")
+        w.find("#session-name")
+        w.wait("return !(document.querySelector('[data-session-body]')?.getAttribute('aria-busy') === 'true')", 20, "the session to load")
+        buttons = w.js("return [...document.querySelectorAll('[data-session-name-form] button')].map((x) => x.textContent.trim())")
+        said = w.text("[data-session-wait-note]") or ""
+        r.note("a second phone is offered: " + ", ".join(buttons) + " · under the sign-up: " + said)
+        r.check(buttons == ["加入 友队 A", "加入 友队 B 的候补"], "a full team should be offered as a line, beside the team that has a place")
+        picture(w, "11-full", "[data-session-name-form]", 70)
+        w.type("#session-name", "小冯")
+        fine, text = act(c, w, lambda: w.click(f'[data-name-wait="{kept["teams"]["友队 B"]}"]'))
+        r.check(fine, "the name should wait for 友队 B: " + text)
+        clear_bar(c, w)
+        picture(w, "12-waiting-mine", "[data-player-line]", 70)
+        # A friend's name from the same phone waits behind.
+        if w.exists("details[data-session-another]:not([open])"):
+            w.click("details[data-session-another] > summary")
+        w.type("#session-name", "小方")
+        fine, text = act(c, w, lambda: w.click(f'[data-name-wait="{kept["teams"]["友队 B"]}"]'))
+        r.check(fine, "the second name should wait behind the first: " + text)
+        clear_bar(c, w)
+        picture(w, "13-waiting-list", "[data-session-waiting-head]", 110)
+        w.js("const a = document.activeElement; if (a && a !== document.body && !a.matches('input, textarea, select')) a.blur();")
+        w.shot(r.out / "intro-14-page-full.png", True)
+        box = w.js("const h = document.querySelector('[data-session-waiting-head]'); const l = [...document.querySelectorAll('[data-session-waiting]')].pop();"
+                   " if (!h || !l) return null; return [Math.round(h.getBoundingClientRect().top + window.scrollY), Math.round(l.getBoundingClientRect().bottom + window.scrollY)]")
+        r.note(f"picture intro-14-page-full (the whole page): the waiting lists start {box[0]} px down and end {box[1]} px down" if box
+               else "picture intro-14-page-full: no waiting list is on the page")
+        r.note("who waits: " + c.sql("select coalesce(string_agg(pl.display_name || ':' || coalesce(t.name, 'no team'), ', ' order by g.registered_at, g.id), 'nobody')"
+                                      " from public.game_registrations g join public.players pl on pl.id = g.player_id left join public.session_teams t on t.id = g.session_team_id"
+                                      f" where g.game_id = '{kept['game']}' and g.status = 'waitlisted'"))
+        # The other lists fill, as they do on a Thursday: the roster and the report that follow show a whole pickup.
+        fill("友队 A", people["友队 A"][8:])
+        fill("CalBlue 1", people["CalBlue 1"][9:])
+        fill("CalBlue 2", people["CalBlue 2"][7:])
+        try:
+            own = ", ".join(f"'{kept['players'][name]}'" for name in people["CalBlue 1"][9:] + people["CalBlue 2"][7:])
+            c.sql(f"update public.players set guardian_account_id = (select id from public.profiles where 'admin' = any(roles) order by created_at limit 1) where id in ({own})")
+        except Exception as error:  # noqa: BLE001
+            r.note("the club's own players could not be given an account for the pictures: " + str(error)[:160])
+        r.note("every place is taken now: " + counts())
+    if FEATURES["team_waiting"]:
+        r.step("Intro: 友队 B is full while the other teams have places; a second phone's two names wait for 友队 B", w, waits_for_team, full=True)
+    else:
+        r.step("Intro: with every place taken, a second phone's name goes on the waitlist", w, full_then_waiting, full=True)
 
     def roster():
         b.get(APP + f"?lang=zh#/sessions/{kept['game']}/check-in")
@@ -8060,7 +8110,14 @@ def intro_journey(c):
         player = b.wait(CHECKIN_ID_JS, 10, "阿凯 on the roster", args=("阿凯",))
         open_player(b, player)
         picture(b, "17-roster-player", f'[data-checkin-row="{player}"]', 80)
-        b.select(f'[data-waiting-team="{waiting}"]', kept["teams"]["友队 A"])
+        if FEATURES["team_waiting"]:
+            # The team to seat a waiter in starts at the team they wait for: 友队 B, which is full. The organiser gives the place there.
+            r.note("the roster's waiting players: " + " | ".join(b.js(
+                "return [...document.querySelectorAll('[data-checkin-waiting] li')].map((li) => li.querySelector('span').textContent.trim() + ' — '"
+                " + (li.querySelector('[data-checkin-waiting-for]')?.textContent.trim() || 'no team') + ' — '"
+                " + (li.querySelector('[data-waiting-team]')?.selectedOptions[0]?.textContent.trim() || 'nothing to choose'))")))
+        else:
+            b.select(f'[data-waiting-team="{waiting}"]', kept["teams"]["友队 A"])
         picture(b, "18-roster-seat", "[data-checkin-waiting]", 110)
         fine, text = act(c, b, lambda: b.click(f'[data-checkin-seat="{waiting}"]'))
         r.check(fine, "the waiting player should be given a place: " + text)
