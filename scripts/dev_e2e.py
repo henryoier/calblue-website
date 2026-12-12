@@ -7863,6 +7863,208 @@ def photographers_journey(c):
         phone.wait("return Boolean(document.querySelector('[data-sessions-list]'))", 30, "the app, opened again as the tree ships it")
 
 
+RUN_INTRO = True     # the pictures of the captains' introduction: on for the run that takes them, off again afterwards
+
+
+def intro_journey(c):
+    """The pictures of the introduction that goes to the other clubs' captains: a Thursday pickup on the site, in Chinese.
+    CalBlue's two teams and two other clubs' teams, eleven each. Names without an account join the other clubs' teams; the
+    waitlist; sharing; what an organiser does on the roster; the attendance report. It checks little: the journeys before it
+    have checked these screens. Every name in it is invented."""
+    r, b, v, w = c.report, c.phone("organiser"), c.phone("intro visitor"), c.phone("intro visitor 2")
+    title = "周四野球 Thursday Pickup"
+    days = (3 - datetime.date.today().weekday()) % 7
+    days += 7 if days < 2 else 0                       # the next Thursday that is two days away at least
+    teams = (("CalBlue 1", 11), ("CalBlue 2", 11), ("友队 A", 11, True), ("友队 B", 11, True))
+    people = {"CalBlue 1": ["小明", "阿强", "大伟", "老张", "小李", "阿杰", "小陈", "大刘", "老王", "小赵", "阿斌"],
+              "CalBlue 2": ["小周", "阿豪", "大鹏", "老吴", "小郑", "阿辉", "小孙", "大军", "老徐", "小胡", "阿亮"],
+              "友队 A": ["小马", "阿峰", "大龙", "老高", "小林", "阿伟", "小何", "大勇", "老罗"],
+              "友队 B": ["小郭", "阿东", "大海", "老梁", "小宋", "阿飞", "小唐", "大山", "老许", "小韩", "阿坤"]}
+    kept = {}
+    lists_rule(c, True)
+
+    def picture(phone, name, top=None, lift=0):
+        """One picture: the screen from the top of the page, or with an element near the top. Where the element lies is noted, for cutting the picture."""
+        if top:
+            phone.js("const e = document.querySelector(arguments[0]); if (e) { e.scrollIntoView({ block: 'start', behavior: 'instant' });"
+                     " window.scrollBy({ top: -(84 + arguments[1]), behavior: 'instant' }); }", top, lift)
+        else:
+            phone.js("window.scrollTo({ top: 0, behavior: 'instant' })")
+        scroll_settled(phone)
+        phone.shot(r.out / f"intro-{name}.png")
+        if top:
+            box = phone.js("const e = document.querySelector(arguments[0]); if (!e) return null; const b = e.getBoundingClientRect(); return [Math.round(b.top), Math.round(b.height)]", top)
+            r.note(f"picture intro-{name}: {top} starts {box[0]} px down the screen and is {box[1]} px high" if box else f"picture intro-{name}: {top} is not on the page")
+
+    def whole(phone, name, part):
+        """The whole page as one picture, with where a part of it lies."""
+        phone.shot(r.out / f"intro-{name}.png", True)
+        box = phone.js("const e = document.querySelector(arguments[0]); if (!e) return null; const s = e.closest('section') || e; const b = s.getBoundingClientRect();"
+                       " return [Math.round(b.top + window.scrollY), Math.round(b.height)]", part)
+        r.note(f"picture intro-{name} (the whole page): the part around {part} starts {box[0]} px down and is {box[1]} px high" if box else f"picture intro-{name}: {part} is not on the page")
+
+    def fill(team, names):
+        """An organiser adds people to a team, as the roster's “Add someone to the list” does: a player, then the place."""
+        for name in names:
+            status, text = fetch(c.facts["api"] + "/rest/v1/players?select=id", "POST", {"display_name": name}, {**kept["auth"], "Prefer": "return=representation"})
+            if status not in (200, 201):
+                raise RuntimeError(f"the player was not added: HTTP {status} {text[:160]}")
+            player = json.loads(text)[0]["id"]
+            kept.setdefault("players", {})[name] = player
+            status, text = fetch(c.facts["api"] + "/rest/v1/rpc/add_session_player", "POST",
+                                 {"p_session": kept["game"], "p_player": player, "p_team": kept["teams"][team], "p_present": False}, kept["auth"])
+            if status != 200:
+                raise RuntimeError(f"the place was not given: HTTP {status} {text[:160]}")
+
+    counts = lambda: c.sql("select string_agg(t.name || ' ' || (select count(*) from public.game_registrations g where g.session_team_id = t.id and g.status = 'registered') || '/' || t.capacity,"
+                           f" ', ' order by t.slot) from public.session_teams t where t.game_id = '{kept['game']}'")
+
+    def creates():
+        b.get(APP + "?preview=sessions&lang=en#/manage/pickup")
+        b.wait("return document.querySelector('.app-presets')?.getAttribute('aria-busy') === 'false'", 30, "Manage sessions")
+        create_session(c, b, "pickup", title, days, teams=teams, field="示例公园 2 号场", kit="CalBlue 1 蓝 · CalBlue 2 白 · 友队自带",
+                       notes="7:40 到场热身，7:55 开球。", address="100 Example Ave, San Jose, CA")
+        publish(c, b, title)
+        kept["game"] = c.sql(f"select id from public.games where title = '{title}' limit 1")
+        kept["teams"] = dict(pair.split("=", 1) for pair in c.sql(f"select string_agg(name || '=' || id::text, '|' order by slot) from public.session_teams where game_id = '{kept['game']}'").split("|"))
+        token = b.js("for (const key of Object.keys(localStorage)) { if (/auth-token$/.test(key)) { try { return JSON.parse(localStorage.getItem(key)).access_token || ''; }"
+                     " catch (error) { return ''; } } } return '';")
+        if not token:
+            raise RuntimeError("the organiser's session was not found in the browser's storage")
+        kept["auth"] = {"apikey": c.facts["key"], "Authorization": "Bearer " + token}
+        fill("CalBlue 1", people["CalBlue 1"][:9])
+        fill("CalBlue 2", people["CalBlue 2"][:7])
+        fill("友队 A", people["友队 A"][:8])
+        fill("友队 B", people["友队 B"])
+        # In the club's own teams the players have accounts. Here they were added by name: for the pictures they count as players with an account.
+        try:
+            own = ", ".join(f"'{kept['players'][name]}'" for name in people["CalBlue 1"][:9] + people["CalBlue 2"][:7])
+            c.sql(f"update public.players set guardian_account_id = (select id from public.profiles where 'admin' = any(roles) order by created_at limit 1) where id in ({own})")
+        except Exception as error:  # noqa: BLE001
+            r.note("the club's own players could not be given an account for the pictures: " + str(error)[:160])
+        r.note(f"the pickup is on a Thursday, {days} days from today; its teams: " + counts())
+    r.step("Intro: an organiser makes the Thursday pickup with CalBlue's two teams and two other clubs' teams, publishes it, and the lists fill", b, creates, full=True)
+
+    def visitor():
+        v.get(APP + "?lang=zh#/sessions")
+        v.wait("return document.querySelector('[data-sessions-list]')?.getAttribute('aria-busy') === 'false'", 30, "the list of sessions")
+        key = v.wait("const row = [...document.querySelectorAll('[data-session-row]')].find((x) => x.querySelector('h3')?.textContent.trim() === arguments[0]);"
+                     " return row ? row.dataset.sessionRow : '';", 30, "the pickup on the list", args=(title,))
+        picture(v, "01-list", f'[data-session-row="{key}"]', 12)
+        v.click(f'[data-session-row="{key}"] h3 a')
+        v.find("#session-name")
+        v.wait("return !(document.querySelector('[data-session-body]')?.getAttribute('aria-busy') === 'true')", 20, "the session to load")
+        picture(v, "02-session")
+        buttons = v.js("return [...document.querySelectorAll('[data-session-name-form] button')].map((x) => x.textContent.trim())")
+        said = v.js("return [...document.querySelectorAll('[data-session-names-note], [data-session-sign-in], [data-session-names-full]')].map((x) => x.innerText.replace(/\\s+/g, ' ').trim())")
+        r.note("a phone without an account is offered: " + ", ".join(buttons) + " · the page says: " + " | ".join(said))
+        r.check(buttons == ["加入 友队 A"], "a name without an account should be offered the one other club's team that has room")
+        picture(v, "03-form", "[data-session-name-form]", 70)
+        v.type("#session-name", "阿凯")
+        fine, text = act(c, v, lambda: v.click(f'[data-name-team="{kept["teams"]["友队 A"]}"]'))
+        r.check(fine, "the name should be added: " + text)
+        clear_bar(c, v)
+        picture(v, "04-signed", "[data-player-line]", 70)
+        # A friend's name, from the same phone.
+        if v.exists("details[data-session-another]:not([open])"):
+            v.click("details[data-session-another] > summary")
+        v.type("#session-name", "小宇")
+        picture(v, "05-another", "[data-player-line]", 70)
+        fine, text = act(c, v, lambda: v.click(f'[data-name-team="{kept["teams"]["友队 A"]}"]'))
+        r.check(fine, "the second name should be added: " + text)
+        clear_bar(c, v)
+        picture(v, "06-two", "[data-player-line]", 70)
+        whole(v, "07-page", "[data-session-places]")
+        picture(v, "08-names", "[data-session-places]", 90)
+        r.note("the teams now: " + counts())
+    r.step("Intro: a phone without an account finds the pickup, adds a name to another club's team, and a friend's name", v, visitor, full=True)
+
+    def shares():
+        v.click('[data-session-share] [data-share-action="toggle"]')
+        v.find("[data-share-text]")
+        r.note("the text for the chat: " + (v.js("return document.querySelector('[data-share-text]').value") or "").replace("\n", " / "))
+        if v.exists('[data-share-action="picture"]'):
+            v.click('[data-share-action="picture"]')
+            v.wait("return document.querySelector('[data-share-picture]')?.getAttribute('src') || ''", 30, "the picture")
+            v.wait("const i = document.querySelector('[data-share-picture]'); return Boolean(i && i.complete && i.naturalWidth > 0)", 20, "the picture to be drawn")
+        picture(v, "09-share", "[data-session-share]", 8)
+        if v.exists("[data-share-picture-box]"):
+            picture(v, "10-share-picture", "[data-share-picture-box]", 8)
+        v.click('[data-session-share] [data-share-action="toggle"]')
+    r.step("Intro: Share: the text for the chat, and the picture with the code", v, shares, full=True)
+
+    def full_then_waiting():
+        fill("友队 A", people["友队 A"][8:])
+        fill("CalBlue 1", people["CalBlue 1"][9:])
+        fill("CalBlue 2", people["CalBlue 2"][7:])
+        try:
+            own = ", ".join(f"'{kept['players'][name]}'" for name in people["CalBlue 1"][9:] + people["CalBlue 2"][7:])
+            c.sql(f"update public.players set guardian_account_id = (select id from public.profiles where 'admin' = any(roles) order by created_at limit 1) where id in ({own})")
+        except Exception as error:  # noqa: BLE001
+            r.note("the club's own players could not be given an account for the pictures: " + str(error)[:160])
+        r.note("every place is taken: " + counts())
+        w.get(APP + f"?lang=zh#/sessions/{kept['game']}")
+        w.find("#session-name")
+        w.wait("return !(document.querySelector('[data-session-body]')?.getAttribute('aria-busy') === 'true')", 20, "the session to load")
+        buttons = w.js("return [...document.querySelectorAll('[data-session-name-form] button')].map((x) => x.textContent.trim())")
+        r.note("with every place taken a second phone is offered: " + ", ".join(buttons))
+        r.check(buttons == ["加入候补"], "a full session should offer the waitlist and nothing else")
+        picture(w, "11-full", "[data-session-name-form]", 70)
+        w.type("#session-name", "小冯")
+        fine, text = act(c, w, lambda: w.click('[data-session-name-form] button[type="submit"]'))
+        r.check(fine, "the name should go on the waitlist: " + text)
+        clear_bar(c, w)
+        picture(w, "12-waiting-mine", "[data-player-line]", 70)
+        picture(w, "13-waiting-list", "[data-session-waiting]", 110)
+        whole(w, "14-page-full", "[data-session-places]")
+    r.step("Intro: with every place taken, a second phone's name goes on the waitlist", w, full_then_waiting, full=True)
+
+    def roster():
+        b.get(APP + f"?lang=zh#/sessions/{kept['game']}/check-in")
+        b.wait("return document.querySelectorAll('[data-checkin-row]').length > 40", 30, "the roster")
+        picture(b, "15-roster")
+        waiting = b.wait("const x = document.querySelector('[data-checkin-seat]'); return x ? x.dataset.checkinSeat : ''", 20, "the waiting player on the roster")
+        picture(b, "16-roster-waiting", "[data-checkin-waiting]", 110)
+        player = b.wait(CHECKIN_ID_JS, 10, "阿凯 on the roster", args=("阿凯",))
+        open_player(b, player)
+        picture(b, "17-roster-player", f'[data-checkin-row="{player}"]', 80)
+        b.select(f'[data-waiting-team="{waiting}"]', kept["teams"]["友队 A"])
+        picture(b, "18-roster-seat", "[data-checkin-waiting]", 110)
+        fine, text = act(c, b, lambda: b.click(f'[data-checkin-seat="{waiting}"]'))
+        r.check(fine, "the waiting player should be given a place: " + text)
+        clear_bar(c, b)
+        r.note("after the organiser gave the waiting player a place: " + counts())
+        whole(b, "19-roster-page", "[data-checkin-row]")
+    r.step("Intro: the organiser's roster in Chinese: the waiting player, a player's line, and a place given", b, roster, full=True)
+
+    def report():
+        c.sql(f"""update public.games g set gather_time = g.gather_time - d.shift, start_time = g.start_time - d.shift, end_time = g.end_time - d.shift,
+                    registration_opens_at = g.registration_opens_at - d.shift, registration_closes_at = g.registration_closes_at - d.shift
+                  from (select id, (start_time - now()) + interval '50 minutes' as shift from public.games where id = '{kept['game']}') d where g.id = d.id""")
+        day = c.sql(f"select game_date from public.games where id = '{kept['game']}'")
+        r.note(f"time was moved in SQL: the pickup's kick-off is now 50 minutes ago; the report is read for its day alone, {day}")
+        v.reload()
+        v.wait("return !(document.querySelector('[data-session-body]')?.getAttribute('aria-busy') === 'true') && Boolean(document.querySelector('[data-session-places]'))", 30, "the session after kick-off")
+        picture(v, "20-locked")
+        b.get(APP + "?lang=zh#/admin/attendance")
+        b.find("[data-report-form]")
+        b.set_value("#report-from", day)
+        b.set_value("#report-to", day)
+        b.click('[data-report-form] button[type="submit"]')
+        b.wait("return document.querySelectorAll('[data-report-players] tbody tr').length > 40", 30, "the attendance table")
+        clear_bar(c, b)
+        picture(b, "21-report")
+        picture(b, "22-report-players", "[data-report-players]", 150)
+        whole(b, "23-report-page", "[data-report-players]")
+        rows = b.js("return [...document.querySelectorAll('[data-report-players] tbody tr')].slice(0, 6).map((tr) => [...tr.children].map((x) => x.textContent.replace(/\\s+/g, ' ').trim()).join(' | '))")
+        r.note("the report's columns: " + " | ".join(b.js("return [...document.querySelectorAll('[data-report-players] thead th')].map((x) => x.textContent.trim())"))
+               + " · its first rows: " + " / ".join(rows) + " · it says: " + re.sub(r"\s+", " ", b.text("[data-report-outside-note]") or ""))
+        if b.exists("[data-report-by-session] > summary"):
+            b.click("[data-report-by-session] > summary")
+            picture(b, "24-report-sessions", "[data-report-by-session]", 20)
+    r.step("Intro: after kick-off the list is locked, and the attendance report for the day counts the other clubs' teams apart", b, report, full=True)
+
+
 JOURNEYS = [("Organiser", "An organiser signs in with the email link and sets the club up", organiser, (), "sessions"),
             ("Member", "A member signs in with the code and signs up", member, ("sessions",), "member"),
             ("Guests", "Two phones without accounts add names; the waitlist moves", guests, ("sessions", "member"), "guests"),
@@ -7885,6 +8087,8 @@ JOURNEYS = [journey for journey in JOURNEYS
             if FEATURES.get({"Newcomer": "first_name", "League": "league", "Password": "passwords",
                              "Presets": "presets", "Lists": "account_lists", "Photographers": "photographers",
                              "Tutorial": "public_albums"}.get(journey[0], ""), True)]
+if RUN_INTRO and FEATURES["report_outside"] and FEATURES["names_db"]:
+    JOURNEYS.append(("Intro", "The pictures of the introduction for the other clubs' captains, in Chinese", intro_journey, ("sessions",), "intro"))
 
 
 def run(stack, out):
