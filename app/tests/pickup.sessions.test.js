@@ -1,6 +1,6 @@
 import { pickupView } from "../views/pickup.js";
 import { testAsync } from "./runner.js";
-import { pickupTestFill, pickupTestRow, pickupTestService, pickupTestSettle, pickupTestSubmit } from "./pickup.test.js";
+import { pickupTestFill, pickupTestOptions, pickupTestRow, pickupTestService, pickupTestSettle, pickupTestSubmit } from "./pickup.test.js";
 
 // Native DOM tests for the management screen with sessions switched on. Invented service doubles;
 // no Auth, RPC, database or network call.
@@ -579,5 +579,183 @@ testAsync("[manage sessions] a deletion that is refused or not confirmed deletes
   // With the session screens off, the old list has no such button, and the step cannot be opened.
   await withManage({ service: pickupTestService([gone]) }, async (view) => {
     t.equal(view.button("delete"), null);
+  });
+});
+
+// A game's kit colour (2026-12-12: a game drafted from the schedule was published without one, and
+// its page said nothing about what to wear).
+testAsync("[manage sessions] a game's kit color is asked with the first fields; for a pickup or a training it stays under More options", async (t) => {
+  const game = typed(1, "friendly", { title: "Invented game", gather_time: null, end_time: null, kit_color: null });
+  const kitted = typed(2, "friendly", { title: "Invented kitted game", gather_time: null, end_time: null });   // its kit is Blue
+  const training = typed(3, "training", { title: "Invented training", gather_time: null, end_time: null });   // its kit is Blue
+  await withManage({ service: pickupTestService([game, kitted, training]), sessions: true }, async (view) => {
+    const more = () => view.main.querySelector("[data-pickup-options]");
+    const names = (root) => [...root.querySelectorAll("input[name], select[name], textarea[name]")].map((field) => field.name).join(",");
+    const first = () => names(view.form()).split(",").filter((name) => !names(more()).split(",").includes(name)).join(",");
+    // A game: the kit is the last of the first fields, and is not folded away.
+    view.button("open", game.id).click();
+    t.equal(first(), "title,field_label,gather_time,start_time,capacity,kit_color");
+    t.equal(more().contains(view.field("kit_color")), false);
+    t.equal(more().open, false);
+    t.equal(view.form().querySelector('label[for="pickup-kit_color"]').textContent, "Kit color (optional)");
+    view.button("discard").click();
+    // A game that has its kit shows it there. More options stays folded: nothing under it is set.
+    view.button("open", kitted.id).click();
+    t.equal(view.field("kit_color").value, "Blue");
+    t.equal(more().contains(view.field("kit_color")), false);
+    t.equal(more().open, false);
+    view.button("discard").click();
+    // A training that has a kit: under More options, which is open for it, as before.
+    view.button("open", training.id).click();
+    t.equal(more().contains(view.field("kit_color")), true);
+    t.equal(more().open, true);
+    view.button("discard").click();
+    // A new draft: the type chosen on the form decides, and what was typed moves with the field.
+    view.button("new").click();
+    t.equal(more().contains(view.field("kit_color")), true);
+    view.field("kit_color").value = "White";
+    view.field("game_type").value = "friendly";
+    view.field("game_type").dispatchEvent(new Event("change", { bubbles: true }));
+    t.equal(first(), "game_type,title,field_label,gather_time,start_time,capacity,kit_color");
+    t.equal(view.field("kit_color").value, "White");
+    view.field("game_type").value = "training";
+    view.field("game_type").dispatchEvent(new Event("change", { bubbles: true }));
+    t.equal(names(more()), "opponent,address,team_id,venue_id,timezone,end_time,registration_opens_at,registration_closes_at,kit_color,fee_override,notes");
+    t.equal(view.field("kit_color").value, "White");
+    view.button("discard").click();
+    // A copy of a game starts as a game.
+    view.button("copy", kitted.id).click();
+    t.equal(view.field("game_type").value, "friendly");
+    t.equal(more().contains(view.field("kit_color")), false);
+  });
+});
+
+testAsync("[manage sessions] publishing a game that has no kit color asks for it in the same step, and saves it with the publication", async (t) => {
+  const game = typed(1, "friendly", { title: "Invented game", kit_color: null });
+  const service = pickupTestService([game]);
+  await withManage({ service, sessions: true }, async (view) => {
+    const panel = view.main.querySelector("[data-pickup-editor]");
+    const step = () => panel.querySelector("[data-pickup-transition]");
+    view.button("publish", game.id).click();
+    t.equal(panel.querySelector("h2").textContent, "Publish game: Invented game");
+    const field = step().querySelector('[name="kit_color"]');
+    t.assert(field && field.matches("[data-pickup-publish-kit]"), "the step has a field for the kit");
+    t.equal(step().querySelector('label[for="pickup-publish-kit"]').textContent, "Kit color");
+    t.equal(panel.querySelector("#pickup-publish-kit-help").textContent, "This game has no kit color yet, and players ask what to wear. Type it here to publish the game with it. Left empty, the game's page says that the kit is to be confirmed.");
+    t.assert(!panel.querySelector("p").textContent.includes("Kit:"), "there is no kit to show yet");
+    t.equal(service.calls.save.length + service.calls.transition.length, 0, "nothing is sent by opening the step");
+    field.value = "  Blue  ";
+    pickupTestSubmit(step());
+    await pickupTestSettle();
+    // The kit is saved first, with every other detail as it was; the game as it was saved is then published.
+    t.equal(service.calls.save.length, 1);
+    const [details, request] = service.calls.save[0];
+    t.equal(details.kit_color, "Blue");
+    t.equal(Object.keys(details).sort().join(),
+      "capacity,end_time,field_label,gather_time,kit_color,notes,registration_closes_at,registration_opens_at,start_time,team_id,timezone,title,venue_id");
+    for (const name of ["title", "field_label", "gather_time", "start_time", "end_time", "capacity", "team_id", "venue_id", "timezone", "notes"]) {
+      t.equal(details[name], game[name], name);
+    }
+    t.equal(request.row.id, game.id);
+    t.equal(request.row.updated_at, game.updated_at, "with the version the list showed");
+    t.equal(request.teams, undefined, "no teams are sent: the game keeps the ones it has");
+    t.equal(service.calls.transition.length, 1);
+    t.equal(service.calls.transition[0][1], "publish");
+    t.equal(service.calls.transition[0][0].kit_color, "Blue");
+    t.equal(service.calls.transition[0][0].updated_at, "2030-06-01T11:00:00.123457Z", "the game as the save left it");
+    t.equal(view.status().textContent, "Game published. Its kit color was saved.");
+    t.equal(panel.hidden, true);
+    t.equal(view.main.querySelector(`[data-pickup-row="${game.id}"] [data-pickup-state]`).textContent, "Published");
+  });
+  // A saved venue decides the time zone that is sent, as in the form: here the game still carries the zone its venue had.
+  const park = { ...pickupTestOptions().venues[0], name: "Invented Park", timezone: "America/Los_Angeles" };
+  const away = typed(1, "friendly", { title: "Invented game", kit_color: null, venue_id: park.id, timezone: "America/Vancouver" });
+  const far = pickupTestService([away], { options: async () => pickupTestOptions({ venues: [park] }) });
+  await withManage({ service: far, sessions: true }, async (view) => {
+    const panel = view.main.querySelector("[data-pickup-editor]");
+    view.button("publish", away.id).click();
+    panel.querySelector('[name="kit_color"]').value = "Blue";
+    pickupTestSubmit(panel.querySelector("[data-pickup-transition]"));
+    await pickupTestSettle();
+    t.equal(far.calls.save[0][0].timezone, "America/Los_Angeles");
+    t.equal(far.calls.save[0][0].start_time, away.start_time, "the instants are sent as they are");
+    t.equal(far.calls.transition.length, 1);
+  });
+});
+
+testAsync("[manage sessions] publishing without a kit typed is as before; a kit that is refused publishes nothing; other sessions are not asked", async (t) => {
+  const game = typed(1, "friendly", { title: "Invented game", kit_color: null });
+  const kitted = typed(2, "friendly", { title: "Invented kitted game" });   // its kit is Blue
+  const pickup = typed(3, "pickup", { title: "Invented pickup 3", kit_color: null });
+  const training = typed(4, "training", { title: "Invented training" });   // its kit is Blue
+  const refusal = (fields) => async () => { throw Object.assign(new Error("invalid_pickup"), { code: "invalid_pickup", fields }); };
+  // Left empty: one call, the publication.
+  const plain = pickupTestService([game]);
+  await withManage({ service: plain, sessions: true }, async (view) => {
+    const panel = view.main.querySelector("[data-pickup-editor]");
+    view.button("publish", game.id).click();
+    pickupTestSubmit(panel.querySelector("[data-pickup-transition]"));
+    await pickupTestSettle();
+    t.equal(plain.calls.save.length, 0);
+    t.equal(plain.calls.transition.length, 1);
+    t.equal(view.status().textContent, "Game published.");
+  });
+  // A session that has a kit shows it in the step and is not asked; a pickup without one is not asked either.
+  await withManage({ service: pickupTestService([kitted, pickup, training]), sessions: true }, async (view) => {
+    const panel = view.main.querySelector("[data-pickup-editor]");
+    for (const [row, shown] of [[kitted, true], [pickup, false], [training, true]]) {
+      view.button("publish", row.id).click();
+      t.equal(panel.querySelector('[name="kit_color"]'), null, row.title);
+      t.equal(panel.querySelector("p").textContent.endsWith("Kit: Blue"), shown, row.title);
+      t.equal(panel.textContent.includes("Kit"), shown, row.title);
+      view.button("discard").click();
+    }
+  });
+  // Without the session screens the step is as it was.
+  await withManage({ service: pickupTestService([pickupTestRow(1)]) }, async (view) => {
+    view.button("publish").click();
+    t.equal(view.main.querySelector("[data-pickup-editor]").textContent.includes("Kit"), false);
+  });
+  // A kit the service refuses: its problem stands under the field, and nothing is published.
+  const refused = pickupTestService([game], { save: refusal({ kit_color: "Use 100 characters or fewer." }) });
+  await withManage({ service: refused, sessions: true }, async (view) => {
+    const panel = view.main.querySelector("[data-pickup-editor]");
+    view.button("publish", game.id).click();
+    panel.querySelector('[name="kit_color"]').value = "B".repeat(101);
+    pickupTestSubmit(panel.querySelector("[data-pickup-transition]"));
+    await pickupTestSettle();
+    t.equal(refused.calls.save.length, 1);
+    t.equal(refused.calls.transition.length, 0, "nothing is published");
+    t.equal(panel.hidden, false, "the step stays open for a correction");
+    t.equal(panel.querySelector('[data-pickup-field-error="kit_color"]').textContent, "Use 100 characters or fewer.");
+    t.equal(panel.querySelector('[name="kit_color"]').getAttribute("aria-invalid"), "true");
+    t.equal(view.main.querySelector("[data-pickup-error]").textContent, "Check the highlighted game details before continuing.");
+    t.equal(view.main.querySelector(`[data-pickup-row="${game.id}"] [data-pickup-state]`).textContent, "Draft");
+  });
+  // A refusal that names another detail is said under the one field this step has.
+  const other = pickupTestService([game], { save: refusal({ team_id: "Choose a team you can manage." }) });
+  await withManage({ service: other, sessions: true }, async (view) => {
+    const panel = view.main.querySelector("[data-pickup-editor]");
+    view.button("publish", game.id).click();
+    panel.querySelector('[name="kit_color"]').value = "Blue";
+    pickupTestSubmit(panel.querySelector("[data-pickup-transition]"));
+    await pickupTestSettle();
+    t.equal(other.calls.transition.length, 0);
+    t.equal(panel.querySelector('[data-pickup-field-error="kit_color"]').textContent, "The kit color was not saved, and the game was not published: check this game under Edit details, and add its kit there.");
+  });
+  // The kit was saved and the publication is not confirmed: the reload is offered, and a second press sends nothing.
+  const lost = pickupTestService([game], { transition: async () => { throw Object.assign(new Error("save_unconfirmed"), { code: "save_unconfirmed" }); } });
+  await withManage({ service: lost, sessions: true }, async (view) => {
+    const panel = view.main.querySelector("[data-pickup-editor]");
+    view.button("publish", game.id).click();
+    panel.querySelector('[name="kit_color"]').value = "Blue";
+    pickupTestSubmit(panel.querySelector("[data-pickup-transition]"));
+    await pickupTestSettle();
+    t.equal(lost.calls.save.length, 1);
+    t.equal(lost.calls.transition.length, 1);
+    t.equal(panel.querySelector("[data-pickup-recovery]").hidden, false, "the reload is offered");
+    pickupTestSubmit(panel.querySelector("[data-pickup-transition]"));
+    await pickupTestSettle();
+    t.equal(lost.calls.save.length + lost.calls.transition.length, 2);
   });
 });

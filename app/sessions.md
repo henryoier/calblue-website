@@ -264,7 +264,8 @@ The form to create or change a session was sixteen fields in a row. With the ses
 it starts with what every session needs: the type, the name, the place, when to be there, the
 kick-off and the limit; then the teams. The others (the organising team, a saved venue, the time
 zone, the end, when sign-up opens and closes, the kit, a fee of its own, the notes) are under
-**More options** (`details[data-pickup-options]` in `views/pickup.js`).
+**More options** (`details[data-pickup-options]` in `views/pickup.js`). A game's kit is not: see
+"A game's kit colour" below.
 
 When to be there joined the first fields on 2026-12-10, at the owner's request: a session needs no
 end, and what players need is when to be there and when it starts. Both stay optional. The end is
@@ -275,6 +276,27 @@ under More options; a session without one has no "Ends" line on its page.
   start as the session they come from.
 - A problem in a folded field opens the part before the keyboard is put in the field.
 - Nothing about saving changed: the same fields are sent, whether they were looked at or not.
+
+## A game's kit colour
+
+On 2026-12-12 a league game was on the site without its kit colour, and players asked in the group
+chat what to wear. The game had been made from "Drafts from the schedule" (the schedule files have
+no kit), the form kept "Kit color" under More options, and the page of a session without a kit
+had no line about it. Since then, for a **game** (`game_type` `friendly`):
+
+- **The form** asks for the kit colour with the first fields, after the limit (`pickupPlaceKit` in
+  `views/pickup.js`). The type chosen for a new draft decides where the field stands; what was
+  typed moves with it. For a pickup and a training it stays under More options.
+- **Review publication** shows the kit colour of any session that has one. A game without one gets
+  a field for it in that step: every game passes there, whichever way its draft was made (the
+  form, a copy, a preset, the schedule). What is typed is saved first, through the same function as
+  the form (`pickupDetailsOf` in `js/pickup.js`: every other detail is sent as it is), and the game
+  is then published as it was saved. Left empty, the game is published as before. A kit that is
+  refused publishes nothing.
+- **A game's page** says **Kit: To be confirmed** while the game is still to come and has no kit
+  (`facts()` in `views/sessions.js`). A pickup or a training without a kit has no such line.
+
+Nothing in the database changed: `kit_color` is the column it was, and it stays optional.
 
 ## A session's opponent and address
 
