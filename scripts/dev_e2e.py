@@ -6069,6 +6069,7 @@ def tutorial_journey(c):
         """One picture for the tutorial: the screen as it stands, or from an element down."""
         if top:
             phone.js("const e = document.querySelector(arguments[0]); if (e) { e.scrollIntoView({ block: 'start', behavior: 'instant' }); window.scrollBy({ top: -84, behavior: 'instant' }); }", top)
+        phone.js("const a = document.activeElement; if (a && a !== document.body && !a.matches('input, textarea, select')) a.blur();")
         scroll_settled(phone)
         phone.shot(r.out / f"tutorial-{name}.png")
 
@@ -6173,7 +6174,7 @@ def tutorial_journey(c):
         m.wait("const all = [...document.querySelectorAll('[data-album-photos] img')]; return all.length === 3 && all.every((i) => i.complete && i.naturalWidth > 0)", 30,
                "the three photos to be drawn")
         clear_bar(c, m)
-        picture(m, "11-uploaded", "[data-album-add]")
+        picture(m, "11-uploaded", "#album-queue-title")
         chinese(m, m.js("return document.querySelector('#app').innerText"))
     r.step("In Chinese: the album's page, an upload under way, and the photos added", m, uploads, full=True)
 
@@ -7898,6 +7899,7 @@ def intro_journey(c):
                      " window.scrollBy({ top: -(84 + arguments[1]), behavior: 'instant' }); }", top, lift)
         else:
             phone.js("window.scrollTo({ top: 0, behavior: 'instant' })")
+        phone.js("const a = document.activeElement; if (a && a !== document.body && !a.matches('input, textarea, select')) a.blur();")
         scroll_settled(phone)
         phone.shot(r.out / f"intro-{name}.png")
         if top:
@@ -7906,6 +7908,7 @@ def intro_journey(c):
 
     def whole(phone, name, part):
         """The whole page as one picture, with where a part of it lies."""
+        phone.js("const a = document.activeElement; if (a && a !== document.body && !a.matches('input, textarea, select')) a.blur();")
         phone.shot(r.out / f"intro-{name}.png", True)
         box = phone.js("const e = document.querySelector(arguments[0]); if (!e) return null; const s = e.closest('section') || e; const b = s.getBoundingClientRect();"
                        " return [Math.round(b.top + window.scrollY), Math.round(b.height)]", part)
