@@ -34,6 +34,17 @@ const PICKUP_DETAIL_FIELDS = [
 // address typed for this one session. They are sent with the details when the caller has them, are
 // not in the database's answer to a save, and are read from the organisers' list.
 const PICKUP_EXTRA_FIELDS = ["opponent", "address"];
+
+/**
+ * A game's details as save() takes them, read from the game as the list has it, with `changes` in
+ * their place: for a change of one detail outside the form. The opponent, the address, the fee and
+ * the teams are not among them, and so stay as they are.
+ */
+export function pickupDetailsOf(row, changes = {}) {
+  const details = {};
+  for (const field of PICKUP_DETAIL_FIELDS) details[field] = row?.[field] ?? null;
+  return { ...details, ...changes };
+}
 // Everything a row from the database carries, in the order the screen keeps it.
 const PICKUP_ROW_FIELDS = [
   "id", "team_id", "venue_id", "title", "field_label", "timezone", "gather_time",

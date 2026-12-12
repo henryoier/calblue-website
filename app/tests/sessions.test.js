@@ -430,6 +430,36 @@ testAsync("[session page] a free session with no venue says so plainly", async (
   });
 });
 
+testAsync("[session page] a game that has no kit yet says that it is to be confirmed, until kick-off; a pickup or a training has no such line", async (t) => {
+  const names = (view) => [...view.main.querySelectorAll("[data-session-facts] dt")].map((name) => name.textContent).join(" | ");
+  const page = (overrides) => ({ service: sessionTestService({ sessions: [sessionTestSummary(1, { kit_color: null, ...overrides })],
+    players: [], signedIn: false }) });
+  await withDetail(page({ game_type: "friendly", title: "Invented game" }), async (view) => {
+    t.equal(names(view), "When | Be there | Ends | Where | Address | Kit | Fee");
+    const open = view.main.querySelector("[data-session-kit-open]");
+    t.equal(open.textContent, "To be confirmed");
+    t.equal(open.getAttribute("translate"), null, "the app's own words are translated, unlike a kit that was typed");
+    t.equal(view.main.querySelector("[data-session-kit]"), null);
+  });
+  // A game that has its kit shows it, as before.
+  await withDetail(page({ game_type: "friendly", title: "Invented game", kit_color: "Blue" }), async (view) => {
+    t.equal(view.main.querySelector("[data-session-kit]").textContent, "Blue");
+    t.equal(view.main.querySelector("[data-session-kit-open]"), null);
+  });
+  // After kick-off nobody waits to hear what to wear, and a cancelled game is not played.
+  for (const overrides of [{ started: true, sign_up_open: false }, { status: "cancelled", cancellation_reason: "Field closed", sign_up_open: false }]) {
+    await withDetail(page({ game_type: "friendly", title: "Invented game", ...overrides }), async (view) => {
+      t.equal(names(view), "When | Be there | Ends | Where | Address | Fee", JSON.stringify(overrides));
+    });
+  }
+  // A pickup or a training without a kit: no line, as before.
+  for (const type of ["pickup", "training"]) {
+    await withDetail(page({ game_type: type }), async (view) => {
+      t.equal(names(view), "When | Be there | Ends | Where | Address | Fee", type);
+    });
+  }
+});
+
 testAsync("[session page] the list of names is open to everyone and numbered in sign-up order", async (t) => {
   await withDetail({ service: sessionTestService({ players: [], signedIn: false }) }, async (view) => {
     t.assert(view.text().includes("Nobody has signed up yet."), view.text());

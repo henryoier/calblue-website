@@ -24,7 +24,7 @@
 import { html, mount } from "../js/dom.js";
 import { presetsBlock } from "./presets.js";
 import { PICKUP_LIMITS, PICKUP_SESSION_TYPES, PICKUP_TEAM_LIMITS, validatePickupDetails, pickupLocalInput, pickupShiftLocal,
-  pickupTeams } from "../js/pickup.js";
+  pickupTeams, pickupDetailsOf } from "../js/pickup.js";
 import { sessionClockText, sessionDayText } from "../js/sessions.js";
 
 // ---------------------------------------------------------------------------------------------
@@ -333,9 +333,25 @@ function pickupFormTemplate(row, options, { sessions = false, copy = null, prese
  */
 function pickupHasOptions(source) {
   return Boolean(source && (source.venue_id || source.end_time || source.registration_opens_at
-    || source.registration_closes_at || source.kit_color || source.fee_override != null || source.notes
+    || source.registration_closes_at || (source.kit_color && source.game_type !== "friendly")
+    || source.fee_override != null || source.notes
     || source.opponent || source.address
     || (source.timezone && source.timezone !== "America/Los_Angeles")));
+}
+
+/**
+ * Where the form asks for the kit colour. Players of a game ask what to wear, so for a game the
+ * field stands with the first fields; for a pickup or a training it stays under "More options".
+ * (2026-12-12: a game drafted from the schedule was published without its kit, and the field was
+ * folded away where nobody looked.)
+ */
+function pickupPlaceKit(form, type) {
+  const field = form?.querySelector('[name="kit_color"]')?.closest("div");
+  const first = form?.querySelector("fieldset > .app-pickup-grid");
+  const folded = form?.querySelector("[data-pickup-options] > .app-pickup-grid");
+  if (!field || !first || !folded) return;   // the pickup screen without sessions has one list of fields
+  if (type === "friendly") first.append(field);
+  else if (!folded.contains(field)) folded.querySelector('[name="registration_closes_at"]').closest("div").after(field);
 }
 
 /**
@@ -350,13 +366,24 @@ function pickupTeamTemplate(team, number) {
       <button type="button" class="app-button" data-pickup-action="team-remove">Remove</button></div>`;
 }
 
-/** The confirmation step of publish, close or cancel: what it does, and for a cancellation its reason. */
-function pickupConfirmTemplate(row, action) {
+/**
+ * The confirmation step of publish, close or cancel: what it does, and for a cancellation its reason.
+ * With the session screens on, publishing shows the kit colour. A game that has none is asked for
+ * it here: every game passes this step, whichever way its draft was made (the form, a copy, a
+ * preset, the schedule), and players of a game ask what to wear.
+ */
+function pickupConfirmTemplate(row, action, sessions = false) {
   const step = PICKUP_STEPS[action];
+  const publishing = sessions && action === "publish";
   return html`<h2>${step.heading}: ${pickupTitle(row)}</h2>
-      <p>Gather: ${pickupClockText(row.gather_time, row.timezone)}<br>Kick-off: ${pickupClockText(row.start_time, row.timezone)}</p>
+      <p>Gather: ${pickupClockText(row.gather_time, row.timezone)}<br>Kick-off: ${pickupClockText(row.start_time, row.timezone)}${
+        publishing && row.kit_color ? html`<br>Kit: ${row.kit_color}` : null}</p>
       <p>${step.effect}</p>
       <form data-pickup-transition autocomplete="off" novalidate><fieldset><legend>Confirm the change</legend>
+        ${publishing && row.game_type === "friendly" && !row.kit_color ? html`<label for="pickup-publish-kit">Kit color</label>
+          <input id="pickup-publish-kit" name="kit_color" type="text" maxlength="${PICKUP_LIMITS.kit_color * 2}" data-pickup-publish-kit
+            aria-describedby="pickup-publish-kit-help pickup-kit_color-error">
+          <p id="pickup-publish-kit-help" class="app-muted">This game has no kit color yet, and players ask what to wear. Type it here to publish the game with it. Left empty, the game's page says that the kit is to be confirmed.</p>${pickupFieldError("kit_color")}` : null}
         ${action === "cancel" ? html`<label for="pickup-reason">Cancellation reason (required)</label><textarea id="pickup-reason" name="reason" rows="3" maxlength="4000" required aria-describedby="pickup-reason-error"></textarea>
           <p class="app-muted">This reason appears on the game. Do not include private personal information.</p>${pickupFieldError("reason")}` : null}
         <div class="app-pickup-actions"><button type="submit" class="app-button app-pickup-primary">Confirm ${step.confirm}</button>
@@ -655,6 +682,7 @@ export function pickupView(mainEl, { service, context = {}, sessions = false, pr
           }
           form.elements.namedItem("game_type").value = PICKUP_SESSION_TYPES.includes(copy.game_type) ? copy.game_type : "pickup";
         }
+        if (sessions) pickupPlaceKit(form, row ? row.game_type : form.elements.namedItem("game_type")?.value);
       }
       catch { emptyEditor(); announce("The game details could not be opened safely. Reload games and try again.", true, true); }
     }
@@ -676,7 +704,7 @@ export function pickupView(mainEl, { service, context = {}, sessions = false, pr
       return;
     }
     editor = { kind: "transition", row: { ...row }, action, busy: false, uncertain: false };
-    mount(panel, pickupConfirmTemplate(row, action));
+    mount(panel, pickupConfirmTemplate(row, action, sessions));
     panel.hidden = false;
     announce(""); controls(); panel.focus();
   }
@@ -740,7 +768,7 @@ export function pickupView(mainEl, { service, context = {}, sessions = false, pr
     event.preventDefault();
     if (!current() || !editor || editor.busy || editor.uncertain || checkingAccess) return;
     const state = editor;
-    let data = null; let reason = null; let teams = null;
+    let data = null; let reason = null; let teams = null; let kit = ""; let kitSaved = false;
     fieldErrors();
     if (state.kind === "details") {
       const read = readDetails(form, state);
@@ -749,6 +777,9 @@ export function pickupView(mainEl, { service, context = {}, sessions = false, pr
     } else if (state.action === "cancel") {
       reason = readReason(form);
       if (!reason) return;
+    } else if (state.action === "publish") {
+      // The kit colour typed in this step: the field is there only for a game that has none.
+      kit = pickupText(form.elements.namedItem("kit_color")?.value).trim();
     }
 
     const controller = new AbortController(); writeController = controller;
@@ -758,6 +789,17 @@ export function pickupView(mainEl, { service, context = {}, sessions = false, pr
     // The answer counts only while this editor is still the one on show.
     const active = () => current() && editor === state && ticket === generation && !controller.signal.aborted;
     try {
+      if (kit) {
+        // Saved first, as a change of the game's details, with every other detail as it is (a saved
+        // venue decides the time zone, as in the form). The game is then published as it was saved.
+        const venue = options.venues.find((item) => item.id === state.row.venue_id);
+        const kept = await service.save(pickupDetailsOf(state.row, { kit_color: kit, timezone: venue?.timezone || state.row.timezone }),
+          { row: state.row, signal: controller.signal });
+        if (!active()) return;
+        if (!kept || kept.id !== state.row.id) throw { code: "save_unconfirmed" };
+        // From here on the game has its kit: what follows, and a second try, start from the game as it is now.
+        state.row = { ...state.row, ...kept }; kitSaved = true;
+      }
       const saved = state.kind === "details"
         ? await service.save(data, { row: state.row, signal: controller.signal,
           // With sessions: the teams, and for a new draft the type chosen on the form.
@@ -768,7 +810,7 @@ export function pickupView(mainEl, { service, context = {}, sessions = false, pr
       if (!saved || typeof saved.id !== "string" || (state.row && saved.id !== state.row.id)) throw { code: "save_unconfirmed" };
       let confirmation = state.kind === "details"
         ? (state.row ? "Game details saved." : "Draft saved. Open Review publication when you are ready to publish it.")
-        : PICKUP_STEPS[state.action].done;
+        : kit ? "Game published. Its kit color was saved." : PICKUP_STEPS[state.action].done;
       if (state.kind === "transition" && state.action !== "delete" && saved.timezone !== state.row.timezone) {
         confirmation += " The saved venue's current timezone was applied; existing game times kept their instants.";
       }
@@ -779,7 +821,12 @@ export function pickupView(mainEl, { service, context = {}, sessions = false, pr
       if (error?.code === "access_denied") { denyAccess(); announce(pickupViewError(error), true, true); }
       else if (error?.code === "invalid_pickup") {
         // The database refused the details: nothing changed, and the form stays open for a correction.
-        announce(pickupViewError(error), true, true); fieldErrors(error.fields || {});
+        // A kit typed at publication has one field to show a problem under: when its save is
+        // refused for another detail, that is said there, with where the detail can be looked at.
+        const fields = error.fields || {};
+        announce(pickupViewError(error), true, true);
+        fieldErrors(kit && !kitSaved && !Object.prototype.hasOwnProperty.call(fields, "kit_color")
+          ? { kit_color: "The kit color was not saved, and the game was not published: check this game under Edit details, and add its kit there." } : fields);
       } else {
         // Anything else may hide a change that was made. Lock the editor and offer the reload.
         state.uncertain = true; recoveryRequired = true;
@@ -831,6 +878,7 @@ export function pickupView(mainEl, { service, context = {}, sessions = false, pr
   function change(event) {
     if (!current() || editor?.kind !== "details" || editor.busy || editor.uncertain || checkingAccess) return;
     if (event.target.matches("[data-team-capacity]")) { syncCapacity(); return; }
+    if (event.target.name === "game_type") { pickupPlaceKit(event.target.form, event.target.value); return; }
     if (event.target.name === "venue_id") {
       const timezone = panel.querySelector('[name="timezone"]');
       const venue = options.venues.find((item) => item.id === event.target.value);

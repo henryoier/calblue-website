@@ -437,7 +437,11 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
       // An address typed for this session stands in the place of the saved venue's.
       session.address || session.venue?.address
         ? ["Address", html`<dd data-session-address translate="no">${typed(session.address || session.venue.address)}</dd>`] : null,
-      session.kit_color ? ["Kit", html`<dd data-session-kit translate="no">${session.kit_color}</dd>`] : null,
+      session.kit_color ? ["Kit", html`<dd data-session-kit translate="no">${session.kit_color}</dd>`]
+        // A game is played in a kit. Until its organiser has said which, the page says that it is
+        // open: with no line at all, players took it that the page had left it out (2026-12-12).
+        : session.game_type === "friendly" && !session.started && ["published", "reg_closed"].includes(session.status)
+          ? ["Kit", html`<dd data-session-kit-open>To be confirmed</dd>`] : null,
       session.fee > 0 ? ["Fee", html`<dd data-session-fee>${sessionFeeText(session.fee)}</dd>`] : null,
     ].filter(Boolean);
     return html`<dl class="app-sessions-facts" data-session-facts>${rows.map(([name, value]) => html`<dt>${name}</dt>${value}`)}</dl>`;
