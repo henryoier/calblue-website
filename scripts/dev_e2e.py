@@ -116,6 +116,7 @@ FEATURES = {
     "manage_one": _has("app/views/pickup.js", "data-manage-links"),              # Manage opens on the sessions; Attendance, Fees and Admins are links there
     "attendance_due": _has("app/views/session-admin.js", "data-report-amount"),  # Attendance works out what each player owes
     "short_form": _has("app/views/pickup.js", "data-pickup-options"),            # a session's form starts with five fields; the rest is under More options
+    "game_kit": _has("app/views/pickup.js", "data-pickup-publish-kit"),          # a game's kit colour: with the first fields, asked at publication, said on its page
     "finish_off": _has("app/config.js", "export const SESSION_FINISH_ENABLED = false;"),   # sessions are not finished one by one: attendance is counted by the quarter
     "info_list": _has("app/views/sessions.js", "data-session-facts"),            # a session's page lists what there is to know, one thing on a line
     "same_name": _has("app/views/sessions.js", "data-session-same-name"),        # a typed name that is on the list already is asked about
@@ -8104,6 +8105,122 @@ def intro_journey(c):
     r.step("Intro: after kick-off the list is locked, and the attendance report for the day counts the other clubs' teams apart", b, report, full=True)
 
 
+def kit_journey(c):
+    """A game's kit colour: the form asks for it with the first fields; Review publication asks a game that has none and
+    saves what is typed; a game's page says what to wear, or that it is still to be confirmed. Every name is invented."""
+    r, b, v = c.report, c.phone("organiser"), c.phone("kit visitor")
+    first, second = "CalBlue vs Invented Rovers", "Invented United vs CalBlue"
+    kept = {}
+
+    def picture(phone, name, top=None, lift=0):
+        if top:
+            phone.js("const e = document.querySelector(arguments[0]); if (e) { e.scrollIntoView({ block: 'start', behavior: 'instant' });"
+                     " window.scrollBy({ top: -(84 + arguments[1]), behavior: 'instant' }); }", top, lift)
+        else:
+            phone.js("window.scrollTo({ top: 0, behavior: 'instant' })")
+        phone.js("const a = document.activeElement; if (a && a !== document.body && !a.matches('input, textarea, select')) a.blur();")
+        scroll_settled(phone)
+        phone.shot(r.out / f"kit-{name}.png")
+        if top:
+            box = phone.js("const e = document.querySelector(arguments[0]); if (!e) return null; const b = e.getBoundingClientRect(); return [Math.round(b.top), Math.round(b.height)]", top)
+            r.note(f"picture kit-{name}: {top} starts {box[0]} px down the screen and is {box[1]} px high" if box else f"picture kit-{name}: {top} is not on the page")
+
+    def manage():
+        b.get(APP + "?preview=sessions&lang=en#/manage/pickup")
+        b.wait("return document.querySelector('.app-presets')?.getAttribute('aria-busy') === 'false'", 30, "Manage sessions")
+
+    shown = lambda: b.js("return [...document.querySelectorAll('[data-pickup-form] input[name], [data-pickup-form] select[name], [data-pickup-form] textarea[name]')]"
+                         ".filter((e) => !e.closest('details:not([open])')).map((e) => e.name)")
+
+    def page(phone, key, title, lang="en"):
+        """Opens the game's page and answers what it lists: "name: value | name: value"."""
+        phone.get(APP + f"?lang={lang}#/sessions/{key}")
+        phone.wait("return document.querySelector('#session-title')?.textContent.trim() === arguments[0]", 30, "the game's page", args=(title,))
+        phone.wait("return !(document.querySelector('[data-session-body]')?.getAttribute('aria-busy') === 'true')", 20, "the game to load")
+        if lang == "zh":
+            phone.wait("return !/When|Where/.test(document.querySelector('[data-session-facts]')?.textContent || 'When')", 20, "the page in Chinese")
+        return phone.js("return [...document.querySelectorAll('[data-session-facts] dt')].map((dt) => dt.textContent.trim() + ': '"
+                        " + dt.nextElementSibling.textContent.replace(/\\s+/g, ' ').trim()).join(' | ')")
+
+    def form():
+        manage()
+        b.click('[data-pickup-action="new"]')
+        b.find("[data-pickup-form]")
+        b.select('[data-pickup-form] [name="game_type"]', "friendly")
+        game = shown()
+        r.note("a new game's form shows: " + ", ".join(game))
+        r.check(game == ["game_type", "title", "field_label", "gather_time", "start_time", "capacity", "kit_color"],
+                "a game's form should ask for the kit colour with the first fields")
+        r.check(b.js("return document.querySelector('[data-pickup-options]').open") is False, "More options should stay folded")
+        picture(b, "01-form", "[data-pickup-form]", 10)
+        b.select('[data-pickup-form] [name="game_type"]', "pickup")
+        pickup = shown()
+        r.note("chosen as a pickup, the form shows: " + ", ".join(pickup))
+        r.check("kit_color" not in pickup, "a pickup's kit colour should stay under More options")
+        b.click('[data-pickup-action="discard"]')
+    r.step("Kit: a game's form asks for the kit colour with the first fields; a pickup's keeps it under More options", b, form)
+
+    def asked():
+        manage()
+        create_session(c, b, "friendly", first, 9, field="Invented Park, Field 1", opponent="Invented Rovers")
+        pickup_wait(c, b, "Draft saved")
+        b.click(row_button(b, first, "publish", label="the game's draft with a Review publication button"))
+        b.wait("return Boolean(document.querySelector('[data-pickup-transition] [data-pickup-publish-kit]'))", 20, "Review publication with a field for the kit colour")
+        r.note("Review publication of a game without a kit colour asks: " + b.js(
+            "return document.querySelector('label[for=\"pickup-publish-kit\"]').textContent.trim() + ' / ' + document.querySelector('#pickup-publish-kit-help').textContent.trim()"))
+        b.type("[data-pickup-publish-kit]", "Blue")
+        picture(b, "02-publish-asks", "[data-pickup-editor]", 10)
+        b.click('[data-pickup-transition] button[type="submit"]')
+        pickup_wait(c, b, "Game published. Its kit color was saved.")
+        row = c.sql(f"select id || '|' || status || '|' || coalesce(kit_color, '(none)') || '|' || coalesce(opponent, '(none)') from public.games where title = '{first}' and archived_at is null").split("|")
+        kept["first"] = row[0]
+        r.note("in the database: " + " | ".join(row[1:]))
+        r.check(row[1:] == ["published", "Blue", "Invented Rovers"], "the game should be published with its kit colour, and keep its opponent")
+    r.step("Kit: Review publication of a game that has no kit colour asks for it, and saves it with the publication", b, asked)
+
+    def worn():
+        seen = page(v, kept["first"], first)
+        r.note("the game's page lists: " + seen)
+        r.check("Kit: Blue" in seen, "the game's page should say what to wear")
+        picture(v, "03-page")
+    r.step("Kit: the game's page says what to wear", v, worn)
+
+    def open_kit():
+        manage()
+        create_session(c, b, "friendly", second, 10, field="Invented Park, Field 1")
+        pickup_wait(c, b, "Draft saved")
+        b.click(row_button(b, second, "publish", label="the second game's draft with a Review publication button"))
+        b.wait("return Boolean(document.querySelector('[data-pickup-transition] [data-pickup-publish-kit]'))", 20, "Review publication with a field for the kit colour")
+        b.click('[data-pickup-transition] button[type="submit"]')
+        pickup_wait(c, b, "Game published.")
+        row = c.sql(f"select id || '|' || status || '|' || coalesce(kit_color, '(none)') from public.games where title = '{second}' and archived_at is null").split("|")
+        kept["second"] = row[0]
+        r.check(row[1:] == ["published", "(none)"], "left empty, the game should be published without a kit colour: " + " | ".join(row[1:]))
+        seen = page(v, kept["second"], second)
+        r.note("published without a kit colour, the game's page lists: " + seen)
+        r.check("Kit: To be confirmed" in seen, "the page of a game without a kit colour should say that it is to be confirmed")
+        picture(v, "04-page-open")
+        seen = page(v, kept["second"], second, "zh")
+        r.note("the same page in Chinese lists: " + seen)
+        r.check("球衣: 待定" in seen, "in Chinese the page should say that the kit is to be confirmed")
+        picture(v, "05-page-open-zh")
+        v.get(APP + "?lang=en#/")
+    r.step("Kit: a game published without a kit colour says that its kit is to be confirmed, in English and in Chinese", b, open_kit)
+
+    def later():
+        manage()
+        b.click(row_button(b, second, "open", label="the second game with its button to edit the details"))
+        b.wait("return Boolean(document.querySelector('[data-pickup-form] [name=\"kit_color\"]'))", 20, "the game's form")
+        r.check("kit_color" in shown(), "the kit colour should be among the fields on show")
+        b.type('[data-pickup-form] [name="kit_color"]', "White")
+        b.click('[data-pickup-form] button[type="submit"]')
+        pickup_wait(c, b, "Game details saved")
+        seen = page(v, kept["second"], second)
+        r.note("after the organiser typed it in the form, the page lists: " + seen)
+        r.check("Kit: White" in seen, "the page should say the kit colour typed in the form")
+    r.step("Kit: the organiser adds the kit colour later in the form, where it stands with the first fields", b, later)
+
+
 JOURNEYS = [("Organiser", "An organiser signs in with the email link and sets the club up", organiser, (), "sessions"),
             ("Member", "A member signs in with the code and signs up", member, ("sessions",), "member"),
             ("Guests", "Two phones without accounts add names; the waitlist moves", guests, ("sessions", "member"), "guests"),
@@ -8126,6 +8243,8 @@ JOURNEYS = [journey for journey in JOURNEYS
             if FEATURES.get({"Newcomer": "first_name", "League": "league", "Password": "passwords",
                              "Presets": "presets", "Lists": "account_lists", "Photographers": "photographers",
                              "Tutorial": "public_albums"}.get(journey[0], ""), True)]
+if FEATURES["game_kit"]:
+    JOURNEYS.append(("Kit", "A game's kit colour: asked in the form and at publication, and said on the game's page", kit_journey, ("sessions",), "kit"))
 if RUN_INTRO and FEATURES["report_outside"] and FEATURES["names_db"]:
     JOURNEYS.append(("Intro", "The pictures of the introduction for the other clubs' captains, in Chinese", intro_journey, ("sessions",), "intro"))
 
