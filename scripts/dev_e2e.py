@@ -7932,6 +7932,18 @@ def intro_journey(c):
         b.wait("return document.querySelector('.app-presets')?.getAttribute('aria-busy') === 'false'", 30, "Manage sessions")
         create_session(c, b, "pickup", title, days, teams=teams, field="示例公园 2 号场", kit="CalBlue 1 蓝 · CalBlue 2 白 · 友队自带",
                        notes="7:40 到场热身，7:55 开球。", address="100 Example Ave, San Jose, CA")
+        try:
+            # The draft's form in Chinese, for a picture of its teams. What goes wrong here is noted, and the journey goes on.
+            b.get(APP + "?preview=sessions&lang=zh#/manage/pickup")
+            b.wait("return document.querySelector('.app-presets')?.getAttribute('aria-busy') === 'false'", 30, "Manage sessions in Chinese")
+            b.click(row_button(b, title, "open", label="the draft with its button to open the details"))
+            b.wait("return document.querySelectorAll('[data-pickup-team]').length === 4", 20, "the form with its four teams")
+            picture(b, "25-form-teams", "[data-pickup-teams]", 10)
+            b.click('[data-pickup-action="discard"]')
+        except Exception as error:  # noqa: BLE001
+            r.note("the picture of the form's teams in Chinese was not taken: " + f"{type(error).__name__}: {str(error)[:160]}")
+        b.get(APP + "?preview=sessions&lang=en#/manage/pickup")
+        b.wait("return document.querySelector('.app-presets')?.getAttribute('aria-busy') === 'false'", 30, "Manage sessions")
         publish(c, b, title)
         kept["game"] = c.sql(f"select id from public.games where title = '{title}' limit 1")
         kept["teams"] = dict(pair.split("=", 1) for pair in c.sql(f"select string_agg(name || '=' || id::text, '|' order by slot) from public.session_teams where game_id = '{kept['game']}'").split("|"))
@@ -8046,11 +8058,14 @@ def intro_journey(c):
     r.step("Intro: the organiser's roster in Chinese: the waiting player, a player's line, and a place given", b, roster, full=True)
 
     def report():
+        weeks = 1 if days <= 6 else 2
         c.sql(f"""update public.games g set gather_time = g.gather_time - d.shift, start_time = g.start_time - d.shift, end_time = g.end_time - d.shift,
-                    registration_opens_at = g.registration_opens_at - d.shift, registration_closes_at = g.registration_closes_at - d.shift
-                  from (select id, (start_time - now()) + interval '50 minutes' as shift from public.games where id = '{kept['game']}') d where g.id = d.id""")
+                    registration_opens_at = g.registration_opens_at - d.shift, registration_closes_at = g.registration_closes_at - d.shift,
+                    game_date = g.game_date - {weeks * 7}
+                  from (select id, interval '{weeks * 7} days' as shift from public.games where id = '{kept['game']}') d where g.id = d.id""")
         day = c.sql(f"select game_date from public.games where id = '{kept['game']}'")
-        r.note(f"time was moved in SQL: the pickup's kick-off is now 50 minutes ago; the report is read for its day alone, {day}")
+        others = c.sql(f"select count(*) from public.games where game_date = '{day}' and id <> '{kept['game']}'")
+        r.note(f"time was moved in SQL: the pickup was {weeks} week(s) ago, on {day}, a Thursday, and is over; other sessions on that day: {others}; the report is read for that day alone")
         v.reload()
         v.wait("return !(document.querySelector('[data-session-body]')?.getAttribute('aria-busy') === 'true') && Boolean(document.querySelector('[data-session-places]'))", 30, "the session after kick-off")
         picture(v, "20-locked")
@@ -8070,6 +8085,19 @@ def intro_journey(c):
         if b.exists("[data-report-by-session] > summary"):
             b.click("[data-report-by-session] > summary")
             picture(b, "24-report-sessions", "[data-report-by-session]", 20)
+            b.click("[data-report-by-session] > summary")
+        try:
+            # The same page as a wider screen shows it: the table with all its columns. The phone's size is set again afterwards.
+            b._call("POST", "/goog/cdp/execute", {"cmd": "Emulation.setDeviceMetricsOverride", "params": {"width": 1000, "height": 1300, "deviceScaleFactor": 2, "mobile": False}})
+            time.sleep(1.0)
+            b.shot(r.out / "intro-26-report-wide.png", True)
+            box = b.js("const e = document.querySelector('[data-report-players]'); const x = e.getBoundingClientRect(); return [Math.round(x.top + window.scrollY), Math.round(x.height), Math.round(x.left), Math.round(x.width),"
+                       " e.scrollWidth <= e.parentElement.clientWidth]")
+            r.note(f"picture intro-26-report-wide (the whole page at 1000 px): the table starts {box[0]} px down, is {box[1]} px high, starts {box[2]} px from the left and is {box[3]} px wide; all its columns are on the page: {box[4]}")
+        except Exception as error:  # noqa: BLE001
+            r.note("the wide picture of the report was not taken: " + f"{type(error).__name__}: {str(error)[:160]}")
+        finally:
+            b._call("POST", "/goog/cdp/execute", {"cmd": "Emulation.setDeviceMetricsOverride", "params": {"width": 390, "height": 844, "deviceScaleFactor": 2, "mobile": True}})
     r.step("Intro: after kick-off the list is locked, and the attendance report for the day counts the other clubs' teams apart", b, report, full=True)
 
 
