@@ -150,6 +150,8 @@ FEATURES = {
     "import_trigger": _has("supabase/migrations/0023_gallery_import_trigger.sql"),     # ... and the database starts the importer when an import is asked for
     "imports_page": _has("app/views/album.js", "data-album-drive-form"),               # ... and the album's page takes a folder's link
     "imports_new_album": _has("app/views/albums.js", "data-album-drive"),               # ... and so does the form of a new album
+    "team_waiting": _has("app/config.js", "export const TEAM_WAITING_ENABLED = true;")
+                    and _has("supabase/migrations/0024_team_waiting.sql"),              # a full team has its own waitlist (0024), and the pages offer it
 }
 # The words of the list's link for someone with no name yet, in Chinese.
 GO_ZH = "报名" if FEATURES["sessions_first"] else "填上你的名字"
@@ -2651,8 +2653,13 @@ def guests(c):
     def delta():
         buttons = two.js("return [...document.querySelectorAll('[data-session-name-form] button')].map((x) => x.textContent.trim())")
         r.note("buttons when full: " + ", ".join(buttons))
-        r.check(buttons == ["Join the waitlist"], "a full session should offer exactly “Join the waitlist”")
-        add_name(c, two, "Guest Delta", None, "waitlist")
+        if FEATURES["team_waiting"]:
+            # A full team has its own waitlist: with every team full, the form offers each team's line.
+            r.check(buttons == ["Wait for Black", "Wait for White"], "with both teams full, a typed name should be offered each team's line")
+            add_name(c, two, "Guest Delta", "White", "waitlist")
+        else:
+            r.check(buttons == ["Join the waitlist"], "a full session should offer exactly “Join the waitlist”")
+            add_name(c, two, "Guest Delta", None, "waitlist")
         people = people_on_page(two)
         r.note("teams: " + json.dumps(people))
         r.check(any(key.startswith("Waiting") and "Guest Delta" in names for key, names in people.items()), "Guest Delta is not under Waiting")
@@ -2769,7 +2776,8 @@ def run_session(c):
         two.reload()
         two.find("#session-name")
         r.note("the second phone sees: " + json.dumps(people_on_page(two)))
-        add_name(c, two, "Guest Echo", None, "waitlist")
+        # Where a full team has its own waitlist, the name waits for White; the organiser then seats it in Black.
+        add_name(c, two, "Guest Echo", "White" if FEATURES["team_waiting"] else None, "waitlist")
     r.step("Meanwhile the second phone adds “Guest Echo”: full again, so the waitlist", two, echo, full=True)
 
     def seat():
@@ -8221,6 +8229,225 @@ def kit_journey(c):
     r.step("Kit: the organiser adds the kit colour later in the form, where it stands with the first fields", b, later)
 
 
+def waiting_journey(c):
+    """A full team has its own waitlist (migration 0024). A pickup with two of the club's teams and two other clubs' teams,
+    two places each. A name without an account waits for another club's team; an account waits for the club's own teams, which
+    share one line; a place that opens goes to the first of its line, and to nobody of another line. Every name is invented."""
+    r, b = c.report, c.phone("organiser")
+    v, w, a = c.phone("waiting visitor"), c.phone("waiting visitor 2"), c.phone("waiting account")
+    title = "Pickup with lines"
+    kept = {}
+    rule = lists_rule(c, True)
+
+    def picture(phone, name, top=None, lift=0):
+        if top:
+            phone.js("const e = document.querySelector(arguments[0]); if (e) { e.scrollIntoView({ block: 'start', behavior: 'instant' });"
+                     " window.scrollBy({ top: -(84 + arguments[1]), behavior: 'instant' }); }", top, lift)
+        else:
+            phone.js("window.scrollTo({ top: 0, behavior: 'instant' })")
+        phone.js("const a = document.activeElement; if (a && a !== document.body && !a.matches('input, textarea, select')) a.blur();")
+        scroll_settled(phone)
+        phone.shot(r.out / f"waiting-{name}.png")
+
+    def page(phone, lang="en"):
+        phone.get(APP_LISTS + f"?lang={lang}#/sessions/{kept['game']}")
+        phone.wait("return document.querySelector('#session-title')?.textContent.trim() === arguments[0]", 30, "the pickup's page", args=(title,))
+        phone.wait("return !(document.querySelector('[data-session-body]')?.getAttribute('aria-busy') === 'true')", 20, "the pickup to load")
+        if lang == "zh":
+            phone.wait("return document.documentElement.lang.startsWith('zh')", 15, "the page in Chinese")
+        return phone.js(LISTS_JS)
+
+    def fill(team, names):
+        """An organiser adds people to a team, as the roster's “Add someone to the list” does: a player, then the place."""
+        for name in names:
+            status, said = fetch(c.facts["api"] + "/rest/v1/players?select=id", "POST", {"display_name": name}, {**kept["auth"], "Prefer": "return=representation"})
+            if status not in (200, 201):
+                raise RuntimeError(f"the player was not added: HTTP {status} {said[:160]}")
+            player = json.loads(said)[0]["id"]
+            status, said = fetch(c.facts["api"] + "/rest/v1/rpc/add_session_player", "POST",
+                                 {"p_session": kept["game"], "p_player": player, "p_team": kept["teams"][team], "p_present": False}, kept["auth"])
+            if status != 200:
+                raise RuntimeError(f"the place was not given: HTTP {status} {said[:160]}")
+
+    counts = lambda: c.sql("select string_agg(t.name || ' ' || (select count(*) from public.game_registrations g where g.session_team_id = t.id and g.status = 'registered') || '/' || t.capacity,"
+                           f" ', ' order by t.slot) from public.session_teams t where t.game_id = '{kept['game']}'")
+    # Who waits, in the order they came: "name:the team they wait for".
+    lines = lambda: c.sql("select coalesce(string_agg(pl.display_name || ':' || coalesce(t.name, 'no team'), ', ' order by g.registered_at, g.id), 'nobody')"
+                          " from public.game_registrations g join public.players pl on pl.id = g.player_id left join public.session_teams t on t.id = g.session_team_id"
+                          f" where g.game_id = '{kept['game']}' and g.status = 'waitlisted'")
+    waiting_heads = lambda people: {head: names for head, names in people.items() if head.startswith("Waiting")}
+
+    def roster():
+        """The pickup's roster, read afresh."""
+        target = APP + f"?preview=sessions&lang=en#/sessions/{kept['game']}/check-in"
+        if b.url() == target:
+            b.reload()
+        else:
+            b.get(target)
+        b.wait("return document.querySelectorAll('[data-checkin-row]').length > 0"
+               " && document.querySelector('[data-checkin-body]')?.getAttribute('aria-busy') === 'false'", 25, "the roster")
+
+    def take_off(name):
+        """The organiser takes a seated player off the list, on the roster."""
+        player = b.wait(CHECKIN_ID_JS, 15, f"{name} on the roster", args=(name,))
+        open_player(b, player)
+        act(c, b, lambda: b.click(f'[data-checkin-remove="{player}"]'), f"{name} is off the list")
+
+    def creates():
+        r.note("for this journey the first copy of the app has ACCOUNT_LISTS_ENABLED = " + rule + ", as the tree ships it")
+        b.get(APP + "?preview=sessions&lang=en#/manage/pickup")
+        b.wait("return document.querySelector('.app-presets')?.getAttribute('aria-busy') === 'false'", 30, "Manage sessions")
+        create_session(c, b, "pickup", title, 6, teams=(("Blue", 2), ("White", 2), ("Visitors", 2, True), ("Rovers", 2, True)))
+        publish(c, b, title)
+        kept["game"] = c.sql(f"select id from public.games where title = '{title}' limit 1")
+        kept["teams"] = dict(pair.split("=", 1) for pair in c.sql(
+            f"select string_agg(name || '=' || id::text, '|' order by slot) from public.session_teams where game_id = '{kept['game']}'").split("|"))
+        token = b.js("for (const key of Object.keys(localStorage)) { if (/auth-token$/.test(key)) { try { return JSON.parse(localStorage.getItem(key)).access_token || ''; }"
+                     " catch (error) { return ''; } } } return '';")
+        if not token:
+            raise RuntimeError("the organiser's session was not found in the browser's storage")
+        kept["auth"] = {"apikey": c.facts["key"], "Authorization": "Bearer " + token}
+        fill("Blue", ["Invented Ben", "Invented Cal"])
+        fill("White", ["Invented Dan"])
+        fill("Visitors", ["Invented Eli", "Invented Finn"])
+        fill("Rovers", ["Invented Gus"])
+        r.note("the pickup's teams (Blue and White are the club's own; Visitors and Rovers are other clubs'): " + counts())
+        r.check(counts() == "Blue 2/2, White 1/2, Visitors 2/2, Rovers 1/2", "the teams are not filled as this journey needs them")
+    r.step("Waiting: an organiser makes a pickup with two of the club's teams and two other clubs' teams, two places each; two teams are full", b, creates, full=True)
+
+    def visitor():
+        seen = page(v)
+        note = v.text("[data-session-wait-note]") or ""
+        r.note("a phone without an account is offered: " + ", ".join(seen["buttons"]) + " · under the sign-up the page says: " + note)
+        r.check(seen["buttons"] == ["Join Rovers", "Wait for Visitors"],
+                "a typed name should be offered the other club's team that has a place, and the line of the one that is full")
+        r.check(note == "A team that is full has its own waitlist. CalBlue's own teams share one.", "the page should say that a full team has its own waitlist")
+        picture(v, "01-offers", "[data-session-name-form]", 70)
+        v.type("#session-name", "Guest Wait")
+        fine, said = act(c, v, lambda: v.click(f'[data-name-wait="{kept["teams"]["Visitors"]}"]'))
+        r.check(fine and said == "No place in Visitors right now. Guest Wait is number 1 on the waitlist, and moves in automatically if a place opens there.",
+                "the page should say that the name waits for Visitors, first in the line")
+        clear_bar(c, v)
+        after, people = v.js(LISTS_JS), people_on_page(v)
+        r.note("this phone's line: " + " / ".join(after["lines"]) + " · its buttons: " + ", ".join(after["mine"])
+               + " · who waits, on the page: " + json.dumps(waiting_heads(people)) + " · in the database: " + lines() + " · teams: " + counts())
+        r.check(any(line.startswith("Guest Wait is number 1 on the waitlist for Visitors. If a place opens they move in automatically.") for line in after["lines"]),
+                "the phone's own line should say which line the name stands in")
+        r.check(after["mine"] == ["Take Guest Wait off the waitlist", "Add Guest Wait to Rovers"],
+                "a waiter should be offered to leave the line, and the team that has a place")
+        r.check(waiting_heads(people) == {"Waiting for Visitors (1)": ["Guest Wait"]}, "the page should list the waiter under the line of Visitors")
+        r.check(lines() == "Guest Wait:Visitors" and counts() == "Blue 2/2, White 1/2, Visitors 2/2, Rovers 1/2",
+                "in the database the name should wait for Visitors, and nobody's place should have changed")
+        picture(v, "02-in-line")
+    r.step("Waiting: Visitors is full and the session is not; a name without an account waits for Visitors, though Rovers and the club's teams have places", v, visitor, full=True)
+
+    def second():
+        page(w)
+        w.type("#session-name", "Guest Second")
+        fine, said = act(c, w, lambda: w.click(f'[data-name-wait="{kept["teams"]["Visitors"]}"]'))
+        r.check(fine and said == "No place in Visitors right now. Guest Second is number 2 on the waitlist, and moves in automatically if a place opens there.",
+                "the second name should be second in the line of Visitors")
+        people = people_on_page(w)
+        r.note("who waits, on the page: " + json.dumps(waiting_heads(people)) + " · in the database: " + lines())
+        r.check(waiting_heads(people) == {"Waiting for Visitors (2)": ["Guest Wait", "Guest Second"]}, "the line of Visitors should hold the two names in the order they came")
+    r.step("Waiting: a second phone's name is second in the same line", w, second, full=True)
+
+    def account():
+        sign_in_with_code(c, a, MEMBER, APP_LISTS)
+        seen = page(a)
+        r.note("an account, while White has a place: " + ", ".join(seen["mine"]))
+        r.check(seen["mine"] == ["Join White", "Join Rovers", "Wait for Visitors"],
+                "while one of the club's own teams has a place, an account should be offered that team and no line for the club's teams")
+        fill("White", ["Invented Hal"])
+        seen = page(a)
+        r.note("the same account once both of the club's teams are full (" + counts() + "): " + ", ".join(seen["mine"]))
+        r.check(seen["mine"] == ["Join Rovers", "Wait for Blue / White", "Wait for Visitors"],
+                "with both of the club's teams full, an account should be offered their one line, named by both")
+        picture(a, "03-own-line")
+        fine, said = act(c, a, lambda: a.click(f'[data-session-wait="{kept["teams"]["Blue"]}"]'))
+        r.check(fine and said == "No place in Blue / White right now. You're number 1 on the waitlist, and you move in automatically if a place opens there.",
+                "the page should say that the account waits for the club's teams, first in that line")
+        clear_bar(c, a)
+        after, people = a.js(LISTS_JS), people_on_page(a)
+        r.note("the account's line: " + " / ".join(after["lines"]) + " · its buttons: " + ", ".join(after["mine"])
+               + " · who waits, on the page: " + json.dumps(waiting_heads(people)) + " · in the database: " + lines())
+        r.check(any(line.startswith("You're number 1 on the waitlist for Blue / White. If a place opens you move in automatically.") for line in after["lines"]),
+                "the account's line should say that it is first in the line of the club's teams, although two names wait already")
+        r.check(after["mine"] == ["Leave the waitlist", "Join Rovers"], "a waiting account should be offered to leave the line, and the team that has a place")
+        heads = waiting_heads(people)
+        r.check(list(heads) == ["Waiting for Blue / White (1)", "Waiting for Visitors (2)"] and heads["Waiting for Visitors (2)"] == ["Guest Wait", "Guest Second"],
+                "the page should list the club's line first, then the line of Visitors")
+        picture(a, "04-lines", "[data-session-waiting-head]", 60)
+    r.step("Waiting: an account is offered a line for the club's own teams only when both are full; it waits there, first in its line", a, account, full=True)
+
+    def on_roster():
+        roster()
+        listed = b.js("return [...document.querySelectorAll('[data-checkin-waiting] li')].map((li) => li.querySelector('span').textContent.trim() + ' — '"
+                      " + (li.querySelector('[data-checkin-waiting-for]')?.textContent.trim() || 'no team') + ' — seat in: '"
+                      " + (li.querySelector('[data-waiting-team]')?.selectedOptions[0]?.textContent.trim() || 'nothing to choose'))")
+        r.note("the roster's waiting players: " + " | ".join(listed))
+        r.check(len(listed) == 3 and all(" — waiting for Visitors — seat in: Visitors" in line for line in listed[:2])
+                and listed[0].startswith("Guest Wait") and listed[1].startswith("Guest Second")
+                and " — waiting for Blue / White — seat in: Blue" in listed[2],
+                "the roster should say which team each waiter waits for, and offer to seat them there first")
+        picture(b, "05-roster", "[data-checkin-waiting]", 70)
+        # A place opens in White, one of the club's own: it goes to the account, which asked for Blue. The names came first, and wait on.
+        take_off("Invented Dan")
+        seen, people = page(a), people_on_page(a)
+        r.note("after Invented Dan was taken off White: teams " + counts() + " · waiting: " + lines() + " · the account's line: " + " / ".join(seen["lines"]))
+        r.check(any(line.startswith("You're in: White.") for line in seen["lines"]),
+                "the place that opened in White should go to the account that waits for the club's teams")
+        r.check(lines() == "Guest Wait:Visitors, Guest Second:Visitors" and waiting_heads(people) == {"Waiting for Visitors (2)": ["Guest Wait", "Guest Second"]},
+                "the two names, who came first, should still wait for Visitors")
+    r.step("Waiting: the roster says which team each waiter waits for; a place that opens in White goes to the account, not to the names who came first", b, on_roster, full=True)
+
+    def visitors_place():
+        roster()
+        take_off("Invented Eli")
+        first, last = page(v), page(w)
+        r.note("after Invented Eli was taken off Visitors: teams " + counts() + " · waiting: " + lines()
+               + " · the first phone's line: " + " / ".join(first["lines"]) + " · the second phone's line: " + " / ".join(last["lines"]) + " · its buttons: " + ", ".join(last["mine"]))
+        r.check(any(line.startswith("Guest Wait is in: Visitors.") for line in first["lines"]), "the place that opened in Visitors should go to the first of its line")
+        r.check(any(line.startswith("Guest Second is number 1 on the waitlist for Visitors.") for line in last["lines"]), "the second name should now be first in the line")
+        r.check(lines() == "Guest Second:Visitors" and counts() == "Blue 2/2, White 2/2, Visitors 2/2, Rovers 1/2", "the database should hold one waiter, for Visitors")
+        picture(w, "06-moved-up")
+        # The waiter is offered the team that has a place, and takes it.
+        rovers = kept["teams"]["Rovers"]
+        fine, said = act(c, w, lambda: w.click(f'[data-player-line] [data-session-action="join_team"][data-team-id="{rovers}"]'))
+        r.check(fine and said == "Guest Second is in.", "a waiter who joins a team with a place should be seated: " + said)
+        clear_bar(c, w)
+        after = w.js(LISTS_JS)
+        r.note("after the waiter joined Rovers: teams " + counts() + " · waiting: " + lines() + " · the phone's line: " + " / ".join(after["lines"]))
+        r.check(any(line.startswith("Guest Second is in: Rovers.") for line in after["lines"]) and lines() == "nobody"
+                and counts() == "Blue 2/2, White 2/2, Visitors 2/2, Rovers 2/2", "the waiter should be in Rovers, and nobody should wait")
+    r.step("Waiting: a place that opens in Visitors goes to the first of its line; the next waiter joins the team that still has a place", b, visitors_place, full=True)
+
+    def in_chinese():
+        seen = page(w, "zh")
+        note = w.text("[data-session-wait-note]") or ""
+        r.note("every team is full now. In Chinese the form for another name offers: " + ", ".join(seen["buttons"]) + " · under the sign-up: " + note)
+        r.check(seen["buttons"] == ["加入 Visitors 的候补", "加入 Rovers 的候补"], "in Chinese, a typed name should be offered the two lines")
+        r.check(note.replace(" ", "") == "满了的队有自己的候补名单。CalBlue自己的队共用一个候补名单。", "the sentence about a full team's waitlist is not in Chinese")
+        # One more name waits, so that the page lists a line in Chinese too.
+        if w.exists("details[data-session-another]:not([open])"):
+            w.click("details[data-session-another] > summary")
+        w.type("#session-name", "Guest Third")
+        fine, said = act(c, w, lambda: w.click(f'[data-name-wait="{kept["teams"]["Rovers"]}"]'))
+        r.check(fine and said.replace(" ", "") == "Rovers暂时没有空位。GuestThird在候补第1位，有空位时会自动补上。", "what the page says about the wait is not in Chinese: " + said)
+        clear_bar(c, w)
+        after, people = w.js(LISTS_JS), people_on_page(w)
+        r.note("in Chinese, this phone's lines: " + " / ".join(after["lines"]) + " · who waits: " + json.dumps(waiting_heads(people), ensure_ascii=False)
+               + " · headings: " + ", ".join(head for head in people if "候补" in head))
+        r.check(any(line.replace(" ", "").startswith("GuestThird在Rovers的候补第1位。") for line in after["lines"]), "the waiter's own line is not in Chinese")
+        r.check(any(head.replace(" ", "") == "Rovers的候补（1）" for head in people), "the heading of the line is not in Chinese")
+        left = w.js(LEFT_ENGLISH_JS)
+        r.check(not left, "text of the page is still English for a Chinese reader: " + " / ".join(left[:6]))
+        picture(w, "07-zh")
+        w.get(APP_LISTS + "?lang=en#/sessions")
+    r.step("Waiting: the lines, the sentence about them and a waiter's own line in Chinese", w, in_chinese, full=True)
+    lists_rule(c, False)
+
+
 JOURNEYS = [("Organiser", "An organiser signs in with the email link and sets the club up", organiser, (), "sessions"),
             ("Member", "A member signs in with the code and signs up", member, ("sessions",), "member"),
             ("Guests", "Two phones without accounts add names; the waitlist moves", guests, ("sessions", "member"), "guests"),
@@ -8245,6 +8472,8 @@ JOURNEYS = [journey for journey in JOURNEYS
                              "Tutorial": "public_albums"}.get(journey[0], ""), True)]
 if FEATURES["game_kit"]:
     JOURNEYS.append(("Kit", "A game's kit colour: asked in the form and at publication, and said on the game's page", kit_journey, ("sessions",), "kit"))
+if FEATURES["team_waiting"]:
+    JOURNEYS.append(("Waiting", "A full team has its own waitlist: names wait for another club's team, an account for the club's own", waiting_journey, ("sessions", "member"), "waiting"))
 if RUN_INTRO and FEATURES["report_outside"] and FEATURES["names_db"]:
     JOURNEYS.append(("Intro", "The pictures of the introduction for the other clubs' captains, in Chinese", intro_journey, ("sessions",), "intro"))
 
