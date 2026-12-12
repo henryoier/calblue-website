@@ -6080,6 +6080,13 @@ def tutorial_journey(c):
             r.note("English on this Chinese screen: " + ", ".join(sorted(set(left))[:12]))
 
     photographers_rule(c, True)
+    # Importing from a Drive folder is switched on for the whole tutorial, as it is on the club's site: its pictures then show
+    # the field for a folder's link wherever the site shows it.
+    importing = FEATURES["imports_new_album"] and FEATURES["importer"]
+    tutorial_secret = "e2e-importer-token-" + os.urandom(18).hex()
+    if importing:
+        c.sql("delete from public.gallery_importer; insert into public.gallery_importer (token_hash) "
+              f"values (encode(sha256(convert_to('{tutorial_secret}', 'UTF8')), 'hex'))")
 
     def asks():
         m.get(APP + "?lang=zh#/identity")
@@ -6233,8 +6240,7 @@ def tutorial_journey(c):
             DRIVE_FOLDERS[folder] = [{"id": f"E2EFILE_t_photo_{index:05d}", "name": file["name"], "mimeType": "image/png" if file["name"].endswith(".png") else "image/jpeg",
                                       "bytes": file["bytes"]} for index, file in enumerate(files, 1)]
             drive_stand_in()
-            secret = "e2e-importer-token-" + os.urandom(18).hex()
-            c.sql(f"insert into public.gallery_importer (token_hash) values (encode(sha256(convert_to('{secret}', 'UTF8')), 'hex'))")
+            secret = tutorial_secret
             m.get(APP + "?lang=zh#/photos")
             m.reload()
             m.wait("return Boolean(document.querySelector('[data-album-action=\"new\"]')) && document.querySelector('[data-albums-body]')?.getAttribute('aria-busy') === 'false'", 30,
@@ -6281,6 +6287,8 @@ def tutorial_journey(c):
             store_ask("DELETE", f"/{STORE['bucket']}/{name}")
         c.sql("delete from public.gallery_photos p using public.gallery_albums a where a.id = p.album_id and a.slug = '" + slug + "'")
         c.sql("delete from public.gallery_albums where slug = '" + slug + "'")
+        if importing:
+            c.sql("delete from public.gallery_importer")
         c.sql("delete from public.photographer_requests where account_id = (select id from public.profiles where email = '" + MEMBER + "')")
         c.sql("update public.profiles set roles = array_remove(roles, 'photographer') where email = '" + MEMBER + "'")
         left = c.sql("select (select count(*) from public.gallery_albums where not legacy) || ' albums | ' || (select count(*) from public.profiles where 'photographer' = any(roles))"
