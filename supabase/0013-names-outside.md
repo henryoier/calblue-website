@@ -43,6 +43,8 @@ output: [0013_names_outside.sql](migrations/0013_names_outside.sql).
 
 - The waitlist opens only when the whole session is full. A name that finds the other clubs'
   teams full while the club's own team has room is told the team is full; it does not wait.
+  (Migration 0024 lifts this: a full team takes waiters. See the
+  [team waiting guide](0024-team-waiting.md).)
 - A name that was waiting on a session with no team of another club is not moved in by itself
   when a place opens there, since that place is the club's. An admin can add it.
 - An account that has waited longest may be given a place in another club's team when that is

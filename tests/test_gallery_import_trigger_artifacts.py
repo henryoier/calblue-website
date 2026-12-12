@@ -63,10 +63,10 @@ class GalleryImportTriggerArtifactTest(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(hashlib.sha256((ROOT / "supabase/migrations" / name).read_bytes()).hexdigest(), digest)
 
-    def test_generator_and_linter_agree_on_twenty_three_migrations(self):
+    def test_generator_and_linter_agree_on_twenty_four_migrations(self):
         generated = build_migrations.build()
         self.assertEqual(tuple(generated), check_sql.LANDED_TARGETS)
-        self.assertEqual(len(generated), 23)
+        self.assertEqual(len(generated), 24)
         self.assertEqual(generated[NAME], self.sql)
         self.assertEqual(build_migrations.PLAN[NAME][1], [30])
         self.assertEqual(check_sql.check_migrations(generated), [])
@@ -270,7 +270,7 @@ class GalleryImportTriggerArtifactTest(unittest.TestCase):
         index = (ROOT / "supabase/README.md").read_text(encoding="utf-8")
         self.assertIn("23. [0023_gallery_import_trigger.sql](migrations/0023_gallery_import_trigger.sql)", index)
         self.assertIn("[gallery import trigger migration and test guide](0023-gallery-import-trigger.md)", index)
-        self.assertTrue(re.search(r"\*\*0001 through 0023\*\*", index))
+        self.assertTrue(re.search(r"\*\*0001 through 0024\*\*", index))
         blocks = re.findall(r"```sql\n(.*?)```", self.guide, re.S)
         self.assertEqual(len(blocks), 2, "the guide holds the preflight and the check, and no other SQL to run")
         self.assertEqual(len(re.findall(r"\bas (\w+)[,;]", blocks[0])), 4)

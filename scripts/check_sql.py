@@ -42,8 +42,9 @@ UPLOADS = "0020_gallery_uploads.sql"
 REMOVAL = "0021_gallery_removal.sql"
 IMPORTS = "0022_gallery_imports.sql"
 TRIGGER = "0023_gallery_import_trigger.sql"
+WAITING = "0024_team_waiting.sql"
 LANDED_TARGETS = (CORE, MONEY, POLICIES, VERIFICATION, PICKUP, SESSIONS, LEAGUE, PRESETS, BIRTH, DETAILS, OUTSIDE, OPPONENT, NAMES,
-                  REPORT, TEMPLATE, DELETED, ARCHIVED, PHOTOGRAPHERS, GALLERY, UPLOADS, REMOVAL, IMPORTS, TRIGGER)
+                  REPORT, TEMPLATE, DELETED, ARCHIVED, PHOTOGRAPHERS, GALLERY, UPLOADS, REMOVAL, IMPORTS, TRIGGER, WAITING)
 CORE_TABLES = {
     "profiles", "players", "venues", "clubs", "teams", "competitions",
     "games", "role_grants", "competition_registrations", "game_registrations",
@@ -2134,6 +2135,134 @@ def trigger_checks(scan, problems):
         problems.append(f"{TRIGGER}: installing must set no address and no token")
 
 
+# 0024: two private helpers and the bodies of five released functions. A waiter waits for a team:
+# a full team takes waiters while the session has room elsewhere, a place in another club's team
+# goes to that team's first waiter, and the club's own teams share one line. No table, no column,
+# no privilege. Adding a name (0013) and the admins' functions are not in it.
+WAITING_CONTRACT = {
+    "helpers": {"session_wait_seat(uuid,uuid,boolean)", "session_wait_position(uuid)"},
+    "invoker": set(),
+    "calls": set(),
+    "replaced": {"promote_from_waitlist(uuid)": "definer", "session_seat(uuid,uuid,uuid)": "definer",
+                 "session_sign_up_result(uuid)": "definer", "session_my_sign_ups(uuid,text)": "definer",
+                 "session_detail(uuid,text)": "definer"},
+    "ddl": (),
+}
+
+
+def waiting_checks(scan, problems):
+    """What 0024 must hold to: a waiter is seated only where they wait (another club's team: that
+    team; the club's own: any of its own; a name never in the club's own); the earliest waiter who
+    has a seat is moved in first; a session without teams moves its line as released; nobody is
+    taken off a list; and what the pages are answered keeps a seat's team apart from a wait's."""
+    bodies = {}
+    for start, end, statement in statements(scan):
+        function = matches(FUNCTION, statement)
+        if function:
+            bodies[function_signature(function[1], function[2], declaration=True)] = re.sub(
+                r"\s+", " ", scan.comments_removed[start:end])
+    where, number = "session_wait_seat(uuid,uuid,boolean)", "session_wait_position(uuid)"
+    queue, seat = "promote_from_waitlist(uuid)", "session_seat(uuid,uuid,uuid)"
+    answer, mine, page = "session_sign_up_result(uuid)", "session_my_sign_ups(uuid,text)", "session_detail(uuid,text)"
+    seated = "(select count(*) from public.game_registrations r where r.session_team_id = t.id and r.status = 'registered' and r.participation in ('player','keeper'))"
+    told = ("'waitlist_position', public.session_wait_position(r.id), 'team_id', case when r.status = 'registered' then r.session_team_id end, "
+            "'waiting_team_id', case when r.status = 'waitlisted' then r.session_team_id end,")
+    line_first = "while public.promote_from_waitlist(p_session) is not null loop null; end loop;"
+    rules = (
+        # Where a waiter would sit now.
+        (where, "when asked.id is null then public.session_team_for(p_session, p_named)", 1,
+         "must give a waiter without a team the team 0013 gives"),
+        (where, "when asked.outside then ( select t.id from public.session_teams t where t.id = asked.id and " + seated + " < t.capacity)", 1,
+         "must seat a waiter of another club's team in that team, and only while it has a free place"),
+        (where, "when p_named then null", 1, "must never seat a name in a team of the club's own"),
+        (where, "where t.game_id = p_session and not t.outside and held.taken < t.capacity order by (t.id <> asked.id), t.capacity - held.taken desc, t.slot, t.created_at, t.id limit 1", 1,
+         "must seat a waiter of the club's own teams in the team asked for first, else in another of the club's own that has a place"),
+        (where, "left join public.session_teams asked on asked.id = given.team and asked.game_id = p_session", 1,
+         "must take a team for the waiter's only when it is a team of this session"),
+        # A waiter's number.
+        (number, "select case when r.status = 'waitlisted' then (", 1, "must number waiters alone"),
+        (number, "and (w.registered_at, w.id) < (r.registered_at, r.id)", 1, "must count the waiters who came before"),
+        (number, "when mine.id is null then true when mine.outside then theirs.id is null or theirs.id = mine.id "
+                 "else (theirs.id is not null and not theirs.outside) or (theirs.id is null and not exists ( "
+                 "select 1 from public.session_guests sg where sg.player_id = w.player_id))", 1,
+         "must count the waiters of the same line: another club's team with those without a team, the club's own teams together with the accounts without one"),
+        # The line moves.
+        (queue, "if current_setting('transaction_isolation') <> 'read committed' then raise exception 'registration_requires_read_committed' using errcode = '0A000'; end if; "
+                "perform pg_advisory_xact_lock(hashtextextended(p_game::text, 0));", 1, "must keep its isolation rule and its lock"),
+        (queue, "if taken >= cap then return null; end if;", 1, "must never move anyone into a full session"),
+        (queue, "if exists (select 1 from public.session_teams t where t.game_id = p_game) then", 1,
+         "must keep its part for teams to sessions that have teams"),
+        (queue, "order by r.registered_at, r.id for update of r skip locked loop target := public.session_wait_seat(p_game, waiter.session_team_id, waiter.named);", 1,
+         "must ask each waiter's seat, the earliest waiter first"),
+        (queue, "if target is not null then update public.game_registrations set status = 'registered', session_team_id = target where id = waiter.id and game_id = p_game "
+                "and status = 'waitlisted' and participation in ('player','keeper') returning id into promoted; return promoted; end if;", 1,
+         "must move in the first waiter who has a seat, into that seat, and one waiter a call"),
+        (queue, "order by registered_at, id limit 1 for update skip locked;", 1, "must keep the released choice for a session without teams"),
+        # Taking a place, or a place in a line.
+        (seat, "named := exists (select 1 from public.session_guests sg where sg.player_id = p_player);", 1,
+         "must know a name without an account from an account"),
+        (seat, "if existing.id is not null and existing.status = 'waitlisted' and p_team is not null and existing.session_team_id is distinct from p_team then "
+               "if public.session_sign_up_open(p_session) is not true then raise exception 'session_closed' using errcode = 'P0001'; end if; " + line_first, 1,
+         "must let those who wait already go first when a waiter asks for another team, and only while sign-up is open"),
+        (seat, "select count(*) into taken from public.game_registrations r where r.game_id = p_session and r.status = 'registered' "
+               "and r.participation in ('player','keeper'); "
+               "seat_team := case when game.capacity is null or taken < game.capacity then public.session_wait_seat(p_session, p_team, named) end; "
+               "if seat_team is not null then "
+               "update public.game_registrations r set status = 'registered', session_team_id = seat_team where r.id = existing.id;", 1,
+         "must seat a waiter who asks for a team that has a place for them, and only while the session itself has room"),
+        (seat, "registered_at = case when existing.session_team_id is null or (was_outside is false and team.outside is false) then r.registered_at else clock_timestamp() end", 1,
+         "must keep a waiter's place in the line only where the old wait was for these places too"),
+        (seat, line_first, 3, "must fill free places from the line before a newcomer or a waiter who changes is counted, and after a seated player has moved"),
+        (seat, "update public.game_registrations r set session_team_id = p_team where r.id = existing.id; "
+               "-- New in 0024: the place that was left may be one that somebody waits for. " + line_first + " end if; return existing.id;", 1,
+         "must offer the place a seated player leaves to whoever waits for it"),
+        (seat, "if taken < game.capacity then next_status := 'registered'; elsif game.waitlist_enabled then next_status := 'waitlisted'; "
+               "else raise exception 'session_full' using errcode = 'P0001'; end if;", 1,
+         "must keep the session's own limit, and its refusal where it keeps no waitlist"),
+        (seat, "seat_team := case when next_status = 'registered' then public.session_wait_seat(p_session, p_team, named) end; "
+               "if seat_team is not null then chosen := seat_team; elsif game.waitlist_enabled then next_status := 'waitlisted'; chosen := p_team; "
+               "else raise exception 'session_team_full' using errcode = 'P0001'; end if;", 1,
+         "must seat a sign-up for a team where a waiter for it would sit, else make it wait for that team, and refuse it where the session keeps no waitlist"),
+        (seat, "if team_taken >= team.capacity then raise exception 'session_team_full' using errcode = 'P0001'; end if; "
+               "update public.game_registrations r set session_team_id = p_team where r.id = existing.id;", 1,
+         "must move a seated player as released: into a team with a place, and nowhere else"),
+        (seat, "if has_teams and next_status = 'registered' and chosen is null then perform public.session_fill_teams(p_session); end if;", 1,
+         "must give a team to a seated player who named none, as released"),
+        # What the pages are answered.
+        (answer, told, 1, "must answer the number of the waiter's own line, a seat's team as team_id alone, and the team waited for as waiting_team_id"),
+        (mine, told, 1, "must answer the number of the waiter's own line, a seat's team as team_id alone, and the team waited for as waiting_team_id"),
+        (mine, "and ((auth.uid() is not null and (pl.account_id = auth.uid() or pl.guardian_account_id = auth.uid())) or (p_device_hash is not null and exists "
+               "(select 1 from public.session_guests sg where sg.player_id = pl.id and sg.device_hash = p_device_hash)))", 1,
+         "must answer the caller's own sign-ups alone, as released"),
+        (page, "'chinese_name', pl.chinese_name, 'team_id', r.session_team_id) order by r.registered_at, r.id), '[]'::jsonb) into waitlist", 1,
+         "must list each waiter with the team that is waited for"),
+        (page, "'team_id', case when r.status = 'registered' then r.session_team_id end, 'waiting_team_id', case when r.status = 'waitlisted' then r.session_team_id end, "
+               "'photo_url', public.list_photo_url(pl.photo_url))", 1, "must tell those who run the session which team each waiter waits for"),
+        (page, "staff := auth.uid() is not null and (public.is_admin() or public.manages_game(p_session));", 1,
+         "must know those who run the session as released"),
+        (page, "if staff then", 1, "must hand the roster to those who run the session alone"),
+    )
+    for signature, needle, wanted, rule in rules:
+        if bodies.get(signature, "").count(needle) != wanted:
+            problems.append(f"{WAITING}: {signature} {rule}")
+    # Nothing in it takes a player off a list, and nothing in it writes money.
+    for signature, body in bodies.items():
+        if re.search(r"\bdelete\s+from\b|status\s*=\s*'cancelled'|public\.charges|public\.payments", body):
+            problems.append(f"{WAITING}: {signature} must not take a player off a list or touch what anyone owes")
+    # Only the line and the seat write, and only sign-ups.
+    writes = {queue: {"update public.game_registrations": 2}, seat: {"update public.game_registrations": 4, "insert into public.game_registrations": 1}}
+    for signature, body in bodies.items():
+        found = {}
+        for verb, table in re.findall(r"\b(insert\s+into|update|delete\s+from)\s+(public\.[a-z_]+|auth\.[a-z_]+)", body):
+            key = re.sub(r"\s+", " ", verb) + " " + table
+            found[key] = found.get(key, 0) + 1
+        if found != writes.get(signature, {}):
+            problems.append(f"{WAITING}: {signature} writes in a way its contract does not name")
+    # A name is refused on the club's own lists by sign_up_by_name (0013), which this migration must leave alone.
+    if "sign_up_by_name(uuid,text,uuid,text,uuid)" in bodies or "session_team_for(uuid,boolean)" in bodies or "session_fill_teams(uuid)" in bodies:
+        problems.append(f"{WAITING}: adding a name, and the choice of a team for a seated player, stay as 0013 left them")
+
+
 def additive_checks(name, scan, problems, contract):
     """Bounded checks for a migration that adds functions for signed-in accounts to released tables.
 
@@ -2496,7 +2625,8 @@ def check_migrations(migrations, required_targets=LANDED_TARGETS):
                      else "gallery uploads" if target == UPLOADS
                      else "gallery removal" if target == REMOVAL
                      else "gallery imports" if target == IMPORTS
-                     else "gallery import trigger" if target == TRIGGER else target)
+                     else "gallery import trigger" if target == TRIGGER
+                     else "team waiting" if target == WAITING else target)
             problems.append(f"{target}: required {stage} migration is missing")
     seen, all_rls = set(), set()
     for name, sql in sorted(migrations.items()):
@@ -2590,6 +2720,9 @@ def check_migrations(migrations, required_targets=LANDED_TARGETS):
         if name == TRIGGER:
             additive_checks(name, scan, problems, TRIGGER_CONTRACT)
             trigger_checks(scan, problems)
+        if name == WAITING:
+            additive_checks(name, scan, problems, WAITING_CONTRACT)
+            waiting_checks(scan, problems)
     if POLICIES in migrations:
         for table in sorted(seen - all_rls):
             problems.append(f"{POLICIES}: public.{table} never has row-level security enabled")
