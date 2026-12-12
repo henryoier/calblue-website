@@ -117,6 +117,13 @@ Apply migrations in order, once each:
     its own that no API role may use, and one released function replaced with the same name,
     arguments and privileges. No address and no token are set by it: until both are, nothing
     is sent, and an import waits for the schedule as before.
+24. [0024_team_waiting.sql](migrations/0024_team_waiting.sql): the owner's ask of 2026-12-12.
+    Read the [team waiting migration and test guide](0024-team-waiting.md). A session had one
+    waitlist, which opened when every place was taken. Now a full team takes waiters while the
+    session has room elsewhere; a place that opens in another club's team goes to that team's
+    first waiter; and the club's own teams share one line. Needs 0013. Two private helpers,
+    and five released functions replaced with the same names, arguments and privileges. No
+    table and no column: a waiting sign-up carries its team in the column a seated one does.
 
 Migrations 0001–0004 have owner-reported scratch verification; PR #107 recorded the results and
 remaining manual coverage. Migration 0005 still needs its own owner-run execution checks. On a
@@ -176,8 +183,8 @@ python3 scripts/check_sql.py
 python3 -m unittest discover -s tests -v
 ```
 
-Default generation/checking now requires **0001 through 0023**. Sections 11 to 30 append
-forward-only verification, pickup, session, league-link, preset, date-of-birth, player-details, outside-team, opponent-and-address, names, report, league-template, delete, archive, photographer, gallery-album, gallery-upload, gallery-removal, gallery-import and import-trigger changes without rewriting released sections. Future files require explicit repeatable
+Default generation/checking now requires **0001 through 0024**. Sections 11 to 31 append
+forward-only verification, pickup, session, league-link, preset, date-of-birth, player-details, outside-team, opponent-and-address, names, report, league-template, delete, archive, photographer, gallery-album, gallery-upload, gallery-removal, gallery-import, import-trigger and team-waiting changes without rewriting released sections. Future files require explicit repeatable
 `--target` selections; they are not silently created as part of this issue. `--check` never writes
 files or creates directories and fails if a required file is missing or different.
 

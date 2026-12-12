@@ -8096,3 +8096,395 @@ begin
 end $$;
 
 revoke all on function public.gallery_import_start() from public, anon, authenticated;
+
+-- =====================================================================
+-- 31. WAITING FOR A TEAM  (the owner's ask of 2026-12-12 — additive after 0023)
+-- =====================================================================
+
+-- Until now a session had one waitlist. It opened when every place of the
+-- session was taken, and a waiter was moved into whichever team had the free
+-- place, of the kind the waiter may take (0013). In a pickup that other clubs
+-- bring teams to, that left two holes:
+--   * nobody could wait for a team that was full while another team had
+--     room: a player of a club whose team was full could join another club's
+--     team or stay away, and with the club's own teams full a member could
+--     only join another club's team;
+--   * a place that opened in one club's team could go to a waiter who had
+--     come for another club's.
+--
+-- From this section on a waiter waits for a team:
+--   * signing up for a team that has no place puts the player on that
+--     team's waitlist, whether or not the session has room elsewhere;
+--   * a place that opens in another club's team goes to the earliest waiter
+--     of that team;
+--   * the club's own teams share their waiting: a place that opens in any of
+--     them goes to the earliest waiter of any of them. A member comes to play
+--     for the club; which of its teams is the organiser's to settle;
+--   * a waiter without a team (in a session without teams; from a sign-up
+--     that names no team; from before this section) is moved as before: an
+--     account into any team, the club's own first; a name into another
+--     club's.
+--
+-- A waiting sign-up carries its team in game_registrations.session_team_id,
+-- the column a seated one carries its team in. No table and no column is new.
+-- What the functions answer keeps "team_id" for a seat alone, as the released
+-- pages read it; the team a waiter waits for is "waiting_team_id".
+--
+-- A name without an account still takes a place, and now waits, only in
+-- another club's team: sign_up_by_name (0013) is not in this section and
+-- refuses the club's own teams before a seat is asked for. Admins add, move
+-- and seat anyone as before; their functions are not in this section either.
+
+-- The team in which a waiter would be seated now, or null while there is no
+-- place for them. `p_team` is the team the waiter asked for:
+--   * another club's team: that team, when it has a free place;
+--   * one of the club's own: that team when it has a free place, else another
+--     of the club's own that has one, the one with the most room first; never
+--     for a name without an account;
+--   * none: the team 0013 gives a player of that kind.
+-- Volatile on purpose: it is asked again after each place is given.
+create function public.session_wait_seat(p_session uuid, p_team uuid, p_named boolean) returns uuid
+language sql volatile security definer set search_path = '' as $$
+  select case
+    when asked.id is null then public.session_team_for(p_session, p_named)
+    when asked.outside then (
+      select t.id from public.session_teams t
+       where t.id = asked.id
+         and (select count(*) from public.game_registrations r
+               where r.session_team_id = t.id and r.status = 'registered'
+                 and r.participation in ('player','keeper')) < t.capacity)
+    when p_named then null
+    else (
+      select t.id
+        from public.session_teams t
+       cross join lateral (select count(*) as taken from public.game_registrations r
+                            where r.session_team_id = t.id and r.status = 'registered'
+                              and r.participation in ('player','keeper')) held
+       where t.game_id = p_session and not t.outside and held.taken < t.capacity
+       order by (t.id <> asked.id), t.capacity - held.taken desc, t.slot, t.created_at, t.id
+       limit 1)
+  end
+  from (select p_team as team) given
+  left join public.session_teams asked on asked.id = given.team and asked.game_id = p_session
+$$;
+revoke all on function public.session_wait_seat(uuid, uuid, boolean) from public, anon, authenticated;
+
+-- A waiter's number in the line they stand in: one more than the waiters
+-- before them who wait for the same places.
+--   * a waiter of another club's team: that team's waiters, and those without
+--     a team, who may take its place too;
+--   * a waiter of one of the club's own teams: the waiters of any of the
+--     club's own, and the accounts without a team;
+--   * a waiter without a team: every waiter before them, as before this
+--     section.
+-- Null for a sign-up that is not waiting.
+create function public.session_wait_position(p_registration uuid) returns integer
+language sql stable security definer set search_path = '' as $$
+  select case when r.status = 'waitlisted' then (
+    select count(*)::integer + 1
+      from public.game_registrations w
+      left join public.session_teams theirs on theirs.id = w.session_team_id
+     where w.game_id = r.game_id and w.status = 'waitlisted'
+       and w.participation in ('player','keeper')
+       and (w.registered_at, w.id) < (r.registered_at, r.id)
+       and case
+             when mine.id is null then true
+             when mine.outside then theirs.id is null or theirs.id = mine.id
+             else (theirs.id is not null and not theirs.outside)
+               or (theirs.id is null and not exists (
+                     select 1 from public.session_guests sg where sg.player_id = w.player_id))
+           end) end
+    from public.game_registrations r
+    left join public.session_teams mine on mine.id = r.session_team_id
+   where r.id = p_registration
+$$;
+revoke all on function public.session_wait_position(uuid) from public, anon, authenticated;
+
+-- Move one waiter in. The body is the released one of 0013 up to the part for
+-- a session with teams, and after it. In that part each waiter is asked where
+-- they would sit now, the earliest first; the first one who has a place is
+-- moved into it.
+create or replace function public.promote_from_waitlist(p_game uuid)
+returns uuid
+language plpgsql security definer set search_path = '' as $$
+declare cap int; taken int; promoted uuid; game_status text; queue_enabled boolean;
+  waiter record; target uuid;
+begin
+  if current_setting('transaction_isolation') <> 'read committed' then
+    raise exception 'registration_requires_read_committed' using errcode = '0A000';
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended(p_game::text, 0));
+
+  select capacity, status, waitlist_enabled into cap, game_status, queue_enabled
+    from public.games where id = p_game;
+  if not found or cap is null or not queue_enabled
+     or game_status not in ('published','reg_closed') then
+    return null;
+  end if;
+
+  select count(*) into taken
+    from public.game_registrations
+   where game_id = p_game and status = 'registered'
+     and participation in ('player','keeper');
+
+  if taken >= cap then
+    return null;
+  end if;
+
+  -- In a session with teams a free place is a place in a team (0013). New in 0024: a waiter
+  -- waits for a team, and is moved in when there is a place where they wait.
+  if exists (select 1 from public.session_teams t where t.game_id = p_game) then
+    perform public.session_fill_teams(p_game);
+    for waiter in
+      select r.id, r.session_team_id,
+             exists (select 1 from public.session_guests sg where sg.player_id = r.player_id) as named
+        from public.game_registrations r
+       where r.game_id = p_game and r.status = 'waitlisted'
+         and r.participation in ('player','keeper')
+       order by r.registered_at, r.id
+       for update of r skip locked
+    loop
+      target := public.session_wait_seat(p_game, waiter.session_team_id, waiter.named);
+      if target is not null then
+        update public.game_registrations
+           set status = 'registered', session_team_id = target
+         where id = waiter.id and game_id = p_game and status = 'waitlisted'
+           and participation in ('player','keeper')
+        returning id into promoted;
+        return promoted;
+      end if;
+    end loop;
+    return null;
+  end if;
+
+  select id into promoted from public.game_registrations
+   where game_id = p_game and status = 'waitlisted'
+     and participation in ('player','keeper')
+   order by registered_at, id
+   limit 1 for update skip locked;
+
+  if promoted is not null then
+    update public.game_registrations set status = 'registered'
+     where id = promoted and game_id = p_game and status = 'waitlisted'
+       and participation in ('player','keeper')
+    returning id into promoted;
+  end if;
+
+  return promoted;   -- caller (or a notification trigger) tells the player
+end $$;
+
+-- Take a place, or a place in a line. The body is the released one of 0006
+-- with three parts new: a waiter who asks for another team; a sign-up for a
+-- team that has no place; and, after a seated player has moved to another
+-- team, the place that was left is offered to whoever waits for it.
+create or replace function public.session_seat(p_session uuid, p_player uuid, p_team uuid) returns uuid
+language plpgsql security definer set search_path = '' as $$
+declare game public.games; player public.players; existing public.game_registrations;
+  team public.session_teams; saved_id uuid; taken integer; team_taken integer;
+  next_status text; chosen uuid; has_teams boolean; named boolean; seat_team uuid; was_outside boolean;
+begin
+  game := public.session_game(p_session);
+  has_teams := exists (select 1 from public.session_teams t where t.game_id = p_session);
+  if p_team is not null then
+    select t.* into team from public.session_teams t where t.id = p_team and t.game_id = p_session;
+    if not found then
+      raise exception 'session_invalid' using errcode = '22023';
+    end if;
+  end if;
+  named := exists (select 1 from public.session_guests sg where sg.player_id = p_player);
+  select r.* into existing from public.game_registrations r
+   where r.game_id = p_session and r.player_id = p_player for update;
+  -- New in 0024: a waiter who asks for another team. Whoever waits already comes first; the
+  -- waiter is then read again, since the line may just have moved them in.
+  if existing.id is not null and existing.status = 'waitlisted' and p_team is not null
+     and existing.session_team_id is distinct from p_team then
+    if public.session_sign_up_open(p_session) is not true then
+      raise exception 'session_closed' using errcode = 'P0001';
+    end if;
+    while public.promote_from_waitlist(p_session) is not null loop
+      null;
+    end loop;
+    select r.* into existing from public.game_registrations r where r.id = existing.id for update;
+    if existing.status = 'waitlisted' then
+      -- Seated only while the session itself has room, as a newcomer is.
+      select count(*) into taken from public.game_registrations r
+       where r.game_id = p_session and r.status = 'registered'
+         and r.participation in ('player','keeper');
+      seat_team := case when game.capacity is null or taken < game.capacity
+                        then public.session_wait_seat(p_session, p_team, named) end;
+      if seat_team is not null then
+        update public.game_registrations r set status = 'registered', session_team_id = seat_team
+         where r.id = existing.id;
+      else
+        -- Another line. The place in it is kept where the old wait was for these places too
+        -- (no team, or both teams the club's own); otherwise the waiter joins at its end.
+        select t.outside into was_outside from public.session_teams t where t.id = existing.session_team_id;
+        update public.game_registrations r set session_team_id = p_team,
+            registered_at = case when existing.session_team_id is null
+                                   or (was_outside is false and team.outside is false)
+                                 then r.registered_at else clock_timestamp() end
+         where r.id = existing.id;
+      end if;
+      return existing.id;
+    end if;
+  end if;
+  if existing.id is not null and existing.status in ('registered','waitlisted') then
+    if existing.status = 'registered' and p_team is not null
+       and existing.session_team_id is distinct from p_team then
+      if public.session_sign_up_open(p_session) is not true then
+        raise exception 'session_closed' using errcode = 'P0001';
+      end if;
+      select count(*) into team_taken from public.game_registrations r
+       where r.session_team_id = p_team and r.status = 'registered'
+         and r.participation in ('player','keeper');
+      if team_taken >= team.capacity then
+        raise exception 'session_team_full' using errcode = 'P0001';
+      end if;
+      update public.game_registrations r set session_team_id = p_team where r.id = existing.id;
+      -- New in 0024: the place that was left may be one that somebody waits for.
+      while public.promote_from_waitlist(p_session) is not null loop
+        null;
+      end loop;
+    end if;
+    return existing.id;
+  end if;
+  if public.session_sign_up_open(p_session) is not true then
+    raise exception 'session_closed' using errcode = 'P0001';
+  end if;
+  -- People already waiting come first: fill any free place from the queue
+  -- before this caller is counted, so a newcomer cannot jump it.
+  while public.promote_from_waitlist(p_session) is not null loop
+    null;
+  end loop;
+  perform public.session_fill_teams(p_session);
+  if game.capacity is null then
+    next_status := 'registered';
+  else
+    select count(*) into taken from public.game_registrations r
+     where r.game_id = p_session and r.status = 'registered'
+       and r.participation in ('player','keeper') and r.player_id <> p_player;
+    if taken < game.capacity then
+      next_status := 'registered';
+    elsif game.waitlist_enabled then
+      next_status := 'waitlisted';
+    else
+      raise exception 'session_full' using errcode = 'P0001';
+    end if;
+  end if;
+  -- New in 0024: a sign-up that names a team is seated where a waiter for that team would be
+  -- seated now. With no place there it joins the team's line, though the session may have
+  -- room elsewhere; where the session keeps no waitlist it is refused as before.
+  if p_team is not null then
+    seat_team := case when next_status = 'registered'
+                      then public.session_wait_seat(p_session, p_team, named) end;
+    if seat_team is not null then
+      chosen := seat_team;
+    elsif game.waitlist_enabled then
+      next_status := 'waitlisted';
+      chosen := p_team;
+    else
+      raise exception 'session_team_full' using errcode = 'P0001';
+    end if;
+  end if;
+  select pl.* into player from public.players pl where pl.id = p_player;
+  if existing.id is null then
+    insert into public.game_registrations as r (game_id, player_id, status, participation,
+      jersey_number, positions, registered_by, registered_at, session_team_id)
+    values (p_session, p_player, next_status, 'player', player.preferred_number,
+      player.default_positions, auth.uid(), clock_timestamp(), chosen)
+    returning r.id into saved_id;
+  else
+    update public.game_registrations r set status = next_status, participation = 'player',
+        jersey_number = player.preferred_number, positions = player.default_positions,
+        attendance = 'unknown', checked_in_at = null, checked_in_by = null,
+        registered_by = auth.uid(), registered_at = clock_timestamp(),
+        cancelled_at = null, late_cancel = false, session_team_id = chosen
+     where r.id = existing.id
+    returning r.id into saved_id;
+  end if;
+  if has_teams and next_status = 'registered' and chosen is null then
+    perform public.session_fill_teams(p_session);
+  end if;
+  return saved_id;
+end $$;
+
+-- What a sign-up call answers. New in 0024: the number is the one in the
+-- waiter's own line, and "waiting_team_id" names the team that is waited for.
+-- "team_id" stays the team of a seat.
+create or replace function public.session_sign_up_result(p_registration uuid) returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select jsonb_build_object('player_id', r.player_id, 'status', r.status,
+    'waitlist_position', public.session_wait_position(r.id),
+    'team_id', case when r.status = 'registered' then r.session_team_id end,
+    'waiting_team_id', case when r.status = 'waitlisted' then r.session_team_id end,
+    'late_cancel', r.late_cancel)
+  from public.game_registrations r where r.id = p_registration
+$$;
+
+-- The viewer's own sign-ups in a session. The same two additions.
+create or replace function public.session_my_sign_ups(p_session uuid, p_device_hash text) returns jsonb
+language sql stable security definer set search_path = '' as $$
+  select coalesce(jsonb_agg(jsonb_build_object(
+      'player_id', r.player_id, 'display_name', pl.display_name, 'status', r.status,
+      'waitlist_position', public.session_wait_position(r.id),
+      'team_id', case when r.status = 'registered' then r.session_team_id end,
+      'waiting_team_id', case when r.status = 'waitlisted' then r.session_team_id end,
+      'attendance', r.attendance)
+    order by pl.display_name, pl.id), '[]'::jsonb)
+  from public.game_registrations r join public.players pl on pl.id = r.player_id
+  where r.game_id = p_session and r.status in ('registered','waitlisted')
+    and ((auth.uid() is not null
+          and (pl.account_id = auth.uid() or pl.guardian_account_id = auth.uid()))
+      or (p_device_hash is not null and exists (select 1 from public.session_guests sg
+           where sg.player_id = pl.id and sg.device_hash = p_device_hash)))
+$$;
+
+-- A session's page. The body is the released one of 0010 with two additions:
+-- each name on the waitlist carries the team that is waited for ("team_id",
+-- null without one), and the organisers' roster carries it for a waiter as
+-- "waiting_team_id". Nothing else differs, and its privileges stay as 0006
+-- left them.
+create or replace function public.session_detail(p_session uuid, p_device text default null) returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare game public.games; staff boolean; attendees jsonb; waitlist jsonb; roster jsonb;
+  phone_hash text := public.session_device_hash(p_device);
+begin
+  if p_session is null or (p_device is not null and phone_hash is null) then
+    raise exception 'session_invalid' using errcode = '22023';
+  end if;
+  game := public.session_game(p_session);
+  staff := auth.uid() is not null and (public.is_admin() or public.manages_game(p_session));
+  select coalesce(jsonb_agg(jsonb_build_object('display_name', pl.display_name,
+      'jersey_number', r.jersey_number, 'participation', r.participation,
+      'team_id', r.session_team_id, 'photo_url', public.list_player_photo(pl.avatar, pl.photo_url),
+      'chinese_name', pl.chinese_name)
+      order by r.registered_at, r.id), '[]'::jsonb) into attendees
+    from public.game_registrations r join public.players pl on pl.id = r.player_id
+   where r.game_id = p_session and r.status = 'registered'
+     and r.participation in ('player','keeper');
+  select coalesce(jsonb_agg(jsonb_build_object('display_name', pl.display_name, 'photo_url', public.list_player_photo(pl.avatar, pl.photo_url),
+      'chinese_name', pl.chinese_name, 'team_id', r.session_team_id)
+      order by r.registered_at, r.id), '[]'::jsonb) into waitlist
+    from public.game_registrations r join public.players pl on pl.id = r.player_id
+   where r.game_id = p_session and r.status = 'waitlisted'
+     and r.participation in ('player','keeper');
+  if staff then
+    select coalesce(jsonb_agg(jsonb_build_object('player_id', r.player_id,
+        'display_name', pl.display_name, 'jersey_number', r.jersey_number,
+        'positions', r.positions, 'participation', r.participation, 'status', r.status,
+        'attendance', r.attendance, 'late_cancel', r.late_cancel,
+        'registered_at', r.registered_at, 'billable', pl.payer_account_id is not null,
+        'team_id', case when r.status = 'registered' then r.session_team_id end,
+        'waiting_team_id', case when r.status = 'waitlisted' then r.session_team_id end,
+        'photo_url', public.list_photo_url(pl.photo_url))
+        order by r.registered_at, r.id), '[]'::jsonb) into roster
+      from public.game_registrations r join public.players pl on pl.id = r.player_id
+     where r.game_id = p_session;
+  end if;
+  return jsonb_build_object('session', public.session_summary(p_session),
+    'viewer', jsonb_build_object('signed_in', auth.uid() is not null, 'can_check_in', staff,
+      'is_admin', auth.uid() is not null and public.is_admin()),
+    'my_sign_ups', public.session_my_sign_ups(p_session, phone_hash),
+    'players', public.session_my_players(phone_hash),
+    'attendees', attendees, 'waitlist', waitlist, 'roster', roster);
+end $$;
