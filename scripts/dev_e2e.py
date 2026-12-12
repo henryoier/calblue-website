@@ -8250,7 +8250,12 @@ def waiting_journey(c):
         phone.shot(r.out / f"waiting-{name}.png")
 
     def page(phone, lang="en"):
-        phone.get(APP_LISTS + f"?lang={lang}#/sessions/{kept['game']}")
+        """The pickup's page, read afresh: a phone that has the address open already loads it again."""
+        target = APP_LISTS + f"?lang={lang}#/sessions/{kept['game']}"
+        if phone.url() == target:
+            phone.reload()
+        else:
+            phone.get(target)
         phone.wait("return document.querySelector('#session-title')?.textContent.trim() === arguments[0]", 30, "the pickup's page", args=(title,))
         phone.wait("return !(document.querySelector('[data-session-body]')?.getAttribute('aria-busy') === 'true')", 20, "the pickup to load")
         if lang == "zh":
