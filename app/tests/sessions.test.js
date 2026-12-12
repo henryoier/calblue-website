@@ -1469,5 +1469,178 @@ testAsync("[session page] a web address typed as the address or in the notes is 
   }
 });
 
+// A full team has its own waitlist (migration 0024, the owner's ask of 2026-12-12): a team with no
+// place is a line to wait in. Each other club's team has its own; the club's own teams share one.
+const WAITING = { ...LISTS, teamWaiting: true };
+const TEAM_REDS = sessionTestId(804);
+// Black and White are the club's own; Visitors and Reds are other clubs'. Eleven places each.
+const fourTeams = (black, white, visitors, reds, extra = {}) => sessionTestSummary(1, { capacity: 44, places_taken: black + white + visitors + reds,
+  teams: [{ id: TEAM_BLACK, name: "Black", capacity: 11, taken: black, outside: false },
+    { id: TEAM_WHITE, name: "White", capacity: 11, taken: white, outside: false },
+    { id: TEAM_VISITORS, name: "Visitors", capacity: 11, taken: visitors, outside: true },
+    { id: TEAM_REDS, name: "Reds", capacity: 11, taken: reds, outside: true }], ...extra });
+const nameOffers = (view) => [...view.main.querySelectorAll("[data-name-team]")]
+  .map((button) => `${button.textContent}${button.dataset.nameWait ? " (a line)" : ""}`).join("|");
+const waitAnswer = (number) => async (_id, playerOrName, { team } = {}) => ({ playerId: typeof playerOrName === "string" ? playerOrName : sessionTestId(961),
+  status: "waitlisted", waitlistPosition: number, teamId: null, lateCancel: false, waitingTeamId: team ?? playerOrName?.team });
+const waiter = (service, values) => service.signUps.get(sessionTestId(1)).push({ player_id: SESSION_TEST_ME.id, display_name: "Sam Example",
+  attendance: "unknown", team_id: null, status: "waitlisted", waitlist_position: 2, ...values });
+
+testAsync("[session page] a full team of another club is a line to wait in: a name is offered the teams with a place, and the lines of the full ones", async (t) => {
+  // Visitors is full; Reds has a place, and so have the club's own teams.
+  const service = sessionTestService({ sessions: [fourTeams(9, 5, 11, 4)], players: [], signedIn: false }, { signUpByName: waitAnswer(3) });
+  await withDetail({ service, ...WAITING }, async (view) => {
+    t.equal(nameOffers(view), "Join Reds|Wait for Visitors (a line)");
+    t.equal(view.main.querySelector("[data-name-wait]").dataset.nameTeam, TEAM_VISITORS);
+    // The team with a place is the filled button; waiting is the quiet one beside it.
+    t.equal(view.main.querySelector(`[data-name-team="${TEAM_REDS}"]`).classList.contains("app-sessions-primary"), true);
+    t.equal(view.main.querySelector("[data-name-wait]").classList.contains("app-sessions-primary"), false);
+    t.equal(view.main.querySelector("[data-session-wait-note]").textContent, "A team that is full has its own waitlist. CalBlue's own teams share one.");
+    sessionNameForm(view).elements.namedItem("name").value = "Guest One";
+    await sessionAct(view, "[data-name-wait]");
+    t.equal(service.calls.signUpByName.length, 1);
+    t.equal(service.calls.signUpByName[0][1].team, TEAM_VISITORS, "waiting is asked for as joining the team is");
+    t.equal(view.status().textContent, "No place in Visitors right now. Guest One is number 3 on the waitlist, and moves in automatically if a place opens there.");
+  });
+  // Both of the other clubs' teams are full while the club's own have room: the page offers the two lines
+  // where it used to say that the teams are full.
+  await withDetail({ service: sessionTestService({ sessions: [fourTeams(9, 5, 11, 11)], players: [], signedIn: false }), ...WAITING }, async (view) => {
+    t.equal(nameOffers(view), "Wait for Visitors (a line)|Wait for Reds (a line)");
+    t.equal([...view.main.querySelectorAll("[data-name-wait]")].every((button) => button.classList.contains("app-sessions-primary")), true,
+      "with no place for a name anywhere, waiting is the filled button");
+    t.equal(view.main.querySelector("[data-session-names-full]"), null);
+    t.assert(Boolean(view.main.querySelector("[data-session-sign-in]")), "and still the way to the club's own teams");
+  });
+  // Every place of the session taken: the same two lines, and no plain "Join the waitlist".
+  await withDetail({ service: sessionTestService({ sessions: [fourTeams(11, 11, 11, 11)], players: [], signedIn: false }), ...WAITING }, async (view) => {
+    t.equal(nameOffers(view), "Wait for Visitors (a line)|Wait for Reds (a line)");
+    t.equal(sessionNameForm(view).querySelector('button[type="submit"]'), null);
+  });
+  // One line on offer: Enter in the field asks for it.
+  const single = sessionTestService({ sessions: [withVisitors(9, 11)], players: [], signedIn: false }, { signUpByName: waitAnswer(1) });
+  await withDetail({ service: single, ...WAITING }, async (view) => {
+    t.equal(nameOffers(view), "Wait for Visitors (a line)");
+    t.equal(view.main.querySelector("[data-session-wait-note]").textContent, "A team that is full has its own waitlist.");
+    sessionSubmitName(view, "Guest One");
+    await sessionTestSettle();
+    t.equal(single.calls.signUpByName[0][1].team, TEAM_VISITORS);
+  });
+  // A session that keeps no waitlist has no line: nothing to offer a name, as before.
+  await withDetail({ service: sessionTestService({ sessions: [fourTeams(9, 5, 11, 11, { waitlist_enabled: false })], players: [], signedIn: false }),
+    ...WAITING }, async (view) => {
+    t.equal(sessionNameForm(view), null);
+    t.equal(view.main.querySelector("[data-session-names-full]").textContent, "The other clubs' teams are full.");
+    t.equal(view.main.querySelector("[data-session-wait-note]"), null);
+  });
+});
+
+testAsync("[session page] an account waits for the club's own teams as one line, and only when neither has a place", async (t) => {
+  // Black is full and White has a place: an account joins White; the full team of another club is a line.
+  await withDetail({ service: sessionTestService({ sessions: [fourTeams(11, 5, 11, 4)] }), ...WAITING }, async (view) => {
+    t.equal(lineButtons(view, SESSION_TEST_ME.id), "Join White|Join Reds|Wait for Visitors");
+    t.equal(view.main.querySelector("[data-session-wait]").classList.contains("app-sessions-primary"), false);
+  });
+  // Both of the club's own are full: one line for the two, named by both, and asked for by the first.
+  const service = sessionTestService({ sessions: [fourTeams(11, 11, 11, 4)] }, { signUp: waitAnswer(2) });
+  await withDetail({ service, ...WAITING }, async (view) => {
+    t.equal(lineButtons(view, SESSION_TEST_ME.id), "Join Reds|Wait for Black / White|Wait for Visitors");
+    t.equal(view.main.querySelector(`[data-session-wait="${TEAM_BLACK}"]`).dataset.teamId, TEAM_BLACK);
+    await sessionAct(view, `[data-session-wait="${TEAM_BLACK}"]`);
+    t.equal(service.calls.signUp.length, 1);
+    t.equal(service.calls.signUp[0][2].team, TEAM_BLACK);
+    t.equal(view.status().textContent, "No place in Black / White right now. You're number 2 on the waitlist, and you move in automatically if a place opens there.");
+  });
+  // Every place taken: the three lines, each a filled button, and no plain "Join the waitlist".
+  await withDetail({ service: sessionTestService({ sessions: [fourTeams(11, 11, 11, 11)] }), ...WAITING }, async (view) => {
+    t.equal(lineButtons(view, SESSION_TEST_ME.id), "Wait for Black / White|Wait for Visitors|Wait for Reds");
+    t.equal(view.action("join_waitlist"), null);
+    t.equal([...view.main.querySelectorAll("[data-session-wait]")].every((button) => button.classList.contains("app-sessions-primary")), true);
+  });
+  // A pickup of the club's own teams alone: one line when both are full, and no note about other clubs.
+  await withDetail({ service: sessionTestService({ sessions: [withTeams(11, 11)] }), ...WAITING }, async (view) => {
+    t.equal(lineButtons(view, SESSION_TEST_ME.id), "Wait for Black / White");
+    t.equal(view.main.querySelector("[data-session-wait-note]"), null);
+  });
+  // On the list a session with teams sends the player to its page to choose, also when it is full.
+  await withList({ service: sessionTestService({ sessions: [fourTeams(11, 11, 11, 11)] }), ...WAITING }, async (view) => {
+    t.equal(view.action("join_waitlist"), null);
+    t.equal(view.rows()[0].querySelector("a.app-button").textContent, "Choose a team");
+  });
+});
+
+testAsync("[session page] a waiter is told which line they stand in, and is offered the teams that have a place", async (t) => {
+  const visitors = sessionTestService({ sessions: [fourTeams(11, 11, 11, 4, { waiting: 3 })] });
+  waiter(visitors, { waiting_team_id: TEAM_VISITORS });
+  await withDetail({ service: visitors, ...WAITING }, async (view) => {
+    t.equal(sessionLine(view, SESSION_TEST_ME.id).startsWith("You're number 2 on the waitlist for Visitors. If a place opens you move in automatically."), true,
+      sessionLine(view, SESSION_TEST_ME.id));
+    t.equal(lineButtons(view, SESSION_TEST_ME.id), "Leave the waitlist|Join Reds");
+    t.equal(view.main.querySelector(`[data-player-line="${SESSION_TEST_ME.id}"] [data-team-id="${TEAM_REDS}"]`).classList.contains("app-sessions-primary"), false,
+      "joining another team is a quiet button beside leaving");
+  });
+  // The list says it too.
+  await withList({ service: visitors, ...WAITING }, async (view) => {
+    t.assert(words(view.rows()[0]).includes("You're number 2 on the waitlist for Visitors."), words(view.rows()[0]));
+  });
+  // In the line of the club's own teams: named by both.
+  const own = sessionTestService({ sessions: [fourTeams(11, 11, 11, 11, { waiting: 3 })] });
+  waiter(own, { waiting_team_id: TEAM_WHITE });
+  await withDetail({ service: own, ...WAITING }, async (view) => {
+    t.equal(sessionLine(view, SESSION_TEST_ME.id).startsWith("You're number 2 on the waitlist for Black / White. If a place opens you move in automatically."), true,
+      sessionLine(view, SESSION_TEST_ME.id));
+    t.equal(lineButtons(view, SESSION_TEST_ME.id), "Leave the waitlist");
+  });
+  // A waiter without a team (a sign-up from before the migration): the sentence it was.
+  const plain = sessionTestService({ sessions: [fourTeams(11, 11, 11, 11, { waiting: 3 })] });
+  waiter(plain, {});
+  await withDetail({ service: plain, ...WAITING }, async (view) => {
+    t.equal(sessionLine(view, SESSION_TEST_ME.id).startsWith("You're number 2 on the waitlist. If a place opens you move in automatically."), true,
+      sessionLine(view, SESSION_TEST_ME.id));
+  });
+  // A name this phone remembers may wait for another club's full team, and for no team of the club's own.
+  const named = sessionTestService({ sessions: [fourTeams(11, 11, 11, 4)], players: [GUEST_ONE], signedIn: false });
+  await withDetail({ service: named, ...WAITING }, async (view) => {
+    t.equal(lineButtons(view, GUEST_ONE.id), "Add Guest One to Reds|Add Guest One to the waitlist for Visitors");
+  });
+});
+
+testAsync("[session page] the waiters are listed by the line they stand in", async (t) => {
+  const waitlist = [{ display_name: "Guest Three", team_id: TEAM_VISITORS }, { display_name: "Kim Example", team_id: TEAM_WHITE },
+    { display_name: "Guest Four", team_id: TEAM_VISITORS }, { display_name: "Lee Example" }, { display_name: "Pat Example", team_id: TEAM_BLACK }];
+  const heads = (view) => [...view.main.querySelectorAll("[data-session-waiting-head]")].map((head) => head.textContent).join("|");
+  const names = (view, key) => [...view.main.querySelectorAll(`[data-session-waiting="${key}"] li`)].map(words).join(",");
+  await withDetail({ service: sessionTestService({ sessions: [fourTeams(11, 11, 11, 11, { waiting: 5 })], waitlist }), ...WAITING }, async (view) => {
+    // The club's own line first, then each other club's team that has waiters, then whoever waits for no team.
+    t.equal(heads(view), "Waiting for Black / White (2)|Waiting for Visitors (2)|Waiting (1)");
+    t.equal(names(view, "own"), "Kim Example,Pat Example");
+    t.equal(names(view, TEAM_VISITORS), "Guest Three,Guest Four");
+    t.equal(names(view, ""), "Lee Example");
+  });
+  // Waiters without a team alone: one list under one heading, as before. A session without teams is such a session.
+  const plain = [{ display_name: "Kim Example" }, { display_name: "Lee Example" }];
+  for (const session of [fourTeams(11, 11, 11, 11, { waiting: 2 }), sessionTestSummary(1, { capacity: 12, waiting: 2 })]) {
+    await withDetail({ service: sessionTestService({ sessions: [session], waitlist: plain }), ...WAITING }, async (view) => {
+      t.equal(heads(view), "Waiting (2)");
+      t.equal(view.main.querySelectorAll("[data-session-waiting]").length, 1);
+      t.equal(names(view, ""), "Kim Example,Lee Example");
+    });
+  }
+});
+
+testAsync("[session page] without the switch a full team is no line: the page is as it was", async (t) => {
+  await withDetail({ service: sessionTestService({ sessions: [fourTeams(11, 11, 11, 4)] }), ...LISTS }, async (view) => {
+    t.equal(lineButtons(view, SESSION_TEST_ME.id), "Join Reds");
+    t.equal(view.main.querySelector("[data-session-wait]"), null);
+    t.equal(view.main.querySelector("[data-session-wait-note]"), null);
+  });
+  await withDetail({ service: sessionTestService({ sessions: [fourTeams(11, 11, 11, 11)] }), ...LISTS }, async (view) => {
+    t.equal(lineButtons(view, SESSION_TEST_ME.id), "Join the waitlist");
+  });
+  await withDetail({ service: sessionTestService({ sessions: [fourTeams(9, 5, 11, 11)], players: [], signedIn: false }), ...LISTS }, async (view) => {
+    t.equal(sessionNameForm(view), null);
+    t.equal(view.main.querySelector("[data-session-names-full]").textContent, "The other clubs' teams are full.");
+  });
+});
+
 // For the suites in other files that draw a session's page (sessions.league.test.js).
 export { withDetail as sessionTestWithDetail, sessionTestProfiles, sessionNameForm, sessionSubmitName, sessionLine };

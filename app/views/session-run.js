@@ -3,7 +3,7 @@
 // All wording here is new copy.
 import { html, mount, raw } from "../js/dom.js";
 import { createNotice } from "../js/notice.js";
-import { sessionId, sessionAttendanceLabel, sessionClockText, sessionCountsText, sessionDayText, sessionFeeText,
+import { sessionId, sessionAttendanceLabel, sessionClockText, sessionCountsText, sessionDayText, sessionFeeText, sessionWaitLabel,
   sessionGuestName, sessionNamePattern, sessionNotPlayedText, sessionPlayedText, sessionPreviewGroups, sessionProblemText,
   sessionTypeLabel } from "../js/sessions.js";
 import { typedSearch } from "./typed-search.js";
@@ -183,8 +183,11 @@ export function sessionCheckInView(mainEl, { service, people = null, context = {
         ${rows.length ? html`<ul class="app-sessions-rows app-checkin-rows">${rows.map(playerRow)}</ul>` : html`<p>Nobody is signed up.</p>`}
         ${waiting.length ? html`<h3>Waiting (${waiting.length})</h3>
           <ol class="app-sessions-found" data-checkin-waiting>${waiting.map((row) => html`<li><span>${runName(row)}</span>${
+            // Since migration 0024 a waiter may wait for a team: the list says for which, and the team to seat them in starts there.
+            sessionWaitLabel(data.session, row.waiting_team_id || null)
+              ? html`<span class="app-muted" data-checkin-waiting-for="${row.player_id}">waiting for ${sessionWaitLabel(data.session, row.waiting_team_id)}</span>` : null}${
             !open() || !(teams().length ? canMove : data.viewer.isAdmin) ? null : html`${
-              teams().length ? html`<select data-waiting-team="${row.player_id}" aria-label="Team for ${runName(row)}">${teamOptions(null, null)}</select>` : null
+              teams().length ? html`<select data-waiting-team="${row.player_id}" aria-label="Team for ${runName(row)}">${teamOptions(row.waiting_team_id || null, null)}</select>` : null
             }<button type="button" class="app-button" data-checkin-seat="${row.player_id}">Give ${runName(row)} a place</button>`}</li>`)}</ol>
           ${open() ? html`<p class="app-muted">Giving a waiting player a place in a full session raises its limit by one.</p>` : null}` : null}
         ${data.session.status === "cancelled" ? null : html`<p class="app-muted" data-checkin-rule>${counted()

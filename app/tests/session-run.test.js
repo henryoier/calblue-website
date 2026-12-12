@@ -706,6 +706,31 @@ testAsync("[check-in] before kick-off an organiser moves players between teams a
   });
 });
 
+testAsync("[check-in] a waiter who waits for a team is listed with that team, which is where an organiser seats them unless another is picked", async (t) => {
+  // White is another club's team here, and Pat waits for it.
+  const teams = () => [{ id: RUN_BLACK, name: "Black", capacity: 2, taken: 2, outside: false }, { id: RUN_WHITE, name: "White", capacity: 2, taken: 2, outside: true }];
+  const roster = (team) => runTeamRoster().map((row) => (row.player_id === RUN_PAT && team ? { ...row, waiting_team_id: team } : row));
+  const service = sessionRunTestService({ admin: true, roster: roster(RUN_WHITE), session: { started: false, capacity: 4, teams: teams() } });
+  await withCheckIn({ service, people: sessionRunTestPeople() }, async (view) => {
+    t.equal(view.main.querySelector(`[data-checkin-waiting-for="${RUN_PAT}"]`).textContent, "waiting for White");
+    t.equal(view.main.querySelector(`[data-waiting-team="${RUN_PAT}"]`).value, RUN_WHITE, "the team to seat them in starts at the one they wait for");
+    view.main.querySelector(`[data-checkin-seat="${RUN_PAT}"]`).click();
+    await sessionTestSettle();
+    t.equal(JSON.stringify(service.calls.move[0].slice(0, 3)), JSON.stringify([sessionTestId(1), RUN_PAT, RUN_WHITE]));
+  });
+  // The club's own teams are one line: named by both.
+  await withCheckIn({ service: sessionRunTestService({ admin: true, roster: roster(RUN_BLACK), session: { started: false, capacity: 4, teams: runTeams() } }),
+    people: sessionRunTestPeople() }, async (view) => {
+    t.equal(view.main.querySelector(`[data-checkin-waiting-for="${RUN_PAT}"]`).textContent, "waiting for Black / White");
+  });
+  // A waiter without a team is listed as before, and the team to seat them in starts at the first.
+  await withCheckIn({ service: sessionRunTestService({ admin: true, roster: roster(null), session: { started: false, capacity: 4, teams: runTeams() } }),
+    people: sessionRunTestPeople() }, async (view) => {
+    t.equal(view.main.querySelector("[data-checkin-waiting-for]"), null);
+    t.equal(view.main.querySelector(`[data-waiting-team="${RUN_PAT}"]`).value, RUN_BLACK);
+  });
+});
+
 testAsync("[check-in] before kick-off an admin adds a name to a team without marking it present, and takes a name off", async (t) => {
   const people = sessionRunTestPeople({ find: async () => [{ id: sessionTestId(915), display_name: "New Example" }] });
   const service = sessionRunTestService({ admin: true, roster: runTeamRoster(),

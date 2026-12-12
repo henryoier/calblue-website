@@ -13,7 +13,7 @@ import { createPhotographerService } from "./photographers.js";
 import { createGalleryService, galleryLoadGames } from "./gallery.js";
 import { draftLoadFixtures } from "./drafts.js";
 import { createLeagueService } from "./league.js";
-import { ACCOUNT_LISTS_ENABLED, FIXTURE_SOURCES, LEAGUE_LINK_ENABLED, LEAGUE_SOURCE, MEDIA_BASE_URL, PASSWORD_SIGN_IN_ENABLED, PHOTOGRAPHERS_ENABLED,
+import { ACCOUNT_LISTS_ENABLED, TEAM_WAITING_ENABLED, FIXTURE_SOURCES, LEAGUE_LINK_ENABLED, LEAGUE_SOURCE, MEDIA_BASE_URL, PASSWORD_SIGN_IN_ENABLED, PHOTOGRAPHERS_ENABLED,
   PROFILE_REQUIRED_ENABLED, SESSIONS_ENABLED,
   SESSION_FINISH_ENABLED, SESSION_PRESETS_ENABLED, SIGN_IN_CODE_ENABLED } from "../config.js";
 import { createPresetService } from "./presets.js";
@@ -48,7 +48,7 @@ export function createApp({ root = document, session = defaultSession, loadClien
   signInCode = SIGN_IN_CODE_ENABLED, passwordSignIn = PASSWORD_SIGN_IN_ENABLED, leagueLink = LEAGUE_LINK_ENABLED,
   createLeague = (options) => createLeagueService({ fetcher: (url, init) => fetch(url, init), url: LEAGUE_SOURCE, ...options }),
   sessionPresets = SESSION_PRESETS_ENABLED, createPresets = createPresetService, sessionFinish = SESSION_FINISH_ENABLED,
-  profileRequired = PROFILE_REQUIRED_ENABLED, accountLists = ACCOUNT_LISTS_ENABLED,
+  profileRequired = PROFILE_REQUIRED_ENABLED, accountLists = ACCOUNT_LISTS_ENABLED, teamWaiting = TEAM_WAITING_ENABLED,
   photographers = PHOTOGRAPHERS_ENABLED, createPhotographers = createPhotographerService,
   createGallery = createGalleryService, mediaBase = MEDIA_BASE_URL,
   // The club's recent games, for the form of a new album: from the schedules the public site publishes.
@@ -234,7 +234,8 @@ export function createApp({ root = document, session = defaultSession, loadClien
       // The way to a new account is the sign-in page's Register tab, which is there with passwords.
       registerHref: passwordSignIn === true && typeof authFlow.createAccount === "function"
         ? buildHash("/sign-in", {}, { returnTo: safeReturnTo(window.location.hash), tab: "register" }) : "",
-      accountLists: accountLists === true, createProfile: gated ? null : createProfile, league, profile, ...options });
+      accountLists: accountLists === true, teamWaiting: teamWaiting === true,
+      createProfile: gated ? null : createProfile, league, profile, ...options });
   }
   const renderSessions = (_params, _query, context) => sessionScreen(sessionsView, {}, context);
   // A session's page has a Share button: the text for a chat and the address that opens the session.

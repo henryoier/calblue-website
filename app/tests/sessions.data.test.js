@@ -261,6 +261,22 @@ export function sessionDataTests(sessions, t) {
     await rejects(service(database(result(seat({ team_id: undefined })))).signUp(one, player), "unconfirmed", a);
   });
 
+  t.testAsync("[sessions data] a sign-up for a team with no place may answer with a wait for that team", async (a) => {
+    const client = database(result(seat({ status: "waitlisted", waitlist_position: 2, waiting_team_id: team })));
+    const waiting = await service(client).signUp(one, player, { team });
+    a.equal(`${waiting.status}|${waiting.waitlistPosition}|${waiting.teamId}|${waiting.waitingTeamId}`, `waitlisted|2|null|${team}`);
+    // A database from before migration 0024 says nothing about a team that is waited for, and null is no team.
+    for (const answer of [seat({ status: "waitlisted", waitlist_position: 1 }),
+      seat({ status: "waitlisted", waitlist_position: 1, waiting_team_id: null }), seat({ waiting_team_id: null })]) {
+      const plain = await service(database(result(answer))).signUp(one, player);
+      a.equal(Object.prototype.hasOwnProperty.call(plain, "waitingTeamId"), false);
+    }
+    // Only a wait has such a team, and it is an id.
+    await rejects(service(database(result(seat({ waiting_team_id: team })))).signUp(one, player, { team }), "unconfirmed", a);
+    await rejects(service(database(result(seat({ status: "waitlisted", waitlist_position: 1, waiting_team_id: "reds" })))).signUp(one, player),
+      "unconfirmed", a);
+  });
+
   const device = (known = null) => {
     const state = { secret: known, made: 0 };
     return { state, get: () => state.secret, ensure: () => { if (!state.secret) { state.secret = phone; state.made += 1; } return state.secret; } };

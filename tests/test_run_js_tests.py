@@ -41,12 +41,24 @@ class RuntimeTests(unittest.TestCase):
         completed = subprocess.CompletedProcess([], 0, stdout='[{"name":"ok","failures":[]}]')
         with patch.object(RUNNER.subprocess, "run", return_value=completed) as run:
             results, error = RUNNER.run_suite(*RUNNER.SUITES[0], ("node", "/bin/node"))
-        command = run.call_args.args[0]
-        self.assertEqual(command[:2], ["/bin/node", "-e"])
-        self.assertIn("process.stdout.write(JSON.stringify(__results))", command[-1])
-        self.assertNotIn("export function", command[-1])
+        # The script goes to Node on standard input, never as a command-line argument.
+        self.assertEqual(run.call_args.args[0], ["/bin/node"])
+        script = run.call_args.kwargs["input"]
+        self.assertIn("process.stdout.write(JSON.stringify(__results))", script)
+        self.assertNotIn("export function", script)
         self.assertIsNone(error)
         self.assertEqual(results[0]["name"], "ok")
+
+    def test_a_suite_larger_than_one_command_line_argument_still_reaches_node(self):
+        # Linux gives one argument 131,072 bytes. The sessions module and its suite are more than that together.
+        sessions = next(suite for suite in RUNNER.SUITES if suite[0].name == "sessions.js")
+        completed = subprocess.CompletedProcess([], 0, stdout="[]")
+        with patch.object(RUNNER.subprocess, "run", return_value=completed) as run:
+            results, error = RUNNER.run_suite(*sessions, ("node", "/bin/node"))
+        self.assertGreater(len(run.call_args.kwargs["input"].encode("utf-8")), 131072)
+        self.assertTrue(all(len(argument.encode("utf-8")) < 131072 for argument in run.call_args.args[0]))
+        self.assertEqual(results, [])
+        self.assertIsNone(error)
 
     def test_osascript_uses_expression_result(self):
         completed = subprocess.CompletedProcess([], 0, stdout="[]")

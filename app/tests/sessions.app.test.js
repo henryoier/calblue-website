@@ -3,7 +3,7 @@
 import { createApp } from "../js/app.js";
 import { html, mount } from "../js/dom.js";
 import { testAsync } from "./runner.js";
-import { sessionTestService, sessionTestSettle, sessionTestId, SESSION_TEST_ME } from "./sessions.test.js";
+import { sessionTestService, sessionTestSettle, sessionTestId, sessionTestSummary, SESSION_TEST_ME } from "./sessions.test.js";
 import { sessionRunTestService, sessionRunTestPeople } from "./session-run.test.js";
 import { feeTestService, reportTestService } from "./session-admin.test.js";
 import { pickupTestService, pickupTestRow } from "./pickup.test.js";
@@ -51,7 +51,8 @@ function sessionAppFixture({ hash = "#/sessions", session = sessionAppSession(),
   client = {}, enabled = true, peopleFactory = null, feeFactory = null, pickupFactory = null, preview = null,
   adminFactory = null, loadFixtures = null, identityFactory = null, leagueFactory = null, leagueLink = false,
   presetFactory = null, sessionPresets = false, shareTools = "shipped", sessionFinish = true, profileRequired = false,
-  accountLists = false, register = false, photographers = false, photographerFactory = null, galleryFactory = null } = {}) {
+  accountLists = false, register = false, photographers = false, photographerFactory = null, galleryFactory = null,
+  teamWaiting = false } = {}) {
   const originalUrl = location.href; const originalTitle = document.title; const previousFocus = document.activeElement;
   history.replaceState(null, "", hash);
   const root = document.createElement("div");
@@ -99,6 +100,8 @@ function sessionAppFixture({ hash = "#/sessions", session = sessionAppSession(),
   // Most of these tests run with typed names on every list, as it was built; "shipped" leaves the
   // switch out, which proves what app/config.js does on its own.
   if (accountLists !== "shipped") options.accountLists = accountLists;
+  // And without a waitlist for a full team, as it was built; "shipped" leaves the switch out.
+  if (teamWaiting !== "shipped") options.teamWaiting = teamWaiting;
   // The tests never fetch the public site's schedule files.
   options.loadFixtures = loadFixtures || (async () => ({ fixtures: [], failed: [] }));
   options.loadGames = async () => [];   // the tests of the app never fetch the public site's schedules
@@ -798,6 +801,24 @@ testAsync("[sessions app] as shipped, signing up asks for a finished profile: th
     await off.app.start(); await sessionTestSettle(); await sessionTestSettle();
     t.equal(off.main.querySelector("[data-session-profile-needed]"), null);
     t.equal(off.main.querySelector("[data-session-name-form]").dataset.sessionNameForm, "member");
+  } finally { off.dispose(); }
+});
+
+testAsync("[sessions app] as shipped, a team that is full is a line to wait in; switched off, it is not", async (t) => {
+  const black = sessionTestId(801); const visitors = sessionTestId(803);
+  const factory = () => sessionTestService({ sessions: [sessionTestSummary(1, { capacity: 22, places_taken: 15,
+    teams: [{ id: black, name: "Black", capacity: 11, taken: 11, outside: false }, { id: visitors, name: "Visitors", capacity: 11, taken: 4, outside: true }] })] });
+  const here = `#/sessions/${sessionTestId(1)}`;
+  const offers = (view) => [...view.main.querySelectorAll("[data-player-line] button")].map((button) => button.textContent.trim()).join("|");
+  const shipped = sessionAppFixture({ factory, hash: here, teamWaiting: "shipped" });
+  try {
+    await shipped.app.start(); await sessionTestSettle();
+    t.equal(offers(shipped), "Join Visitors|Wait for Black");
+  } finally { shipped.dispose(); }
+  const off = sessionAppFixture({ factory, hash: here, teamWaiting: false });
+  try {
+    await off.app.start(); await sessionTestSettle();
+    t.equal(offers(off), "Join Visitors");
   } finally { off.dispose(); }
 });
 
