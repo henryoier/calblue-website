@@ -7872,7 +7872,7 @@ def photographers_journey(c):
         phone.wait("return Boolean(document.querySelector('[data-sessions-list]'))", 30, "the app, opened again as the tree ships it")
 
 
-RUN_INTRO = True     # the pictures of the captains' introduction: on for the run that takes them, off again afterwards
+RUN_INTRO = False    # the pictures of the captains' introduction: on for the run that takes them, off again afterwards
 
 
 def intro_journey(c):
