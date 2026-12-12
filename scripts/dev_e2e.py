@@ -73,6 +73,15 @@ def _has(path, text=None):
     return file.is_file() and (text is None or text in file.read_text(encoding="utf-8"))
 
 
+def _import_waits():
+    """The sentence an album's page shows while an import waits, as this tree's page has it. (Its words are held by the app's own tests.)"""
+    page = ROOT / "app" / "views" / "album.js"
+    found = re.search(r'if \(one\.status === "queued"\) return \["([^"]+)"\];', page.read_text(encoding="utf-8")) if page.is_file() else None
+    return found[1] if found else ""
+
+
+IMPORT_WAITS = _import_waits()
+
 # What the tree this harness runs on carries. The same harness serves each pull request's own tree:
 # a journey, or a check inside one, runs only where its feature is.
 FEATURES = {
@@ -7199,7 +7208,7 @@ def photographers_journey(c):
                         card = m.wait("return (() => {" + CARD_JS + "})()", 10, "how the import stands")
                         held = c.sql(f"select folder || ' | ' || coalesce(resource_key, 'no key') || ' | ' || status from public.gallery_imports where album_id = '{second}'")
                         r.note("the page says of the import: " + card + "; its buttons: " + m.js(BUTTONS_JS) + "; in the database: " + held.replace(folder, "(the folder's id)"))
-                        r.check(card == "queued: Import from Google Drive: waiting to start. It usually starts within 10 minutes." and m.js(BUTTONS_JS) == "Refresh | Stop the import",
+                        r.check(IMPORT_WAITS.startswith("Import from Google Drive: waiting to start.") and card == "queued: " + IMPORT_WAITS and m.js(BUTTONS_JS) == "Refresh | Stop the import",
                                 "the page should say that the import waits, and offer Refresh and Stop")
                         r.check(held == f"{folder} | no key | queued" and not m.exists("[data-album-drive-form]"), "the database should hold the folder's id and nothing else of the link; the field should be away")
                         m.js("document.querySelector('[data-album-add]').scrollIntoView({ block: 'start', behavior: 'instant' })")
@@ -7317,7 +7326,7 @@ def photographers_journey(c):
                         title = m.js("return document.querySelector('[data-album-title]').textContent")
                         held = c.sql(f"select count(*) || ' import, ' || min(status) from public.gallery_imports where album_id = '{second}'")
                         r.note(f"Create album opens the page of “{title}” (folder {folder_of}), which says: {card}; in the database: {held}")
-                        r.check(title == "Invented from a folder" and card == "queued: Import from Google Drive: waiting to start. It usually starts within 10 minutes." and held == "1 import, queued",
+                        r.check(title == "Invented from a folder" and card == "queued: " + IMPORT_WAITS and held == "1 import, queued",
                                 "creating an album with a folder's link should create it, ask for the folder's photos, and open the album's page")
                         code, _ = importer()
                         m.js("document.querySelector('[data-album-action=\"drive-refresh\"]')?.click()")
