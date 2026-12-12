@@ -137,6 +137,7 @@ FEATURES = {
     "importer": _has("scripts/import_gallery_photos.py"),                                 # ... and the importer puts such a folder's photos into the album
     "importer_waits": _has("scripts/import_gallery_photos.py", "BUSY_PAUSES"),          # ... and waits for a file Drive does not hand over
     "importer_signs_in": _has("scripts/import_gallery_photos.py", "GOOGLE_DRIVE_SERVICE_ACCOUNT"),   # ... and signs in to Drive as a service account
+    "import_trigger": _has("supabase/migrations/0023_gallery_import_trigger.sql"),     # ... and the database starts the importer when an import is asked for
     "imports_page": _has("app/views/album.js", "data-album-drive-form"),               # ... and the album's page takes a folder's link
     "imports_new_album": _has("app/views/albums.js", "data-album-drive"),               # ... and so does the form of a new album
 }
@@ -1008,6 +1009,85 @@ class DriveStandIn(BaseHTTPRequestHandler):
                 return self.answer(200, {"files": page, **({"nextPageToken": str(start + 4)} if start + 4 < len(entries) else {})})
         DRIVE_LOG.append(("not found", url.path, 404))
         self.answer(404, {"error": {"code": 404, "message": "File not found."}})
+
+
+# A stand-in for the address at GitHub that starts a workflow. The database asks it, from inside its container: so it listens on
+# every address of the runner, and not on the loopback alone. It takes the invented token and answers 204 without a body, as GitHub does.
+GITHUB_STARTS = []     # what it was asked: one dict a request
+GITHUB_MODE = {"token": "e2e-trigger-token-0001", "answer": 204, "wait": 0.0}
+GITHUB_STARTED = []
+
+
+class GitHubStandIn(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *args):
+        pass
+
+    def answer(self, status, body=None):
+        data = b"" if body is None else json.dumps(body).encode()
+        try:
+            self.send_response(status)
+            self.send_header("Content-Length", str(len(data)))
+            if data:
+                self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(data)
+        except OSError:
+            pass     # whoever asked has gone: it waits four seconds at most
+
+    def do_GET(self):
+        self.answer(200, {"reached": True}) if self.path == "/reached" else self.answer(404, {"message": "Not Found"})
+
+    def do_POST(self):
+        text = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode("utf-8", "replace")
+        try:
+            sent = json.loads(text)
+        except ValueError:
+            sent = text
+        mode = dict(GITHUB_MODE)
+        GITHUB_STARTS.append({"path": self.path, "authorization": self.headers.get("Authorization"), "accept": self.headers.get("Accept"),
+                              "version": self.headers.get("X-GitHub-Api-Version"), "agent": self.headers.get("User-Agent"), "type": self.headers.get("Content-Type"), "body": sent})
+        if mode["wait"]:
+            time.sleep(mode["wait"])
+        if self.headers.get("Authorization") != "Bearer " + mode["token"]:
+            return self.answer(401, {"message": "Bad credentials"})
+        if mode["answer"] != 204:
+            return self.answer(mode["answer"], {"message": "invented"})
+        self.answer(204)
+
+
+def github_stand_in():
+    """Start the stand-in once, on port 9003 of every address of the runner."""
+    if not GITHUB_STARTED:
+        class Server(ThreadingHTTPServer):
+            daemon_threads = True
+        try:
+            server = Server(("0.0.0.0", 9003), GitHubStandIn)
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            GITHUB_STARTED.append("0.0.0.0")
+        except OSError as error:
+            GITHUB_STARTED.append("nowhere: " + type(error).__name__)
+    return GITHUB_STARTED
+
+
+def trigger_reach(c):
+    """Where the database, inside its container, reaches the runner: (a host or None, what was tried with what came back)."""
+    hosts = ["host.docker.internal"]
+    try:
+        names = subprocess.run(["docker", "ps", "-q"], capture_output=True, text=True, timeout=30).stdout.split()
+        found = subprocess.run(["docker", "inspect", *names, "--format", "{{range .NetworkSettings.Networks}}{{.Gateway}} {{end}}"], capture_output=True, text=True, timeout=30).stdout.split() if names else []
+        hosts += sorted({host for host in found if re.fullmatch(r"[0-9.]{7,15}", host)})
+    except (OSError, subprocess.SubprocessError):
+        pass
+    hosts.append("172.17.0.1")
+    hosts = list(dict.fromkeys(hosts))
+    answered = c.sql("create function pg_temp.reach(p_url text) returns integer language plpgsql as $f$ declare got integer; begin"
+                     " perform gallery_http.http_set_curlopt('CURLOPT_TIMEOUT_MS', '2000'); select h.status into got from gallery_http.http_get(p_url) h; return got;"
+                     " exception when others then return -1; end $f$; select "
+                     + " || ',' || ".join(f"pg_temp.reach('http://{host}:9003/reached')" for host in hosts)).split(",")
+    tried = ", ".join(f"{host}: {status}" for host, status in zip(hosts, answered))
+    return next((host for host, status in zip(hosts, answered) if status == "200"), None), tried
 
 
 def serve_handler(handler, port):
@@ -6957,6 +7037,115 @@ def photographers_journey(c):
                         tidy(second, folder_of)
                     r.step("The importer signs in to Drive: with a service account every request carries its token and none the key; a token that is not taken is asked for anew; "
                            "when signing in fails the key is used, and the importer says so", None, signs_in)
+
+                if FEATURES["import_trigger"]:
+                    def database_starts_the_importer():
+                        k = import_kit()
+                        files = k["files"]
+                        listening = github_stand_in()
+                        host, tried = trigger_reach(c)
+                        r.note(f"a stand-in for GitHub's address that starts a workflow listens on port 9003 ({', '.join(listening)}); from its container the database reaches it at "
+                               f"{host or 'NO ADDRESS'} (tried: {tried})")
+                        r.check(bool(host), "the database should reach the stand-in on the runner")
+                        if not host:
+                            return
+                        path = "/repos/invented/invented/actions/workflows/import-gallery-photos.yml/dispatches"
+                        token = GITHUB_MODE["token"]
+                        folder = "E2EFOLDER_invented_0013"
+                        photo = lambda number: {"id": f"E2EFILE_t_photo_{number:05d}", "name": f"IMG_{number:04d}.jpg", "mimeType": "image/jpeg", "bytes": files[number % 2]["bytes"]}
+                        DRIVE_FOLDERS[folder] = [photo(1), photo(2)]
+                        second, folder_of = second_album("Invented start")
+                        token_set()
+                        want = {"p_album": second, "p_folder": folder, "p_resource_key": None}
+                        row = lambda: c.sql("select coalesce((select case when t.asked_at is null then 'never asked' else 'asked, answered ' || t.answered end"
+                                            " from public.gallery_import_trigger t), 'no address')")
+                        stands = lambda: c.sql("select status || ', found ' || coalesce(found::text, '?') || ', already ' || already || ', added ' || added || ', skipped ' || skipped"
+                                               f" from public.gallery_imports where album_id = '{second}' order by created_at desc limit 1")
+                        kept = lambda status, answer: status == 200 and isinstance(answer, dict) and answer["imports"][0]["status"] == "queued" and answer["imports"][0]["mine"] is True
+
+                        # 1. Neither an address nor a token: asking is as it was, and nothing is sent.
+                        before = len(GITHUB_STARTS)
+                        status, answer = ask("request_gallery_import", want)
+                        r.note(f"with no address and no token set, asking for an import: HTTP {status}; the import is kept and waits: {kept(status, answer)}; "
+                               f"requests that reached the stand-in: {len(GITHUB_STARTS) - before}; the database says: {row()}")
+                        r.check(kept(status, answer) and len(GITHUB_STARTS) == before and row() == "no address", "without an address asking should be as it was, and send nothing")
+                        ask("stop_gallery_import", {"p_import": answer["imports"][0]["id"]})
+
+                        # 2. The owner sets the token and the address. No API role starts the importer, and a request that is refused sends nothing.
+                        c.sql(f"select vault.create_secret('{token}', 'calblue_gallery_import_trigger_token') is not null; "
+                              f"insert into public.gallery_import_trigger (url) values ('http://{host}:9003{path}')")
+                        direct = [ask("gallery_import_start", {})[0], fetch(k["api"] + "gallery_import_start", "POST", {}, headers)[0]]
+                        refused = [ask("request_gallery_import", {**want, "p_folder": "short"})[0],
+                                   ask("request_gallery_import", {**want, "p_folder": f"https://drive.google.com/drive/folders/{folder}"})[0],
+                                   ask("request_gallery_import", {**want, "p_album": "00000000-0000-4000-8000-000000000001"})[0],
+                                   fetch(k["api"] + "request_gallery_import", "POST", want, headers)[0]]
+                        r.note(f"the helper that starts the importer, called through the API by the photographer and by a visitor: HTTP {direct[0]} and {direct[1]}; "
+                               f"asking with a folder that is no id, with a link, for an album that is not there, and as a visitor: HTTP {', '.join(map(str, refused))}; "
+                               f"requests that reached the stand-in: {len(GITHUB_STARTS) - before}; the database says: {row()}")
+                        r.check(all(status in (401, 403, 404) for status in direct), "no API role should start the importer")
+                        r.check(all(status >= 400 for status in refused) and len(GITHUB_STARTS) == before and row() == "never asked",
+                                "a request that is refused should send nothing")
+
+                        # 3. An import is asked for: one request goes out, as GitHub takes it.
+                        began = time.time()
+                        status, answer = ask("request_gallery_import", want)
+                        took = time.time() - began
+                        sent = GITHUB_STARTS[before:]
+                        one = sent[0] if sent else {}
+                        r.note(f"asking for an import: HTTP {status} in {took:.1f} s; the import is kept and waits: {kept(status, answer)}; the stand-in was asked {len(sent)} time(s): "
+                               f"POST {one.get('path')} | Authorization: {'Bearer, and the token the owner set' if one.get('authorization') == 'Bearer ' + token else 'NOT THE TOKEN'}"
+                               f" | Accept: {one.get('accept')} | X-GitHub-Api-Version: {one.get('version')} | User-Agent: {one.get('agent')} | Content-Type: {one.get('type')}"
+                               f" | body: {json.dumps(one.get('body'))}; the database says: {row()}")
+                        r.check(kept(status, answer) and len(sent) == 1, "asking for an import should send one request")
+                        r.check(one.get("path") == path and one.get("authorization") == "Bearer " + token and one.get("accept") == "application/vnd.github+json"
+                                and one.get("version") == "2022-11-28" and one.get("agent") == "calblue-gallery-import" and (one.get("type") or "").startswith("application/json")
+                                and one.get("body") == {"ref": "main"}, "the request should be the one GitHub takes: the token in its header, and the branch as its body")
+                        r.check(row() == "asked, answered 204", "the database should write down that the importer was started")
+                        r.check(token not in json.dumps(answer) and host not in json.dumps(answer) and "9003" not in json.dumps(answer),
+                                "the answer to the photographer should hold nothing of the token or the address")
+                        # What GitHub does then: it runs the workflow. Here the importer is run as that workflow runs it.
+                        code, said = importer()
+                        r.note("the importer, run as the workflow that was started runs it: " + stands() + "; the bucket holds " + str(len(store_names(f"gallery/{folder_of}/"))) + " objects of the album")
+                        r.check(code == 0 and stands() == "done, found 2, already 0, added 2, skipped 0" and len(store_names(f"gallery/{folder_of}/")) == 4,
+                                "the import that was asked for should be done by the importer")
+
+                        # 4. GitHub refuses the token, GitHub fails, GitHub does not answer: the import is kept each time, and the answer is written down.
+                        for label, change, expected, least, most in (("GitHub refuses the token", {"token": "another-invented-token"}, "asked, answered 401", 0, 3),
+                                                                     ("GitHub answers 500", {"answer": 500}, "asked, answered 500", 0, 3),
+                                                                     ("GitHub does not answer for six seconds", {"wait": 6.0}, "asked, answered 0", 3.5, 7)):
+                            DRIVE_FOLDERS[folder].append(photo(len(DRIVE_FOLDERS[folder]) + 1))
+                            c.sql("update public.gallery_import_trigger set asked_at = null, answered = null")
+                            usual = dict(GITHUB_MODE)
+                            GITHUB_MODE.update(change)
+                            asked = len(GITHUB_STARTS)
+                            began = time.time()
+                            status, answer = ask("request_gallery_import", want)
+                            took = time.time() - began
+                            GITHUB_MODE.update(usual)
+                            r.note(f"{label}: asking answered HTTP {status} in {took:.1f} s; the import is kept and waits: {kept(status, answer)}; requests that reached the stand-in: "
+                                   f"{len(GITHUB_STARTS) - asked}; the database says: {row()}")
+                            r.check(kept(status, answer) and row() == expected and len(GITHUB_STARTS) == asked + 1 and least <= took < most,
+                                    f"{label}: the import should be kept, the answer written down, and asking should take between {least} and {most} seconds")
+                            if kept(status, answer):
+                                ask("stop_gallery_import", {"p_import": answer["imports"][0]["id"]})
+                        time.sleep(2.5)     # the stand-in's last answer, which nobody waits for
+
+                        # 5. What a signed-in account can see of all this through GraphQL: nothing.
+                        status, text = fetch(c.facts["api"] + "/graphql/v1", "POST", {"query": "{ __schema { queryType { fields { name } } mutationType { fields { name } } } }"}, k["mine"])
+                        names = sorted(set(re.findall(r'"name"\s*:\s*"([^"]+)"', text))) if status == 200 else []
+                        about = [name for name in names if re.search(r"http|importstart|importtrigger|curl", name, re.I)]
+                        r.note(f"GraphQL, asked by the photographer for every query and mutation it offers: HTTP {status}, {len(names)} names; about requests, the importer's start or its address: "
+                               + (", ".join(about) or "none"))
+                        r.check(status != 200 or not about, "GraphQL should offer nothing that sends a request, starts the importer or reads its address")
+
+                        # The owner takes the address and the token away again.
+                        c.sql("delete from public.gallery_import_trigger; delete from vault.secrets where name = 'calblue_gallery_import_trigger_token'")
+                        left = c.sql("select (select count(*) from public.gallery_import_trigger) || ' address, ' || (select count(*) from vault.secrets where name = 'calblue_gallery_import_trigger_token') || ' token'")
+                        r.check(left == "0 address, 0 token", "the address and the token should be gone again")
+                        quiet_output()
+                        tidy(second, folder_of)
+                    r.step("The database starts the importer: asking for an import sends GitHub one request, with the token in its header; a request that is refused sends nothing; "
+                           "when GitHub refuses, fails or does not answer, the import is kept all the same", None, database_starts_the_importer)
 
                 if FEATURES["imports_page"]:
                     def folder_pasted():

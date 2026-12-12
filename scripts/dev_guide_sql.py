@@ -261,6 +261,21 @@ def main():
             results.append(("the 0022 check after applying", code, after22, errors, after22.split("|") == ["t"] * 5))
             code, again22, errors = psql("-c", blocks22[0])
             results.append(("0022 preflight again says it is installed", code, again22, errors, again22.split("|") == ["t", "t", "f"]))
+    # The 0023 guide, where the tree has it: its preflight with 0001-0022 installed, 0023, its check, its preflight again.
+    guide23 = ROOT / "supabase" / "0023-gallery-import-trigger.md"
+    if guide23.is_file() and len(migrations) >= 23:
+        blocks23 = re.findall(r"```sql\n(.*?)```", guide23.read_text(encoding="utf-8"), re.S)
+        if len(blocks23) != 2:
+            results.append((f"the 0023 guide has {len(blocks23)} SQL blocks, expected two", 1, "", "", False))
+        else:
+            code, before23, errors = psql("-c", blocks23[0])
+            results.append(("0023 preflight with 0001-0022 installed", code, before23, errors, before23.split("|") == ["t"] * 4))
+            code, _, errors = psql("-f", str(migrations[22]))
+            results.append(("0023 applied", code, "", errors, code == 0))
+            code, after23, errors = psql("-c", blocks23[1])
+            results.append(("the 0023 check after applying", code, after23, errors, after23.split("|") == ["t"] * 5))
+            code, again23, errors = psql("-c", blocks23[0])
+            results.append(("0023 preflight again says it is installed", code, again23, errors, again23.split("|") == ["t", "t", "f", "t"]))
     for label, code, output, errors, fine in results:
         print(f"GUIDE {label}: {'ok' if fine else 'NOT AS THE GUIDE SAYS'} | psql exit {code} | {output or errors}")
     print("VERDICT db-guide " + (f"PASS the guides' queries answer as the guides say ({len(results)} checks)" if all(item[4] for item in results) else "FAIL"))
