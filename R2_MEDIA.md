@@ -38,11 +38,17 @@ A photographer can hand over the link of a Google Drive folder instead of choosi
 (migration 0022, [supabase/0022-gallery-imports.md](supabase/0022-gallery-imports.md)). The
 folder's photos are then put into the album by an importer, in the background.
 
-- **What runs.** `.github/workflows/import-gallery-photos.yml` starts every ten minutes (GitHub
-  starts scheduled runs late when it is busy). It asks the database whether an import waits, as
-  any visitor could ask. Only when one does, it installs Pillow and runs
+- **What runs.** `.github/workflows/import-gallery-photos.yml`. It asks the database whether an
+  import waits, as any visitor could ask. Only when one does, it installs Pillow and runs
   `scripts/import_gallery_photos.py`. A run without work takes a few seconds. No step can fail
   the run; what went wrong is a warning on the run's page.
+- **What starts it.** The database, at the moment an import is asked for (migration 0023,
+  [supabase/0023-gallery-import-trigger.md](supabase/0023-gallery-import-trigger.md)): it
+  sends GitHub the request that runs the workflow. The workflow also has a schedule of ten
+  minutes, but GitHub runs that hours late (on 2026-12-11 not once in the workflow's first two
+  hours), so imports do not wait for it. The schedule is what takes up an import that was left
+  unfinished, some hours later; stopping such an import and pasting the link again is the
+  quick way.
 - **What the importer does with a photo** is what a photographer's browser does: a JPEG keeps its
   picture data byte for byte and loses what is beside the picture; a PNG, a HEIC or a WebP is
   saved as a JPEG of its size; a small copy is made; both go into the bucket through links the

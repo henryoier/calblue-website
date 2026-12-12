@@ -7980,3 +7980,119 @@ grant execute on function public.progress_gallery_import(text, uuid, integer, in
 grant execute on function public.reserve_gallery_import_photos(text, uuid, jsonb) to anon, authenticated;
 grant execute on function public.confirm_gallery_import_photos(text, uuid, jsonb, integer[]) to anon, authenticated;
 grant execute on function public.finish_gallery_import(text, uuid, jsonb) to anon, authenticated;
+
+-- =====================================================================
+-- 30. THE DATABASE STARTS THE IMPORTER  (found on 2026-12-11 — additive after 0022)
+-- =====================================================================
+
+-- An import that was asked for waits until the importer runs. The importer
+-- is a workflow of the club's repository, on a schedule of ten minutes.
+-- GitHub runs that schedule hours late: on 2026-12-11 it did not run once
+-- in the workflow's first two hours, and the repository's daily job had
+-- run 2 to 22 hours after its time.
+--
+-- So the database starts the importer itself, at the moment an import is
+-- asked for: one request to the address that starts the workflow, with a
+-- token that may start it.
+--   * The address is in the one row of gallery_import_trigger. The token
+--     is in the Vault, under the name
+--     'calblue_gallery_import_trigger_token'. Neither is in this file, no
+--     API role can read either, and no function hands the token out.
+--   * Until both are set, nothing is sent, and an import waits for the
+--     schedule, as before.
+--   * Asking for an import never fails because of this. A request that is
+--     not answered, or is refused, is written down, and nothing more.
+-- The request waits four seconds at most. It is made with the "http"
+-- extension. The extension is put into a schema of its own, which no API
+-- role may use: so no API role can send a request with it.
+create schema gallery_http;
+revoke all on schema gallery_http from public, anon, authenticated;
+create extension http with schema gallery_http;
+
+-- Where the importer is started. url is the address that takes the
+-- request; ref is the branch whose workflow is run. asked_at says when
+-- the database last asked, and answered with what HTTP status it was
+-- answered: 0 when the address was not reached.
+create table public.gallery_import_trigger (
+  only_row   boolean primary key default true check (only_row),
+  url        text not null check (url ~ '^https?://[!-~]+$' and char_length(url) <= 300),
+  ref        text not null default 'main' check (ref ~ '^[A-Za-z0-9._/-]{1,100}$'),
+  asked_at   timestamptz,
+  answered   integer check (answered between 0 and 999),
+  updated_at timestamptz not null default now()
+);
+alter table public.gallery_import_trigger enable row level security;
+revoke all on table public.gallery_import_trigger from public, anon, authenticated;
+
+-- Start the importer. Null while no address or no token is set: nothing
+-- is sent then. Else the HTTP status of the answer, and 0 when there was
+-- none. It raises nothing.
+create function public.gallery_import_start() returns integer
+language plpgsql security definer set search_path = '' as $$
+declare target public.gallery_import_trigger; secret text; answer integer;
+begin
+  select t.* into target from public.gallery_import_trigger t;
+  if not found then
+    return null;
+  end if;
+  select v.decrypted_secret into secret from vault.decrypted_secrets v where v.name = 'calblue_gallery_import_trigger_token';
+  if secret is null or secret = '' then
+    return null;
+  end if;
+  begin
+    perform gallery_http.http_set_curlopt('CURLOPT_TIMEOUT_MS', '4000');
+    select h.status into answer
+      from gallery_http.http(('POST', target.url,
+             array[gallery_http.http_header('Authorization', 'Bearer ' || secret),
+                   gallery_http.http_header('Accept', 'application/vnd.github+json'),
+                   gallery_http.http_header('X-GitHub-Api-Version', '2022-11-28'),
+                   gallery_http.http_header('User-Agent', 'calblue-gallery-import')],
+             'application/json', jsonb_build_object('ref', target.ref)::text)::gallery_http.http_request) h;
+  exception when others then
+    answer := 0;
+  end;
+  answer := coalesce(answer, 0);
+  update public.gallery_import_trigger t set asked_at = now(), answered = answer where t.only_row;
+  return answer;
+exception when others then
+  return 0;
+end $$;
+
+-- For photographers: ask for the photos of a Drive folder to be put into
+-- an album. Every rule is the one of section 29, word for word. New: once
+-- the import is kept, the importer is started for it.
+create or replace function public.request_gallery_import(p_album uuid, p_folder text, p_resource_key text) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare album public.gallery_albums;
+begin
+  if auth.uid() is null or public.is_photographer() is not true then
+    raise exception 'gallery_forbidden' using errcode = '42501';
+  end if;
+  if p_album is null or p_folder is null or p_folder !~ '^[A-Za-z0-9_-]{10,100}$'
+     or (p_resource_key is not null and p_resource_key !~ '^[A-Za-z0-9_-]{1,100}$') then
+    raise exception 'gallery_invalid' using errcode = '22023';
+  end if;
+  if public.gallery_import_ready() is not true then
+    raise exception 'gallery_storage_missing' using errcode = 'P0001';
+  end if;
+  select a.* into album from public.gallery_albums a where a.id = p_album for update;
+  -- Somebody else's draft is, for the caller, no album at all.
+  if not found or (album.published_at is null and public.gallery_editor(album.created_by) is not true) then
+    raise exception 'gallery_conflict' using errcode = 'P0001';
+  end if;
+  if exists (select 1 from public.gallery_imports i where i.album_id = p_album and i.status in ('queued','running')) then
+    raise exception 'gallery_import_busy' using errcode = 'P0001';
+  end if;
+  if (select count(*) from public.gallery_imports i
+       where i.requested_by = auth.uid() and i.status in ('queued','running')) >= 3 then
+    raise exception 'gallery_too_many_imports' using errcode = 'P0001';
+  end if;
+  -- The import is kept first. Then the importer is started for it; whether
+  -- that works changes nothing of the import.
+  insert into public.gallery_imports (album_id, requested_by, folder, resource_key)
+  values (p_album, auth.uid(), p_folder, p_resource_key);
+  perform public.gallery_import_start();
+  return public.gallery_imports_json(p_album);
+end $$;
+
+revoke all on function public.gallery_import_start() from public, anon, authenticated;

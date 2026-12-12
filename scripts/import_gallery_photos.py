@@ -2,9 +2,10 @@
 """Put the photos of shared Google Drive folders into gallery albums.
 
 This is the importer of migration 0022 (supabase/0022-gallery-imports.md). A photographer hands
-over the link of a Drive folder on an album's page in the members app. This script, run on a
-schedule by .github/workflows/import-gallery-photos.yml, takes each import that waits and does
-for the folder's photos what the photographer's browser does for files that are chosen:
+over the link of a Drive folder on an album's page in the members app. This script, run by
+.github/workflows/import-gallery-photos.yml (which the database starts when an import is asked
+for: migration 0023), takes each import that waits and does for the folder's photos what the
+photographer's browser does for files that are chosen:
 
   * it lists the folder and takes the files the album does not hold yet, in the order of
     their names;
