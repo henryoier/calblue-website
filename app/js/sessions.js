@@ -256,13 +256,16 @@ function sessionCleanSignUps(source) {
     const name = player ? sessionText(item.display_name, { maximum: 400 }) : { ok: false };
     const waiting = player && item.status === "waitlisted";
     const team = player ? sessionTeamId(item.team_id) : { ok: false };
+    // Since migration 0024 a waiter may wait for a team. A database from before it says nothing.
+    const waited = player ? sessionTeamId(item.waiting_team_id === undefined ? null : item.waiting_team_id) : { ok: false };
     if (!player || seen.has(player) || !name.ok || !["registered", "waitlisted"].includes(item.status)
-        || !team.ok || (waiting && team.value !== null)
+        || !team.ok || (waiting && team.value !== null) || !waited.ok || (!waiting && waited.value !== null)
         || !SESSION_ATTENDANCE.includes(item.attendance)
         || (waiting ? !(Number.isInteger(item.waitlist_position) && item.waitlist_position >= 1) : item.waitlist_position !== null)) return null;
     seen.add(player);
     clean.push({ player_id: player, display_name: name.value, status: item.status,
-      waitlist_position: item.waitlist_position, team_id: team.value, attendance: item.attendance });
+      waitlist_position: item.waitlist_position, team_id: team.value, attendance: item.attendance,
+      ...(waited.value ? { waiting_team_id: waited.value } : {}) });
   }
   return clean;
 }
@@ -295,7 +298,14 @@ function sessionCleanNames(source, withNumber) {
     const photo = sessionPhoto(item.photo_url);
     const chinese = sessionChineseName(item.chinese_name);
     const shown = { ...(photo ? { photo_url: photo } : {}), ...(chinese ? { chinese_name: chinese } : {}) };
-    if (!withNumber) { clean.push({ display_name: name.value, ...shown }); continue; }
+    if (!withNumber) {
+      // A waiter. Since migration 0024 it carries the team that is waited for; a database from
+      // before it sends none, and so does a waiter without a team.
+      const waited = sessionTeamId(item.team_id === undefined ? null : item.team_id);
+      if (!waited.ok) return undefined;
+      clean.push({ display_name: name.value, ...shown, ...(waited.value ? { team_id: waited.value } : {}) });
+      continue;
+    }
     const number = item.jersey_number;
     const team = sessionTeamId(item.team_id);
     if (!(number === null || (Number.isInteger(number) && number >= 0 && number <= 99)) || !team.ok
@@ -325,11 +335,14 @@ function sessionCleanRoster(source) {
         || !SESSION_ATTENDANCE.includes(item.attendance)
         || !sessionBoolean(item.late_cancel) || !sessionBoolean(item.billable)
         || !sessionTeamId(item.team_id).ok) return undefined;
+    // Since migration 0024: the team a waiter waits for. Only a waiter has one.
+    const waited = sessionTeamId(item.waiting_team_id === undefined ? null : item.waiting_team_id);
+    if (!waited.ok || (item.status !== "waitlisted" && waited.value !== null)) return undefined;
     seen.add(player);
     clean.push({ player_id: player, display_name: name.value, jersey_number: number, positions: [...item.positions],
       participation: item.participation, status: item.status, attendance: item.attendance,
       late_cancel: item.late_cancel, registered_at: joined.value, billable: item.billable,
-      team_id: sessionTeamId(item.team_id).value });
+      team_id: sessionTeamId(item.team_id).value, ...(waited.value ? { waiting_team_id: waited.value } : {}) });
   }
   return clean;
 }
@@ -646,6 +659,48 @@ export function sessionTeamsFor(session, player, { accountLists = false } = {}) 
 }
 
 /**
+ * The teams whose places a waiter for `teamId` is given (migration 0024). Another club's team is a
+ * line of its own; the club's own teams share one line. [] for a waiter without a team, and for a
+ * team the session does not have: such a waiter waits for the session.
+ */
+export function sessionWaitTeams(session, teamId) {
+  const teams = Array.isArray(session?.teams) ? session.teams : [];
+  const asked = teamId ? teams.find((team) => team.id === teamId) : null;
+  if (!asked) return [];
+  return asked.outside === true ? [asked] : teams.filter((team) => team.outside !== true);
+}
+
+/** The name of that line: "Reds", or "Blue / White" for the club's own teams. "" for the session's one line. */
+export function sessionWaitLabel(session, teamId) {
+  return sessionWaitTeams(session, teamId).map((team) => team.name.trim() || "Team").join(" / ");
+}
+
+/**
+ * The lines a player may join now, each as { team_id, label }: one for the club's own teams when
+ * none of them has a place (with a place in any of them the player is seated there), then one for
+ * every other club's team that has no place. `joinable` are the teams the player may join
+ * (sessionTeamsFor). None where the session keeps no waitlist.
+ */
+export function sessionWaitLines(session, joinable) {
+  if (session?.waitlist_enabled !== true || !Array.isArray(joinable)) return [];
+  const full = (team) => team.taken >= team.capacity;
+  const own = joinable.filter((team) => team.outside !== true);
+  const lines = own.length && own.every(full) ? [{ team_id: own[0].id, label: sessionWaitLabel(session, own[0].id) }] : [];
+  for (const team of joinable) {
+    if (team.outside === true && full(team)) lines.push({ team_id: team.id, label: sessionWaitLabel(session, team.id) });
+  }
+  return lines;
+}
+
+/** Where a waiter for a team stands, in one sentence. `label` names the line (sessionWaitLabel). */
+export function sessionWaitText(player, position, label) {
+  const name = player.display_name.trim() || "This player";
+  return player.is_self
+    ? `You're number ${position} on the waitlist for ${label}. If a place opens you move in automatically.`
+    : `${name} is number ${position} on the waitlist for ${label}. If a place opens they move in automatically.`;
+}
+
+/**
  * Whether a name without an account may be added to this session at all: with `accountLists`,
  * only where another club has a team. A game, a training and a pickup of the club's own teams
  * are then for registered players.
@@ -698,11 +753,20 @@ export function sessionStateText(choice, player, session, now = Date.now()) {
   }
 }
 
-/** What to say after a sign-up or a cancellation, from what the database answered. */
-export function sessionResultText(result, player) {
+/**
+ * What to say after a sign-up or a cancellation, from what the database answered. With the
+ * `session`, a wait for a team (migration 0024) names the line.
+ */
+export function sessionResultText(result, player, session = null) {
   const name = player.display_name.trim() || "This player";
   if (result.status === "registered") return player.is_self ? "You're in." : `${name} is in.`;
   if (result.status === "waitlisted") {
+    const line = session && result.waitingTeamId ? sessionWaitLabel(session, result.waitingTeamId) : "";
+    if (line) {
+      return player.is_self
+        ? `No place in ${line} right now. You're number ${result.waitlistPosition} on the waitlist, and you move in automatically if a place opens there.`
+        : `No place in ${line} right now. ${name} is number ${result.waitlistPosition} on the waitlist, and moves in automatically if a place opens there.`;
+    }
     return player.is_self
       ? `The session is full. You're number ${result.waitlistPosition} on the waitlist, and you move in automatically if a place opens.`
       : `The session is full. ${name} is number ${result.waitlistPosition} on the waitlist, and moves in automatically if a place opens.`;
@@ -876,13 +940,16 @@ export function createSessionService({ client, isCurrent = () => true, device = 
       const data = await call(name, build(sessionKey, playerKey, teamKey), signal, true);
       const position = sessionObject(data) ? data.waitlist_position : undefined;
       const placed = sessionObject(data) ? sessionTeamId(data.team_id) : { ok: false };
+      // Since migration 0024: the team a waiter waits for. A database from before it says nothing.
+      const waited = sessionObject(data) ? sessionTeamId(data.waiting_team_id === undefined ? null : data.waiting_team_id) : { ok: false };
       if (!sessionObject(data) || sessionId(data.player_id) !== playerKey || !statuses.includes(data.status)
           || !sessionBoolean(data.late_cancel) || !placed.ok || (data.status !== "registered" && placed.value !== null)
+          || !waited.ok || (data.status !== "waitlisted" && waited.value !== null)
           || (data.status === "waitlisted" ? !(Number.isInteger(position) && position >= 1) : position !== null)) {
         throw sessionError("unconfirmed");
       }
       return { playerId: playerKey, status: data.status, waitlistPosition: position, teamId: placed.value,
-        lateCancel: data.late_cancel };
+        lateCancel: data.late_cancel, ...(waited.value ? { waitingTeamId: waited.value } : {}) };
     } finally { writing = false; }
   }
 

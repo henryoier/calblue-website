@@ -87,7 +87,8 @@ const sessions = { SESSION_LIMITS, createSessionPeopleService, createSessionServ
   sessionCountsText, sessionDate, sessionDayText, sessionFeeText, sessionGuestName, sessionId, sessionListName, sessionNameOnList, sessionNamesAllowed, sessionTeamsFor,
   sessionNamePattern, sessionNotPlayedText, sessionPhoto, sessionPlacesText, sessionPlayedText,
   sessionPlayedTotal, sessionPreviewGroups, sessionProblemText, sessionQuarter, sessionReportCsv, sessionReportState,
-  sessionResultText, sessionSafeUrl, sessionStateText, sessionTextParts, sessionTypeLabel };
+  sessionResultText, sessionSafeUrl, sessionStateText, sessionTextParts, sessionTypeLabel,
+  sessionWaitLabel, sessionWaitLines, sessionWaitTeams, sessionWaitText };
 sessionLogicTests(sessions, { test, assert, equal });
 sessionDataTests(sessions, { testAsync });
 leagueLogicTests({ LEAGUE_LIMITS, createLeagueService, leagueCleanLists, leagueRef }, { test, assert, equal, testAsync });

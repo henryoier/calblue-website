@@ -689,4 +689,79 @@ export function sessionLogicTests(sessions, t) {
     t.equal(sessions.sessionProblemText("anything else", true), "Sessions could not be loaded. Check your connection and reload.");
     t.equal(sessions.sessionProblemText("anything else"), "That did not work. Check your connection and reload.");
   });
+  // A full team has its own waitlist (migration 0024, the owner's ask of 2026-12-12).
+  t.test("a waiter waits for a team: another club's team is a line of its own, and the club's own teams share one", () => {
+    const reds = "99999999-9999-4999-8999-999999999999";
+    const greens = "88888888-8888-4888-8888-888888888888";
+    const four = (b, w, r, g, values = {}) => summary({ capacity: 44, places_taken: b + w + r + g, teams: [
+      { id: black, name: "Black", capacity: 11, taken: b, outside: false }, { id: white, name: "White", capacity: 11, taken: w, outside: false },
+      { id: reds, name: "Reds", capacity: 11, taken: r, outside: true }, { id: greens, name: "Greens", capacity: 11, taken: g, outside: true }], ...values });
+    const session = four(11, 11, 11, 4);
+    const names = (teamId) => sessions.sessionWaitTeams(session, teamId).map((team) => team.name).join();
+    t.equal(names(reds), "Reds");
+    t.equal(names(black), "Black,White");
+    t.equal(names(white), "Black,White");
+    t.equal(names(null) + names(undefined) + names(one), "", "no team, or a team the session does not have: the session's one line");
+    t.equal(sessions.sessionWaitTeams(null, reds).length + sessions.sessionWaitTeams({}, reds).length, 0);
+    t.equal(sessions.sessionWaitLabel(session, reds), "Reds");
+    t.equal(sessions.sessionWaitLabel(session, white), "Black / White");
+    t.equal(sessions.sessionWaitLabel(session, null), "");
+    // A team without the flag is the club's own (a database from before migration 0011).
+    t.equal(sessions.sessionWaitLabel({ teams }, black), "Black / White");
+    // The lines a player may join now.
+    const short = { [black]: "black", [reds]: "reds", [greens]: "greens" };
+    const lines = (value, joinable = value.teams) => sessions.sessionWaitLines(value, joinable)
+      .map((line) => `${line.label}=${short[line.team_id] || "?"}`).join("|");
+    t.equal(lines(four(11, 11, 11, 4)), "Black / White=black|Reds=reds");
+    t.equal(lines(four(11, 5, 11, 4)), "Reds=reds", "with a place in one of the club's own teams there is nothing to wait for there");
+    t.equal(lines(four(11, 11, 11, 11)), "Black / White=black|Reds=reds|Greens=greens");
+    t.equal(lines(four(9, 5, 4, 4)), "");
+    // A name without an account is offered other clubs' teams only.
+    const full = four(11, 11, 11, 11);
+    t.equal(lines(full, sessions.sessionTeamsFor(full, { by_name: true }, { accountLists: true })), "Reds=reds|Greens=greens");
+    // No lines where the session keeps no waitlist, and none without a list of teams.
+    t.equal(lines(four(11, 11, 11, 11, { waitlist_enabled: false })), "");
+    t.equal(sessions.sessionWaitLines(full, null).length + sessions.sessionWaitLines(null, full.teams).length, 0);
+    // The sentences.
+    t.equal(sessions.sessionWaitText(me, 2, "Reds"), "You're number 2 on the waitlist for Reds. If a place opens you move in automatically.");
+    t.equal(sessions.sessionWaitText(child, 1, "Black / White"),
+      "Lee Example is number 1 on the waitlist for Black / White. If a place opens they move in automatically.");
+    t.equal(sessions.sessionResultText({ status: "waitlisted", waitlistPosition: 3, waitingTeamId: reds }, me, session),
+      "No place in Reds right now. You're number 3 on the waitlist, and you move in automatically if a place opens there.");
+    t.equal(sessions.sessionResultText({ status: "waitlisted", waitlistPosition: 1, waitingTeamId: white }, child, session),
+      "No place in Black / White right now. Lee Example is number 1 on the waitlist, and moves in automatically if a place opens there.");
+    // Without a team, or without the session, the sentence is the one it was.
+    t.equal(sessions.sessionResultText({ status: "waitlisted", waitlistPosition: 3 }, me, session),
+      "The session is full. You're number 3 on the waitlist, and you move in automatically if a place opens.");
+    t.equal(sessions.sessionResultText({ status: "waitlisted", waitlistPosition: 3, waitingTeamId: reds }, me),
+      "The session is full. You're number 3 on the waitlist, and you move in automatically if a place opens.");
+  });
+
+  t.test("what the database answers about a wait for a team is read, and refused when it cannot be so", () => {
+    const reds = "99999999-9999-4999-8999-999999999999";
+    const waiter = signUp(me, { status: "waitlisted", waitlist_position: 2, waiting_team_id: reds });
+    const clean = sessions.sessionCleanDetail(detail({ my_sign_ups: [waiter],
+      waitlist: [{ display_name: "Lee Example", team_id: reds }, { display_name: "Kim Example", team_id: null }, { display_name: "Pat Example" }] }));
+    t.equal(clean.signUps[0].waiting_team_id, reds);
+    t.equal(clean.signUps[0].team_id, null);
+    t.equal(JSON.stringify(clean.waitlist),
+      JSON.stringify([{ display_name: "Lee Example", team_id: reds }, { display_name: "Kim Example" }, { display_name: "Pat Example" }]));
+    // A database from before the migration says nothing about it, and null is no team: read as a wait for the session.
+    const has = (value) => Object.prototype.hasOwnProperty.call(value, "waiting_team_id");
+    t.equal(has(sessions.sessionCleanDetail(detail({ my_sign_ups: [signUp(me, { status: "waitlisted", waitlist_position: 2 })] })).signUps[0]), false);
+    t.equal(has(sessions.sessionCleanDetail(detail({ my_sign_ups: [signUp(me, { waiting_team_id: null })] })).signUps[0]), false);
+    // Refused: a seat with a team that is waited for; a team that is not an id; a waiter on the page with such a team.
+    t.equal(sessions.sessionCleanDetail(detail({ my_sign_ups: [signUp(me, { waiting_team_id: reds })] })), null);
+    t.equal(sessions.sessionCleanDetail(detail({ my_sign_ups: [{ ...waiter, waiting_team_id: "reds" }] })), null);
+    t.equal(sessions.sessionCleanDetail(detail({ waitlist: [{ display_name: "Lee Example", team_id: "reds" }] })), null);
+    // The roster of those who run the session.
+    const row = (values) => ({ player_id: me.id, display_name: "Sam Example", jersey_number: null, positions: [], participation: "player",
+      status: "waitlisted", attendance: "unknown", late_cancel: false, registered_at: "2026-12-01T18:00:00+00:00", billable: true,
+      team_id: null, ...values });
+    const staff = (roster) => sessions.sessionCleanDetail(detail({ viewer: { signed_in: true, can_check_in: true, is_admin: true }, roster }));
+    t.equal(staff([row({ waiting_team_id: reds })]).roster[0].waiting_team_id, reds);
+    t.equal(has(staff([row({})]).roster[0]), false);
+    t.equal(staff([row({ status: "registered", waiting_team_id: reds })]), null, "only a waiter waits for a team");
+    t.equal(staff([row({ waiting_team_id: 5 })]), null);
+  });
 }

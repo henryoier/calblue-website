@@ -105,9 +105,12 @@ def run_suite(module_path, logic_path, entry, runtime):
         output,
     ])
 
-    command = ([executable, "-e", script] if runtime_name == "node"
-               else [executable, "-l", "JavaScript", "-e", script])
-    proc = subprocess.run(command, capture_output=True, text=True)
+    # Node reads its script from standard input. As one command-line argument it would be limited
+    # to 131,072 bytes on Linux, which the sessions module with its suite has grown past.
+    if runtime_name == "node":
+        proc = subprocess.run([executable], input=script, capture_output=True, text=True)
+    else:
+        proc = subprocess.run([executable, "-l", "JavaScript", "-e", script], capture_output=True, text=True)
     if proc.returncode != 0:
         return None, proc.stderr.strip()
     try:

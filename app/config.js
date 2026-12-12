@@ -52,6 +52,12 @@ export const PROFILE_REQUIRED_ENABLED = true;
 // name only where a session has a team of another club, and only for such a team. Off, a typed
 // name joins any list, as before. The database follows with a migration of its own.
 export const ACCOUNT_LISTS_ENABLED = true;
+// A full team has its own waitlist (migration 0024, the owner's ask of 2026-12-12). With this on,
+// a session's page offers to wait for a team that has no place, whether or not the session has
+// room elsewhere: each other club's team has a line of its own, and the club's own teams share
+// one. Off, a waitlist is offered only when the whole session is full, as before. The database
+// must have the migration: without it, it answers that the team is full.
+export const TEAM_WAITING_ENABLED = true;
 // Photographers (migrations 0018 to 0021): the Photos page, where a member asks to be a
 // photographer, and where a photographer creates albums, uploads photos from the browser, chooses
 // a cover and publishes; and the admins' Photographers page, where a request is answered and the

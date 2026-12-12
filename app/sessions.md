@@ -412,9 +412,10 @@ those two kinds (`sessionPhoto`).
     only ("Join Visitors"). Under it: "No account needed for another club's team. …". A visitor
     also reads "CalBlue's own teams are for registered players. Sign in or create an account to
     join one."
-  - **Other clubs' teams with no place left**, while the club's own still have room: no name field,
-    and "The other clubs' teams are full." When the whole session is full and it has a waitlist,
-    a name may wait.
+  - **Other clubs' teams with no place left**, while the club's own still have room: the name
+    field offers the line of each such team ("Wait for Visitors"), see
+    [Waiting for a team](#waiting-for-a-team). Where the session keeps no waitlist, or with
+    `TEAM_WAITING_ENABLED` off: no name field, and "The other clubs' teams are full."
   - **A name this phone remembers** is offered the same: no sign-up on a list of the club's own,
     another club's teams where there are any. A name that is on a list already stays, and can be
     taken off.
@@ -446,6 +447,45 @@ was on a list is taken off it.
 
 The finished profile is the pages' rule only: the database accepts a sign-up from any account that
 has a player. An admin can still add anyone to any list from the session's roster.
+
+## Waiting for a team
+
+The owner's ask of 2026-12-12, when the other clubs' captains were asked to sign their teams up
+on the site: is there a waitlist for each team? Until then a session had one waitlist, which
+opened when every place of the session was taken.
+
+**A team that is full has its own waitlist** (`TEAM_WAITING_ENABLED` in `config.js`, on; the
+database's side is migration 0024, [its guide](../supabase/0024-team-waiting.md)):
+
+- **Another club's team that is full** is offered as a line: "Wait for Visitors", beside "Join
+  Reds" for the teams that still have a place. A place that opens in that team goes to the first
+  in its line, and to nobody who waits for another club's team.
+- **CalBlue's own teams share one line.** While either has a place, a member joins that one, and
+  no line is offered. With both full: "Wait for Black / White". A place that opens in either goes
+  to the first of that line. A member comes to play for the club; which of its teams is the
+  organiser's to settle.
+- **A name without an account** is offered other clubs' teams and their lines only, as before.
+- **Where a waiter stands**: "You're number 2 on the waitlist for Visitors. If a place opens you
+  move in automatically." The number is the one in that line. A waiter is also offered the teams
+  that have a place now ("Join Reds"): joining one ends the wait.
+- **Who is waiting** is listed by line: "Waiting for Black / White (2)", "Waiting for Visitors
+  (3)", and "Waiting (1)" for whoever waits without a team (a session without teams has only
+  that one).
+- **Under the sign-up**, once a team of another club is full: "A team that is full has its own
+  waitlist. CalBlue's own teams share one."
+- **The organisers' list** says which team each waiter waits for ("waiting for Visitors"), and
+  the team to seat them in starts there. An organiser can still seat a waiter in any team.
+- **On the list of sessions** a session with teams sends the player to its page ("Choose a
+  team"), also when every team is full: the lines are chosen there.
+
+Waiting is asked for as joining is: the button sends the team, and the database answers with a
+seat or with a place in the line (`waiting_team_id`). So a place that opened a moment ago is
+taken at once, and a CalBlue team asked for while the club's other team has a place is answered
+with a seat there. The lines are `sessionWaitTeams`, `sessionWaitLabel` and `sessionWaitLines`
+in `js/sessions.js`.
+
+A session that keeps no waitlist offers no line: a full team is not offered, as before. With the
+switch off the pages are as they were: a waitlist is offered when the whole session is full.
 
 ## Attendance: other clubs' teams apart
 
@@ -537,8 +577,10 @@ placeholder, and "Manage pickup" with pickup games only.
 - **One tap, one answer.** A sign-up that lands on the waitlist says so with the position. A
   repeat tap returns the same sign-up. A typed name keeps the same id until its sign-up is
   confirmed, so a lost answer never adds the name twice.
-- **Teams.** A team that is full is not offered. When every team is full the button joins the
-  waitlist. A player in a team can move to another team that has room while sign-up is open.
+- **Teams.** A team that is full is offered as a line to wait in
+  ([Waiting for a team](#waiting-for-a-team)); in a session that keeps no waitlist it is not
+  offered. A player in a team can move to another team that has room while sign-up is open; the
+  place that is left goes to whoever waits for it.
 - **Messages stay in view.** A result or a problem is a bar at the bottom edge of the screen, so it
   is seen wherever a long page is scrolled to, and showing it never moves the page. A
   confirmation leaves after eight seconds; a problem stays until the next action. A tap
