@@ -82,7 +82,8 @@ folder's photos are then put into the album by an importer, in the background.
 - **Signed in, Drive does not turn the importer away like that.** Measured on 2026-12-11:
   three runners, signed in, each read for ten minutes as the importer reads (256 to 276 files,
   2.1 GB and more each) and were refused nothing. So the importer signs in as the service
-  account, and a large folder arrives in one run. Should signing in
+  account, and a large folder arrives in one run: the same day a folder of 159 photos (1.3 GB)
+  was imported on production in 7 minutes, 21 seconds after it was asked for. Should signing in
   fail (the key file was deleted in Google Cloud, or Google is not reached), the importer says
   so in its log, reads with the API key, and the folder arrives in parts: about fifty photos,
   then a pause of ten minutes and more.
