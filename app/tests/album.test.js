@@ -745,7 +745,7 @@ testAsync("[album] importing from a Google Drive folder is offered where the dat
     t.equal([field.type, field.getAttribute("translate"), field.getAttribute("autocomplete"), field.getAttribute("spellcheck"), field.maxLength].join("|"), "url|no|off|false|2000");
     t.equal(field.getAttribute("aria-describedby"), "album-drive-help");
     t.equal(view.main.querySelector("#album-drive-help").textContent,
-      "Share the folder with “Anyone with the link” and paste its link. The photos are added in the background, usually within 10 minutes: you can close this page. Photos in folders inside it are not imported.");
+      "Share the folder with “Anyone with the link” and paste its link. The photos are added in the background: it starts within a minute, and a hundred photos take about five minutes. You can close this page. Photos in folders inside it are not imported.");
     t.equal(importButtons(view), "Import");
     t.equal(form.hasAttribute("novalidate"), true, "the page says what is wrong with a link, not the browser");
     t.equal(view.main.querySelector("[data-album-drive-state]"), null, "no import yet: nothing is said about one");
@@ -790,7 +790,7 @@ testAsync("[album] a folder's link asks for the import; the page then reads how 
       JSON.stringify([[galleryTestAlbum(1).id, { folder: IMPORT_FOLDER, resourceKey: "" }]]), "the folder's id is sent, and nothing else of the link");
     t.equal(view.status(), "The import was asked for. The photos arrive in the background.");
     t.equal(view.main.querySelector("[data-album-drive-form]"), null, "one import at a time: the field is away while it waits");
-    t.equal(importCard(view), "queued: Import from Google Drive: waiting to start. It usually starts within 10 minutes.");
+    t.equal(importCard(view), "queued: Import from Google Drive: waiting to start. It usually starts within a minute. If it has not started after five minutes, stop it and import again.");
     t.equal(importButtons(view), "Refresh|Stop the import");
     t.equal(document.activeElement, view.main.querySelector('[data-album-action="drive-refresh"]'), "the keyboard is on what can be done next");
     t.equal(clock.waiting(), 1);
@@ -911,7 +911,7 @@ testAsync("[album] what the database refuses when an import is asked for or stop
   await withAlbum({ service: raced, wait: importClock().wait }, async (view) => {
     await typeLink(view, IMPORT_LINK);
     t.equal(view.error(), "This album already has an import under way.");
-    t.equal(importCard(view), "queued: Import from Google Drive: waiting to start. It usually starts within 10 minutes.");
+    t.equal(importCard(view), "queued: Import from Google Drive: waiting to start. It usually starts within a minute. If it has not started after five minutes, stop it and import again.");
     t.equal(view.main.querySelector("[data-album-drive-form]"), null);
   });
   // A page that was left says nothing.
@@ -933,7 +933,7 @@ testAsync("[album] what the database refuses when an import is asked for or stop
 
 testAsync("[album] how an import stands, and how it ended, in sentences", async (t) => {
   const lines = (values) => albumImportLines(albumTestImport(1, values)).join(" / ");
-  t.equal(lines({}), "Import from Google Drive: waiting to start. It usually starts within 10 minutes.");
+  t.equal(lines({}), "Import from Google Drive: waiting to start. It usually starts within a minute. If it has not started after five minutes, stop it and import again.");
   t.equal(lines({ status: "running" }), "Import from Google Drive: reading the folder.");
   t.equal(lines({ status: "running", found: 159, already: 0, added: 12 }), "Import from Google Drive: 12 of 159 added so far.");
   t.equal(lines({ status: "running", found: 159, already: 126, added: 3 }), "Import from Google Drive: 3 of 33 added so far.");

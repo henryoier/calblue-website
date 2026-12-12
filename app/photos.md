@@ -161,6 +161,12 @@ into the album ([R2_MEDIA.md](../R2_MEDIA.md), migration 0022). **The page may b
   Share gives it (`…/drive/folders/<id>?usp=sharing`, with `/u/0/`, `open?id=`, and a resource
   key where an older link carries one). A link to one file, and anything that is not a link to a
   Drive folder, is refused at the field, with what to paste instead.
+- **When it starts.** The database starts the importer at the moment the import is asked for
+  (migration 0023): on 2026-12-11 the importer had an import 21 seconds after it was asked
+  for, and put the folder's 159 photos (1.3 GB) into the album in 7 minutes. The page says
+  "usually within a minute" and "a hundred photos take about five minutes". An import that
+  still waits after five minutes was not started (GitHub did not take the request, or is slow):
+  the page says to stop it and import again, which asks GitHub again.
 - **How the import stands** is shown in the same place: waiting to start; reading the folder;
   N of M added so far; done, with how many photos were added, how many the album had already,
   and each file that was not added with the reason; failed, with why and what to do; stopped.
@@ -295,5 +301,6 @@ field gives the uploaders' names again. The 19 albums of before have no credit.
 
 ## Not in this step
 
-HEIC photos, video, importing from a shared folder, captions and reordering. A member is not told by email when their request
+HEIC photos chosen in a browser that does not read them (the importer reads HEIC from a Drive
+folder), video, captions and reordering. A member is not told by email when their request
 is answered: they see it on the Photos page.

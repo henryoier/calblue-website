@@ -643,7 +643,7 @@ window.CALBLUE_ZH = {
     "The album was created, but its folder's photos could not be asked for. Open the album and paste the link there.": "相册已创建，但没能提交文件夹照片的导入请求。请打开相册，在那里粘贴链接。",
     // Importing from a shared Google Drive folder, on the album's page.
     "Or add photos from a Google Drive folder": "或者从 Google Drive 文件夹导入",
-    "Share the folder with “Anyone with the link” and paste its link. The photos are added in the background, usually within 10 minutes: you can close this page. Photos in folders inside it are not imported.": "先把文件夹共享给“知道链接的任何人”，再把链接粘贴到这里。照片会在后台添加，通常 10 分钟内开始，期间可以关掉这个页面。子文件夹里的照片不会导入。",
+    "Share the folder with “Anyone with the link” and paste its link. The photos are added in the background: it starts within a minute, and a hundred photos take about five minutes. You can close this page. Photos in folders inside it are not imported.": "先把文件夹共享给“知道链接的任何人”，再把链接粘贴到这里。照片会在后台添加：一分钟内开始，一百张照片大约需要五分钟。期间可以关掉这个页面。子文件夹里的照片不会导入。",
     "Import": "导入",
     "Paste the link of a Google Drive folder.": "请粘贴 Google Drive 文件夹的链接。",
     "That is a link to one file. Paste the link of the folder that holds the photos.": "这是单个文件的链接。请粘贴存放照片的文件夹的链接。",
@@ -659,7 +659,7 @@ window.CALBLUE_ZH = {
     "You have three imports under way. Wait for one to end.": "你已经有三个导入在进行，请等其中一个结束。",
     "Importing is not switched on.": "导入功能还没有开启。",
     "We could not confirm that. Check below how the import stands before trying again.": "没能确认操作结果。请先看下面导入的状态，再决定要不要重试。",
-    "Import from Google Drive: waiting to start. It usually starts within 10 minutes.": "从 Google Drive 导入：等待开始，通常 10 分钟内开始。",
+    "Import from Google Drive: waiting to start. It usually starts within a minute. If it has not started after five minutes, stop it and import again.": "从 Google Drive 导入：等待开始，通常一分钟内开始。如果五分钟后还没开始，请停止导入，再导入一次。",
     "Import from Google Drive: reading the folder.": "从 Google Drive 导入：正在读取文件夹。",
     "Import from Google Drive: the folder is empty.": "从 Google Drive 导入：文件夹是空的。",
     "Import from Google Drive: nothing new. The album already has the folder's photos.": "从 Google Drive 导入：没有新照片，文件夹里的照片相册里都有了。",

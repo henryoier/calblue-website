@@ -114,7 +114,7 @@ function importSkip(code) {
  * add what was counted. `one` is an import as the album service reads it.
  */
 export function albumImportLines(one) {
-  if (one.status === "queued") return ["Import from Google Drive: waiting to start. It usually starts within 10 minutes."];
+  if (one.status === "queued") return ["Import from Google Drive: waiting to start. It usually starts within a minute. If it has not started after five minutes, stop it and import again."];
   if (one.status === "running") {
     return [one.found === null ? "Import from Google Drive: reading the folder."
       : `Import from Google Drive: ${one.added} of ${Math.max(one.found - one.already, one.added)} added so far.`];
@@ -316,7 +316,7 @@ export function albumView(mainEl, { service, album: albumId, mediaBase = "", con
       ${offered ? html`
         <form class="app-album-drive" data-album-drive-form novalidate>
           <label for="album-drive-link">Or add photos from a Google Drive folder</label>
-          <p class="app-muted" id="album-drive-help">Share the folder with “Anyone with the link” and paste its link. The photos are added in the background, usually within 10 minutes: you can close this page. Photos in folders inside it are not imported.</p>
+          <p class="app-muted" id="album-drive-help">Share the folder with “Anyone with the link” and paste its link. The photos are added in the background: it starts within a minute, and a hundred photos take about five minutes. You can close this page. Photos in folders inside it are not imported.</p>
           <input id="album-drive-link" name="link" type="url" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" translate="no"
             maxlength="2000" aria-describedby="album-drive-help" data-album-drive-link>
           ${linkError ? html`<p class="app-album-file-problem" id="album-drive-error" data-album-drive-error>${linkError}</p>` : null}
