@@ -3,7 +3,11 @@ name: Import gallery photos
 # A photographer hands over a shared Google Drive folder on an album's page of the members app.
 # This puts the folder's photos into the album (supabase/0022-gallery-imports.md).
 #
-# Every ten minutes it asks the database whether an import waits, as any visitor could ask. Only
+# The database starts it at the moment an import is asked for
+# (supabase/0023-gallery-import-trigger.md). It also has a schedule, which GitHub runs hours
+# late: that only takes up an import that was left unfinished.
+#
+# It asks the database whether an import waits, as any visitor could ask. Only
 # when one does, it installs what reads pictures and runs scripts/import_gallery_photos.py with
 # the secrets the importer needs. No step can fail the run: a failed run emails the owner,
 # and an import that was not finished is taken up again by a later run.
@@ -11,7 +15,8 @@ name: Import gallery photos
 on:
   schedule:
     # Runs only after this workflow is merged into the default branch. GitHub starts scheduled
-    # runs late when it is busy: every ten minutes is the best case.
+    # runs late: on 2026-12-11 it started none in the workflow's first two hours. Imports do
+    # not wait for it: the database starts a run by workflow_dispatch.
     - cron: '4-59/10 * * * *'
   workflow_dispatch:
 

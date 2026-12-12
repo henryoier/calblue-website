@@ -41,8 +41,9 @@ GALLERY = "0019_gallery_albums.sql"
 UPLOADS = "0020_gallery_uploads.sql"
 REMOVAL = "0021_gallery_removal.sql"
 IMPORTS = "0022_gallery_imports.sql"
+TRIGGER = "0023_gallery_import_trigger.sql"
 LANDED_TARGETS = (CORE, MONEY, POLICIES, VERIFICATION, PICKUP, SESSIONS, LEAGUE, PRESETS, BIRTH, DETAILS, OUTSIDE, OPPONENT, NAMES,
-                  REPORT, TEMPLATE, DELETED, ARCHIVED, PHOTOGRAPHERS, GALLERY, UPLOADS, REMOVAL, IMPORTS)
+                  REPORT, TEMPLATE, DELETED, ARCHIVED, PHOTOGRAPHERS, GALLERY, UPLOADS, REMOVAL, IMPORTS, TRIGGER)
 CORE_TABLES = {
     "profiles", "players", "venues", "clubs", "teams", "competitions",
     "games", "role_grants", "competition_registrations", "game_registrations",
@@ -2042,6 +2043,97 @@ def import_checks(scan, problems):
         problems.append(f"{IMPORTS}: installing must set no token")
 
 
+TRIGGER_CONTRACT = {
+    "helpers": {"gallery_import_start()"},
+    "invoker": set(),
+    "calls": set(),
+    "replaced": {"request_gallery_import(uuid,text,text)": "definer"},
+    "ddl": (
+        r"create schema gallery_http",
+        r"revoke all on schema gallery_http from public, anon, authenticated",
+        r"create extension http with schema gallery_http",
+        r"create table public\.gallery_import_trigger \(.*\)",
+        r"alter table public\.gallery_import_trigger enable row level security",
+        r"revoke all on table public\.gallery_import_trigger from public, anon, authenticated",
+    ),
+}
+
+
+def trigger_checks(scan, problems):
+    """What 0023 must hold to: asking for an import keeps every rule it had, and starts the
+    importer only once the import is kept; the importer is started with the token from the
+    Vault, at the address the database holds, by a function no API role can call, with an
+    extension no API role can use; the token goes into that one request's header and nowhere
+    else; and nothing about starting the importer can make asking for an import fail."""
+    bodies = {}
+    for start, end, statement in statements(scan):
+        function = matches(FUNCTION, statement)
+        if function:
+            bodies[function_signature(function[1], function[2], declaration=True)] = re.sub(
+                r"\s+", " ", scan.comments_removed[start:end])
+    forbidden = "then raise exception 'gallery_forbidden' using errcode = '42501'; end if;"
+    conflict = "then raise exception 'gallery_conflict' using errcode = 'P0001'; end if;"
+    request, begin = "request_gallery_import(uuid,text,text)", "gallery_import_start()"
+    rules = [
+        # Asking for an import: the rules of 0022, each as it was.
+        (request, "begin if auth.uid() is null or public.is_photographer() is not true " + forbidden, "must be for photographers and admins, and ask that first"),
+        (request, "or p_folder is null or p_folder !~ '^[A-Za-z0-9_-]{10,100}$' or (p_resource_key is not null and p_resource_key !~ '^[A-Za-z0-9_-]{1,100}$') then raise exception 'gallery_invalid'",
+         "must take a folder's id and a resource key, and nothing that could be an address"),
+        (request, "if public.gallery_import_ready() is not true then raise exception 'gallery_storage_missing'", "must refuse while importing is not set up"),
+        (request, "select a.* into album from public.gallery_albums a where a.id = p_album for update;", "must lock the album it asks for"),
+        (request, "if not found or (album.published_at is null and public.gallery_editor(album.created_by) is not true) " + conflict, "must not import into somebody else's draft"),
+        (request, "if exists (select 1 from public.gallery_imports i where i.album_id = p_album and i.status in ('queued','running')) then raise exception 'gallery_import_busy'",
+         "must hold an album to one import at a time"),
+        (request, "where i.requested_by = auth.uid() and i.status in ('queued','running')) >= 3 then raise exception 'gallery_too_many_imports'",
+         "must hold an account to three imports at a time"),
+        (request, "insert into public.gallery_imports (album_id, requested_by, folder, resource_key) values (p_album, auth.uid(), p_folder, p_resource_key); "
+                  "perform public.gallery_import_start(); return public.gallery_imports_json(p_album); end $$",
+         "must keep the import in the caller's name, then start the importer, then answer as before"),
+        # Starting the importer.
+        (begin, "begin select t.* into target from public.gallery_import_trigger t; if not found then return null; end if;", "must send nothing while no address is set"),
+        (begin, "select v.decrypted_secret into secret from vault.decrypted_secrets v where v.name = 'calblue_gallery_import_trigger_token'; "
+                "if secret is null or secret = '' then return null; end if;", "must read the token from the Vault, and send nothing without one"),
+        (begin, "perform gallery_http.http_set_curlopt('CURLOPT_TIMEOUT_MS', '4000');", "must wait four seconds at most"),
+        (begin, "from gallery_http.http(('POST', target.url, array[gallery_http.http_header('Authorization', 'Bearer ' || secret),",
+         "must send the token in the request's header, to the address the database holds"),
+        (begin, "'application/json', jsonb_build_object('ref', target.ref)::text)::gallery_http.http_request) h; exception when others then answer := 0; end;",
+         "must name the branch and nothing else, and take a request that fails for one that was not answered"),
+        (begin, "answer := coalesce(answer, 0); update public.gallery_import_trigger t set asked_at = now(), answered = answer where t.only_row; return answer; "
+                "exception when others then return 0; end $$", "must write the answer down, and raise nothing"),
+    ]
+    for signature, needle, rule in rules:
+        if bodies.get(signature, "").count(needle) != 1:
+            problems.append(f"{TRIGGER}: {signature} {rule}")
+    asked, started = bodies.get(request, ""), bodies.get(begin, "")
+    # The importer is started once, and nothing else of asking knows how.
+    if asked.count("gallery_import_start") != 1 or re.search(r"\bvault\.|decrypted_secret|\bgallery_http\.|\bextensions\.|gallery_import_trigger\b", asked):
+        problems.append(f"{TRIGGER}: {request} must start the importer once, through the helper, and read neither the token nor the address itself")
+    # The token is read once and used once.
+    if len(re.findall(r"\bsecret\b", started)) != 5 or started.count("decrypted_secret") != 2 or started.count("gallery_http.http(") != 1:
+        problems.append(f"{TRIGGER}: {begin} must use the token for the one request's header and for nothing else")
+    if re.findall(r"\breturn ([^;]+);", started) != ["null", "null", "answer", "0"]:
+        problems.append(f"{TRIGGER}: {begin} must answer with nothing but null, the HTTP status, or 0")
+    if re.search(r"\braise\b", started):
+        problems.append(f"{TRIGGER}: {begin} must raise nothing and write nothing to the log")
+    for signature, text in bodies.items():
+        if not re.search(r"\bsecurity definer set search_path = ''", text):
+            problems.append(f"{TRIGGER}: {signature} must run as its owner with an empty search path")
+        if re.search(r"\braise\s+(?:notice|warning|log|info|debug)\b", text):
+            problems.append(f"{TRIGGER}: {signature} must not write to the log")
+    writes = {request: {"insert into public.gallery_imports": 1}, begin: {"update public.gallery_import_trigger": 1}}
+    for signature, text in bodies.items():
+        found = {}
+        for verb, table in re.findall(r"\b(insert\s+into|update|delete\s+from)\s+(public\.[a-z_]+|vault\.[a-z_]+|auth\.[a-z_]+)", text):
+            key = re.sub(r"\s+", " ", verb) + " " + table
+            found[key] = found.get(key, 0) + 1
+        if found != writes.get(signature, {}):
+            problems.append(f"{TRIGGER}: {signature} writes in a way its contract does not name")
+    # Neither the address nor the token is set while installing.
+    whole = re.sub(r"\s+", " ", scan.comments_removed)
+    if re.search(r"\binsert\s+into\s+public\.gallery_import_trigger\b|\bvault\.create_secret\b|\bvault\.update_secret\b|\binsert\s+into\s+vault\.", whole):
+        problems.append(f"{TRIGGER}: installing must set no address and no token")
+
+
 def additive_checks(name, scan, problems, contract):
     """Bounded checks for a migration that adds functions for signed-in accounts to released tables.
 
@@ -2403,7 +2495,8 @@ def check_migrations(migrations, required_targets=LANDED_TARGETS):
                      else "gallery albums" if target == GALLERY
                      else "gallery uploads" if target == UPLOADS
                      else "gallery removal" if target == REMOVAL
-                     else "gallery imports" if target == IMPORTS else target)
+                     else "gallery imports" if target == IMPORTS
+                     else "gallery import trigger" if target == TRIGGER else target)
             problems.append(f"{target}: required {stage} migration is missing")
     seen, all_rls = set(), set()
     for name, sql in sorted(migrations.items()):
@@ -2494,6 +2587,9 @@ def check_migrations(migrations, required_targets=LANDED_TARGETS):
         if name == IMPORTS:
             additive_checks(name, scan, problems, IMPORT_CONTRACT)
             import_checks(scan, problems)
+        if name == TRIGGER:
+            additive_checks(name, scan, problems, TRIGGER_CONTRACT)
+            trigger_checks(scan, problems)
     if POLICIES in migrations:
         for table in sorted(seen - all_rls):
             problems.append(f"{POLICIES}: public.{table} never has row-level security enabled")
