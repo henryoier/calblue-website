@@ -149,6 +149,7 @@ FEATURES = {
     "importer_waits": _has("scripts/import_gallery_photos.py", "BUSY_PAUSES"),          # ... and waits for a file Drive does not hand over
     "importer_signs_in": _has("scripts/import_gallery_photos.py", "GOOGLE_DRIVE_SERVICE_ACCOUNT"),   # ... and signs in to Drive as a service account
     "import_trigger": _has("supabase/migrations/0023_gallery_import_trigger.sql"),     # ... and the database starts the importer when an import is asked for
+    "site_build_trigger": _has("supabase/migrations/0025_gallery_site_build.sql"),     # the database starts the site's build when a published album changes
     "imports_page": _has("app/views/album.js", "data-album-drive-form"),               # ... and the album's page takes a folder's link
     "imports_new_album": _has("app/views/albums.js", "data-album-drive"),               # ... and so does the form of a new album
     "team_waiting": _has("app/config.js", "export const TEAM_WAITING_ENABLED = true;")
@@ -7187,6 +7188,142 @@ def photographers_journey(c):
                         tidy(second, folder_of)
                     r.step("The database starts the importer: asking for an import sends GitHub one request, with the token in its header; a request that is refused sends nothing; "
                            "when GitHub refuses, fails or does not answer, the import is kept all the same", None, database_starts_the_importer)
+
+                if FEATURES["site_build_trigger"]:
+                    def database_starts_the_site_build():
+                        k = import_kit()
+                        listening = github_stand_in()
+                        host, tried = trigger_reach(c)
+                        r.note(f"a stand-in for GitHub's address that starts a workflow listens on port 9003 ({', '.join(listening)}); from its container the database reaches it at "
+                               f"{host or 'NO ADDRESS'} (tried: {tried})")
+                        r.check(bool(host), "the database should reach the stand-in on the runner")
+                        if not host:
+                            return
+                        path = "/repos/invented/invented/actions/workflows/deploy.yml/dispatches"
+                        token = GITHUB_MODE["token"]
+                        row = lambda: c.sql("select coalesce((select case when t.asked_at is null then 'never asked' else 'asked, answered ' || t.answered end"
+                                            " from public.gallery_site_build t), 'no address')")
+                        forget = lambda: c.sql("update public.gallery_site_build set asked_at = null, answered = null")
+                        earlier = lambda seconds: c.sql(f"update public.gallery_site_build set asked_at = now() - interval '{seconds} seconds'")
+                        second, folder_of = second_album("Invented build")
+                        # Two photos arrive, written by the test as an upload leaves them: an album is published with a photo in it.
+                        c.sql("insert into public.gallery_photos (album_id, number, status, uploaded_by) select a.id, n, 'ready', a.created_by"
+                              f" from public.gallery_albums a, generate_series(1, 2) n where a.id = '{second}'")
+                        stamp = lambda: c.sql(f"select updated_at from public.gallery_albums where id = '{second}'")
+                        publish = lambda published: ask("set_gallery_album_published", {"p_album": second, "p_expected_updated_at": stamp(), "p_published": published})
+                        change = lambda **details: ask("save_gallery_album", {"p_album": second, "p_expected_updated_at": stamp(),
+                                                                              "p_details": {"title": "Invented build", "played_on": str(day), **details}})
+                        stands = lambda status, answer, **facts: status == 200 and isinstance(answer, dict) and all(answer.get(name) == value for name, value in facts.items())
+
+                        # 1. No address: the album is published as before, and nothing is sent.
+                        before = len(GITHUB_STARTS)
+                        status, answer = publish(True)
+                        r.note(f"with no address set, publishing the album: HTTP {status}; published: {stands(status, answer, published=True)}; "
+                               f"requests that reached the stand-in: {len(GITHUB_STARTS) - before}; the database says: {row()}")
+                        r.check(stands(status, answer, published=True) and len(GITHUB_STARTS) == before and row() == "no address", "without an address publishing should be as it was, and send nothing")
+
+                        # 2. The owner sets the token and the address. No API role starts the build.
+                        c.sql(f"select vault.create_secret('{token}', 'calblue_gallery_import_trigger_token') is not null; "
+                              f"insert into public.gallery_site_build (url) values ('http://{host}:9003{path}')")
+                        direct = [ask("gallery_site_build_start", {})[0], fetch(k["api"] + "gallery_site_build_start", "POST", {}, headers)[0],
+                                  ask("gallery_album_site_build", {})[0], fetch(k["api"] + "gallery_album_site_build", "POST", {}, headers)[0]]
+                        r.note("the function that starts the build and the one the triggers run, called through the API by the photographer and by a visitor: HTTP "
+                               + ", ".join(map(str, direct)) + f"; requests that reached the stand-in: {len(GITHUB_STARTS) - before}; the database says: {row()}")
+                        r.check(all(code in (401, 403, 404) for code in direct) and len(GITHUB_STARTS) == before and row() == "never asked", "no API role should start the build")
+
+                        # 3. The published album's credit changes: one request goes out, as GitHub takes it.
+                        began = time.time()
+                        status, answer = change(credit="Invented Studio")
+                        took = time.time() - began
+                        sent = GITHUB_STARTS[before:]
+                        one = sent[0] if sent else {}
+                        r.note(f"the published album's credit is changed: HTTP {status} in {took:.1f} s; the change stands: {stands(status, answer, credit_written='Invented Studio')}; "
+                               f"the stand-in was asked {len(sent)} time(s): "
+                               f"POST {one.get('path')} | Authorization: {'Bearer, and the token the owner set' if one.get('authorization') == 'Bearer ' + token else 'NOT THE TOKEN'}"
+                               f" | Accept: {one.get('accept')} | X-GitHub-Api-Version: {one.get('version')} | User-Agent: {one.get('agent')} | Content-Type: {one.get('type')}"
+                               f" | body: {json.dumps(one.get('body'))}; the database says: {row()}")
+                        r.check(stands(status, answer, credit_written="Invented Studio") and len(sent) == 1, "a published album's change should send one request")
+                        r.check(one.get("path") == path and one.get("authorization") == "Bearer " + token and one.get("accept") == "application/vnd.github+json"
+                                and one.get("version") == "2022-11-28" and one.get("agent") == "calblue-gallery-site-build" and (one.get("type") or "").startswith("application/json")
+                                and one.get("body") == {"ref": "main"}, "the request should be the one GitHub takes: the token in its header, and the branch as its body")
+                        r.check(row() == "asked, answered 204", "the database should write down that the build was started")
+                        r.check(token not in json.dumps(answer) and host not in json.dumps(answer) and "9003" not in json.dumps(answer),
+                                "the answer to the photographer should hold nothing of the token or the address")
+
+                        # 4. Within the minute a change asks for no other build; after it, it does. A save that changes nothing asks nothing.
+                        asked = len(GITHUB_STARTS)
+                        status, answer = change(credit="Invented Studio", cover=2)
+                        soon = len(GITHUB_STARTS) - asked
+                        earlier(61)
+                        status_late, answer_late = change(credit="Invented Studio", cover=2, competition="Invented Cup")
+                        late = len(GITHUB_STARTS) - asked - soon
+                        earlier(61)
+                        status_same, answer_same = change(credit="Invented Studio", cover=2, competition="Invented Cup")
+                        same = len(GITHUB_STARTS) - asked - soon - late
+                        r.note(f"the cover is changed seconds after the build was started: HTTP {status}, the change stands: {stands(status, answer, cover=2)}, requests: {soon}; "
+                               f"the competition is changed when the build was started 61 seconds ago: HTTP {status_late}, requests: {late}; "
+                               f"the album is saved as it is: HTTP {status_same}, requests: {same}; the database says: {row()}")
+                        r.check(stands(status, answer, cover=2) and soon == 0, "within a minute of a build that was started, a change should stand and ask for no other")
+                        r.check(stands(status_late, answer_late, competition="Invented Cup") and late == 1, "after a minute a change should ask for the build again")
+                        r.check(stands(status_same, answer_same, competition="Invented Cup") and same == 0, "a save that changes nothing should ask nothing")
+
+                        # 5. While another change is asking (here: another connection holds the row for three seconds), a change stands at once and asks nothing.
+                        earlier(61)
+                        asked = len(GITHUB_STARTS)
+                        holder = threading.Thread(target=lambda: c.sql("begin; select 1 from public.gallery_site_build for update; select pg_sleep(3); commit;"), daemon=True)
+                        holder.start()
+                        time.sleep(0.8)
+                        began = time.time()
+                        status, answer = change(credit="Other Studio", cover=2, competition="Invented Cup")
+                        took = time.time() - began
+                        during = len(GITHUB_STARTS) - asked
+                        holder.join(15)
+                        r.note(f"while another connection holds the build's row, the credit is changed: HTTP {status} in {took:.1f} s; the change stands: "
+                               f"{stands(status, answer, credit_written='Other Studio')}; requests: {during}")
+                        r.check(stands(status, answer, credit_written="Other Studio") and during == 0 and took < 2.5,
+                                "while another change is asking, a change should stand at once and ask nothing")
+
+                        # 6. GitHub refuses the token, fails, does not answer: the change stands each time, the answer is written down, and the next change asks again at once.
+                        for label, mode, expected, least, most in (("GitHub refuses the token", {"token": "another-invented-token"}, "asked, answered 401", 0, 3),
+                                                                   ("GitHub answers 500", {"answer": 500}, "asked, answered 500", 0, 3),
+                                                                   ("GitHub does not answer for six seconds", {"wait": 6.0}, "asked, answered 0", 3.5, 7)):
+                            forget()
+                            usual = dict(GITHUB_MODE)
+                            GITHUB_MODE.update(mode)
+                            asked = len(GITHUB_STARTS)
+                            began = time.time()
+                            status, answer = change(credit=label, cover=2, competition="Invented Cup")
+                            took = time.time() - began
+                            said = row()
+                            GITHUB_MODE.update(usual)
+                            status_next, answer_next = change(credit=label + ", again", cover=2, competition="Invented Cup")
+                            r.note(f"{label}: the change answered HTTP {status} in {took:.1f} s and stands: {stands(status, answer, credit_written=label)}; the database says: {said}; "
+                                   f"the next change, seconds later: HTTP {status_next}, requests in all: {len(GITHUB_STARTS) - asked}; the database says: {row()}")
+                            r.check(stands(status, answer, credit_written=label) and said == expected and least <= took < most,
+                                    f"{label}: the change should stand, the answer be written down, and the change take between {least} and {most} seconds")
+                            r.check(stands(status_next, answer_next) and len(GITHUB_STARTS) == asked + 2 and row() == "asked, answered 204",
+                                    f"{label}: the next change should ask again at once")
+                        time.sleep(2.5)     # the stand-in's last answer, which nobody waits for
+
+                        # 7. Taken down: one request. A draft's change: none.
+                        earlier(61)
+                        asked = len(GITHUB_STARTS)
+                        status, answer = publish(False)
+                        down = len(GITHUB_STARTS) - asked
+                        earlier(61)
+                        status_draft, answer_draft = change(credit="A draft's credit")
+                        draft = len(GITHUB_STARTS) - asked - down
+                        r.note(f"the album is taken down: HTTP {status}, requests: {down}; then, as a draft, its credit is changed: HTTP {status_draft}, requests: {draft}")
+                        r.check(stands(status, answer, published=False) and down == 1, "taking a published album down should ask for the build")
+                        r.check(stands(status_draft, answer_draft, credit_written="A draft's credit") and draft == 0, "a draft's change should ask nothing")
+
+                        # The owner takes the address and the token away again.
+                        c.sql("delete from public.gallery_site_build; delete from vault.secrets where name = 'calblue_gallery_import_trigger_token'")
+                        left = c.sql("select (select count(*) from public.gallery_site_build) || ' address, ' || (select count(*) from vault.secrets where name = 'calblue_gallery_import_trigger_token') || ' token'")
+                        r.check(left == "0 address, 0 token", "the address and the token should be gone again")
+                        tidy(second, folder_of)
+                    r.step("The database starts the site's build: a published album's change sends GitHub one request, with the token in its header; within a minute, or while another "
+                           "change is asking, none; when GitHub refuses, fails or does not answer, the change stands all the same", None, database_starts_the_site_build)
 
                 if FEATURES["imports_page"]:
                     def folder_pasted():
