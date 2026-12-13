@@ -140,6 +140,7 @@ FEATURES = {
     "removal": _has("app/js/photo-upload.js", "export async function removeAlbumPhotos"),   # photos are removed, a cover chosen, a credit written
     "public_albums": _has("gallery-albums.js"),                                    # the public gallery reads the albums photographers added
     "static_albums": _has("scripts/build_gallery_albums.py"),                      # the deploy builds a page for each such album
+    "album_sections": _has("gallery-albums.js", "function sectionOf"),             # ... and an album stands in its competition's section of the gallery page
     "photos_on": _has("app/config.js", "export const PHOTOGRAPHERS_ENABLED = true;"),   # the tree ships the photographers' pages switched on
     "album_games": _has("app/js/gallery.js", "export function galleryGames"),             # the form of a new album offers the club's games
     "album_games_fold": _has("app/views/albums.js", "data-album-game-summary"),          # a chosen game folds the form's three fields into one line
@@ -7631,6 +7632,71 @@ def photographers_journey(c):
                     r.note("the news page's card of that game's result: " + (result_card or "(none)"))
                     r.check("invented united" in result_card.lower() and "see the photos" in result_card.lower(), "the result's card on the news page should lead to the album")
             r.step("The deploy's build: the album gets a page of its own that says its title and cover without a script; the gallery's card leads to it; the news page has its card", v, pages_built, full=True)
+
+            if FEATURES["album_sections"]:
+                def album_in_its_league():
+                    league, there = "2026 NCCSF Fall League", "#nccsf-fall-2026"
+                    # The album's competition becomes one that has a section on the gallery page. Written by the test, as the album's
+                    # form saves it; the row's time of change stays, so the photographer's open page is still current.
+                    c.sql(f"update public.gallery_albums set competition = '{league}' where slug = '{slug}'")
+                    SECTION_JS = ("const s = document.querySelector(arguments[0]); const q = (e) => (e ? e.textContent.replace(/\\s+/g, ' ').trim() : '');"
+                                  " const a = s.querySelector('.album-card');"
+                                  " return { count: q(s.querySelector('.gallery-category-meta span')), cards: [...s.querySelectorAll('.album-card')].map((x) => x.getAttribute('href')),"
+                                  " line: q(a.querySelector('.album-card-copy > span')), title: q(a.querySelector('h3')), meta: [...a.querySelectorAll('.album-card-meta > span')].map(q),"
+                                  " cover: a.querySelector('img').getAttribute('src'), latest: document.querySelectorAll('[data-gallery-latest], [data-gallery-latest-link]').length,"
+                                  " once: document.querySelectorAll('.album-card[data-album-slug]').length, sections: document.querySelectorAll('.gallery-category').length }")
+
+                    def look(browser, address, name):
+                        browser.get(address)
+                        browser.wait(read_is("shown"), 30, "the gallery page to have read the database")
+                        browser.wait("const i = document.querySelector(arguments[0] + ' .album-card img'); i.scrollIntoView({ block: 'center', behavior: 'instant' });"
+                                     " return i.complete && i.naturalWidth > 0", 20, "the album's cover in its league's section", args=(there,))
+                        time.sleep(0.4)
+                        facts = browser.js(SECTION_JS, there)
+                        browser.js("document.querySelector(arguments[0]).scrollIntoView({ block: 'start', behavior: 'instant' }); window.scrollBy({ top: -96, behavior: 'instant' })", there)
+                        scroll_settled(browser)
+                        browser.shot(r.out / name)
+                        return facts
+
+                    # The page that was built before the change still has the card under Latest albums: opened, it follows the database.
+                    r.check('id="latest-albums"' in (site_copy / "gallery.html").read_text(encoding="utf-8"), "the page as it was built should still have the album under Latest albums")
+                    facts = look(v, SITE + "gallery.html?lang=en", "gallery-league.png")
+                    r.note(f"the league's section on a phone: {facts['count']}; its cards lead to {', '.join(facts['cards'])}")
+                    r.note(f"the album's card there: {facts['title']} / {facts['line']} / {' / '.join(facts['meta'])}; Latest albums and its link in the menu: {facts['latest']} on the page")
+                    r.check(facts["count"] == "2 match albums • 72 photos" and facts["cards"] == [built_page, "gallery-nccsf-hunters.html"],
+                            "the album should stand first in its league's section, which should count it")
+                    r.check(facts["latest"] == 0 and facts["once"] == 1 and facts["sections"] == 6, "the album should stand once on the page, and there should be no Latest albums section")
+                    r.check(facts["title"] == "Saturday game: CalBlue vs Invented United" and facts["line"] == f"{day_long} • {league}"
+                            and facts["meta"] == ["3 photos", "Photos by Invented Studio"] and facts["cover"] == f"{media_base()}/gallery/{slug}/thumb/003.jpg",
+                            "the card should carry the album's title, day, competition, photos, credit and cover")
+                    # The deploy's build writes the card into the section, with the section's count: read as it is served, without a script.
+                    build_pages("the deploy's build, with the album in a league")
+                    status, raw = fetch(SITE + "gallery.html")
+                    block = (re.search(r'<section class="gallery-category" id="nccsf-fall-2026".*?</section>', raw, re.S) or [""])[0]
+                    r.note(f"the gallery page as it is served, before any script runs (HTTP {status}): the league's section says "
+                           + ((re.search(r'<div class="gallery-category-meta"><span>([^<]*)</span>', block) or [None, "nothing"])[1]))
+                    mine, other = block.find(f'href="{built_page}" data-album-slug="{slug}"'), block.find('href="gallery-nccsf-hunters.html"')
+                    r.check(status == 200 and "<span>2 match albums • 72 photos</span>" in block and 0 <= mine < other, "the built page should have the card first in the league's section, counted")
+                    r.check('id="latest-albums"' not in raw and raw.count(f'data-album-slug="{slug}"') == 1, "the built page should have no Latest albums section, and the card once")
+                    # On a wide screen, and in Chinese.
+                    wide = c.screen("gallery wide screen", 1280)
+                    on_wide = look(wide, SITE + "gallery.html?lang=en", "gallery-league-wide.png")
+                    r.check(on_wide == facts, "a wide screen should show the same section: " + str(on_wide))
+                    zh = look(v, SITE + "gallery.html?lang=zh", "gallery-league-zh.png")
+                    r.note(f"in Chinese: {zh['count']}; the card: {zh['line']} / {' / '.join(zh['meta'])}")
+                    r.check(zh["count"] == "2 本比赛相册 • 72 张照片" and zh["line"] == f"{day.year}年{day.month}月{day.day}日 • 2026 NCCSF 秋季联赛"
+                            and zh["meta"] == ["3 张照片", "摄影： Invented Studio"] and zh["title"] == "Saturday game: CalBlue vs Invented United",
+                            "in Chinese the section's count and the card's line should be in Chinese, and the title as typed")
+                    # The competition as it was: the album stands under Latest albums again, and the league's section is as it is written.
+                    c.sql(f"update public.gallery_albums set competition = 'Invented winter league' where slug = '{slug}'")
+                    build_pages("the deploy's build, with the album's competition as it was")
+                    v.get(SITE + "gallery.html?lang=en")
+                    v.wait(read_is("shown"), 30, "the gallery page to have read the database")
+                    back = v.js("const q = (e) => (e ? e.textContent.replace(/\\s+/g, ' ').trim() : ''); return { latest: document.querySelector('[data-gallery-latest] .album-card')?.getAttribute('href'),"
+                                " count: q(document.querySelector('#nccsf-fall-2026 .gallery-category-meta span')), cards: document.querySelectorAll('#nccsf-fall-2026 .album-card').length }")
+                    r.note(f"with the competition as it was: the card under Latest albums leads to {back['latest']}; the league's section says {back['count']}")
+                    r.check(back == {"latest": built_page, "count": "1 match album • 69 photos", "cards": 1}, "the album should be back under Latest albums: " + str(back))
+                r.step("The album's competition is a league's: the album stands first in that league's section, which counts it; the build writes it there; then back", v, album_in_its_league, full=True)
 
         if removing:
             two_left = f"1 ready by {MEMBER}, 3 ready by {MEMBER} | next number 5"
