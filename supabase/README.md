@@ -124,6 +124,15 @@ Apply migrations in order, once each:
     first waiter; and the club's own teams share one line. Needs 0013. Two private helpers,
     and five released functions replaced with the same names, arguments and privileges. No
     table and no column: a waiting sign-up carries its team in the column a seated one does.
+25. [0025_gallery_site_build.sql](migrations/0025_gallery_site_build.sql): the owner's report of
+    2026-12-13, when two published albums had no card in the news. Read the
+    [gallery site build migration and test guide](0025-gallery-site-build.md). A published album
+    is in the gallery at once, but its card in the news, the link from its game's result and
+    its own page are written when the site is built, and GitHub runs the build's schedule hours
+    late. Now the database starts the build itself when what the site writes of a published
+    album changes: one request, with the token of 0023. Needs 0023. One table no API role can
+    touch, two functions no API role can call, and two triggers on the albums; no released
+    function is replaced. No address is set by it: until one is, nothing is sent.
 
 Migrations 0001–0004 have owner-reported scratch verification; PR #107 recorded the results and
 remaining manual coverage. Migration 0005 still needs its own owner-run execution checks. On a
@@ -183,8 +192,8 @@ python3 scripts/check_sql.py
 python3 -m unittest discover -s tests -v
 ```
 
-Default generation/checking now requires **0001 through 0024**. Sections 11 to 31 append
-forward-only verification, pickup, session, league-link, preset, date-of-birth, player-details, outside-team, opponent-and-address, names, report, league-template, delete, archive, photographer, gallery-album, gallery-upload, gallery-removal, gallery-import, import-trigger and team-waiting changes without rewriting released sections. Future files require explicit repeatable
+Default generation/checking now requires **0001 through 0025**. Sections 11 to 32 append
+forward-only verification, pickup, session, league-link, preset, date-of-birth, player-details, outside-team, opponent-and-address, names, report, league-template, delete, archive, photographer, gallery-album, gallery-upload, gallery-removal, gallery-import, import-trigger, team-waiting and site-build changes without rewriting released sections. Future files require explicit repeatable
 `--target` selections; they are not silently created as part of this issue. `--check` never writes
 files or creates directories and fails if a required file is missing or different.
 
