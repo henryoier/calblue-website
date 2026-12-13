@@ -59,12 +59,13 @@ const FIRST = added(6, { competition: "Invented Cup", credit: "Pat Example, Sam 
 const SECOND = added(5, { photos: 1 });
 const latest = (doc) => doc.querySelector("[data-gallery-latest]");
 const cards = (doc) => [...doc.querySelectorAll("[data-gallery-latest] .album-card")];
+const made = (doc) => [...doc.querySelectorAll("[data-gallery-added]")];   // the sections made for competitions the page has none for
 
 testAsync("[public gallery] with only the albums of before, the gallery page is as it is written", (t) => withPages(async () => {
   const page = await open("gallery.html", { list_gallery_albums: [THIRD] });
   const written = page.doc.querySelector("main").innerHTML;
   const done = await page.start();
-  t.equal(JSON.stringify(done), JSON.stringify({ page: "gallery", state: "shown", latest: 0 }));
+  t.equal(JSON.stringify(done), JSON.stringify({ page: "gallery", state: "shown", latest: 0, placed: 0, added: 0 }));
   t.equal(page.doc.querySelector("main").innerHTML, written, "nothing is added to the page");
   t.equal(page.doc.documentElement.dataset.galleryAlbums, "shown", "the page says that the database was read");
   t.equal(latest(page.doc), null);
@@ -76,61 +77,96 @@ testAsync("[public gallery] with only the albums of before, the gallery page is 
     "POST | {} | public-key-of-the-test | Bearer public-key-of-the-test | application/json");
 }));
 
-testAsync("[public gallery] the albums photographers added stand first on the gallery page, the latest first, each with who its photos are by", (t) => withPages(async () => {
+testAsync("[public gallery] a competition the page has no section for gets one; an album that names none stands under Latest albums", (t) => withPages(async () => {
   const page = await open("gallery.html", { list_gallery_albums: [FIRST, SECOND, THIRD] });
+  const written = page.doc.querySelector("main").innerHTML;
   const sections = page.doc.querySelectorAll(".gallery-category").length;
-  await page.start();
+  const done = await page.start();
+  t.equal(JSON.stringify(done), JSON.stringify({ page: "gallery", state: "shown", latest: 1, placed: 1, added: 1 }));
+  t.equal(page.doc.querySelectorAll(".gallery-category").length, sections + 2);
+  t.equal([...page.doc.querySelectorAll(".gallery-category")].slice(0, 3).map((one) => one.id).join(" | "), "latest-albums | added-invented-cup | swpl-2026",
+    "above the page's own sections");
+  // The album that names no competition: under Latest albums.
   const section = latest(page.doc);
-  t.assert(section !== null, "the section is there");
-  t.equal(page.doc.querySelector(".gallery-category"), section, "above the albums of before");
-  t.equal(page.doc.querySelectorAll(".gallery-category").length, sections + 1);
   t.equal([section.id, section.getAttribute("aria-labelledby"), words(section.querySelector("h3")), words(section.querySelector(".gallery-category-heading p"))].join(" | "),
     "latest-albums | latest-albums-heading | Latest albums | New");
   t.equal(page.doc.getElementById("latest-albums-heading"), section.querySelector("h3"));
-  t.equal(words(section.querySelector(".gallery-category-meta span")), "2 albums • 4 photos");
-  // The page's own menu of sections leads to it, first.
-  const link = page.doc.querySelector(".gallery-category-nav a");
-  t.equal([link.getAttribute("href"), words(link.querySelector("span")), words(link.querySelector("strong"))].join(" | "), "#latest-albums | New | Latest albums");
-  // The cards, as the page's own cards are written.
-  const [first, second] = cards(page.doc);
-  t.equal(cards(page.doc).length, 2);
+  t.equal(words(section.querySelector(".gallery-category-meta span")), "1 album • 1 photo");
+  const [second] = cards(page.doc);
+  t.equal(cards(page.doc).length, 1);
+  t.equal(words(second.querySelector(".album-card-copy > span")), "December 5, 2026");
+  t.equal([...second.querySelectorAll(".album-card-meta > span")].map(words).join(" | "), "1 photo | Complete album →");
+  // The album of a competition the page has no section for: in a section named after the competition.
+  const [own] = made(page.doc);
+  t.equal(made(page.doc).length, 1);
+  t.equal([own.id, own.getAttribute("aria-labelledby"), own.dataset.galleryCompetitions, words(own.querySelector("h3")), words(own.querySelector(".gallery-category-heading p"))].join(" | "),
+    "added-invented-cup | added-invented-cup-heading | Invented Cup | Invented Cup | Competition");
+  t.equal(page.doc.getElementById("added-invented-cup-heading"), own.querySelector("h3"));
+  t.equal(words(own.querySelector(".gallery-category-meta span")), "1 match album • 3 photos");
+  // The page's own menu of sections leads to both, first.
+  const links = [...page.doc.querySelectorAll(".gallery-category-nav a")].slice(0, 3);
+  t.equal(links.map((link) => [link.getAttribute("href"), words(link.querySelector("span")), words(link.querySelector("strong"))].join(" / ")).join(" | "),
+    "#latest-albums / New / Latest albums | #added-invented-cup / Competition / Invented Cup | #swpl-2026 / League / 2026 SWPL Pacific Premier League");
+  // The card, as the page's own cards are written.
+  const first = own.querySelector(".album-card");
+  t.equal(own.querySelectorAll(".album-card").length, 1);
   t.equal(first.tagName + "." + first.className, "A.album-card");
   t.equal(first.getAttribute("href"), "gallery-album.html?album=2026-12-06-invented-album-6");
   const image = first.querySelector("img");
   t.equal([image.getAttribute("src"), image.getAttribute("alt"), image.getAttribute("loading")].join(" | "),
     `${MEDIA}/gallery/2026-12-06-invented-album-6/thumb/002.jpg | Invented Album 6 | lazy`, "the chosen cover, as the small copy");
-  t.equal(words(first.querySelector(".album-card-copy > span")), "December 6, 2026 • Invented Cup");
+  t.equal(words(first.querySelector(".album-card-copy > span")), "December 6, 2026", "the section says which competition: the card does not say it again");
   t.equal(words(first.querySelector("h3")), "Invented Album 6");
   t.equal(first.querySelector("h3").getAttribute("translate"), "no", "a title is as it was typed");
   t.equal([...first.querySelectorAll(".album-card-meta > span")].map(words).join(" | "), "3 photos | Photos by Pat Example, Sam Example");
   t.equal(first.querySelector('.album-card-credit [translate="no"]').textContent, "Pat Example, Sam Example", "the names are the people's own");
-  // Without a competition and without a credit.
-  t.equal(words(second.querySelector(".album-card-copy > span")), "December 5, 2026");
-  t.equal([...second.querySelectorAll(".album-card-meta > span")].map(words).join(" | "), "1 photo | Complete album →");
-  // Asked again, the page shows what the database says then: one album, and then none.
+  // Drawn again, each section, each link and each album is there once.
+  await page.start();
+  t.equal([page.doc.querySelectorAll("[data-gallery-latest]").length, made(page.doc).length, page.doc.querySelectorAll("[data-gallery-latest-link]").length,
+    page.doc.querySelectorAll("[data-gallery-added-link]").length, page.doc.querySelectorAll(".album-card[data-album-slug]").length].join(","), "1,1,1,1,2");
+  // One more album of that competition, typed with other capitals and spacing, and one of another competition:
+  // one section a competition, the competition of the latest album first.
+  const more = [added(7, { competition: "Other Cup" }), FIRST, added(4, { competition: " invented   CUP ", photos: 10 }), SECOND, THIRD];
+  page.win.fetch = async () => ({ ok: true, json: async () => more });
+  t.equal(JSON.stringify(await page.start()), JSON.stringify({ page: "gallery", state: "shown", latest: 1, placed: 3, added: 2 }));
+  t.equal(made(page.doc).map((one) => `${one.id}: ${words(one.querySelector("h3"))}: ${words(one.querySelector(".gallery-category-meta span"))}: `
+    + [...one.querySelectorAll(".album-card h3")].map(words).join(", ")).join(" | "),
+    "added-other-cup: Other Cup: 1 match album • 3 photos: Invented Album 7 | added-invented-cup: Invented Cup: 2 match albums • 13 photos: Invented Album 6, Invented Album 4");
+  t.equal([...page.doc.querySelectorAll(".gallery-category")].slice(0, 4).map((one) => one.id).join(" | "), "latest-albums | added-other-cup | added-invented-cup | swpl-2026");
+  t.equal([...page.doc.querySelectorAll(".gallery-category-nav a")].slice(0, 4).map((link) => link.getAttribute("href")).join(" | "),
+    "#latest-albums | #added-other-cup | #added-invented-cup | #swpl-2026");
+  // One album is left, which names no competition: the sections that were made are gone. Then none: the page is as it is written.
   page.win.fetch = async () => ({ ok: true, json: async () => [SECOND, THIRD] });
   await page.start();
+  t.equal([made(page.doc).length, page.doc.querySelectorAll("[data-gallery-added-link]").length, cards(page.doc).map((card) => words(card.querySelector("h3"))).join(" | "),
+    words(latest(page.doc).querySelector(".gallery-category-meta span"))].join(" / "), "0 / 0 / Invented Album 5 / 1 album • 1 photo");
   t.equal(page.doc.querySelectorAll("[data-gallery-latest]").length, 1, "one section, however often it is drawn");
-  t.equal(cards(page.doc).map((card) => words(card.querySelector("h3"))).join(" | "), "Invented Album 5");
-  t.equal(words(latest(page.doc).querySelector(".gallery-category-meta span")), "1 album • 1 photo");
-  t.equal(page.doc.querySelectorAll("[data-gallery-latest-link]").length, 1);
   page.win.fetch = async () => ({ ok: true, json: async () => [THIRD] });
   await page.start();
   t.equal(latest(page.doc), null, "with no such album the section is gone");
   t.equal(page.doc.querySelector("[data-gallery-latest-link]"), null);
+  t.equal(page.doc.querySelector("main").innerHTML, written, "and the page is as it is written again");
 }));
 
 testAsync("[public gallery] what a photographer typed is shown as text, and never as markup", (t) => withPages(async () => {
   const typed = '<img src=x onerror="window.__typed = 1">';
-  const page = await open("gallery.html", { list_gallery_albums: [added(6, { title: typed, competition: "<b>Cup</b>", credit: "<i>Pat</i>" })] });
+  const page = await open("gallery.html", { list_gallery_albums: [added(6, { title: typed, competition: "<b>Cup</b>", credit: "<i>Pat</i>" }), added(5, { title: typed, credit: "<i>Sam</i>" })] });
   await page.start();
-  const [card] = cards(page.doc);
-  t.equal(card.querySelector("h3").textContent, typed);
-  t.equal([card.querySelectorAll("img").length, card.querySelectorAll("b, i").length, card.querySelectorAll("h3 *").length].join(","), "1,0,0",
-    "the cover is the card's one picture, and no element was made of what was typed");
-  t.equal(card.querySelector('.album-card-credit [translate="no"]').textContent, "<i>Pat</i>");
-  t.equal(words(card.querySelector(".album-card-copy > span")), "December 6, 2026 • <b>Cup</b>");
-  t.equal(card.querySelector("img").getAttribute("alt"), typed);
+  // The first album's competition is one the page has no section for: the section is named after it, as text.
+  const [section] = made(page.doc);
+  const link = page.doc.querySelector("[data-gallery-added-link]");
+  t.equal([section.id, section.querySelector("h3").textContent, section.dataset.galleryCompetitions, link.getAttribute("href"), link.querySelector("strong").textContent].join(" | "),
+    "added-b-cup-b | <b>Cup</b> | <b>Cup</b> | #added-b-cup-b | <b>Cup</b>");
+  // Its card, and the card of the album under Latest albums.
+  for (const [card, credit, where] of [[section.querySelector(".album-card"), "<i>Pat</i>", section], [cards(page.doc)[0], "<i>Sam</i>", latest(page.doc)]]) {
+    t.equal(card.querySelector("h3").textContent, typed);
+    t.equal([where.querySelectorAll("img").length, where.querySelectorAll("b, i").length, card.querySelectorAll("h3 *").length].join(","), "1,0,0",
+      "the cover is the section's one picture, and no element was made of what was typed");
+    t.equal(card.querySelector('.album-card-credit [translate="no"]').textContent, credit);
+    t.equal(card.querySelector("img").getAttribute("alt"), typed);
+  }
+  t.equal(link.querySelectorAll("b, i").length, 0);
+  t.equal(words(section.querySelector(".album-card .album-card-copy > span")), "December 6, 2026");
   await tick();
   t.equal(page.win.__typed, undefined, "nothing of it ran");
 }));
@@ -167,6 +203,80 @@ testAsync("[public gallery] an answer that is not the list of albums, or no answ
   t.equal((await page.start()).state, "failed", "no address for the photos");
   t.equal(asked, 0);
   t.equal(latest(page.doc), null);
+}));
+
+// The league's albums of before, as the database lists them: the page's own cards lead to "gallery-<slug>.html".
+const LEAGUE_BEFORE = [["abronzino-south-san-francisco-ac", "2026-11-22", 126], ["swpl-legends-sc", "2026-11-14", 159], ["swpl-south-san-francisco-ac", "2026-11-08", 301],
+  ["swpl-albion-sc-silicon-valley", "2026-10-03", 301], ["swpl-bay-area-united", "2026-09-19", 341], ["swpl-sf-glens", "2026-09-13", 99], ["nccsf-hunters", "2026-11-08", 69]]
+  .map(([slug, day, photos]) => ({ ...before(slug, `Invented ${slug}`, day, photos, 1), competition: "2026 Invented League" }));
+const LEAGUE = added(6, { slug: "2026-12-06-calblue-vs-invented-rovers", title: "CalBlue vs Invented Rovers", competition: "2026 SWPL Pacific Premier League", photos: 198, cover: 87 });
+const CUP = added(4, { slug: "2026-11-18-calblue-vs-invented-athletic", title: "CalBlue vs Invented Athletic", competition: "abronzino  cup Semifinal", played_on: "2026-11-18", photos: 12 });
+const FALL = added(5, { slug: "2026-12-05-calblue-vs-invented-town", title: "CalBlue vs Invented Town", competition: "2026 NCCSF Fall League", photos: 173, cover: 49 });
+const held = (doc, id) => [...doc.querySelectorAll(`#${id} .album-card`)].map((card) => card.getAttribute("href"));
+const says = (doc, id) => words(doc.querySelector(`#${id} .gallery-category-meta span`));
+
+testAsync("[public gallery] an album stands in the section of its competition, by its day, and the section counts it", (t) => withPages(async () => {
+  const page = await open("gallery.html", { list_gallery_albums: [LEAGUE, FALL, CUP, ...LEAGUE_BEFORE, THIRD] });
+  const written = page.doc.querySelector("main").innerHTML;
+  t.equal([says(page.doc, "swpl-2026"), says(page.doc, "nccsf-fall-2026")].join(" | "), "6 match albums • 1,327 photos | 1 match album • 69 photos");
+  const done = await page.start();
+  t.equal(JSON.stringify(done), JSON.stringify({ page: "gallery", state: "shown", latest: 0, placed: 3, added: 0 }));
+  t.equal([latest(page.doc), made(page.doc).length].join(","), ",0", "no other section for them");
+  t.equal(page.doc.querySelector("[data-gallery-latest-link]"), null);
+  // The league: the game of December first; the cup's game of November 18 between the albums of November 22 and 14.
+  t.equal(held(page.doc, "swpl-2026").join(" | "), ["gallery-album.html?album=2026-12-06-calblue-vs-invented-rovers", "gallery-abronzino-south-san-francisco-ac.html",
+    "gallery-album.html?album=2026-11-18-calblue-vs-invented-athletic", "gallery-swpl-legends-sc.html", "gallery-swpl-south-san-francisco-ac.html",
+    "gallery-swpl-albion-sc-silicon-valley.html", "gallery-swpl-bay-area-united.html", "gallery-swpl-sf-glens.html"].join(" | "));
+  t.equal(says(page.doc, "swpl-2026"), "8 match albums • 1,537 photos");
+  t.equal(held(page.doc, "nccsf-fall-2026").join(" | "), "gallery-album.html?album=2026-12-05-calblue-vs-invented-town | gallery-nccsf-hunters.html");
+  t.equal(says(page.doc, "nccsf-fall-2026"), "2 match albums • 242 photos");
+  t.equal(says(page.doc, "kylin-cup-2026"), "4 match albums • 127 photos", "a section with no such album is as it is written");
+  // The card is the one every album a photographer added gets.
+  const card = page.doc.querySelector('#swpl-2026 .album-card[data-album-slug="2026-12-06-calblue-vs-invented-rovers"]');
+  t.equal(card.querySelector("img").getAttribute("src"), `${MEDIA}/gallery/2026-12-06-calblue-vs-invented-rovers/thumb/087.jpg`);
+  // The section is named after the league: a card in it does not say so again. The cup's game, in the same section, names its cup.
+  t.equal(words(card.querySelector(".album-card-copy > span")), "December 6, 2026");
+  t.equal(words(page.doc.querySelector('#swpl-2026 .album-card[data-album-slug="2026-11-18-calblue-vs-invented-athletic"] .album-card-copy > span')),
+    "November 18, 2026 • abronzino cup Semifinal");
+  t.equal(words(page.doc.querySelector("#nccsf-fall-2026 .album-card[data-album-slug] .album-card-copy > span")), "December 5, 2026");
+  t.equal([words(card.querySelector("h3")), words(card.querySelector(".album-card-meta span"))].join(" | "), "CalBlue vs Invented Rovers | 198 photos");
+  // A page that the deploy built for an album is where its card leads, also after the cards are drawn again.
+  card.setAttribute("href", "gallery-2026-12-06-calblue-vs-invented-rovers.html");
+  await page.start();
+  t.equal(held(page.doc, "swpl-2026")[0], "gallery-2026-12-06-calblue-vs-invented-rovers.html");
+  t.equal(page.doc.querySelectorAll("#swpl-2026 .album-card").length, 8, "drawn again, each album stands once");
+  // Asked again, the page shows what the database says then: the cup's album alone, then none.
+  page.win.fetch = async () => ({ ok: true, json: async () => [CUP, ...LEAGUE_BEFORE, THIRD] });
+  t.equal(JSON.stringify(await page.start()), JSON.stringify({ page: "gallery", state: "shown", latest: 0, placed: 1, added: 0 }));
+  t.equal([says(page.doc, "swpl-2026"), says(page.doc, "nccsf-fall-2026")].join(" | "), "7 match albums • 1,339 photos | 1 match album • 69 photos");
+  t.equal(held(page.doc, "nccsf-fall-2026").join(" | "), "gallery-nccsf-hunters.html");
+  page.win.fetch = async () => ({ ok: true, json: async () => [...LEAGUE_BEFORE, THIRD] });
+  await page.start();
+  t.equal(page.doc.querySelector("main").innerHTML, written, "with no such album the page is as it is written again");
+}));
+
+testAsync("[public gallery] albums in their league's section, in a section made for their competition and under Latest albums stand side by side; in Chinese the counts are in Chinese", (t) => withPages(async () => {
+  // Without the albums of before in the answer, a card of the page's own counts as the oldest: the album stands first.
+  const page = await open("gallery.html", { list_gallery_albums: [FIRST, FALL, SECOND, THIRD] });
+  t.equal(JSON.stringify(await page.start()), JSON.stringify({ page: "gallery", state: "shown", latest: 1, placed: 2, added: 1 }));
+  t.equal(cards(page.doc).map((card) => words(card.querySelector("h3"))).join(" | "), "Invented Album 5");
+  t.equal(made(page.doc).map((one) => words(one.querySelector("h3"))).join(" | "), "Invented Cup");
+  t.equal(held(page.doc, "nccsf-fall-2026").join(" | "), "gallery-album.html?album=2026-12-05-calblue-vs-invented-town | gallery-nccsf-hunters.html");
+  t.equal(page.doc.querySelectorAll(".album-card[data-album-slug]").length, 3, "each album stands once on the page");
+  // Which of the page's own sections holds a competition: the name, any capitals and spacing; a name that ends with * holds what begins so.
+  const sections = [...page.doc.querySelectorAll(".gallery-category:not([data-gallery-latest]):not([data-gallery-added])")];
+  const of = (competition) => { const section = page.win.CalBlueAlbums.sectionOf(sections, competition); return section ? section.id : "none"; };
+  t.equal([of("2026 SWPL Pacific Premier League"), of(" 2026  swpl pacific premier LEAGUE "), of("Abronzino Cup Group Stage"), of("abronzino cup"), of("2026 NCCSF Fall League"),
+    of("2026 NCCSF"), of("2026 Kylin Cup")].join(" | "), "swpl-2026 | swpl-2026 | swpl-2026 | swpl-2026 | nccsf-fall-2026 | nccsf-2026 | kylin-cup-2026");
+  t.equal([of("2027 SWPL Pacific Premier League"), of("Invented Cup"), of("NCCSF Fall League"), of(""), of(null), of("*")].join(" | "), "none | none | none | none | none | none");
+  // In Chinese the page's own counts are read as numbers, and what the script writes is put into Chinese.
+  const chinese = await open("gallery.html?lang=zh", { list_gallery_albums: [LEAGUE, FALL, ...LEAGUE_BEFORE, THIRD] });
+  await tick(); await tick();
+  await chinese.start();
+  await tick(); await tick();
+  t.equal([says(chinese.doc, "swpl-2026"), says(chinese.doc, "nccsf-fall-2026")].join(" | "), "7 本比赛相册 • 1,525 张照片 | 2 本比赛相册 • 242 张照片");
+  t.equal(words(chinese.doc.querySelector("#nccsf-fall-2026 .album-card .album-card-copy > span")), "2026年12月5日");
+  t.equal(words(chinese.doc.querySelector("#nccsf-fall-2026 h3")), "2026 NCCSF 秋季联赛", "the section's heading says which league");
 }));
 
 const OPENED = { ...FIRST, photos: 3, numbers: [1, 2, 4] };
@@ -322,9 +432,15 @@ testAsync("[public gallery] in Chinese, what the script draws is in Chinese; wha
   await tick(); await tick();
   const section = latest(page.doc);
   t.equal([words(section.querySelector("h3")), words(section.querySelector(".gallery-category-heading p")), words(section.querySelector(".gallery-category-meta span"))].join(" | "),
-    "最新相册 | 最新 | 2 本相册 • 4 张照片");
-  const [first, second] = cards(page.doc);
-  t.equal(words(first.querySelector(".album-card-copy > span")), "2026年12月6日 • Invented Cup");
+    "最新相册 | 最新 | 1 本相册 • 1 张照片");
+  const [second] = cards(page.doc);
+  // The section that was made for the first album's competition: its label and its count in Chinese, its name as it was typed.
+  const [own] = made(page.doc);
+  t.equal([words(own.querySelector(".gallery-category-heading p")), words(own.querySelector("h3")), words(own.querySelector(".gallery-category-meta span"))].join(" | "),
+    "赛事 | Invented Cup | 1 本比赛相册 • 3 张照片");
+  t.equal(words(page.doc.querySelector("[data-gallery-added-link] span")), "赛事");
+  const first = own.querySelector(".album-card");
+  t.equal(words(first.querySelector(".album-card-copy > span")), "2026年12月6日");
   t.equal(words(first.querySelector("h3")), "Invented Album 6");
   t.equal([...first.querySelectorAll(".album-card-meta > span")].map(words).join(" | "), "3 张照片 | 摄影： Pat Example, Sam Example");
   t.equal([...second.querySelectorAll(".album-card-meta > span")].map(words).join(" | "), "1 张照片 | 完整相册 →");

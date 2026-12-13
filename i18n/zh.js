@@ -273,6 +273,7 @@ window.CALBLUE_ZH = {
     "Complete album": "完整相册",
     // What gallery-albums.js draws: the albums photographers added, and the page of one of them.
     "Latest albums": "最新相册",
+    "Competition": "赛事",
     "New": "最新",
     "Photos by": "摄影：",
     "Match album": "比赛相册",

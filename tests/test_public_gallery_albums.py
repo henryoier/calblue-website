@@ -16,7 +16,7 @@ START = (ROOT / "gallery-albums-start.js").read_text(encoding="utf-8")
 ANY = ROOT / "gallery-album.html"
 BEFORE = sorted(path for path in ROOT.glob("gallery-*.html") if path != ANY)
 # Every sentence the script puts on a page, as it is written in the script.
-SENTENCES = ("Photos by", "Complete album →", "Latest albums", "New", "Expanded match photograph", "Album not found", "Album not loaded",
+SENTENCES = ("Photos by", "Complete album →", "Latest albums", "New", "Competition", "Expanded match photograph", "Album not found", "Album not loaded",
              "This album is not in the gallery. It may have been taken down.",
              "The album could not be loaded. Check your connection and reload the page.")
 
@@ -79,9 +79,13 @@ class PublicGalleryAlbumsTest(unittest.TestCase):
         for word in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "DOMParser", "eval(", "new Function", "setAttribute('on", "srcdoc"):
             self.assertNotIn(word, SCRIPT, word)
         # A link and a picture's address are built from a folder's name the script has checked, and from nothing else.
-        self.assertEqual(SCRIPT.count("setAttribute('href'"), 2)
+        self.assertEqual(SCRIPT.count("setAttribute('href'"), 3)
         self.assertIn("card.setAttribute('href', href);", SCRIPT)
         self.assertIn("link.setAttribute('href', '#latest-albums');", SCRIPT)
+        # The section that is made for a competition: its id holds the name's letters and digits, and nothing else of what was typed.
+        self.assertIn("link.setAttribute('href', `#${section.id}`);", SCRIPT)
+        self.assertIn("const word = key.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'competition';", SCRIPT)
+        self.assertIn("for (let more = 2; documentRef.getElementById(id); more += 1) id = `added-${word}-${more}`;", SCRIPT)
         self.assertIn("const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;", SCRIPT)
         self.assertIn("if (!line(slug, 80) || !SLUG.test(slug) || !whole(number, MOST_PHOTOS) || (kind !== 'thumb' && kind !== 'full')) return '';", SCRIPT)
 

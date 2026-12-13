@@ -105,7 +105,10 @@ created.
 Why it is there: the news feed links a result to the album of its game when the album has the
 game's day and the other team's name in its title after " vs " (`scripts/build_news.py`). A
 title typed another way still gives the album its own card in the news; only the link from the
-result is missing.
+result is missing. The competition says where the album stands on the public gallery page: in
+the section of that competition, among its albums by its day. A competition the page has no
+section for gets one, named after it; an album without a competition stands in a first section,
+"Latest albums" ([R2_MEDIA.md](../R2_MEDIA.md)).
 
 Without a game in the schedules, or when they cannot be read, the form has no such field and
 says nothing about it. The form that changes an album never has it.

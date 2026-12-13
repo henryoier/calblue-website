@@ -5,6 +5,11 @@
 // database shows what it always showed: nothing here is needed for them, except to follow a
 // photo that an admin removed.
 //
+// On the gallery page an album stands where the albums of its competition stand: each section of
+// the page names the competitions it holds. A competition the page has no section for gets a
+// section of its own, named after it. An album that names no competition stands in a first
+// section, "Latest albums".
+//
 // Every piece of text is set as text. Nothing the database says is written as markup.
 (function (root) {
   'use strict';
@@ -14,6 +19,7 @@
   const MOST_PHOTOS = 9999;
   const GENERIC_PAGE = 'gallery-album.html';
   const whole = (value, most) => Number.isInteger(value) && value >= 1 && value <= most;
+  const plain = (text) => String(text).toLowerCase().replace(/\s+/g, ' ').trim();
   const line = (value, most) => typeof value === 'string' && value.length >= 1 && value.length <= most
     && !/[\u0000-\u001f\u007f-\u009f]/.test(value);
   const problem = (code) => { const error = new Error(code); error.code = code; return error; };
@@ -118,8 +124,11 @@
     return lineElement;
   }
 
-  /** An album's card for the gallery page, built as the page's own cards are written. */
-  function albumCard(documentRef, album, base, href) {
+  /**
+   * An album's card for the gallery page, built as the page's own cards are written. `own` is the
+   * competition the card's section is named after: a card there does not name it again.
+   */
+  function albumCard(documentRef, album, base, href, own) {
     const card = make(documentRef, 'a', 'album-card');
     card.setAttribute('href', href);
     card.dataset.albumSlug = album.slug;
@@ -133,19 +142,153 @@
     const meta = make(documentRef, 'span', 'album-card-meta');
     meta.append(make(documentRef, 'span', '', countText(album.photos)),
       album.credit ? creditLine(documentRef, album.credit, 'album-card-credit') : make(documentRef, 'span', '', 'Complete album →'));
-    copy.append(make(documentRef, 'span', '', [album.day, album.competition].filter(Boolean).join(' • ')), title, meta);
+    const competition = own && plain(own) === plain(album.competition) ? '' : album.competition;
+    copy.append(make(documentRef, 'span', '', [album.day, competition].filter(Boolean).join(' • ')), title, meta);
     card.append(image, copy);
     return card;
   }
 
   /**
-   * The gallery page: the albums photographers added stand in a section of their own, above the
-   * albums of before, the latest first. With none, the section is not there. Returns how many it shows.
+   * The section of the gallery page that holds a competition's albums, or null. A section names
+   * the competitions it holds: data-gallery-competitions="2026 SWPL Pacific Premier League|Abronzino Cup*".
+   * The first name is the section's own. A name that ends with * holds every competition that
+   * begins so. Capitals and spacing make no difference.
    */
-  function showLatest(documentRef, albums, base) {
-    const first = documentRef.querySelector('.gallery-category:not([data-gallery-latest])');
-    if (!first || !first.parentNode) return 0;
+  function sectionOf(sections, competition) {
+    const wanted = plain(competition || '');
+    if (!wanted) return null;
+    const holds = (name) => {
+      if (!name.endsWith('*')) return name !== '' && wanted === name;
+      const beginning = name.slice(0, -1).trim();
+      return beginning !== '' && wanted.startsWith(beginning);
+    };
+    return sections.find((section) => (section.dataset.galleryCompetitions || '').split('|').map(plain).some(holds)) || null;
+  }
+
+  /**
+   * One section with the albums photographers added to its competition. Each stands among the
+   * section's own albums by its day, the latest first, and the section's count follows. Cards
+   * that were drawn before are taken away first. `days` are the days of every album the database
+   * listed, by folder: a card of the page's own leads to "gallery-<folder>.html".
+   */
+  function placeIn(documentRef, section, albums, days, base, pages) {
+    const list = section.querySelector('.album-list');
+    if (!list) return;
+    const drawn = [...list.querySelectorAll('.album-card[data-album-slug]')];
+    if (!drawn.length && !albums.length) return;   // nothing to take away and nothing to add: the section is as it is written
+    drawn.forEach((card) => card.remove());
+    const own = [...list.querySelectorAll('.album-card')];
+    const named = (section.dataset.galleryCompetitions || '').split('|')[0];
+    const dayOf = (card) => {
+      if (card.dataset.albumSlug) return days.get(card.dataset.albumSlug) || '';
+      const found = /^gallery-([a-z0-9-]+)\.html$/.exec(card.getAttribute('href') || '');
+      return (found && days.get(found[1])) || '';
+    };
+    // The latest first; two albums of one day stay in the database's order.
+    for (const album of [...albums].sort((a, b) => (a.playedOn < b.playedOn ? 1 : a.playedOn > b.playedOn ? -1 : 0))) {
+      const older = [...list.querySelectorAll('.album-card')].find((card) => dayOf(card) < album.playedOn);
+      list.insertBefore(albumCard(documentRef, album, base, albumAddress(album.slug, pages), named), older && older.parentNode === list ? older : null);
+    }
+    // "7 match albums • 1,525 photos": the section's own albums, as their cards count them, and those added.
+    const count = section.querySelector('.gallery-category-meta span');
+    if (!count) return;
+    const digits = (card) => Number(((card.querySelector('.album-card-meta span') || {}).textContent || '').replace(/[^\d]/g, '')) || 0;
+    const photos = own.reduce((sum, card) => sum + digits(card), 0) + albums.reduce((sum, album) => sum + album.photos, 0);
+    const total = own.length + albums.length;
+    const text = `${total === 1 ? '1 match album' : `${total} match albums`} • ${countText(photos)}`;
+    if (count.textContent !== text) count.textContent = text;
+  }
+
+  /**
+   * The sections of the competitions the page has none for: each named after its competition, as
+   * it was typed, above the page's own sections, the competition of the latest album first.
+   * `groups` are [{ name, albums }]. A section that was drawn or built before is used again; one
+   * whose competition has no album any more is taken away. Returns the sections.
+   */
+  function showFresh(documentRef, first, groups, days, base, pages) {
+    const nav = documentRef.querySelector('.gallery-category-nav');
+    const before = new Map();
+    for (const section of documentRef.querySelectorAll('[data-gallery-added]')) before.set(plain(section.dataset.galleryCompetitions || ''), section);
+    if (nav) for (const link of nav.querySelectorAll('[data-gallery-added-link]')) link.remove();
+    const own = nav ? nav.querySelector('a:not([data-gallery-latest-link])') : null;
+    const sections = groups.map((group) => {
+      const key = plain(group.name);
+      let section = before.get(key);
+      before.delete(key);
+      if (!section) {
+        // Its id: the name's letters and digits, and nothing else of what was typed.
+        const word = key.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'competition';
+        let id = `added-${word}`;
+        for (let more = 2; documentRef.getElementById(id); more += 1) id = `added-${word}-${more}`;
+        section = make(documentRef, 'section', 'gallery-category');
+        section.id = id;
+        section.dataset.galleryAdded = '';
+        section.dataset.galleryCompetitions = group.name;
+        section.setAttribute('aria-labelledby', `${id}-heading`);
+        const heading = make(documentRef, 'div', 'gallery-category-heading');
+        const names = make(documentRef, 'div');
+        const title = make(documentRef, 'h3', '', group.name);
+        title.id = `${id}-heading`;
+        names.append(make(documentRef, 'p', '', 'Competition'), title);
+        const meta = make(documentRef, 'div', 'gallery-category-meta');
+        meta.append(make(documentRef, 'span'));
+        heading.append(names, meta);
+        section.append(heading, make(documentRef, 'div', 'album-list'));
+      }
+      first.parentNode.insertBefore(section, first);   // each before the page's own first section: so they stand in this order
+      if (nav) {
+        const link = make(documentRef, 'a');
+        link.setAttribute('href', `#${section.id}`);
+        link.dataset.galleryAddedLink = '';
+        link.append(make(documentRef, 'span', '', 'Competition'), make(documentRef, 'strong', '', group.name));
+        nav.insertBefore(link, own);
+      }
+      placeIn(documentRef, section, group.albums, days, base, pages);
+      return section;
+    });
+    before.forEach((section) => section.remove());
+    return sections;
+  }
+
+  /**
+   * The gallery page: an album a photographer added stands in the section of its competition.
+   * A competition the page has no section for gets one, named after it, above the page's own.
+   * An album that names no competition stands in a first section, "Latest albums". Returns
+   * { latest, placed, added }: how many albums stand in "Latest albums", how many in the section
+   * of their competition, and how many sections were made for competitions.
+   */
+  function showAdded(documentRef, albums, base) {
+    const sections = [...documentRef.querySelectorAll('.gallery-category:not([data-gallery-latest]):not([data-gallery-added])')];
+    if (!sections.length || !sections[0].parentNode) return { latest: 0, placed: 0, added: 0 };
     const added = albums.filter((album) => !album.legacy);
+    // A page that was built for an album is where its card leads: noted before any card is taken away.
+    const pages = new Map();
+    for (const card of documentRef.querySelectorAll('.gallery-category .album-card[data-album-slug]')) {
+      const href = card.getAttribute('href') || '';
+      if (/^gallery-[a-z0-9-]+\.html$/.test(href) && href !== GENERIC_PAGE) pages.set(card.dataset.albumSlug, href);
+    }
+    const days = new Map(albums.map((album) => [album.slug, album.playedOn]));
+    const held = new Map(sections.map((section) => [section, []]));
+    const fresh = new Map();   // a competition the page has no section for: its name, plainly -> { name, albums }
+    const loose = [];
+    for (const album of added) {
+      const section = sectionOf(sections, album.competition);
+      const key = plain(album.competition);
+      if (section && section.querySelector('.album-list')) held.get(section).push(album);
+      else if (!key) loose.push(album);
+      else if (fresh.has(key)) fresh.get(key).albums.push(album);
+      else fresh.set(key, { name: album.competition, albums: [album] });
+    }
+    sections.forEach((section) => placeIn(documentRef, section, held.get(section), days, base, pages));
+    const made = showFresh(documentRef, sections[0], [...fresh.values()], days, base, pages);
+    return { latest: showLatest(documentRef, made[0] || sections[0], loose, base, pages), placed: added.length - loose.length, added: made.length };
+  }
+
+  /**
+   * The first section, "Latest albums": the albums photographers added that name no competition,
+   * the latest first. With none, the section is not there. Returns how many it shows.
+   */
+  function showLatest(documentRef, first, added, base, pages) {
     let section = documentRef.querySelector('[data-gallery-latest]');
     const nav = documentRef.querySelector('.gallery-category-nav');
     let link = nav ? nav.querySelector('[data-gallery-latest-link]') : null;
@@ -154,14 +297,7 @@
       if (link) link.remove();
       return 0;
     }
-    // A page that was built for an album is where its card leads.
-    const pages = new Map();
-    if (section) {
-      for (const card of section.querySelectorAll('.album-card[data-album-slug]')) {
-        const href = card.getAttribute('href') || '';
-        if (/^gallery-[a-z0-9-]+\.html$/.test(href) && href !== GENERIC_PAGE) pages.set(card.dataset.albumSlug, href);
-      }
-    } else {
+    if (!section) {
       section = make(documentRef, 'section', 'gallery-category');
       section.id = 'latest-albums';
       section.dataset.galleryLatest = '';
@@ -323,12 +459,12 @@
       let albums;
       try { albums = cleanList(await ask(api, 'list_gallery_albums', {})); } catch (error) { albums = null; }
       if (!albums) return { page: 'gallery', state: 'failed' };
-      return { page: 'gallery', state: 'shown', latest: showLatest(documentRef, albums, base) };
+      return { page: 'gallery', state: 'shown', ...showAdded(documentRef, albums, base) };
     }
     return { page: 'other', state: 'kept' };
   }
 
-  const api = { dayText, photoPath, countText, albumAddress, cleanAlbum, cleanList, cleanOpened, albumCard, showLatest, showAlbum, followAlbum, start };
+  const api = { dayText, photoPath, countText, albumAddress, cleanAlbum, cleanList, cleanOpened, albumCard, sectionOf, showAdded, showAlbum, followAlbum, start };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.CalBlueAlbums = Object.freeze(api);
 }(typeof window === 'object' ? window : globalThis));
