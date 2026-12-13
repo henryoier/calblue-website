@@ -636,6 +636,19 @@ def build_site(target, key, sessions_on, passwords_on=False):
                      "venue": {"name": "Invented Park", "mapUrl": ""}})
         held.setdefault("results", []).insert(0, game)
         schedule.write_text(json.dumps(held, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    # A coming game of the club, for the drafts the schedule suggests: invented, in four days. The season's own
+    # fixtures end (the last was of 2026-12-12), and a run after them would be suggested no game.
+    schedule = target / "data" / "swpl.json"
+    if schedule.is_file():
+        held = json.loads(schedule.read_text(encoding="utf-8"))
+        coming = datetime.date.today() + datetime.timedelta(days=4)
+        fixture = {"id": "e2e-invented-rovers", "date": str(coming), "startsAt": f"{coming}T19:30:00-08:00", "timeLabel": "7:30 pm PT",
+                   "competition": "League", "conference": "", "status": "scheduled",
+                   "home": {"name": "CalBlue FC", "url": "", "logo": "assets/calblue-logo-web.jpg"},
+                   "away": {"name": "Invented Rovers", "url": "", "logo": "assets/calblue-logo-web.jpg"},
+                   "venue": {"name": "Invented Park", "mapUrl": ""}, "sourceUrl": ""}
+        held.setdefault("fixtures", []).append(fixture)
+        schedule.write_text(json.dumps(held, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     if FEATURES["league"]:
         # The league's lists the site would publish: here, the invented league.
         (target / "data").mkdir(exist_ok=True)
