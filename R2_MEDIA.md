@@ -17,14 +17,22 @@ photographer creates an album, uploads photos from the browser and publishes it
 two ways:
 
 1. **At once, when a page is opened.** `gallery-albums.js` asks the club's database, as any
-   visitor, for the published albums. `gallery.html` shows them in a first section, "Latest
-   albums". `gallery-album.html?album=<folder>` shows any one of them. A page of an album of
-   before also follows the database when an admin removed a photo of it.
+   visitor, for the published albums. `gallery.html` shows each in the section of its
+   competition, among that section's albums by its day, and the section counts it. A section
+   names the competitions it holds in `data-gallery-competitions` (names divided by `|`; a name
+   that ends with `*` holds every competition that begins so). The first name is the section's
+   own: a card there does not name that competition again. **A competition the page has no
+   section for gets a section of its own**, named after it as it was typed, above the page's
+   own: a new season or cup needs nothing written. An album that names no competition stands
+   in a first section, "Latest albums".
+   `gallery-album.html?album=<folder>` shows any one album. A page of an album of before also
+   follows the database when an admin removed a photo of it.
 2. **At the next deploy** (every six hours, hourly on match weekends, and on every push).
    `scripts/build_gallery_albums.py` writes, into the copy that is published:
    `gallery-<folder>.html` for each such album, with the album's title, description and cover in
    the page itself, so that a link shared in a chat shows them; the albums' cards on
-   `gallery.html`; their pages in `sitemap.xml`; and `data/gallery-albums.json`, from which
+   `gallery.html`, placed and counted as the script places them; their pages in `sitemap.xml`;
+   and `data/gallery-albums.json`, from which
    `scripts/build_news.py` makes a "Photos: …" card for each album and links a result to the
    album of its game. Without an answer from the database the list that was published last is
    built again. The step cannot fail the deploy.

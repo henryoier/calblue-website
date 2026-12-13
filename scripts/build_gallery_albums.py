@@ -8,7 +8,10 @@ news feed. For them the deploy writes, for each published album a photographer a
 
   gallery-<folder>.html      the album's own page: its title, description and cover are in the
                              page itself; its photos are still read when the page is opened
-  gallery.html               a first section, "Latest albums", with the albums' cards
+  gallery.html               each album's card in the section of its competition, with the section's
+                             count; a competition the page has no section for gets a section of its
+                             own, named after it; an album that names no competition stands in a
+                             first section, "Latest albums"
   sitemap.xml                the albums' pages
   data/gallery-albums.json   what was read: for the news feed, and for the next deploy if the
                              database cannot be reached then
@@ -171,9 +174,11 @@ def album_page(template: str, album: dict, base: str) -> str:
     return page
 
 
-def card(album: dict, base: str) -> str:
-    """An album's card for the gallery page, as gallery-albums.js builds it."""
-    first = " • ".join(part for part in (day_text(album["played_on"]), album["competition"]) if part)
+def card(album: dict, base: str, own: str = "") -> str:
+    """An album's card for the gallery page, as gallery-albums.js builds it. `own` is the competition the card's
+    section is named after, as section_names gives it: a card there does not name it again."""
+    competition = "" if own and plain(album["competition"] or "") == own else album["competition"]
+    first = " • ".join(part for part in (day_text(album["played_on"]), competition) if part)
     last = (f'<span class="album-card-credit">{credit_markup(album["credit"])}</span>' if album["credit"] else "<span>Complete album →</span>")
     return (f'              <a class="album-card" href="{page_name(album["slug"])}" data-album-slug="{album["slug"]}">\n'
             f'                <img src="{photo(base, album["slug"], album["cover"], "thumb")}" alt="{html.escape(album["title"])}" loading="lazy" />\n'
@@ -182,32 +187,165 @@ def card(album: dict, base: str) -> str:
             f'              </a>\n')
 
 
+def plain(text: str) -> str:
+    return re.sub(r"\s+", " ", text).strip().lower()
+
+
+def section_names(opening: str) -> list[str]:
+    """The competitions a section of gallery.html holds, as its opening tag names them:
+    data-gallery-competitions="2026 SWPL Pacific Premier League|Abronzino Cup*". The first is the section's own."""
+    found = re.search(r'data-gallery-competitions="([^"]*)"', opening)
+    return [plain(html.unescape(name)) for name in found[1].split("|") if plain(name)] if found else []
+
+
+def holds(names: list[str], competition: str | None) -> bool:
+    """Whether a section that names these competitions holds this one, as gallery-albums.js decides it: a name
+    that ends with * holds every competition that begins so; capitals and spacing make no difference."""
+    wanted = plain(competition or "")
+    if not wanted:
+        return False
+    for name in names:
+        if name.endswith("*"):
+            beginning = name[:-1].strip()
+            if beginning and wanted.startswith(beginning):
+                return True
+        elif wanted == name:
+            return True
+    return False
+
+
+SECTION = re.compile(r'(<section class="gallery-category"[^>]*>)(.*?)(</section>)', re.S)
+CARD = re.compile(r'[ ]*<a class="album-card" href="[^"]*"(?: data-album-slug="[^"]*")?>.*?</a>\n', re.S)
+BUILT_CARD = re.compile(r'[ ]*<a class="album-card" href="[^"]*" data-album-slug="[^"]*">.*?</a>\n', re.S)
+LIST_START = '<div class="album-list">\n'
+
+
+def own_day(markup: str) -> str:
+    """The day of a card that is written into gallery.html, "2026-11-22"; "" when the card names none."""
+    found = re.search(r'<div class="album-card-copy"><span>([^<•]*)', markup)
+    try:
+        return datetime.strptime(found[1].strip(), "%B %d, %Y").date().isoformat() if found else ""
+    except ValueError:
+        return ""
+
+
+def own_photos(markup: str) -> int:
+    found = re.search(r'<span class="album-card-meta"><span>([\d,]+) photos?</span>', markup)
+    return int(found[1].replace(",", "")) if found else 0
+
+
+def section_with(block: str, albums: list[dict], base: str, named: str = "") -> str:
+    """The inside of one section of gallery.html with these albums among its own: each by its day, the latest
+    first, and the section's count. With no album the section is as it is written. `named` is the competition
+    the section is named after, which its cards do not name again."""
+    start = block.find(LIST_START)
+    if start < 0 or block.count(LIST_START) != 1:
+        raise ValueError("gallery.html: a section of albums has not one list of albums")
+    start += len(LIST_START)
+    cards = []
+    while True:
+        found = CARD.match(block, cards[-1].end() if cards else start)
+        if not found:
+            break
+        cards.append(found)
+    end = cards[-1].end() if cards else start
+    if CARD.search(block, end):
+        raise ValueError("gallery.html: a section's albums are not written one after another")
+    own = [(own_day(found[0]), found[0]) for found in cards]
+    merged = list(own)
+    # The latest first; two albums of one day stay in the database's order.
+    for album in sorted(albums, key=lambda album: album["played_on"], reverse=True):
+        at = next((index for index, (day, _) in enumerate(merged) if day < album["played_on"]), len(merged))
+        merged.insert(at, (album["played_on"], card(album, base, named)))
+    total = len(own) + len(albums)
+    photos = sum(own_photos(markup) for _, markup in own) + sum(album["photos"] for album in albums)
+    count = ("1 match album" if total == 1 else f"{total} match albums") + " • " + count_text(photos)
+    block = block[:start] + "".join(markup for _, markup in merged) + block[end:]
+    block, done = re.subn(r'(<div class="gallery-category-meta"><span>)[^<]*(</span>)', lambda found: found[1] + count + found[2], block, count=1)
+    if done != 1:
+        raise ValueError("gallery.html: a section of albums does not say how many it holds")
+    return block
+
+
+def section_id(name: str, used: set[str]) -> str:
+    """The id of the section made for a competition, as gallery-albums.js makes it: "added-" and the name's
+    letters and digits, and nothing else of what was typed. `used` are the ids that are taken."""
+    word = re.sub(r"[^a-z0-9]+", "-", plain(name)).strip("-") or "competition"
+    candidate, more = f"added-{word}", 2
+    while candidate in used:
+        candidate, more = f"added-{word}-{more}", more + 1
+    used.add(candidate)
+    return candidate
+
+
+def fresh_section(name: str, identity: str, albums: list[dict], base: str) -> str:
+    """The section of a competition the page has none for, as gallery-albums.js draws it: named after the
+    competition, as it was typed, with its albums, the latest first."""
+    total = sum(album["photos"] for album in albums)
+    count = ("1 match album" if len(albums) == 1 else f"{len(albums)} match albums") + " • " + count_text(total)
+    ordered = sorted(albums, key=lambda album: album["played_on"], reverse=True)   # two albums of one day stay in the database's order
+    return (f'          <section class="gallery-category" id="{identity}" data-gallery-added data-gallery-competitions="{html.escape(name)}" '
+            f'aria-labelledby="{identity}-heading">\n'
+            f'            <div class="gallery-category-heading">\n'
+            f'              <div><p>Competition</p><h3 id="{identity}-heading">{html.escape(name)}</h3></div>\n'
+            f'              <div class="gallery-category-meta"><span>{count}</span></div>\n'
+            f'            </div>\n'
+            f'            <div class="album-list">\n' + "".join(card(album, base, plain(name)) for album in ordered) +
+            f'            </div>\n'
+            f'          </section>\n\n')
+
+
 def latest_section(albums: list[dict], base: str) -> str:
     total = sum(album["photos"] for album in albums)
     count = ("1 album" if len(albums) == 1 else f"{len(albums)} albums") + " • " + count_text(total)
-    return (f'{START}\n'
-            f'          <section class="gallery-category" id="latest-albums" data-gallery-latest aria-labelledby="latest-albums-heading">\n'
+    return (f'          <section class="gallery-category" id="latest-albums" data-gallery-latest aria-labelledby="latest-albums-heading">\n'
             f'            <div class="gallery-category-heading">\n'
             f'              <div><p>New</p><h3 id="latest-albums-heading">Latest albums</h3></div>\n'
             f'              <div class="gallery-category-meta"><span>{count}</span></div>\n'
             f'            </div>\n'
             f'            <div class="album-list">\n' + "".join(card(album, base) for album in albums) +
             f'            </div>\n'
-            f'          </section>\n\n          {END}\n')
+            f'          </section>\n\n')
 
 
 def gallery_page(text: str, albums: list[dict], base: str) -> str:
-    """gallery.html with the albums in a first section. A section and a link built before are replaced."""
+    """gallery.html with the albums: each in the section of its competition. A competition the page has no
+    section for gets one, named after it, above the page's own; an album that names no competition stands in a
+    first section, "Latest albums". What a build before wrote is taken away first."""
     text = re.sub(re.escape(START) + r".*?" + re.escape(END) + r"\n[ ]*", "", text, flags=re.S)
     text = re.sub(r"[ ]*" + re.escape(LINK_START) + r".*?" + re.escape(LINK_END) + r"\n", "", text, flags=re.S)
-    if not albums:
+    text = BUILT_CARD.sub("", text)
+    sections = list(SECTION.finditer(text))
+    held: dict[int, list[dict]] = {}
+    fresh: dict[str, dict] = {}   # a competition the page has no section for: its name, plainly -> its name as typed, and its albums
+    loose = []
+    for album in albums:
+        index = next((index for index, found in enumerate(sections) if holds(section_names(found[1]), album["competition"])), None)
+        key = plain(album["competition"] or "")
+        if index is not None:
+            held.setdefault(index, []).append(album)
+        elif not key:
+            loose.append(album)
+        else:
+            fresh.setdefault(key, {"name": album["competition"], "albums": []})["albums"].append(album)
+    parts, last = [], 0
+    for index, found in enumerate(sections):
+        parts += [text[last:found.start(2)], section_with(found[2], held.get(index, []), base, (section_names(found[1]) or [""])[0])]
+        last = found.end(2)
+    text = "".join(parts) + text[last:]
+    if not loose and not fresh:
         return text
     first = re.search(r'^([ ]*)<section class="gallery-category" ', text, re.M)
     nav = re.search(r'^([ ]*)<nav class="gallery-category-nav"[^>]*>\n', text, re.M)
     if not first or not nav:
         raise ValueError("gallery.html: no section of albums, or no menu of sections, to put the latest albums before")
-    text = text[:first.start()] + first[1] + latest_section(albums, base) + text[first.start():]
-    link = (f'{nav[1]}  {LINK_START}<a href="#latest-albums" data-gallery-latest-link><span>New</span><strong>Latest albums</strong></a>{LINK_END}\n')
+    used = set(re.findall(r'\bid="([^"]+)"', text))
+    made = [(group["name"], section_id(group["name"], used), group["albums"]) for group in fresh.values()]
+    built = (latest_section(loose, base) if loose else "") + "".join(fresh_section(name, identity, held_there, base) for name, identity, held_there in made)
+    text = text[:first.start()] + first[1] + f"{START}\n{built}          {END}\n" + text[first.start():]
+    links = ['<a href="#latest-albums" data-gallery-latest-link><span>New</span><strong>Latest albums</strong></a>'] if loose else []
+    links += [f'<a href="#{identity}" data-gallery-added-link><span>Competition</span><strong>{html.escape(name)}</strong></a>' for name, identity, _ in made]
+    link = f'{nav[1]}  {LINK_START}{"".join(links)}{LINK_END}\n'
     nav = re.search(r'^([ ]*)<nav class="gallery-category-nav"[^>]*>\n', text, re.M)
     return text[:nav.end()] + link + text[nav.end():]
 
