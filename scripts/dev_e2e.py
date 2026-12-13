@@ -141,6 +141,7 @@ FEATURES = {
     "public_albums": _has("gallery-albums.js"),                                    # the public gallery reads the albums photographers added
     "static_albums": _has("scripts/build_gallery_albums.py"),                      # the deploy builds a page for each such album
     "album_sections": _has("gallery-albums.js", "function sectionOf"),             # ... and an album stands in its competition's section of the gallery page
+    "own_sections": _has("gallery-albums.js", "function showFresh"),               # ... and a competition the page has no section for gets one
     "photos_on": _has("app/config.js", "export const PHOTOGRAPHERS_ENABLED = true;"),   # the tree ships the photographers' pages switched on
     "album_games": _has("app/js/gallery.js", "export function galleryGames"),             # the form of a new album offers the club's games
     "album_games_fold": _has("app/views/albums.js", "data-album-game-summary"),          # a chosen game folds the form's three fields into one line
@@ -5567,6 +5568,8 @@ def presets_journey(c):
 # The public site's menu, and its way into the app.
 
 SITE = APP[:-len("app/")]   # the public pages, served by the same server as the app
+# Where an album of a competition the gallery page has no section for stands: in a section made for that competition, or under Latest albums.
+ADDED = "[data-gallery-added]" if FEATURES["own_sections"] else "[data-gallery-latest]"
 
 HEADER_JS = r"""
 const nav = document.querySelector('.site-nav'), inner = document.querySelector('.header-inner'), brand = document.querySelector('.site-header .brand');
@@ -6240,14 +6243,14 @@ def tutorial_journey(c):
 
     def on_the_site():
         v.get(SITE + "gallery.html?lang=zh")
-        v.wait("return document.documentElement.dataset.galleryAlbums === 'shown' && Boolean(document.querySelector('[data-gallery-latest] .album-card'))", 30,
-               "the album on the public gallery")
-        v.wait("const i = document.querySelector('[data-gallery-latest] .album-card img'); i.scrollIntoView({ block: 'center', behavior: 'instant' }); return i.complete && i.naturalWidth > 0", 20,
-               "the album's cover on the gallery page")
+        v.wait("return document.documentElement.dataset.galleryAlbums === 'shown' && Boolean(document.querySelector(arguments[0] + ' .album-card'))", 30,
+               "the album on the public gallery", args=(ADDED,))
+        v.wait("const i = document.querySelector(arguments[0] + ' .album-card img'); i.scrollIntoView({ block: 'center', behavior: 'instant' }); return i.complete && i.naturalWidth > 0", 20,
+               "the album's cover on the gallery page", args=(ADDED,))
         time.sleep(0.4)
-        picture(v, "18-gallery", "[data-gallery-latest]")
-        chinese(v, v.js("return document.querySelector('[data-gallery-latest]').innerText"))
-        v.click("[data-gallery-latest] .album-card")
+        picture(v, "18-gallery", ADDED)
+        chinese(v, v.js("return document.querySelector(arguments[0]).innerText", ADDED))
+        v.click(ADDED + " .album-card")
         v.wait("return document.querySelector('main')?.dataset.albumState === 'shown' && [...document.querySelectorAll('[data-album-grid] img')].length === 3"
                " && [...document.querySelectorAll('[data-album-grid] img')].every((i) => i.complete && i.naturalWidth > 0)", 30, "the album's page with its photos")
         time.sleep(0.4)
@@ -7634,28 +7637,37 @@ def photographers_journey(c):
             def visitor_finds_album():
                 v.get(SITE + "gallery.html")
                 v.wait(read_is("shown"), 30, "the gallery page to have read the database")
-                card = v.js("const s = document.querySelector('[data-gallery-latest]'); const a = s?.querySelector('.album-card'); if (!a) return null;"
+                card = v.js("const s = document.querySelector(arguments[0]); const a = s?.querySelector('.album-card'); if (!a) return null;"
                             " const i = a.querySelector('img'); const q = (e) => e.textContent.replace(/\\s+/g, ' ').trim();"
                             " return { first: document.querySelector('.gallery-category') === s, heading: q(s.querySelector('h3')), count: q(s.querySelector('.gallery-category-meta span')),"
                             " cards: s.querySelectorAll('.album-card').length, href: a.getAttribute('href'), line: q(a.querySelector('.album-card-copy > span')), title: q(a.querySelector('h3')),"
                             " meta: [...a.querySelectorAll('.album-card-meta > span')].map(q), cover: i.getAttribute('src'),"
-                            " menu: q(document.querySelector('.gallery-category-nav a')), sections: document.querySelectorAll('.gallery-category').length }")
-                r.check(card is not None, "the gallery page should have the album under Latest albums")
+                            " label: q(s.querySelector('.gallery-category-heading p')),"
+                            " menu: q(document.querySelector('.gallery-category-nav a')), sections: document.querySelectorAll('.gallery-category').length }", ADDED)
+                r.check(card is not None, "the gallery page should have the album in a first section")
                 r.note(f"the gallery page: {card['heading']} ({card['count']}), above {card['sections'] - 1} sections of before; the menu of sections begins with: {card['menu']}")
                 r.note(f"the card: {card['title']} / {card['line']} / {' / '.join(card['meta'])}; it leads to {card['href']}; its cover comes from {card['cover']}")
-                r.check(card["first"] and card["heading"] == "Latest albums" and card["count"] == "1 album • 3 photos" and card["cards"] == 1,
-                        "the album should stand alone in a first section, Latest albums")
-                r.check(card["title"] == "Saturday game: CalBlue vs Invented United" and card["line"] == f"{day_long} • Invented winter league"
-                        and card["meta"] == ["3 photos", "Photos by Invented Studio"], "the card should carry the album's title, day, competition, photos and credit")
+                if FEATURES["own_sections"]:
+                    # The page has no section for the album's competition: one is made for it, named after it, and its card does not name it again.
+                    r.check(card["first"] and card["label"] == "Competition" and card["heading"] == "Invented winter league" and card["count"] == "1 match album • 3 photos"
+                            and card["cards"] == 1 and card["menu"].startswith("Competition") and card["menu"].endswith("Invented winter league"),
+                            "the album should stand alone in a first section, named after its competition, which the menu of sections names first")
+                    r.check(card["title"] == "Saturday game: CalBlue vs Invented United" and card["line"] == day_long
+                            and card["meta"] == ["3 photos", "Photos by Invented Studio"], "the card should carry the album's title, day, photos and credit")
+                else:
+                    r.check(card["first"] and card["heading"] == "Latest albums" and card["count"] == "1 album • 3 photos" and card["cards"] == 1,
+                            "the album should stand alone in a first section, Latest albums")
+                    r.check(card["title"] == "Saturday game: CalBlue vs Invented United" and card["line"] == f"{day_long} • Invented winter league"
+                            and card["meta"] == ["3 photos", "Photos by Invented Studio"], "the card should carry the album's title, day, competition, photos and credit")
                 r.check(card["href"] == "gallery-album.html?album=" + slug and card["cover"] == f"{media_base()}/gallery/{slug}/thumb/003.jpg",
                         "the card should lead to the album's page and show the chosen cover")
-                v.wait("const i = document.querySelector('[data-gallery-latest] .album-card img'); i.scrollIntoView({ block: 'center' }); return i.complete && i.naturalWidth > 0", 20,
-                       "the album's cover to be drawn on the gallery page")
-                v.js("document.querySelector('[data-gallery-latest]').scrollIntoView({ block: 'start', behavior: 'instant' }); window.scrollBy({ top: -96, behavior: 'instant' })")
+                v.wait("const i = document.querySelector(arguments[0] + ' .album-card img'); i.scrollIntoView({ block: 'center' }); return i.complete && i.naturalWidth > 0", 20,
+                       "the album's cover to be drawn on the gallery page", args=(ADDED,))
+                v.js("document.querySelector(arguments[0]).scrollIntoView({ block: 'start', behavior: 'instant' }); window.scrollBy({ top: -96, behavior: 'instant' })", ADDED)
                 scroll_settled(v)
                 v.shot(r.out / "gallery-latest.png")
                 # The card leads to the album's own page.
-                v.click("[data-gallery-latest] .album-card")
+                v.click(ADDED + " .album-card")
                 v.wait(SHOWN_JS, 30, "the album's page with its three photos drawn", args=(3,))
                 facts = v.js(ALBUM_FACTS_JS)
                 r.note(f"the album's page ({v.js('return location.pathname + location.search')}): {facts['eyebrow']} / {facts['title']} / {facts['credit']} / {facts['count']} / photos {facts['photos']}")
@@ -7698,7 +7710,8 @@ def photographers_journey(c):
                 v.shot(r.out / "gallery-album-zh.png")
                 v.get(SITE + "gallery.html?lang=en")
                 v.wait(read_is("shown"), 30, "the gallery page in English again")
-            r.step("A visitor opens the public gallery: the album stands first, under Latest albums, with its cover and who its photos are by; its page draws the photos from the bucket", v, visitor_finds_album, full=True)
+            r.step("A visitor opens the public gallery: the album stands first, " + ("in a section named after its competition" if FEATURES["own_sections"] else "under Latest albums")
+                   + ", with its cover and who its photos are by; its page draws the photos from the bucket", v, visitor_finds_album, full=True)
 
         if public and FEATURES["static_albums"]:
             site_copy = r.out.parent / "e2e-work" / "site"
@@ -7752,10 +7765,10 @@ def photographers_journey(c):
                 # The gallery's card now leads to the page that was built.
                 v.get(SITE + "gallery.html")
                 v.wait(read_is("shown"), 30, "the gallery page to have read the database")
-                href = v.js("return document.querySelector('[data-gallery-latest] .album-card')?.getAttribute('href')")
-                r.check(href == built_page and v.js("return document.querySelectorAll('[data-gallery-latest]').length") == 1,
+                href = v.js("return document.querySelector(arguments[0] + ' .album-card')?.getAttribute('href')", ADDED)
+                r.check(href == built_page and v.js("return document.querySelectorAll(arguments[0]).length", ADDED) == 1,
                         "the card should lead to the album's own page, in one section: " + str(href))
-                v.click("[data-gallery-latest] .album-card")
+                v.click(ADDED + " .album-card")
                 v.wait(SHOWN_JS, 30, "the album's own page with its three photos drawn", args=(3,))
                 facts = v.js(ALBUM_FACTS_JS)
                 r.note(f"the album's own page ({v.js('return location.pathname')}): {facts['eyebrow']} / {facts['title']} / {facts['credit']} / {facts['count']} / photos {facts['photos']}")
@@ -7794,7 +7807,8 @@ def photographers_journey(c):
                                   " const a = s.querySelector('.album-card');"
                                   " return { count: q(s.querySelector('.gallery-category-meta span')), cards: [...s.querySelectorAll('.album-card')].map((x) => x.getAttribute('href')),"
                                   " line: q(a.querySelector('.album-card-copy > span')), title: q(a.querySelector('h3')), meta: [...a.querySelectorAll('.album-card-meta > span')].map(q),"
-                                  " cover: a.querySelector('img').getAttribute('src'), latest: document.querySelectorAll('[data-gallery-latest], [data-gallery-latest-link]').length,"
+                                  " cover: a.querySelector('img').getAttribute('src'),"
+                                  " latest: document.querySelectorAll('[data-gallery-latest], [data-gallery-latest-link], [data-gallery-added], [data-gallery-added-link]').length,"
                                   " once: document.querySelectorAll('.album-card[data-album-slug]').length, sections: document.querySelectorAll('.gallery-category').length }")
 
                     def look(browser, address, name):
@@ -7809,15 +7823,16 @@ def photographers_journey(c):
                         browser.shot(r.out / name)
                         return facts
 
-                    # The page that was built before the change still has the card under Latest albums: opened, it follows the database.
-                    r.check('id="latest-albums"' in (site_copy / "gallery.html").read_text(encoding="utf-8"), "the page as it was built should still have the album under Latest albums")
+                    # The page that was built before the change still has the card in the section of the album's competition of before: opened, it follows the database.
+                    was = 'data-gallery-added data-gallery-competitions="Invented winter league"' if FEATURES["own_sections"] else 'id="latest-albums"'
+                    r.check(was in (site_copy / "gallery.html").read_text(encoding="utf-8"), "the page as it was built should still have the album where its competition of before put it")
                     facts = look(v, SITE + "gallery.html?lang=en", "gallery-league.png")
                     r.note(f"the league's section on a phone: {facts['count']}; its cards lead to {', '.join(facts['cards'])}")
-                    r.note(f"the album's card there: {facts['title']} / {facts['line']} / {' / '.join(facts['meta'])}; Latest albums and its link in the menu: {facts['latest']} on the page")
+                    r.note(f"the album's card there: {facts['title']} / {facts['line']} / {' / '.join(facts['meta'])}; other sections for such albums, and their links in the menu: {facts['latest']} on the page")
                     r.check(facts["count"] == "2 match albums • 72 photos" and facts["cards"] == [built_page, "gallery-nccsf-hunters.html"],
                             "the album should stand first in its league's section, which should count it")
-                    r.check(facts["latest"] == 0 and facts["once"] == 1 and facts["sections"] == 6, "the album should stand once on the page, and there should be no Latest albums section")
-                    r.check(facts["title"] == "Saturday game: CalBlue vs Invented United" and facts["line"] == f"{day_long} • {league}"
+                    r.check(facts["latest"] == 0 and facts["once"] == 1 and facts["sections"] == 6, "the album should stand once on the page, and there should be no other section for it")
+                    r.check(facts["title"] == "Saturday game: CalBlue vs Invented United" and facts["line"] == (day_long if FEATURES["own_sections"] else f"{day_long} • {league}")
                             and facts["meta"] == ["3 photos", "Photos by Invented Studio"] and facts["cover"] == f"{media_base()}/gallery/{slug}/thumb/003.jpg",
                             "the card should carry the album's title, day, competition, photos, credit and cover")
                     # The deploy's build writes the card into the section, with the section's count: read as it is served, without a script.
@@ -7828,25 +7843,26 @@ def photographers_journey(c):
                            + ((re.search(r'<div class="gallery-category-meta"><span>([^<]*)</span>', block) or [None, "nothing"])[1]))
                     mine, other = block.find(f'href="{built_page}" data-album-slug="{slug}"'), block.find('href="gallery-nccsf-hunters.html"')
                     r.check(status == 200 and "<span>2 match albums • 72 photos</span>" in block and 0 <= mine < other, "the built page should have the card first in the league's section, counted")
-                    r.check('id="latest-albums"' not in raw and raw.count(f'data-album-slug="{slug}"') == 1, "the built page should have no Latest albums section, and the card once")
+                    r.check('id="latest-albums"' not in raw and "data-gallery-added" not in raw and raw.count(f'data-album-slug="{slug}"') == 1,
+                            "the built page should have no other section for the album, and the card once")
                     # On a wide screen, and in Chinese.
                     wide = c.screen("gallery wide screen", 1280)
                     on_wide = look(wide, SITE + "gallery.html?lang=en", "gallery-league-wide.png")
                     r.check(on_wide == facts, "a wide screen should show the same section: " + str(on_wide))
                     zh = look(v, SITE + "gallery.html?lang=zh", "gallery-league-zh.png")
                     r.note(f"in Chinese: {zh['count']}; the card: {zh['line']} / {' / '.join(zh['meta'])}")
-                    r.check(zh["count"] == "2 本比赛相册 • 72 张照片" and zh["line"] == f"{day.year}年{day.month}月{day.day}日 • 2026 NCCSF 秋季联赛"
+                    r.check(zh["count"] == "2 本比赛相册 • 72 张照片" and zh["line"] == f"{day.year}年{day.month}月{day.day}日" + ("" if FEATURES["own_sections"] else " • 2026 NCCSF 秋季联赛")
                             and zh["meta"] == ["3 张照片", "摄影： Invented Studio"] and zh["title"] == "Saturday game: CalBlue vs Invented United",
                             "in Chinese the section's count and the card's line should be in Chinese, and the title as typed")
-                    # The competition as it was: the album stands under Latest albums again, and the league's section is as it is written.
+                    # The competition as it was: the album stands where it stood, and the league's section is as it is written.
                     c.sql(f"set session_replication_role = replica; update public.gallery_albums set competition = 'Invented winter league' where slug = '{slug}'")
                     build_pages("the deploy's build, with the album's competition as it was")
                     v.get(SITE + "gallery.html?lang=en")
                     v.wait(read_is("shown"), 30, "the gallery page to have read the database")
-                    back = v.js("const q = (e) => (e ? e.textContent.replace(/\\s+/g, ' ').trim() : ''); return { latest: document.querySelector('[data-gallery-latest] .album-card')?.getAttribute('href'),"
-                                " count: q(document.querySelector('#nccsf-fall-2026 .gallery-category-meta span')), cards: document.querySelectorAll('#nccsf-fall-2026 .album-card').length }")
-                    r.note(f"with the competition as it was: the card under Latest albums leads to {back['latest']}; the league's section says {back['count']}")
-                    r.check(back == {"latest": built_page, "count": "1 match album • 69 photos", "cards": 1}, "the album should be back under Latest albums: " + str(back))
+                    back = v.js("const q = (e) => (e ? e.textContent.replace(/\\s+/g, ' ').trim() : ''); return { latest: document.querySelector(arguments[0] + ' .album-card')?.getAttribute('href'),"
+                                " count: q(document.querySelector('#nccsf-fall-2026 .gallery-category-meta span')), cards: document.querySelectorAll('#nccsf-fall-2026 .album-card').length }", ADDED)
+                    r.note(f"with the competition as it was: the card in the first section leads to {back['latest']}; the league's section says {back['count']}")
+                    r.check(back == {"latest": built_page, "count": "1 match album • 69 photos", "cards": 1}, "the album should be back where it stood: " + str(back))
                 r.step("The album's competition is a league's: the album stands first in that league's section, which counts it; the build writes it there; then back", v, album_in_its_league, full=True)
 
         if removing:
@@ -7923,9 +7939,9 @@ def photographers_journey(c):
                 r.check(facts["photos"] == "001 1 / 2, 003 2 / 2" and facts["count"] == "2 photos.", "the page should draw the two photos that are left, counted 1 to 2")
                 v.get(SITE + "gallery.html")
                 v.wait(read_is("shown"), 30, "the gallery page to have read the database")
-                count = v.text("[data-gallery-latest] .gallery-category-meta span")
+                count = v.text(ADDED + " .gallery-category-meta span")
                 r.note("the gallery page says: " + str(count))
-                r.check(count == "1 album • 2 photos", "the gallery page should count the two photos")
+                r.check(count == ("1 match album • 2 photos" if FEATURES["own_sections"] else "1 album • 2 photos"), "the gallery page should count the two photos")
             r.step("The visitor opens the album again: the removed photo is gone, the others are counted anew", v, visitor_after_removal, full=True)
 
         def album_taken_down():
@@ -7952,8 +7968,9 @@ def photographers_journey(c):
             def visitor_after_takedown():
                 v.get(SITE + "gallery.html")
                 v.wait(read_is("shown"), 30, "the gallery page to have read the database")
-                r.check(not v.exists("[data-gallery-latest]") and not v.exists("[data-gallery-latest-link]"), "the gallery page should have no Latest albums section any more")
-                r.note("the gallery page has no Latest albums section; its sections: " + str(v.js("return document.querySelectorAll('.gallery-category').length")))
+                r.check(not v.exists("[data-gallery-latest], [data-gallery-latest-link], [data-gallery-added], [data-gallery-added-link]"),
+                        "the gallery page should have no section for the album any more")
+                r.note("the gallery page has no section for the album any more; its sections: " + str(v.js("return document.querySelectorAll('.gallery-category').length")))
                 v.get(album_page)
                 v.wait(read_is("missing"), 30, "the album's page to say that the album is not there")
                 said = v.text("[data-album-message]")
