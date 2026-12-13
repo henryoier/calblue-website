@@ -43,8 +43,9 @@ REMOVAL = "0021_gallery_removal.sql"
 IMPORTS = "0022_gallery_imports.sql"
 TRIGGER = "0023_gallery_import_trigger.sql"
 WAITING = "0024_team_waiting.sql"
+SITE_BUILD = "0025_gallery_site_build.sql"
 LANDED_TARGETS = (CORE, MONEY, POLICIES, VERIFICATION, PICKUP, SESSIONS, LEAGUE, PRESETS, BIRTH, DETAILS, OUTSIDE, OPPONENT, NAMES,
-                  REPORT, TEMPLATE, DELETED, ARCHIVED, PHOTOGRAPHERS, GALLERY, UPLOADS, REMOVAL, IMPORTS, TRIGGER, WAITING)
+                  REPORT, TEMPLATE, DELETED, ARCHIVED, PHOTOGRAPHERS, GALLERY, UPLOADS, REMOVAL, IMPORTS, TRIGGER, WAITING, SITE_BUILD)
 CORE_TABLES = {
     "profiles", "players", "venues", "clubs", "teams", "competitions",
     "games", "role_grants", "competition_registrations", "game_registrations",
@@ -2263,6 +2264,98 @@ def waiting_checks(scan, problems):
         problems.append(f"{WAITING}: adding a name, and the choice of a team for a seated player, stay as 0013 left them")
 
 
+# 0025: one table, two private functions and two triggers on the albums. When what the site writes
+# of a published album changes, the database starts the site's build: one request, with the token
+# that starts the importer. No released function is replaced, and nothing is granted.
+SITE_BUILD_CONTRACT = {
+    "helpers": {"gallery_site_build_start()", "gallery_album_site_build()"},
+    "invoker": set(),
+    "calls": set(),
+    "replaced": {},
+    "ddl": (
+        r"create table public\.gallery_site_build \(.*\)",
+        r"alter table public\.gallery_site_build enable row level security",
+        r"revoke all on table public\.gallery_site_build from public, anon, authenticated",
+        r"create trigger gallery_albums_site_build after update on public\.gallery_albums for each row when "
+        r"\(not new\.legacy and \(old\.published_at is not null or new\.published_at is not null\) and "
+        r"\(old\.slug, old\.title, old\.competition, old\.played_on, old\.cover_number, old\.credit, old\.published_at is null\) is distinct from "
+        r"\(new\.slug, new\.title, new\.competition, new\.played_on, new\.cover_number, new\.credit, new\.published_at is null\)\) "
+        r"execute function public\.gallery_album_site_build\(\)",
+        r"create trigger gallery_albums_site_build_deleted after delete on public\.gallery_albums for each row when "
+        r"\(not old\.legacy and old\.published_at is not null\) execute function public\.gallery_album_site_build\(\)",
+    ),
+}
+
+
+def site_build_checks(scan, problems):
+    """What 0025 must hold to: the site's build is started with the token from the Vault, at the
+    address the database holds, by a function no API role can call; the token goes into that one
+    request's header and nowhere else; a build that was started less than a minute ago is not
+    started again, nor one while another change is asking; and nothing about starting the build
+    can make an album's change fail: both triggers run after the change, and what they run
+    raises nothing."""
+    bodies = {}
+    for start, end, statement in statements(scan):
+        function = matches(FUNCTION, statement)
+        if function:
+            bodies[function_signature(function[1], function[2], declaration=True)] = re.sub(
+                r"\s+", " ", scan.comments_removed[start:end])
+    begin, run = "gallery_site_build_start()", "gallery_album_site_build()"
+    rules = [
+        (begin, "begin select t.* into target from public.gallery_site_build t for update skip locked; if not found then return null; end if;",
+         "must send nothing while no address is set, or while another change is asking"),
+        (begin, "if target.answered between 200 and 299 and target.asked_at > now() - interval '60 seconds' then return null; end if;",
+         "must not start a build again within a minute of one that was started"),
+        (begin, "select v.decrypted_secret into secret from vault.decrypted_secrets v where v.name = 'calblue_gallery_import_trigger_token'; "
+                "if secret is null or secret = '' then return null; end if;", "must read the token from the Vault, and send nothing without one"),
+        (begin, "perform gallery_http.http_set_curlopt('CURLOPT_TIMEOUT_MS', '4000');", "must wait four seconds at most"),
+        (begin, "from gallery_http.http(('POST', target.url, array[gallery_http.http_header('Authorization', 'Bearer ' || secret),",
+         "must send the token in the request's header, to the address the database holds"),
+        (begin, "'application/json', jsonb_build_object('ref', target.ref)::text)::gallery_http.http_request) h; exception when others then answer := 0; end;",
+         "must name the branch and nothing else, and take a request that fails for one that was not answered"),
+        (begin, "answer := coalesce(answer, 0); update public.gallery_site_build t set asked_at = now(), answered = answer where t.only_row; return answer; "
+                "exception when others then return 0; end $$", "must write the answer down, and raise nothing"),
+        (run, "begin perform public.gallery_site_build_start(); return null; exception when others then return null; end $$",
+         "must start the build and let the album's change stand, whatever becomes of the request"),
+    ]
+    for signature, needle, rule in rules:
+        if bodies.get(signature, "").count(needle) != 1:
+            problems.append(f"{SITE_BUILD}: {signature} {rule}")
+    started, ran = bodies.get(begin, ""), bodies.get(run, "")
+    # What the triggers run knows nothing of how the build is started.
+    if ran.count("gallery_site_build_start") != 1 or re.search(r"\bvault\.|decrypted_secret|\bgallery_http\.|\bextensions\.|public\.gallery_site_build\b", ran):
+        problems.append(f"{SITE_BUILD}: {run} must start the build once, through the helper, and read neither the token nor the address itself")
+    if " returns trigger " not in ran:
+        problems.append(f"{SITE_BUILD}: {run} must be what the two triggers run")
+    # The token is read once and used once.
+    if len(re.findall(r"\bsecret\b", started)) != 5 or started.count("decrypted_secret") != 2 or started.count("gallery_http.http(") != 1:
+        problems.append(f"{SITE_BUILD}: {begin} must use the token for the one request's header and for nothing else")
+    if re.findall(r"\breturn ([^;]+);", started) != ["null", "null", "null", "answer", "0"]:
+        problems.append(f"{SITE_BUILD}: {begin} must answer with nothing but null, the HTTP status, or 0")
+    for signature, body in ((begin, started), (run, ran)):
+        if re.search(r"\braise\b", body):
+            problems.append(f"{SITE_BUILD}: {signature} must raise nothing and write nothing to the log")
+        if re.search(r"\bauth\.uid\b|\bcurrent_setting\b|request\.jwt", body):
+            problems.append(f"{SITE_BUILD}: {signature} must not ask who changed the album")
+    for signature, body in bodies.items():
+        if not re.search(r"\bsecurity definer set search_path = ''", body):
+            problems.append(f"{SITE_BUILD}: {signature} must run as its owner with an empty search path")
+    writes = {begin: {"update public.gallery_site_build": 1}}
+    for signature, body in bodies.items():
+        found = {}
+        for verb, table in re.findall(r"\b(insert\s+into|update|delete\s+from)\s+(public\.[a-z_]+|vault\.[a-z_]+|auth\.[a-z_]+)", body):
+            key = re.sub(r"\s+", " ", verb) + " " + table
+            found[key] = found.get(key, 0) + 1
+        if found != writes.get(signature, {}):
+            problems.append(f"{SITE_BUILD}: {signature} writes in a way its contract does not name")
+    # Neither the address nor the token is set while installing, and no released function is touched.
+    whole = re.sub(r"\s+", " ", scan.comments_removed)
+    if re.search(r"\binsert\s+into\s+public\.gallery_site_build\b|\bvault\.create_secret\b|\bvault\.update_secret\b|\binsert\s+into\s+vault\.", whole):
+        problems.append(f"{SITE_BUILD}: installing must set no address and no token")
+    if re.search(r"\bcreate\s+or\s+replace\b|\bdrop\b|\balter\s+table\s+public\.gallery_albums\b", whole, re.I):
+        problems.append(f"{SITE_BUILD}: installing must replace no function, drop nothing, and leave the albums' table as it is")
+
+
 def additive_checks(name, scan, problems, contract):
     """Bounded checks for a migration that adds functions for signed-in accounts to released tables.
 
@@ -2626,7 +2719,8 @@ def check_migrations(migrations, required_targets=LANDED_TARGETS):
                      else "gallery removal" if target == REMOVAL
                      else "gallery imports" if target == IMPORTS
                      else "gallery import trigger" if target == TRIGGER
-                     else "team waiting" if target == WAITING else target)
+                     else "team waiting" if target == WAITING
+                     else "gallery site build" if target == SITE_BUILD else target)
             problems.append(f"{target}: required {stage} migration is missing")
     seen, all_rls = set(), set()
     for name, sql in sorted(migrations.items()):
@@ -2723,6 +2817,9 @@ def check_migrations(migrations, required_targets=LANDED_TARGETS):
         if name == WAITING:
             additive_checks(name, scan, problems, WAITING_CONTRACT)
             waiting_checks(scan, problems)
+        if name == SITE_BUILD:
+            additive_checks(name, scan, problems, SITE_BUILD_CONTRACT)
+            site_build_checks(scan, problems)
     if POLICIES in migrations:
         for table in sorted(seen - all_rls):
             problems.append(f"{POLICIES}: public.{table} never has row-level security enabled")

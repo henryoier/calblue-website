@@ -29,8 +29,15 @@ two ways:
    album of its game. Without an answer from the database the list that was published last is
    built again. The step cannot fail the deploy.
 
+**The database starts a deploy itself** when what the site writes of a published album changes:
+when it is published or taken down, or its title, competition, day, cover or credit changes
+([migration 0025](supabase/0025-gallery-site-build.md)). GitHub runs the deploy's schedule hours
+late; this way an album's card in the news and its own page follow its publication by a few
+minutes. A photo that is added or removed starts no deploy: the number of photos the news names
+follows at the next deploy of any kind.
+
 An album that is taken down is gone from the gallery at once, and its own page is gone after the
-next deploy.
+next deploy, which taking it down starts.
 
 ## Photos from a shared Drive folder
 

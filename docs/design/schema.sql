@@ -8488,3 +8488,108 @@ begin
     'players', public.session_my_players(phone_hash),
     'attendees', attendees, 'waitlist', waitlist, 'roster', roster);
 end $$;
+
+-- =====================================================================
+-- 32. THE DATABASE STARTS THE SITE'S BUILD FOR A PUBLISHED ALBUM  (the owner's report of 2026-12-13 — additive after 0024)
+-- =====================================================================
+
+-- A published album is in the gallery at once: the gallery reads it from
+-- here when a page is opened. What is built with the site waits for the
+-- site's next build: the album's card in the news, the link from its
+-- game's result, its own page with the title and cover a chat app shows
+-- for a link, its line in the sitemap. The site is built on every push
+-- and on a schedule, and GitHub runs that schedule hours late: on
+-- 2026-12-13 two albums were published at 01:33 and the build before was
+-- of 21:59; that weekend's builds, hourly by the schedule, came 7 to 9
+-- hours apart.
+--
+-- So the database starts the build itself when what the site writes of
+-- a published album changes: it is published or taken down, deleted, or
+-- its folder, title, competition, day, cover or credit changes.
+--   * The address is in the one row of gallery_site_build. The token is
+--     the one that starts the importer (section 30), from the Vault.
+--     Neither is in this file, no API role can read either, and no
+--     function hands the token out.
+--   * Until both are set, nothing is sent, and an album waits for the
+--     next build, as before.
+--   * A change to an album never fails because of this. A request that
+--     is not answered, or is refused, is written down, and nothing more.
+--   * A build that was started less than a minute ago has not read the
+--     albums yet (it runs the site's tests first): it will read this
+--     change too, and is not asked for again. Nor is a build asked for
+--     while another change is asking at that moment.
+-- An album's photos are not in this: the number of photos the news names
+-- follows at the next build of any kind.
+create table public.gallery_site_build (
+  only_row   boolean primary key default true check (only_row),
+  url        text not null check (url ~ '^https?://[!-~]+$' and char_length(url) <= 300),
+  ref        text not null default 'main' check (ref ~ '^[A-Za-z0-9._/-]{1,100}$'),
+  asked_at   timestamptz,
+  answered   integer check (answered between 0 and 999),
+  updated_at timestamptz not null default now()
+);
+alter table public.gallery_site_build enable row level security;
+revoke all on table public.gallery_site_build from public, anon, authenticated;
+
+-- Start the site's build. Null when nothing is sent: no address or no
+-- token is set, another change is asking at this moment, or a build was
+-- started less than a minute ago. Else the HTTP status of the answer,
+-- and 0 when there was none. It raises nothing.
+create function public.gallery_site_build_start() returns integer
+language plpgsql security definer set search_path = '' as $$
+declare target public.gallery_site_build; secret text; answer integer;
+begin
+  select t.* into target from public.gallery_site_build t for update skip locked;
+  if not found then
+    return null;
+  end if;
+  if target.answered between 200 and 299 and target.asked_at > now() - interval '60 seconds' then
+    return null;
+  end if;
+  select v.decrypted_secret into secret from vault.decrypted_secrets v where v.name = 'calblue_gallery_import_trigger_token';
+  if secret is null or secret = '' then
+    return null;
+  end if;
+  begin
+    perform gallery_http.http_set_curlopt('CURLOPT_TIMEOUT_MS', '4000');
+    select h.status into answer
+      from gallery_http.http(('POST', target.url,
+             array[gallery_http.http_header('Authorization', 'Bearer ' || secret),
+                   gallery_http.http_header('Accept', 'application/vnd.github+json'),
+                   gallery_http.http_header('X-GitHub-Api-Version', '2022-11-28'),
+                   gallery_http.http_header('User-Agent', 'calblue-gallery-site-build')],
+             'application/json', jsonb_build_object('ref', target.ref)::text)::gallery_http.http_request) h;
+  exception when others then
+    answer := 0;
+  end;
+  answer := coalesce(answer, 0);
+  update public.gallery_site_build t set asked_at = now(), answered = answer where t.only_row;
+  return answer;
+exception when others then
+  return 0;
+end $$;
+
+-- What the two triggers below run. It starts the build and lets the
+-- album's change stand, whatever becomes of the request.
+create function public.gallery_album_site_build() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  perform public.gallery_site_build_start();
+  return null;
+exception when others then
+  return null;
+end $$;
+
+revoke all on function public.gallery_site_build_start() from public, anon, authenticated;
+revoke all on function public.gallery_album_site_build() from public, anon, authenticated;
+
+-- An album a photographer added, public before the change or after it,
+-- of which something the site writes is no longer the same.
+create trigger gallery_albums_site_build after update on public.gallery_albums
+  for each row when (not new.legacy and (old.published_at is not null or new.published_at is not null)
+                     and (old.slug, old.title, old.competition, old.played_on, old.cover_number, old.credit, old.published_at is null)
+                         is distinct from (new.slug, new.title, new.competition, new.played_on, new.cover_number, new.credit, new.published_at is null))
+  execute function public.gallery_album_site_build();
+create trigger gallery_albums_site_build_deleted after delete on public.gallery_albums
+  for each row when (not old.legacy and old.published_at is not null)
+  execute function public.gallery_album_site_build();

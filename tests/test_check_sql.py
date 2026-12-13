@@ -335,6 +335,7 @@ class PickupMigrationPresenceTest(unittest.TestCase):
             "0022_gallery_imports.sql: required gallery imports migration is missing",
             "0023_gallery_import_trigger.sql: required gallery import trigger migration is missing",
             "0024_team_waiting.sql: required team waiting migration is missing",
+            "0025_gallery_site_build.sql: required gallery site build migration is missing",
         ])
 
     def test_explicit_historic_target_set_does_not_require_pickup(self):

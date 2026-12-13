@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate supabase/migrations/*.sql from docs/design/schema.sql.
 
-    python3 scripts/build_migrations.py           # write landed migrations 0001 through 0024
+    python3 scripts/build_migrations.py           # write landed migrations 0001 through 0025
     python3 scripts/build_migrations.py --check   # fail if any is missing or has drifted
     python3 scripts/build_migrations.py --target 0003_rls.sql  # explicitly select one migration
 
@@ -39,6 +39,7 @@ as one idea:
     0022_gallery_imports  photos imported from a shared Drive folder
     0023_gallery_import_trigger  the database starts the importer
     0024_team_waiting  a full team has its own waitlist
+    0025_gallery_site_build  the database starts the site's build
 
 Phase-2 sections (9 hosted tournaments, 10 push/notifications) are not emitted yet; their later
 migration numbers will be assigned when those milestones land. Generation is reproducible; executing a generated
@@ -81,6 +82,7 @@ PLAN = {
     "0022_gallery_imports.sql": ("photos imported from a shared Drive folder", [29]),
     "0023_gallery_import_trigger.sql": ("the database starts the importer when an import is asked for", [30]),
     "0024_team_waiting.sql": ("a full team has its own waitlist; the club's own teams share one", [31]),
+    "0025_gallery_site_build.sql": ("the database starts the site's build when a published album changes", [32]),
 }
 LANDED_TARGETS = ("0001_core.sql", "0002_money.sql", "0003_rls.sql", "0004_player_verification.sql", "0005_pickup_games.sql",
                   "0006_sessions.sql", "0007_league_link.sql", "0008_session_presets.sql", "0009_date_of_birth.sql",
@@ -88,7 +90,7 @@ LANDED_TARGETS = ("0001_core.sql", "0002_money.sql", "0003_rls.sql", "0004_playe
                   "0013_names_outside.sql", "0014_report_outside.sql", "0015_league_template.sql",
                   "0016_delete_cancelled.sql", "0017_archived_sessions.sql", "0018_photographers.sql",
                   "0019_gallery_albums.sql", "0020_gallery_uploads.sql", "0021_gallery_removal.sql", "0022_gallery_imports.sql",
-                  "0023_gallery_import_trigger.sql", "0024_team_waiting.sql")
+                  "0023_gallery_import_trigger.sql", "0024_team_waiting.sql", "0025_gallery_site_build.sql")
 
 BANNER = re.compile(r"^--[ \t]+(\d+)\.[ \t]+\S.*$")
 NUMBERED_COMMENT = re.compile(r"^--[ \t]*\d+(?:\.|[ \t]|$)")

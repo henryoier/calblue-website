@@ -123,6 +123,9 @@ jobs:
         # gallery.html, their pages in sitemap.xml, and the list the news feed is built from.
         # Nothing is committed. The database is asked as any visitor asks it. Without an answer,
         # the list that was published last is built again. Nothing here can fail the deploy.
+        # The database starts this workflow when a published album changes (migration 0025), and
+        # not again within a minute: keep this step after the tests above, which take more than a minute,
+        # so that a build which was just started still reads a change made in its first minute.
         run: |
           albums_dir=$(mktemp -d)
           trap 'rm -rf "$albums_dir"' EXIT
