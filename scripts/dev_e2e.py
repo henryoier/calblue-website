@@ -7787,8 +7787,9 @@ def photographers_journey(c):
                 def album_in_its_league():
                     league, there = "2026 NCCSF Fall League", "#nccsf-fall-2026"
                     # The album's competition becomes one that has a section on the gallery page. Written by the test, as the album's
-                    # form saves it; the row's time of change stays, so the photographer's open page is still current.
-                    c.sql(f"update public.gallery_albums set competition = '{league}' where slug = '{slug}'")
+                    # form saves it; the row's time of change stays, so the photographer's open page is still current, and no trigger
+                    # runs, so the audit log holds only what the journey did through the pages.
+                    c.sql(f"set session_replication_role = replica; update public.gallery_albums set competition = '{league}' where slug = '{slug}'")
                     SECTION_JS = ("const s = document.querySelector(arguments[0]); const q = (e) => (e ? e.textContent.replace(/\\s+/g, ' ').trim() : '');"
                                   " const a = s.querySelector('.album-card');"
                                   " return { count: q(s.querySelector('.gallery-category-meta span')), cards: [...s.querySelectorAll('.album-card')].map((x) => x.getAttribute('href')),"
@@ -7838,7 +7839,7 @@ def photographers_journey(c):
                             and zh["meta"] == ["3 张照片", "摄影： Invented Studio"] and zh["title"] == "Saturday game: CalBlue vs Invented United",
                             "in Chinese the section's count and the card's line should be in Chinese, and the title as typed")
                     # The competition as it was: the album stands under Latest albums again, and the league's section is as it is written.
-                    c.sql(f"update public.gallery_albums set competition = 'Invented winter league' where slug = '{slug}'")
+                    c.sql(f"set session_replication_role = replica; update public.gallery_albums set competition = 'Invented winter league' where slug = '{slug}'")
                     build_pages("the deploy's build, with the album's competition as it was")
                     v.get(SITE + "gallery.html?lang=en")
                     v.wait(read_is("shown"), 30, "the gallery page to have read the database")
