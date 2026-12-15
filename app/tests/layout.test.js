@@ -80,7 +80,7 @@ test("[layout] the top is one row, and what belongs to the account is at the foo
   };
   // A visitor: the club's name, a place for the language switch, and Sign in. No menu, no note under it.
   const visitor = draw({ authenticated: false, roles: [], profile: null });
-  equal(visitor.top, "CALBLUE members Sign in");
+  equal(visitor.top, "CALBLUE members Main site Sign in");
   equal(visitor.headerEl.querySelector(".app-brand").getAttribute("href"), "#/");
   equal(visitor.headerEl.querySelector(".app-link-primary").getAttribute("href"), "#/sign-in?returnTo=%23%2Fsessions");
   assert(Boolean(visitor.headerEl.querySelector(".app-header-tools .app-header-lang")), "the language switch has its place in the row");
@@ -92,7 +92,7 @@ test("[layout] the top is one row, and what belongs to the account is at the foo
   const refreshed = [];
   const member = draw({ authenticated: true, roles: [], profile: { displayName: "Invented Member" },
     onRefreshAccess: () => refreshed.push("asked") });
-  equal(member.top, "CALBLUE members");
+  equal(member.top, "CALBLUE members Main site");
   equal(member.headerEl.querySelector(".app-link-primary"), null);
   equal(member.navEl.hidden, false);
   equal(member.navEl.querySelector(".app-nav-hint"), null, "nothing stands under the menu");
@@ -116,9 +116,106 @@ test("[layout] the top is one row, and what belongs to the account is at the foo
   equal(failed.footerEl.querySelector("[data-access-status]").getAttribute("role"), "alert");
   // With the session screens off the top and the foot are the same; only the menu differs.
   const off = draw({ authenticated: false, roles: [], profile: null, sessionsEnabled: false });
-  equal(off.top, "CALBLUE members Sign in");
+  equal(off.top, "CALBLUE members Main site Sign in");
   equal(off.navEl.hidden, false);
   equal(off.foot, "© CalBlue Soccer Club · Public site");
+});
+
+test("[layout] the top row has a link to the main site, before the language switch; the club's name still leads to the app's first page", () => {
+  const states = [["a visitor", { authenticated: false, roles: [] }], ["a member", { authenticated: true, roles: [] }],
+    ["an admin", { authenticated: true, roles: ["admin"] }],
+    ["with the session screens off", { authenticated: false, roles: [], sessionsEnabled: false }],
+    ["in a preview", { authenticated: false, roles: [], previewing: true }]];
+  for (const [label, state] of states) {
+    const headerEl = document.createElement("header");
+    const navEl = document.createElement("nav");
+    const footerEl = document.createElement("footer");
+    layout.renderLayout({ headerEl, navEl, footerEl, session: null, profile: null, currentPath: "/sessions", supabaseConfigured: true,
+      sessionsEnabled: true, ...state });
+    const tools = headerEl.querySelector(".app-header-tools");
+    const link = headerEl.querySelector(".app-site-link");
+    equal(headerEl.querySelectorAll(".app-site-link").length, 1, label);
+    equal(link.tagName, "A", label);
+    equal(link.textContent.trim(), "Main site", `${label}: the words are in the link, for whoever cannot see its crest`);
+    equal(link.querySelector(".app-site-link-words").textContent, "Main site", label);
+    equal(link.getAttribute("href"), "../", label);
+    equal(link.hasAttribute("target"), false, `${label}: in the same tab`);
+    equal(link.querySelector("img"), null, `${label}: the crest is drawn by the stylesheet, so no picture needs a text of its own`);
+    // Its place: the first thing on the row's right side, before the language switch and Sign in.
+    equal(tools.firstElementChild, link, label);
+    equal(link.nextElementSibling.className, "app-header-lang", label);
+    equal(tools.lastElementChild.textContent.trim(), state.authenticated ? "" : "Sign in", label);
+    // From every address of the app it is the site's first page, with nothing of the app's address left.
+    for (const page of ["https://calbluefc.com/app/", "https://calbluefc.com/app/#/sessions/0a1b2c",
+      "https://calbluefc.com/app/?lang=zh#/sign-in?returnTo=%23%2F", "https://www.calbluefc.com/app/index.html#/manage"]) {
+      const there = new URL(link.getAttribute("href"), page);
+      equal(there.pathname + there.search + there.hash, "/", `${label}: from ${page}`);
+      equal(there.host, new URL(page).host, `${label}: on the same site`);
+    }
+    // The club's name is as it was: it leads to the app's first page, and is the first thing in the row.
+    const brand = headerEl.querySelector(".app-brand");
+    equal(headerEl.querySelector(".app-header-inner").firstElementChild, brand, label);
+    equal(brand.textContent.replace(/\s+/g, " ").trim(), "CALBLUE members", label);
+    equal(brand.getAttribute("href"), "#/", label);
+    // The footer's link is as it was.
+    equal(footerEl.querySelector('a[href="../"]').textContent, "Public site", label);
+  }
+});
+
+test("[layout] where the top row is narrow the words of the main-site link give way and its crest stays; nothing runs off the row", () => {
+  const draw = (width, state) => {
+    const fixture = document.createElement("div");
+    fixture.style.width = `${width}px`;
+    const headerEl = document.createElement("header");
+    headerEl.className = "app-header";
+    const navEl = document.createElement("nav");
+    const footerEl = document.createElement("footer");
+    fixture.append(headerEl, navEl, footerEl);
+    document.body.appendChild(fixture);
+    layout.renderLayout({ headerEl, navEl, footerEl, session: null, profile: null, currentPath: "/sessions", supabaseConfigured: true,
+      sessionsEnabled: true, ...state });
+    // The language switch, which i18n/lang.js puts into the row on the app's own page.
+    const lang = document.createElement("a");
+    lang.className = "lang-switch"; lang.href = "#"; lang.setAttribute("translate", "no"); lang.textContent = "\u4e2d\u6587";
+    headerEl.querySelector(".app-header-lang").append(lang);
+    const box = (selector) => headerEl.querySelector(selector)?.getBoundingClientRect() ?? null;
+    const link = box(".app-site-link"), words = box(".app-site-link-words"), row = box(".app-header-inner");
+    const style = getComputedStyle(headerEl.querySelector(".app-site-link"), "::before");
+    const seen = { over: fixture.scrollWidth - width, link: link.width, height: link.height,
+      wordsShown: words.top < link.top + 22 && words.right <= link.right + 0.5,   // on the link's one line, and inside it
+      crest: [Number.parseFloat(style.width), Number.parseFloat(style.height), style.backgroundImage.includes("calblue-crest-180.png")].join(),
+      inRow: link.left >= box(".app-brand").right && box(".app-header-tools").right <= row.right + 0.5,
+      brand: box(".app-brand").height, lang: box(".lang-switch").width, signIn: box(".app-link-primary")?.width ?? 0,
+      signInHeight: box(".app-link-primary")?.height ?? 0 };
+    fixture.remove();
+    return seen;
+  };
+  const visitor = { authenticated: false, roles: [] }, member = { authenticated: true, roles: [], profile: { displayName: "Invented Member" } };
+  // A wide row: the crest and the words.
+  const wide = draw(700, visitor);
+  equal(wide.wordsShown, true, JSON.stringify(wide));
+  equal(wide.crest, "28,28,true");
+  equal(wide.height, 44, "a full touch target's height");
+  // A phone's row with Sign in: no room for the words. The crest is left, whole, beside the switch.
+  const phone = draw(390, visitor);
+  equal(phone.wordsShown, false, JSON.stringify(phone));
+  assert(phone.link >= 36 && phone.link < wide.link, `the link is as wide as its crest needs, and narrower than with its words: ${phone.link}`);
+  equal(phone.height, 44);
+  // The same phone signed in: Sign in is not there, and the words have their room.
+  equal(draw(390, member).wordsShown, true);
+  // Whatever the width, nothing runs off the row, the club's name stays on one line, and the switch and Sign in keep their width.
+  for (const [width, state, label] of [[700, visitor, "wide"], [430, visitor, "a large phone"], [390, visitor, "a phone"],
+    [390, member, "a member's phone"], [375, member, "a member's small phone"]]) {
+    const seen = draw(width, state);
+    assert(seen.over <= 0, `${label}: the row is ${seen.over} px wider than its place`);
+    equal(seen.inRow, true, `${label}: ${JSON.stringify(seen)}`);
+    assert(seen.brand < 40, `${label}: the club's name is on one line (${seen.brand} px high)`);
+    assert(Math.abs(seen.lang - wide.lang) < 0.6, `${label}: the language switch keeps its width (${seen.lang}, ${wide.lang})`);
+    if (state === visitor) {
+      assert(Math.abs(seen.signIn - wide.signIn) < 0.6, `${label}: Sign in keeps its width (${seen.signIn}, ${wide.signIn})`);
+      assert(seen.signInHeight <= 44, `${label}: Sign in is on one line`);
+    }
+  }
 });
 
 test("[layout] a page an account may not open says where access is refreshed", () => {

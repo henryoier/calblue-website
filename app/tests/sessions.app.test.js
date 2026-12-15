@@ -664,6 +664,8 @@ testAsync("[sessions app] the app opens on the list of sessions when they are on
       t.equal(document.title.startsWith("Sessions"), true, `${label}: ${document.title}`);
       t.equal(on.main.querySelector("[data-home-trial]"), null, label);
       t.equal(on.root.querySelector("#app-header .app-brand").getAttribute("href"), "#/", label);
+      // The way to the main site is in the same row; the club's name leads to this page.
+      t.equal(on.root.querySelector("#app-header .app-site-link").getAttribute("href"), "../", label);
       t.equal(on.root.querySelector("#app-footer").textContent.includes("Members home"), false, `${label}: no link to a home page`);
     } finally { on.dispose(); }
   }

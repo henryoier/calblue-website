@@ -34,6 +34,7 @@ window.CALBLUE_ZH = {
 
     // ---- The frame: header, menu, footer, loading and errors (app/js/layout.js, app/js/app.js) ----
     "members": "成员",
+    "Main site": "主网站",
     "Sign in": "登录",
     "Sign out": "退出登录",
     "Home": "首页",

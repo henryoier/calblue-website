@@ -88,14 +88,19 @@ export function renderLayout({
     || session?.user?.email
     || "Member";
 
-  // One row: the club's name, the language switch, and for a visitor the way in. The switch is
-  // put into the element the page names in data-lang-switch-in (i18n/lang.js), and put back each
-  // time this row is drawn. What belongs to the account, signing out and refreshing access, is
-  // at the foot of the page: it is needed rarely, and the top of every page is for the page.
+  // One row: the club's name, the way to the main site, the language switch, and for a visitor
+  // the way in. The club's name leads to the app's first page. "Main site", with the club's
+  // crest, leads to the public site's home page, in the same tab. (The owner's ask of
+  // 2026-12-14: the app's only way to the main site was a line in its footer.) Where the row
+  // has no room for the words, the crest alone is left (css/app.css). The switch is put into
+  // the element the page names in data-lang-switch-in (i18n/lang.js), and put back each time
+  // this row is drawn. What belongs to the account, signing out and refreshing access, is at
+  // the foot of the page: it is needed rarely, and the top of every page is for the page.
   mount(headerEl, html`
     <div class="app-header-inner">
       <a class="app-brand" href="#/">CAL<span>BLUE</span> <small>members</small></a>
       <div class="app-header-tools">
+        <a class="app-site-link" href="../"><span class="app-site-link-words">Main site</span></a>
         <span class="app-header-lang"></span>
         ${authenticated ? null : html`<a class="app-link app-link-primary" href="${signInHref}">Sign in</a>`}
       </div>
