@@ -760,6 +760,21 @@ window.CALBLUE_ZH = {
     "Save as a preset": "存为预设",
     "Save as a preset:": "存为预设：",
     "Preset name": "预设名称",
+    // Changing a preset where it stands (migration 0026): the button, and the form of Manage sessions in that mode
+    "Edit preset": "修改预设",
+    "Saving changes the preset. Sessions and drafts made from it earlier stay as they are.": "保存后预设就改了。之前用它建的活动和草稿不变。",
+    "A preset keeps the weekday and the clock times, not the date. The times below are those of its next day: to move it to another weekday, pick a date on that weekday.":
+      "预设只保存星期几和时间，不保存日期。下面是它下一次的日期和时间；想换到星期几，就选那一天的日期。",
+    "Saving the preset…": "正在保存预设…",
+    "Check the preset's name before continuing.": "继续之前请检查预设的名称。",
+    "The preset could not be saved with these details. Check them and try again.": "这些内容没法保存到预设里。请检查后再试。",
+    "That preset was changed by someone else meanwhile. The list is reloaded: open it again to change it.": "这个预设刚被别人改过。列表已重新载入，请重新打开再改。",
+    "Closed without changing the preset.": "已关闭，预设没有改动。",
+    "This preset's team or venue is not available in the current options, so it cannot be changed here. Delete it, and save it again from a current session.":
+      "这个预设的球队或场地不在当前可选项里，所以不能在这里修改。请删除它，再从一场当前的活动重新保存。",
+    "No date could be worked out for this preset, so it cannot be opened here. Delete it, and save it again from a session.":
+      "没能为这个预设算出日期，所以不能在这里打开。请删除它，再从一场活动重新保存。",
+    "A preset keeps no fee.": "预设不保存费用。",
     "Save preset": "保存预设",
     "Replace the preset": "替换这个预设",
     "Go back": "返回",
@@ -1232,6 +1247,7 @@ window.CALBLUE_ZH = {
     { "match": "^The details are copied from \"(.+)\" and every time is moved one week later\\. Check the dates before saving\\. Each team keeps the limit it has now, including any place an organiser added: check the limits too\\.$", "zh": "详情复制自“$1”，所有时间都往后推了一周。保存前请核对日期。每个队保留现在的上限，包括组织者加过的名额：也请核对上限。" },
     { "match": "^The details are copied from \"(.+)\" and every time is moved one week later\\. Check the dates before saving\\.$", "zh": "详情复制自“$1”，所有时间都往后推了一周。保存前请核对日期。" },
     { "match": "^Preset \"(.+)\" saved\\.$", "zh": "预设“$1”已保存。" },
+    { "match": "^A preset named \"(.+)\" exists\\. Choose another name\\.$", "zh": "已经有一个叫“$1”的预设。请换一个名称。" },
     { "match": "^Preset \"(.+)\" deleted\\.$", "zh": "预设“$1”已删除。" },
     { "match": "^A preset named \"(.+)\" exists\\. Press \"Replace the preset\" to put this session\\'s details in its place, or change the name\\.$", "zh": "已经有一个叫“$1”的预设。点“替换这个预设”用这场活动的详情替换它，或者换一个名字。" },
     { "match": "^One list, limit (\\d+)$", "zh": "不分队，上限 $1 人" },

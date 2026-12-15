@@ -15,7 +15,7 @@ from scripts.run_db_tests import (CONTRACT_FIXTURES, CONTRACT_FUNCTIONS, CONTRAC
                                   contract_draft,
                                   OPT_IN_OFF, OPT_IN_ON,
                                   RACE_FIXTURES, Failure, as_api, as_caller, check_local, contract_calls,
-                                  contract_facts, main, migrations, race_id, scripts_for)
+                                  contract_facts, contract_preset, main, migrations, race_id, scripts_for)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -385,11 +385,11 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(code, 0, text)
         self.assertEqual(scratch.log[:5], ["apply 0001_core.sql", "apply 0002_money.sql", "apply 0003_rls.sql",
                                            "apply 0004_player_verification.sql", "contract fixtures"])
-        self.assertEqual(scratch.log[5:], ["contract call"] * 98)
-        self.assertIn("ok    98 calls answered by the database, as signed out, a member, a parent and an admin", text)
-        self.assertIn("ok    97 answers accepted and read correctly by the code the screens use, "
+        self.assertEqual(scratch.log[5:], ["contract call"] * 99)
+        self.assertIn("ok    99 calls answered by the database, as signed out, a member, a parent and an admin", text)
+        self.assertIn("ok    98 answers accepted and read correctly by the code the screens use, "
                       "each call sent with the parameter names the database function has", text)
-        self.assertIn("run_db_tests: ok — contract: 4 migrations applied; 98 database answers, "
+        self.assertIn("run_db_tests: ok — contract: 4 migrations applied; 99 database answers, "
                       "each accepted by the screens' own code", text)
 
     def test_contract_can_save_the_answers_it_was_given(self):
@@ -400,7 +400,7 @@ class RunnerTests(unittest.TestCase):
                      "--node", str(scratch.node), "--save", str(saved)], out=out)
         self.assertEqual(code, 0, out.getvalue())
         written = json.loads(saved.read_text(encoding="utf-8"))
-        self.assertEqual(len(written["samples"]), 98)
+        self.assertEqual(len(written["samples"]), 99)
         self.assertEqual(written["samples"]["list.signed_out"], {"answered": True})
         self.assertEqual(written["facts"]["today"], "2026-12-01")
         self.assertEqual(written["facts"]["open"], race_id(3001))
@@ -422,7 +422,7 @@ class RunnerTests(unittest.TestCase):
     def test_contract_fails_when_the_screens_refuse_or_misread_an_answer(self):
         code, text = self.scratch("contract screen refuses", "contract misread").run("contract")
         self.assertEqual(code, 1)
-        self.assertIn("2 of 97 database answers are not what the screens accept", text)
+        self.assertIn("2 of 98 database answers are not what the screens accept", text)
         self.assertIn("    list.signed_out: the screen code refused the answer (load_failed)", text)
         self.assertIn("    detail.signed_out: read wrongly: no names for a signed-out visitor", text)
 
@@ -469,8 +469,8 @@ class RunnerTests(unittest.TestCase):
         for call in (signed_out, admin):
             self.assertTrue(call.startswith("begin; ") and call.endswith(" commit;"), call)
         calls = contract_calls(datetime.date(2026, 12, 1))
-        self.assertEqual(len(calls), 98)
-        self.assertEqual(len({name for name, *_ in calls}), 98)
+        self.assertEqual(len(calls), 99)
+        self.assertEqual(len({name for name, *_ in calls}), 99)
         for name, account, roles, statement in calls:
             self.assertEqual(statement.count(f"'{CONTRACT_MARK}' ||"), 1, name)
             # One line per answer: raw line breaks are removed from the JSON text.
@@ -493,7 +493,7 @@ class RunnerTests(unittest.TestCase):
         league = set(re.findall(r'(?:call|change)\("([a-z_]+)"', (ROOT / "app/js/league.js").read_text(encoding="utf-8")))
         self.assertEqual(league, {"link_league_player"})
         presets = set(re.findall(r'call\("([a-z_]+)"', (ROOT / "app/js/presets.js").read_text(encoding="utf-8")))
-        self.assertEqual(presets, {"list_session_presets", "save_session_preset", "delete_session_preset"})
+        self.assertEqual(presets, {"list_session_presets", "save_session_preset", "delete_session_preset", "update_session_preset"})
         photographers = set(re.findall(r'call\("([a-z_]+)"', (ROOT / "app/js/photographers.js").read_text(encoding="utf-8")))
         self.assertEqual(photographers, {"photographer_status", "request_photographer", "list_photographers", "set_photographer",
                                          "decline_photographer_request"})
@@ -532,6 +532,34 @@ class RunnerTests(unittest.TestCase):
         # The game with two teams in the fixtures kicks off two hours after this one, so they are two games.
         self.assertIn("interval '2 days'", CONTRACT_FIXTURES)
         self.assertEqual(list(calls)[-2:], ["draft.save", "draft.listed"])
+
+    def test_the_contract_changes_a_preset_with_the_details_the_app_sends(self):
+        form, sent = contract_preset(datetime.date(2026, 12, 1))
+        # What the form hands over: a session's details as they were typed, the type, and the teams without an id.
+        self.assertEqual((form["type"], form["details"]["capacity"], form["details"]["opponent"]), ("friendly", 5, "Example FC"))
+        self.assertEqual(form["teams"], [{"id": None, "name": "Black", "capacity": 3, "outside": False},
+                                         {"id": None, "name": "Visitors", "capacity": 4, "outside": True}])
+        # What the database is sent: a session's details with the type and the teams; no fee, no opponent, no team id; the teams' sum.
+        self.assertEqual(set(sent), {"team_id", "venue_id", "title", "field_label", "timezone", "gather_time", "start_time",
+                                     "end_time", "capacity", "registration_opens_at", "registration_closes_at", "kit_color",
+                                     "notes", "address", "game_type", "teams"})
+        self.assertEqual((sent["capacity"], sent["game_type"]), (7, "friendly"))
+        self.assertEqual(sent["teams"], [{"name": "Black", "capacity": 3, "outside": False}, {"name": "Visitors", "capacity": 4, "outside": True}])
+        self.assertEqual((sent["gather_time"], sent["start_time"], sent["end_time"], sent["registration_closes_at"]),
+                         ("2026-12-10T03:30:00Z", "2026-12-10T04:00:00Z", "2026-12-10T05:40:00Z", "2026-12-10T03:00:00Z"))
+        for key in set(sent) - {"capacity", "game_type", "teams"}:
+            self.assertEqual(sent[key], form["details"][key], key)
+        facts = contract_facts(datetime.date(2026, 12, 1))
+        self.assertEqual((facts["preset_form"], facts["preset_details"]), (form, sent))
+        calls = {name: statement for name, _, _, statement in contract_calls(datetime.date(2026, 12, 1))}
+        self.assertIn("public.update_session_preset((listed.preset ->> 'id')::uuid, (listed.preset ->> 'updated_at')::timestamptz, "
+                      "'Friday game', '" + json.dumps(sent) + "'::jsonb)", calls["preset.update"])
+        # It is changed after the list was read, and before it is deleted: the list still holds the preset under its first name.
+        names = list(calls)
+        self.assertEqual(names[names.index("preset.list"):names.index("preset.delete") + 1], ["preset.list", "preset.update", "preset.delete"])
+        harness = (ROOT / "scripts/contract_harness.js").read_text(encoding="utf-8")
+        self.assertIn("canonical(sent.p_details) === canonical(FACTS.preset_details)", harness)
+        self.assertIn("pickupPresetDetails(FACTS.preset_form.details, { type: FACTS.preset_form.type, teams: FACTS.preset_form.teams, options })", harness)
 
     def test_contract_fixtures_hold_an_open_a_played_and_a_cancelled_session(self):
         self.assertIn("generate_series(31,36)", CONTRACT_FIXTURES)

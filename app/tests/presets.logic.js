@@ -29,13 +29,23 @@ export function presetLogicTests(presets, t) {
     t.equal(presets.PRESET_LIMITS.presets, 40);
   });
 
-  t.test("[presets] the database's answer is read strictly, and only what a draft needs is kept", () => {
+  t.test("[presets] the database's answer is read strictly, and only what a draft or a change needs is kept", () => {
     const clean = presets.presetClean(row());
     t.equal(JSON.stringify(clean), JSON.stringify({ id: id(1), name: "Thursday pickup", game_type: "pickup", team_id: id(301),
       venue_id: null, title: "Thursday pickup", field_label: "Invented Park, Field 2", timezone: "America/Los_Angeles", weekday: 4,
       start_clock: "19:05", gather_minutes: 20, duration_minutes: 95, opens_minutes: 8640, closes_minutes: 120, capacity: 22,
       kit_color: "Black or white", notes: "Bring both shirts",
-      teams: [{ name: "Black", capacity: 11, outside: false }, { name: "White", capacity: 11, outside: false }], address: null }));
+      teams: [{ name: "Black", capacity: 11, outside: false }, { name: "White", capacity: 11, outside: false }], address: null,
+      updated_at: "2026-12-03T05:00:00+00:00" }));
+    // When it was last changed: what the database asks back before it changes the preset (migration 0026). Kept as it
+    // was written; what is not such a moment is null, and the preset is still one: a draft can start from it.
+    for (const fine of ["2026-12-03T05:00:00Z", "2026-12-03T05:00:00.123456+00:00", "2026-12-03T05:00:00.1-08:00"]) {
+      t.equal(presets.presetClean(row({ updated_at: fine })).updated_at, fine);
+    }
+    for (const odd of [undefined, null, 7, "", "yesterday", "2026-12-03", "2026-12-03 05:00:00+00", "2026-13-45T05:00:00Z", ["2026-12-03T05:00:00Z"]]) {
+      const read = presets.presetClean(row({ updated_at: odd }));
+      t.equal(`${read?.name} ${read?.updated_at}`, "Thursday pickup null", `updated_at: ${JSON.stringify(odd)}`);
+    }
     // The session's address (migration 0012): kept as the database says it. A preset from before has none.
     t.equal(presets.presetClean(row({ address: "12 Invented Road" })).address, "12 Invented Road");
     t.equal(presets.presetClean(row({ address: null })).address, null);
@@ -172,6 +182,71 @@ export function presetLogicTests(presets, t) {
     await rejects(tried(() => ({ data: row({ weekday: 9 }), error: null })), "unconfirmed");
     await rejects(tried(() => null), "unconfirmed");
     await rejects(presets.createPresetService({ client: { rpc() { throw new Error("offline"); } } }).saveFrom(id(900), "Thursday pickup"), "unconfirmed");
+  });
+
+  // A session's details as the form of Manage sessions hands them over for a preset (pickupPresetDetails).
+  const details = (values = {}) => ({ team_id: id(301), venue_id: null, title: "Thursday pickup", field_label: "Invented Park, Field 2",
+    timezone: "America/Los_Angeles", gather_time: "2026-12-11T02:45:00Z", start_time: "2026-12-11T03:05:00Z", end_time: "2026-12-11T04:40:00Z",
+    capacity: 22, registration_opens_at: null, registration_closes_at: null, kit_color: "Black or white", notes: null, address: null,
+    game_type: "pickup", teams: [{ name: "Black", capacity: 11, outside: false }, { name: "White", capacity: 11, outside: false }], ...values });
+
+  t.testAsync("[presets service] changing a preset sends its id, the moment it was read, the trimmed name and the details, and reads the preset back", async () => {
+    const answer = () => ({ data: row({ name: "Friday pickup", weekday: 5, updated_at: "2026-12-14T06:00:00.123456+00:00" }), error: null });
+    const double = client({ update_session_preset: answer });
+    const service = presets.createPresetService({ client: double });
+    const listed = presets.presetClean(row());
+    const saved = await service.update(listed, "  Friday pickup ", details());
+    t.equal(`${saved.id} ${saved.name} ${saved.weekday} ${saved.updated_at}`, `${id(1)} Friday pickup 5 2026-12-14T06:00:00.123456+00:00`);
+    t.equal(JSON.stringify(double.calls), JSON.stringify([["update_session_preset",
+      { p_preset: id(1), p_expected_updated_at: "2026-12-03T05:00:00+00:00", p_name: "Friday pickup", p_details: details() }]]));
+    // What is not a preset as it was read, not a name, or not what a preset keeps, is never sent.
+    const wrong = [[null, "Name", details()], [{ id: "one", updated_at: listed.updated_at }, "Name", details()],
+      [{ id: id(1) }, "Name", details()], [{ id: id(1), updated_at: "yesterday" }, "Name", details()],
+      [{ id: id(1), updated_at: null }, "Name", details()], [id(1), "Name", details()],
+      [listed, "", details()], [listed, "x".repeat(61), details()], [listed, "two\nlines", details()], [listed, null, details()],
+      [listed, "Name", null], [listed, "Name", []], [listed, "Name", "details"],
+      [listed, "Name", details({ game_type: "league" })], [listed, "Name", details({ game_type: undefined })],
+      [listed, "Name", details({ teams: null })], [listed, "Name", details({ teams: {} })],
+      [listed, "Name", details({ fee_override: null })], [listed, "Name", details({ fee_override: 5 })],
+      [listed, "Name", details({ opponent: "Invented United" })]];
+    for (const [preset, name, sent] of wrong) await rejects(service.update(preset, name, sent), "invalid");
+    t.equal(double.calls.length, 1, "none of them is sent");
+    // An opponent that is null is no opponent.
+    await service.update(listed, "Friday pickup", details({ opponent: null }));
+    t.equal(double.calls.length, 2);
+  });
+
+  t.testAsync("[presets service] each refusal of a change is named; no answer, or another preset's answer, is unconfirmed", async () => {
+    const listed = presets.presetClean(row());
+    const tried = (answer) => presets.createPresetService({ client: client({ update_session_preset: answer }) }).update(listed, "Thursday pickup", details());
+    await rejects(tried(() => failure("P0001", "preset_conflict")), "conflict");
+    await rejects(tried(() => failure("P0001", "preset_missing")), "missing");
+    await rejects(tried(() => failure("P0001", "preset_exists")), "exists");
+    await rejects(tried(() => failure("22023", "preset_invalid")), "invalid");
+    await rejects(tried(() => failure("22023", "pickup_invalid")), "invalid");
+    await rejects(tried(() => failure("42501", "preset_forbidden")), "access_denied");
+    await rejects(tried(() => failure("P0001", "something_else")), "unconfirmed");
+    // A database that does not have the call yet (the app ahead of migration 0026).
+    await rejects(tried(() => failure("PGRST202", "Could not find the function")), "unconfirmed");
+    await rejects(tried(() => ({ data: row({ id: id(2) }), error: null })), "unconfirmed");
+    await rejects(tried(() => ({ data: row({ name: "Another name" }), error: null })), "unconfirmed");
+    await rejects(tried(() => ({ data: row({ weekday: 9 }), error: null })), "unconfirmed");
+    await rejects(tried(() => null), "unconfirmed");
+    await rejects(presets.createPresetService({ client: { rpc() { throw new Error("offline"); } } }).update(listed, "Thursday pickup", details()), "unconfirmed");
+    // One change at a time, and nothing for a screen that is gone.
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    const slow = { calls: 0, rpc() { this.calls += 1; return gate.then(() => ({ data: row(), error: null })); } };
+    const service = presets.createPresetService({ client: slow });
+    const first = service.update(listed, "Thursday pickup", details());
+    await rejects(service.update(listed, "Thursday pickup", details()), "busy");
+    await rejects(service.remove(id(1)), "busy");
+    release();
+    t.equal((await first).name, "Thursday pickup");
+    t.equal(slow.calls, 1);
+    const gone = client({ update_session_preset: () => ({ data: row(), error: null }) });
+    await rejects(presets.createPresetService({ client: gone, isCurrent: () => false }).update(listed, "Thursday pickup", details()), "stale_request");
+    t.equal(gone.calls.length, 0);
   });
 
   t.testAsync("[presets service] deleting names the preset and is confirmed by its id", async () => {

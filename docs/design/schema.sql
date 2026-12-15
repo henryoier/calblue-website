@@ -8593,3 +8593,109 @@ create trigger gallery_albums_site_build after update on public.gallery_albums
 create trigger gallery_albums_site_build_deleted after delete on public.gallery_albums
   for each row when (not old.legacy and old.published_at is not null)
   execute function public.gallery_album_site_build();
+
+-- =====================================================================
+-- 33. AN ADMIN CHANGES A PRESET  (the owner's ask of 2026-12-14 — additive after 0025)
+-- =====================================================================
+
+-- A preset could be kept from a session, replaced by another session under
+-- its name, and deleted. To change one thing in it (a limit, a team, the
+-- time) an admin started a draft from it, saved the draft, and kept the
+-- draft as the preset again. This section adds the one call that changes a
+-- preset where it stands.
+--
+--   * Only an admin, as for every call on presets.
+--   * Only as the caller last saw it (its updated_at), like every change to
+--     a session: two admins do not overwrite each other without knowing.
+--   * The details are a session's details as save_pickup_game takes them,
+--     and the two parsers of a session check them
+--     (validate_pickup_game_details, session_team_details). What the preset
+--     keeps of them is worked out as save_session_preset works it out from a
+--     stored session: the weekday and the clock of the kick-off in the
+--     session's time zone, the other times as minutes from the kick-off, and
+--     each team's name, limit and whether another club brings it. With teams
+--     the limit is the sum of theirs, as a session's is.
+--   * The preset becomes what the details say, whole: the type and the teams
+--     must be given. A preset keeps no date, no fee and no opponent: details
+--     that carry a fee or an opponent are refused, not dropped.
+--   * The name may change with the rest. A name another preset has is
+--     refused, whatever its capitals.
+--
+-- No session is read or written. The preset keeps its id, who made it and
+-- when.
+-- Errors: preset_forbidden 42501, preset_invalid 22023 (pickup_invalid 22023
+-- from the parsers), preset_conflict P0001 (changed since it was read),
+-- preset_missing P0001, preset_exists P0001.
+create function public.update_session_preset(p_preset uuid, p_expected_updated_at timestamptz, p_name text, p_details jsonb)
+returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare label text := btrim(coalesce(p_name, '')); details public.games; kick_off timestamp;
+  squads jsonb; team_total integer; gather numeric; lasting numeric; opens numeric; closes numeric;
+  affected integer;
+begin
+  if auth.uid() is null or public.is_admin() is not true then
+    raise exception 'preset_forbidden' using errcode = '42501';
+  end if;
+  if p_preset is null or p_expected_updated_at is null or not isfinite(p_expected_updated_at)
+     or extract(year from p_expected_updated_at at time zone 'UTC') not between 1 and 9999
+     or char_length(label) not between 1 and 60 or label ~ '[[:cntrl:]]'
+     or jsonb_typeof(p_details) is distinct from 'object'
+     or not (p_details ?& array['game_type','teams'])
+     or p_details ? 'fee_override'
+     or (p_details ? 'opponent' and jsonb_typeof(p_details -> 'opponent') <> 'null') then
+    raise exception 'preset_invalid' using errcode = '22023';
+  end if;
+  details := public.validate_pickup_game_details(p_details);
+  if details.team_id is not null and not exists (
+      select 1 from public.teams t join public.clubs c on c.id = t.club_id
+       where t.id = details.team_id and c.is_us) then
+    raise exception 'preset_invalid' using errcode = '22023';
+  end if;
+  -- The teams: none is a session's own team (no id), and no two share a name.
+  if exists (select 1 from public.session_team_details(p_details -> 'teams') d where d.id is not null)
+     or (select count(*) <> count(distinct lower(d.name))
+           from public.session_team_details(p_details -> 'teams') d) then
+    raise exception 'preset_invalid' using errcode = '22023';
+  end if;
+  select coalesce(jsonb_agg(jsonb_build_object('name', d.name, 'capacity', d.capacity,
+             'outside', coalesce((listed.item ->> 'outside')::boolean, false)) order by d.slot), '[]'::jsonb),
+         sum(d.capacity)::integer
+    into squads, team_total
+    from public.session_team_details(p_details -> 'teams') d
+    join jsonb_array_elements(case when jsonb_typeof(p_details -> 'teams') = 'array'
+                                   then p_details -> 'teams' else '[]'::jsonb end)
+         with ordinality as listed(item, place) on listed.place = d.slot;
+  kick_off := details.start_time at time zone details.timezone;
+  gather := round(extract(epoch from (details.start_time - details.gather_time)) / 60);
+  lasting := round(extract(epoch from (details.end_time - details.start_time)) / 60);
+  opens := round(extract(epoch from (details.start_time - details.registration_opens_at)) / 60);
+  closes := round(extract(epoch from (details.start_time - details.registration_closes_at)) / 60);
+  -- What the app reads back: no time further than 5,000,000 minutes from the kick-off.
+  if greatest(abs(gather), abs(lasting), abs(opens), abs(closes)) > 5000000 then
+    raise exception 'preset_invalid' using errcode = '22023';
+  end if;
+  begin
+    update public.session_presets p
+       set name = label, game_type = details.game_type, team_id = details.team_id, venue_id = details.venue_id,
+           title = details.title, field_label = details.field_label, timezone = details.timezone,
+           weekday = extract(isodow from kick_off)::smallint, start_clock = date_trunc('minute', kick_off)::time,
+           gather_minutes = gather::integer, duration_minutes = lasting::integer,
+           opens_minutes = opens::integer, closes_minutes = closes::integer,
+           capacity = coalesce(team_total, details.capacity), kit_color = details.kit_color, notes = details.notes,
+           teams = squads, address = details.address
+     where p.id = p_preset and p.updated_at = p_expected_updated_at;
+    get diagnostics affected = row_count;
+  exception when unique_violation then
+    raise exception 'preset_exists' using errcode = 'P0001';
+  end;
+  if affected <> 1 then
+    if exists (select 1 from public.session_presets p where p.id = p_preset) then
+      raise exception 'preset_conflict' using errcode = 'P0001';
+    end if;
+    raise exception 'preset_missing' using errcode = 'P0001';
+  end if;
+  return public.session_preset_json(p_preset);
+end $$;
+
+revoke all on function public.update_session_preset(uuid, timestamptz, text, jsonb) from public, anon, authenticated;
+grant execute on function public.update_session_preset(uuid, timestamptz, text, jsonb) to authenticated;

@@ -157,6 +157,35 @@ export function pickupSessionDataTests(pickup, t) {
     a.equal(published.game_type, "training");
   });
 
+  t.testAsync("[pickup sessions] details for a preset carry the type and the teams, and neither a fee, an opponent nor a team's id", async (a) => {
+    const black = team.replace(/c/g, "e");
+    const sent = pickup.pickupPresetDetails(details({ capacity: 5, address: "12 Invented Road", opponent: "Invented United", kit_color: "Blue" }),
+      { type: "pickup", options, teams: [{ id: black, name: " Black ", capacity: "11" }, { name: "Visitors", capacity: 9, outside: true }] });
+    a.equal(Object.keys(sent).sort().join(), ["address", "capacity", "end_time", "field_label", "game_type", "gather_time", "kit_color", "notes",
+      "registration_closes_at", "registration_opens_at", "start_time", "team_id", "teams", "timezone", "title", "venue_id"].join());
+    a.equal(`${sent.game_type} | ${sent.address} | ${sent.kit_color} | ${sent.title} | ${sent.start_time} | ${sent.team_id} | ${sent.timezone}`,
+      `pickup | 12 Invented Road | Blue | Sunday training | 2026-10-04T17:00:00Z | ${team} | America/Los_Angeles`);
+    // A preset's teams are names, limits and whose each is; with teams the limit is their sum, whatever was typed.
+    a.equal(JSON.stringify(sent.teams), JSON.stringify([{ name: "Black", capacity: 11, outside: false }, { name: "Visitors", capacity: 9, outside: true }]));
+    a.equal(sent.capacity, 20);
+    // Without teams the limit that was typed stays; details without an address carry none.
+    const plain = pickup.pickupPresetDetails(details({ capacity: 30 }), { type: "training", teams: [], options });
+    a.equal(`${plain.game_type} ${plain.capacity} ${JSON.stringify(plain.teams)} ${"address" in plain} ${"opponent" in plain}`, "training 30 [] false false");
+    const refused = (given, config) => { try { pickup.pickupPresetDetails(given, config); } catch (error) { return error; } return null; };
+    a.equal(refused(details(), { type: "league", teams: [], options })?.code, "invalid_pickup");
+    a.equal(refused(details(), { teams: [], options })?.code, "invalid_pickup", "without a type");
+    a.assert(Boolean(refused(details(), { type: "pickup", teams: [{ name: "A", capacity: 0 }], options })?.fields?.teams), "a team without a place");
+    a.assert(Boolean(refused(details(), { type: "pickup", teams: [{ name: "A", capacity: 5 }, { name: "a", capacity: 5 }], options })?.fields?.teams), "two teams of one name");
+    a.assert(Boolean(refused(details(), { type: "pickup", teams: null, options })?.fields?.teams), "no list of teams");
+    // A preset keeps no fee: details that carry one are refused, not sent without it.
+    a.equal(refused(details({ fee_override: 5 }), { type: "pickup", teams: [], options })?.fields?.fee_override, "A preset keeps no fee.");
+    a.equal(refused(details({ fee_override: null }), { type: "pickup", teams: [], options })?.fields?.fee_override, "A preset keeps no fee.");
+    // What a session's own check refuses.
+    a.assert(Boolean(refused(details({ title: "" }), { type: "pickup", teams: [], options })?.fields?.title), "no title");
+    a.assert(Boolean(refused(details({ team_id: black }), { type: "pickup", teams: [], options })?.fields?.team_id), "a team this account cannot use");
+    a.equal(refused(null, { type: "pickup", teams: [], options })?.code, "invalid_pickup");
+  });
+
   t.testAsync("[pickup sessions] teams are checked, sent with the form, and set the session's limit", async (a) => {
     const black = team.replace(/c/g, "e");
     a.equal(JSON.stringify(pickup.pickupTeams([{ name: " Black ", capacity: "11" }, { id: black, name: "White", capacity: 9 }])),

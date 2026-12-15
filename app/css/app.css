@@ -552,6 +552,8 @@ body {
 .app-pickup [readonly], .app-pickup fieldset:disabled input,
 .app-pickup fieldset:disabled textarea, .app-pickup fieldset:disabled select { background: #f1f5f9; }
 .app-pickup-grid { display: grid; gap: 1rem; min-width: 0; margin-bottom: 1.25rem; }
+/* The form that changes a preset: the preset's name, above the session's details. */
+.app-pickup-preset-name { min-width: 0; margin-bottom: 1.25rem; }
 .app-pickup-grid > div { min-width: 0; }
 .app-pickup-actions { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; margin-block: 0.75rem; }
 .app-pickup-rows { list-style: none; margin: 0; padding: 0; }

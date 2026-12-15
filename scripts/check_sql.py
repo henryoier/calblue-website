@@ -44,8 +44,10 @@ IMPORTS = "0022_gallery_imports.sql"
 TRIGGER = "0023_gallery_import_trigger.sql"
 WAITING = "0024_team_waiting.sql"
 SITE_BUILD = "0025_gallery_site_build.sql"
+PRESET_EDIT = "0026_preset_edit.sql"
 LANDED_TARGETS = (CORE, MONEY, POLICIES, VERIFICATION, PICKUP, SESSIONS, LEAGUE, PRESETS, BIRTH, DETAILS, OUTSIDE, OPPONENT, NAMES,
-                  REPORT, TEMPLATE, DELETED, ARCHIVED, PHOTOGRAPHERS, GALLERY, UPLOADS, REMOVAL, IMPORTS, TRIGGER, WAITING, SITE_BUILD)
+                  REPORT, TEMPLATE, DELETED, ARCHIVED, PHOTOGRAPHERS, GALLERY, UPLOADS, REMOVAL, IMPORTS, TRIGGER, WAITING, SITE_BUILD,
+                  PRESET_EDIT)
 CORE_TABLES = {
     "profiles", "players", "venues", "clubs", "teams", "competitions",
     "games", "role_grants", "competition_registrations", "game_registrations",
@@ -2356,6 +2358,79 @@ def site_build_checks(scan, problems):
         problems.append(f"{SITE_BUILD}: installing must replace no function, drop nothing, and leave the albums' table as it is")
 
 
+# 0026: one call for a signed-in account, which changes one preset where it stands. No table, no
+# column, no helper; no released function is replaced and no privilege of another is touched.
+PRESET_EDIT_CONTRACT = {
+    "helpers": set(),
+    "invoker": set(),
+    "calls": {"update_session_preset(uuid,timestamptz,text,jsonb)"},
+    "replaced": {},
+    "ddl": (),
+}
+
+
+def preset_edit_checks(scan, problems):
+    """What 0026 must hold to: only an admin changes a preset, only as they last saw it, from details
+    the two parsers of a session have checked; and nothing but that one preset is written."""
+    signature, body = "update_session_preset(uuid,timestamptz,text,jsonb)", ""
+    for start, end, statement in statements(scan):
+        function = matches(FUNCTION, statement)
+        if function and function_signature(function[1], function[2], declaration=True) == signature:
+            body = re.sub(r"\s+", " ", scan.comments_removed[start:end])
+    invalid = "then raise exception 'preset_invalid' using errcode = '22023'; end if;"
+    admin = "if auth.uid() is null or public.is_admin() is not true then raise exception 'preset_forbidden' using errcode = '42501'; end if;"
+    asked = ("if p_preset is null or p_expected_updated_at is null or not isfinite(p_expected_updated_at) "
+             "or extract(year from p_expected_updated_at at time zone 'UTC') not between 1 and 9999 "
+             "or char_length(label) not between 1 and 60 or label ~ '[[:cntrl:]]' "
+             "or jsonb_typeof(p_details) is distinct from 'object' "
+             "or not (p_details ?& array['game_type','teams']) "
+             "or p_details ? 'fee_override' "
+             "or (p_details ? 'opponent' and jsonb_typeof(p_details -> 'opponent') <> 'null') " + invalid)
+    parsed = "details := public.validate_pickup_game_details(p_details);"
+    club = ("if details.team_id is not null and not exists ( select 1 from public.teams t join public.clubs c on c.id = t.club_id "
+            "where t.id = details.team_id and c.is_us) " + invalid)
+    squads = ("if exists (select 1 from public.session_team_details(p_details -> 'teams') d where d.id is not null) "
+              "or (select count(*) <> count(distinct lower(d.name)) from public.session_team_details(p_details -> 'teams') d) " + invalid)
+    far = "if greatest(abs(gather), abs(lasting), abs(opens), abs(closes)) > 5000000 " + invalid
+    where = "where p.id = p_preset and p.updated_at = p_expected_updated_at; get diagnostics affected = row_count;"
+    named = "exception when unique_violation then raise exception 'preset_exists' using errcode = 'P0001'; end;"
+    gone = ("if affected <> 1 then if exists (select 1 from public.session_presets p where p.id = p_preset) then "
+            "raise exception 'preset_conflict' using errcode = 'P0001'; end if; "
+            "raise exception 'preset_missing' using errcode = 'P0001'; end if;")
+    rules = (
+        (admin, "must be for signed-in admins"),
+        (asked, "must refuse a call without the preset, the moment it was read, a name of 1 to 60 characters, "
+                "the type and the teams, and one that carries a fee or an opponent"),
+        (parsed, "must have a session's parser check the details"),
+        (club, "must refuse an organising team that is not the club's own"),
+        (squads, "must refuse a team with an id and two teams of one name"),
+        (far, "must refuse a time the app could not read back"),
+        ("kick_off := details.start_time at time zone details.timezone;", "must read the weekday and the clock in the details' time zone"),
+        ("weekday = extract(isodow from kick_off)::smallint, start_clock = date_trunc('minute', kick_off)::time,",
+         "must keep the weekday and the clock of the kick-off, and no date"),
+        ("capacity = coalesce(team_total, details.capacity),", "must make the limit the sum of the teams' limits where there are teams"),
+        (where, "must change only the preset it was asked for, and only as the caller last saw it"),
+        (named, "must refuse a name another preset has"),
+        (gone, "must say whether the preset was changed meanwhile or is gone"),
+        ("return public.session_preset_json(p_preset);", "must answer with the preset as the app reads it"),
+    )
+    for needle, rule in rules:
+        if body.count(needle) != 1:
+            problems.append(f"{PRESET_EDIT}: {signature} {rule}")
+    # Everything is checked before the one write.
+    order = [body.find(needle) for needle in (admin, asked, parsed, club, squads, far, where, gone)]
+    if -1 not in order and order != sorted(order):
+        problems.append(f"{PRESET_EDIT}: {signature} must check the caller and the details before it writes")
+    # Its one write is the update of that preset. It reads no session and no sign-up.
+    if len(re.findall(r"\bupdate\s+public\.", body)) != 1 or not re.search(r"\bupdate public\.session_presets p set name = label,", body) \
+            or re.search(r"\b(insert\s+into|delete\s+from|truncate)\b", body):
+        problems.append(f"{PRESET_EDIT}: {signature} must write nothing but the one preset: no insert, no delete, no other table")
+    if re.search(r"\b(from|join|into|update)\s+public\.(games|session_teams|game_registrations|charges|profiles)\b", body):
+        problems.append(f"{PRESET_EDIT}: {signature} must read no session, sign-up, charge or account")
+    if not re.search(r"\blanguage plpgsql security definer set search_path = ''", body):
+        problems.append(f"{PRESET_EDIT}: {signature} must run as its owner with an empty search path")
+
+
 def additive_checks(name, scan, problems, contract):
     """Bounded checks for a migration that adds functions for signed-in accounts to released tables.
 
@@ -2720,7 +2795,8 @@ def check_migrations(migrations, required_targets=LANDED_TARGETS):
                      else "gallery imports" if target == IMPORTS
                      else "gallery import trigger" if target == TRIGGER
                      else "team waiting" if target == WAITING
-                     else "gallery site build" if target == SITE_BUILD else target)
+                     else "gallery site build" if target == SITE_BUILD
+                     else "preset edit" if target == PRESET_EDIT else target)
             problems.append(f"{target}: required {stage} migration is missing")
     seen, all_rls = set(), set()
     for name, sql in sorted(migrations.items()):
@@ -2820,6 +2896,9 @@ def check_migrations(migrations, required_targets=LANDED_TARGETS):
         if name == SITE_BUILD:
             additive_checks(name, scan, problems, SITE_BUILD_CONTRACT)
             site_build_checks(scan, problems)
+        if name == PRESET_EDIT:
+            additive_checks(name, scan, problems, PRESET_EDIT_CONTRACT)
+            preset_edit_checks(scan, problems)
     if POLICIES in migrations:
         for table in sorted(seen - all_rls):
             problems.append(f"{POLICIES}: public.{table} never has row-level security enabled")

@@ -133,6 +133,29 @@ an admin when `SESSION_PRESETS_ENABLED` in `config.js` is `true` (it is, since D
 or in the sessions preview.
 The code is `js/presets.js` (the service and the draft) and `views/presets.js` (the block).
 
+**A preset is changed where it stands** (the owner's ask of 2026-12-14; migration 0026,
+[the guide](../supabase/0026-preset-edit.md)). Before, changing one thing in a preset took a draft
+from it, a save, and "Save as a preset" again under the same name. Now each preset has **Edit
+preset**:
+
+- It opens the ordinary form of Manage sessions, filled as a draft from the preset is, with the
+  **preset's name** as its first field and **Save preset** as its button.
+- The form works with dates, and a preset keeps the weekday and the clock times. So the form
+  shows the preset's next day, and says so: a date on another weekday moves the preset to that
+  weekday.
+- What a preset does not keep is not asked for: a fee and an opponent.
+- Saving makes no session and no draft. Sessions and drafts made from the preset earlier stay
+  as they are.
+- The database changes the preset only as the admin last saw it (its `updated_at`), as it does
+  for a session. When another admin changed or deleted it meanwhile, nothing is overwritten:
+  the form closes, the presets are read again, and the block says what happened. A name another
+  preset has is refused under the name field, and the form stays open.
+
+The code: `pickupPresetDetails` in `js/pickup.js` (a session's details as a preset takes them),
+`update` in `js/presets.js`, the button and `refresh` in `views/presets.js`, and `submitPreset`
+in `views/pickup.js`. An app that is ahead of migration 0026 shows the button, and saving then
+says that the change could not be confirmed: apply the migration first.
+
 On Manage sessions the presets are **one line until they are opened**: "Presets" and how many
 there are (`details[data-presets-fold]` in `views/presets.js`). The block opens by itself when it
 has something to ask or to say: a name for a new preset, the question before deleting, the result

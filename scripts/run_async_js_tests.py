@@ -76,7 +76,7 @@ const verification = { createVerificationService, validateVerificationSearch, va
 verificationLogicTests(verification, { test, assert, equal });
 verificationDataTests(verification, { testAsync });
 const pickup = { createPickupService, validatePickupDetails, pickupLocalInput, pickupLocalToInstant, PICKUP_LIMITS,
-  PICKUP_SESSION_TYPES, PICKUP_TEAM_LIMITS, pickupShiftLocal, pickupTeams };
+  PICKUP_SESSION_TYPES, PICKUP_TEAM_LIMITS, pickupShiftLocal, pickupTeams, pickupPresetDetails };
 pickupLogicTests(pickup, { test, assert, equal });
 pickupDataTests(pickup, { testAsync });
 pickupSessionDataTests(pickup, { testAsync });

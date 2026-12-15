@@ -3,13 +3,16 @@
 // A preset holds a session's type, organising team, place, clock times, limit, kit, notes and
 // teams. It holds no date and no fee. The app fills a new draft from it for the next such
 // weekday, and that draft is saved like any other (save_pickup_game), so a preset gives nobody a
-// right they do not have. Only an admin reads, saves or deletes a preset; the database decides.
+// right they do not have. Only an admin reads, saves, changes or deletes a preset; the database
+// decides. A preset is changed where it stands (migration 0026) from a session's details too:
+// the Manage sessions form, filled with the preset's details on its next day.
 import { sessionId } from "./sessions.js";
 import { PICKUP_SESSION_TYPES, PICKUP_TEAM_LIMITS, pickupLocalInput, pickupLocalToInstant } from "./pickup.js";
 
 export const PRESET_LIMITS = Object.freeze({ name: 60, presets: 40, minutes: 5000000 });
 
 const PRESET_CLOCK = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
+const PRESET_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}:\d{2})$/;
 const presetObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 
 function presetError(code) {
@@ -24,6 +27,9 @@ function presetText(value, maximum) {
     && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value) ? value : null;
 }
 const presetOptionalText = (value, maximum) => (value === null ? null : presetText(value, maximum));
+/** The moment a preset was last changed, as the database wrote it; null when it is not such a moment. */
+const presetInstant = (value) => (typeof value === "string" && PRESET_INSTANT.test(value)
+  && Number.isFinite(Date.parse(value.replace(/(\.\d{3})\d+/, "$1"))) ? value : null);
 const presetOptionalId = (value) => (value === null ? null : sessionId(value));
 const presetOptionalMinutes = (value) => (value === null ? null
   : Number.isInteger(value) && Math.abs(value) <= PRESET_LIMITS.minutes ? value : undefined);
@@ -69,7 +75,9 @@ export function presetClean(source) {
   }
   return { id, name, game_type: source.game_type, team_id: team, venue_id: venue, title, field_label: fieldLabel, timezone,
     weekday: source.weekday, start_clock: source.start_clock, gather_minutes: minutes[0], duration_minutes: minutes[1],
-    opens_minutes: minutes[2], closes_minutes: minutes[3], capacity: source.capacity, kit_color: kit, notes, teams, address };
+    opens_minutes: minutes[2], closes_minutes: minutes[3], capacity: source.capacity, kit_color: kit, notes, teams, address,
+    // When it was last changed: what the database asks back before it changes the preset (migration 0026).
+    updated_at: presetInstant(source.updated_at) };
 }
 
 const PRESET_WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
@@ -123,8 +131,9 @@ export function presetDraft(preset, now = Date.now()) {
 
 /**
  * The presets, for an admin. Failures carry a code: access_denied (not an admin), load_failed,
- * stale_request, busy, invalid (not a session or not a name), exists (the name is in use),
- * full (forty presets), missing (deleted meanwhile), unconfirmed (no answer: read the list).
+ * stale_request, busy, invalid (not a session, not a name, or details a preset cannot keep),
+ * exists (the name is in use), full (forty presets), missing (deleted meanwhile), conflict
+ * (changed by someone else since it was read), unconfirmed (no answer: read the list).
  */
 export function createPresetService({ client, isCurrent = () => true }) {
   if (!client || typeof client.rpc !== "function") throw presetError("load_failed");
@@ -141,7 +150,9 @@ export function createPresetService({ client, isCurrent = () => true }) {
     if (!error) return null;
     if (error.code === "42501") return "access_denied";
     if (error.code === "22023") return "invalid";
-    if (error.code === "P0001") return { preset_exists: "exists", preset_limit: "full", preset_missing: "missing" }[error.message] || null;
+    if (error.code === "P0001") {
+      return { preset_exists: "exists", preset_limit: "full", preset_missing: "missing", preset_conflict: "conflict" }[error.message] || null;
+    }
     return null;
   }
 
@@ -189,6 +200,27 @@ export function createPresetService({ client, isCurrent = () => true }) {
       return change(async () => {
         const saved = presetClean(await call("save_session_preset", { p_session: id, p_name: label, p_replace: replace }, signal, true));
         if (!saved || saved.name !== label) throw presetError("unconfirmed");
+        return saved;
+      });
+    },
+
+    /**
+     * Changes a preset where it stands: its name, and what it keeps of `details`, a session's
+     * details with its type and its teams (pickupPresetDetails in js/pickup.js). `preset` is the
+     * preset as the list answered it: the database changes it only if it is still as it was read.
+     */
+    async update(preset, name, details, { signal } = {}) {
+      live(signal);
+      const id = sessionId(preset?.id);
+      const seen = presetInstant(preset?.updated_at);
+      const label = presetName(name);
+      if (!id || !seen || !label || !presetObject(details) || !PICKUP_SESSION_TYPES.includes(details.game_type)
+          || !Array.isArray(details.teams) || Object.prototype.hasOwnProperty.call(details, "fee_override")
+          || (details.opponent !== undefined && details.opponent !== null)) throw presetError("invalid");
+      return change(async () => {
+        const saved = presetClean(await call("update_session_preset",
+          { p_preset: id, p_expected_updated_at: seen, p_name: label, p_details: details }, signal, true));
+        if (!saved || saved.id !== id || saved.name !== label) throw presetError("unconfirmed");
         return saved;
       });
     },

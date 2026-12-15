@@ -180,7 +180,7 @@ CONTRACT_FUNCTIONS = ("list_sessions", "session_detail", "sign_up_for_session", 
                       "move_session_player", "sign_up_by_name", "cancel_sign_up_by_name",
                       "preview_session_charges", "finalise_session", "list_managed_sessions", "pickup_game_options",
                       "save_pickup_game", "link_league_player",
-                      "list_session_presets", "save_session_preset", "delete_session_preset",
+                      "list_session_presets", "save_session_preset", "delete_session_preset", "update_session_preset",
                       "photographer_status", "request_photographer", "list_photographers", "set_photographer",
                       "decline_photographer_request",
                       "list_gallery_albums_to_manage", "save_gallery_album", "set_gallery_album_published", "delete_gallery_album",
@@ -213,6 +213,23 @@ def contract_draft(today):
     return fixture, details
 
 
+def contract_preset(today):
+    """What the form of Manage sessions hands over when an admin changes a preset (migration 0026), and the details
+    the app must make of it and send (pickupPresetDetails in app/js/pickup.js): the same, key for key, as the database
+    is sent here. A game nine days ahead with two teams; the limit that was typed gives way to the teams' sum, and
+    the opponent, which a preset does not keep, is not sent."""
+    day = today + datetime.timedelta(days=9)
+    typed = {"team_id": race_id(3201), "venue_id": None, "title": "League game, Fridays", "field_label": "Example Park, Field 3",
+             "timezone": "America/Los_Angeles", "gather_time": f"{day}T03:30:00Z", "start_time": f"{day}T04:00:00Z",
+             "end_time": f"{day}T05:40:00Z", "capacity": 5, "registration_opens_at": None,
+             "registration_closes_at": f"{day}T03:00:00Z", "kit_color": "Blue", "notes": None,
+             "address": "2 Example Road, Example City", "opponent": "Example FC"}
+    teams = [{"name": "Black", "capacity": 3, "outside": False}, {"name": "Visitors", "capacity": 4, "outside": True}]
+    form = {"details": typed, "type": "friendly", "teams": [{"id": None, **team} for team in teams]}
+    sent = {**{key: value for key, value in typed.items() if key != "opponent"}, "capacity": 7, "game_type": "friendly", "teams": teams}
+    return form, sent
+
+
 def contract_calls(today):
     """[(name, account or None for signed out, roles, statement)]: every call a screen makes.
 
@@ -240,6 +257,7 @@ def contract_calls(today):
     admin = ["admin"]
     teams, phone, name_1, name_2 = CONTRACT_TEAMS, CONTRACT_PHONE, race_id(3501), race_id(3502)
     draft = json.dumps(contract_draft(today)[1]).replace("'", "''")
+    preset_sent = json.dumps(contract_preset(today)[1]).replace("'", "''")
     return [
         ("list.signed_out", None, [], answer("public.list_sessions(0)")),
         ("detail.signed_out", None, [], answer(f"public.session_detail('{CONTRACT_OPEN}')")),
@@ -354,6 +372,10 @@ def contract_calls(today):
         ("preset.none", 31, admin, answer("public.list_session_presets()")),
         ("preset.save", 31, admin, answer(f"public.save_session_preset('{teams}','Thursday pickup')")),
         ("preset.list", 31, admin, answer("public.list_session_presets()")),
+        # The preset is changed where it stands (migration 0026): as the list last showed it, with the details the app sends.
+        ("preset.update", 31, admin, f"select '{CONTRACT_MARK}' || replace(public.update_session_preset((listed.preset ->> 'id')::uuid, "
+                                     f"(listed.preset ->> 'updated_at')::timestamptz, 'Friday game', '{preset_sent}'::jsonb)::text, E'\\n', '') "
+                                     f"from (select public.list_session_presets() -> 0 as preset) listed"),
         # No API role can read the table, so the preset's id is asked from the list.
         ("preset.delete", 31, admin, answer("public.delete_session_preset((public.list_session_presets() -> 0 ->> 'id')::uuid)")),
         # Photographers (migration 0018). Pat asks with a line, an admin reads the list and approves; Kim asks
@@ -425,8 +447,10 @@ def contract_facts(today):
     player = lambda number: race_id(1000 + number)
     album, album_changed = contract_album(today)
     fixture, details = contract_draft(today)
+    preset_form, preset_details = contract_preset(today)
     noon = datetime.datetime.combine(today, datetime.time(12), tzinfo=datetime.timezone.utc)
-    return {"draft_fixture": fixture, "draft_details": details, "now_ms": int(noon.timestamp() * 1000),"teams": CONTRACT_TEAMS, "black": CONTRACT_BLACK, "white": CONTRACT_WHITE, "phone": CONTRACT_PHONE,
+    return {"draft_fixture": fixture, "draft_details": details, "preset_form": preset_form, "preset_details": preset_details,
+            "now_ms": int(noon.timestamp() * 1000),"teams": CONTRACT_TEAMS, "black": CONTRACT_BLACK, "white": CONTRACT_WHITE, "phone": CONTRACT_PHONE,
             "name_1": race_id(3501), "name_2": race_id(3502), "kim": player(36), "picture": CONTRACT_PICTURE,
             "admin_account": race_id(31), "sam_account": race_id(32), "pat_account": race_id(33), "pat_chinese": "帕特",
             "kim_account": race_id(36),
