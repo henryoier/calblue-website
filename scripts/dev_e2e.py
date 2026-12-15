@@ -111,7 +111,7 @@ FEATURES = {
     "typed_search": _has("app/views/typed-search.js"),                           # the search fields search while the person types
     "cn_search": _has("app/js/sessions.js", "SESSION_ONE_IS_ENOUGH"),            # Admins and the roster look in the Chinese name too, from one character
     "slim_top": _has("app/js/layout.js", "app-header-tools"),                    # one top row, the list is the first page, the account is at the foot
-    "brand_site": _has("app/js/layout.js", 'class="app-brand" href="../"'),      # the club's name in that row leads to the public site's home page
+    "site_link": _has("app/js/layout.js", 'class="app-site-link"'),              # that row has a link to the public site's home page: the crest and "Main site"
     "sessions_first": _has("app/views/sessions.js", "data-session-another"),     # the list has no introduction; a session's page starts with its button and its list
     "manage_rows": _has("app/views/pickup.js", "data-pickup-more"),              # Manage sessions: cards by date, one first button each, the rest under More
     "manage_one": _has("app/views/pickup.js", "data-manage-links"),              # Manage opens on the sessions; Attendance, Fees and Admins are links there
@@ -1772,16 +1772,9 @@ def press_nav(c, b, href):
     """Where the menu is short, what an organiser or an admin opens is one tap further: on the Manage page."""
     if b.exists(f'#app-nav a[href="{href}"]'):
         b.click(f'#app-nav a[href="{href}"]')
-    elif FEATURES["slim_top"] and href in ("#/sessions", "#/") and not FEATURES["brand_site"]:
+    elif FEATURES["slim_top"] and href in ("#/sessions", "#/"):
         # A visitor has one page and so no menu: the club's name leads to the list.
         b.click("#app-header .app-brand")
-    elif FEATURES["slim_top"] and href in ("#/sessions", "#/"):
-        # A visitor has no menu, and the club's name leads to the public site: a session's page and the
-        # sign-in page lead back to the list themselves. From any other page, by the list's address.
-        if b.exists('#app .app-sessions-back a[href="#/sessions"]'):
-            b.click('#app .app-sessions-back a[href="#/sessions"]')
-        else:
-            b.js("location.hash = '#/'")
     elif FEATURES["manage_one"]:
         # Manage opens on the sessions themselves, and an admin has the other admin pages as links
         # there. What this version links to from nowhere is opened by its address, as a bookmark is.
@@ -2209,6 +2202,67 @@ TOP_JS = ("const h = document.querySelector('#app-header').getBoundingClientRect
 FOOT_JS = "return (document.querySelector('#app-footer')?.innerText || '').replace(/\\s+/g, ' ').trim()"
 
 
+TOP_ROW_JS = r"""
+const q = (s) => document.querySelector(s);
+const box = (e) => e.getBoundingClientRect();
+const edges = (e) => [Math.round(box(e).left), Math.round(box(e).right)];
+const brand = q('.app-brand'), link = q('.app-site-link'), words = q('.app-site-link-words');
+const lang = q('#app-header [data-lang-switch]'), signIn = q('#app-header .app-link-primary');
+const L = box(link), W = box(words), crest = getComputedStyle(link, '::before');
+return { width: window.innerWidth,
+  brand: [brand.textContent.replace(/\s+/g, ' ').trim(), brand.getAttribute('href'), ...edges(brand), Math.round(box(brand).height)],
+  link: [link.textContent.trim(), link.getAttribute('href'), ...edges(link), Math.round(L.height)],
+  wordsShown: W.top < L.top + 22 && W.right <= L.right + 0.5,
+  crest: [parseFloat(crest.width), parseFloat(crest.height), (crest.backgroundImage.match(/url\("([^"]+)"\)/) || [])[1] || ''],
+  lang: lang ? [lang.textContent.trim(), ...edges(lang)] : null,
+  signIn: signIn ? [signIn.textContent.trim(), ...edges(signIn), Math.round(box(signIn).height)] : null,
+  row: edges(q('.app-header-inner')), header: Math.round(box(q('#app-header')).height),
+  sideways: document.documentElement.scrollWidth - window.innerWidth };
+"""
+
+
+CREST_SERVED = {}   # the crest's address -> what the server answers for it
+
+
+def top_row(r, b, label, words=None, zh=False):
+    """Measure the app's top row: the club's name, the link to the main site (its crest, and its words where there is
+    room), the language switch and, for a visitor, Sign in. `words`: whether the words must show (None: not checked)."""
+    seen = b.js(TOP_ROW_JS)
+    width = seen["width"]
+    r.note(f"{label} ({width} px): the club's name “{seen['brand'][0]}” {seen['brand'][2:4]}, the main-site link “{seen['link'][0]}” {seen['link'][2:4]}"
+           f" with its words {'shown' if seen['wordsShown'] else 'cut off, the crest alone'}, the language {seen['lang']}, Sign in {seen['signIn']}; the row {seen['row']},"
+           f" {seen['header']} px high")
+    r.check(seen["brand"][:2] == ["CALBLUE 成员" if zh else "CALBLUE members", "#/"], f"at {width} px the club's name is not as it was: " + str(seen["brand"]))
+    r.check(seen["brand"][4] < 40, f"at {width} px the club's name breaks onto two lines ({seen['brand'][4]} px high)")
+    r.check(seen["link"][:2] == ["主网站" if zh else "Main site", "../"], f"at {width} px the link to the main site is not there as expected: " + str(seen["link"]))
+    r.check(seen["link"][4] == 44 and seen["link"][3] - seen["link"][2] >= 36, f"at {width} px the link is smaller than its crest needs: " + str(seen["link"]))
+    address = seen["crest"][2]
+    if address and address not in CREST_SERVED:
+        try:
+            with urllib.request.urlopen(address, timeout=20) as answer:
+                CREST_SERVED[address] = f"{answer.status} {answer.headers.get('Content-Type', '')} {len(answer.read())} bytes"
+        except Exception as error:  # noqa: BLE001 - whatever goes wrong is what the check reports
+            CREST_SERVED[address] = f"not served: {error}"
+        r.note(f"the crest is the picture {address}: {CREST_SERVED[address]}")
+    r.check(seen["crest"][:2] == [28, 28] and address.endswith("/assets/calblue-crest-180.png") and CREST_SERVED.get(address, "").startswith("200 image/png"),
+            f"at {width} px the crest is not drawn whole, or its picture is not served: {seen['crest']} {CREST_SERVED.get(address)}")
+    parts = [("the club's name", seen["brand"][2:4]), ("the main-site link", seen["link"][2:4])]
+    if seen["lang"]:
+        parts.append(("the language switch", seen["lang"][1:3]))
+    if seen["signIn"]:
+        parts.append(("Sign in", seen["signIn"][1:3]))
+        r.check(seen["signIn"][3] <= 44, f"at {width} px Sign in breaks onto two lines")
+    for (left_name, left), (right_name, right) in zip(parts, parts[1:]):
+        r.check(right[0] >= left[1] - 1, f"at {width} px {right_name} overlaps {left_name}: {left} and {right}")
+    r.check(seen["lang"] is not None, f"at {width} px the language switch is not in the row")
+    r.check(parts[-1][1][1] <= seen["row"][1] + 1, f"at {width} px {parts[-1][0]} runs {parts[-1][1][1] - seen['row'][1]} px past the row's edge")
+    r.check(seen["sideways"] <= 0, f"at {width} px the page slides sideways by {seen['sideways']} px")
+    r.check(seen["header"] <= 60, f"at {width} px the top is more than one row ({seen['header']} px)")
+    if words is not None:
+        r.check(seen["wordsShown"] == words, f"at {width} px the words of the main-site link are {'shown' if seen['wordsShown'] else 'cut off'}")
+    return seen
+
+
 def organiser(c):
     r, b = c.report, c.phone("organiser")
 
@@ -2259,6 +2313,13 @@ def organiser(c):
             r.check(b.exists('#app-nav a[href="#/sessions"]') and not b.exists("[data-preview-banner]"), "the session screens are not there after signing in")
         else:
             r.check(b.exists("[data-preview-banner]"), "the preview was forgotten after signing in")
+        if FEATURES["site_link"]:
+            # Signed in there is no Sign in in the row, and the words of the main-site link have their room.
+            settle(b)
+            top_row(r, b, "signed in, the top row", words=True)
+            b.js("window.scrollTo({ top: 0, behavior: 'instant' })")
+            scroll_settled(b)
+            b.shot(r.out / "site-link-member.png")
     r.step("Tap the link in the email, in the same browser" + (", and press the button on the page it opens" if FEATURES["link_button"] else ""), b, follow)
 
     def admin():
@@ -3554,77 +3615,85 @@ def switched_on(c):
                     "a session with a field label does not show it as the place: " + " / ".join(rows))
     r.step("Switched on for everyone: the list" + ("" if FEATURES["slim_top"] else ", from the menu"), b, listing, full=True)
 
-    if FEATURES["brand_site"]:
+    if FEATURES["site_link"]:
         site_on = APP_ON[:-len("app/")]
-        BRAND_JS = ("const a = document.querySelector('#app-header .app-brand'); return a ? [a.textContent.replace(/\\s+/g, ' ').trim(), a.getAttribute('href'), a.href,"
-                    " a.getAttribute('title')] : null")
-        BACK_JS = "const a = document.querySelector('#app [data-sign-in-list] a'); return a ? [a.textContent.trim(), a.getAttribute('href')] : null"
         PILL_JS = ("const a = document.querySelector('.signin-bar');"
                    " return a && getComputedStyle(a).display !== 'none' ? [a.textContent.trim(), a.getAttribute('href')] : null")
         ON_SITE_JS = "return location.pathname === '/' && Boolean(document.querySelector('.site-header .brand'))"
+        LIST_JS = "return location.pathname === '/app/' && document.querySelector('#app h1')?.textContent.trim() === '%s'"
 
-        def name_leads_out():
-            # The sign-in page: a visitor's one page that had no way back to the list but the club's name.
-            b.get(APP_ON + "#/sign-in")
-            b.wait("return document.querySelector('#app h1')?.textContent.trim() === 'Sign in'", 30, "the sign-in page")
-            brand, back = b.js(BRAND_JS), b.js(BACK_JS)
-            no_menu = b.js("return document.querySelector('#app-nav').hidden")
-            r.note(f"on the sign-in page the top row begins with “{brand[0]}”, a link to {brand[2]} that says where it leads (“{brand[3]}”); "
-                   f"above the page's heading: {back}; a menu is drawn: {not no_menu}")
-            r.check(brand == ["CALBLUE members", "../", site_on, "CalBlue home page"], "the club's name should lead to the public site's first page: " + str(brand))
-            r.check(back == ["All sessions", "#/sessions"] and no_menu, "a visitor's sign-in page should lead back to the list, with no menu drawn: " + str(back))
+        def link_leads_out():
+            b.get(APP_ON)
+            b.wait(LIST_JS % "Sessions", 30, "the list of sessions")
+            settle(b)
+            seen = top_row(r, b, "a visitor's phone", words=False)
             b.js("window.scrollTo({ top: 0, behavior: 'instant' })")
             scroll_settled(b)
-            b.shot(r.out / "brand-sign-in.png")
-            b.click("#app [data-sign-in-list] a")
-            b.wait("return location.hash === '#/sessions' && document.querySelector('#app h1')?.textContent.trim() === 'Sessions'", 20, "the list of sessions, after All sessions")
-            # The club's name, tapped on the list: the public site's home page, in the same tab.
+            b.shot(r.out / "site-link-visitor.png")
             before = b.js("return history.length")
-            b.click("#app-header .app-brand")
+            b.click("#app-header .app-site-link")
             b.wait(ON_SITE_JS, 30, "the public site's home page")
             settle(b)
             there = b.js("return [location.href, document.title, document.documentElement.dataset.lang || '', history.length]")
             pill = b.js(PILL_JS)
-            r.note(f"tapped on the list, it opens {there[0]} (“{there[1]}”, language: {there[2]}) in the same tab; that page's top bar offers {pill}")
-            r.check(there[0] == site_on and there[2] == "en", "the club's name should open the public site's first page, in English: " + str(there))
+            r.note(f"tapped, it opens {there[0]} (“{there[1]}”, language: {there[2]}) in the same tab; that page's top bar offers {pill}")
+            r.check(there[0] == site_on and there[2] == "en", "the link should open the public site's first page, in English: " + str(there))
             r.check(there[3] in (before + 1, 50), f"the site should open in the same tab, one step on in its history ({before} before, {there[3]} after)")
             r.check(pill is None or pill[1] == "app/#/sign-in", "the site's Sign in should lead back into the app: " + str(pill))
-            b.shot(r.out / "brand-site.png")
-            # Back in the browser returns to where the visitor was in the app.
+            b.shot(r.out / "site-link-site.png")
             b.js("history.back()")
-            b.wait("return location.pathname === '/app/' && location.hash === '#/sessions' && document.querySelector('#app h1')?.textContent.trim() === 'Sessions'", 30,
-                   "the app's list again, after Back")
-        r.step("A visitor's sign-in page leads back to the list (All sessions); the club's name at the top opens the public site's home page in the same tab, "
-               "and Back returns to the app", b, name_leads_out, full=True)
+            b.wait(LIST_JS % "Sessions", 30, "the app's list again, after Back")
+            # The club's name is as it was: from another page of the app it leads to the app's first page.
+            b.get(APP_ON + "#/sign-in")
+            b.wait("return document.querySelector('#app h1')?.textContent.trim() === 'Sign in'", 30, "the sign-in page")
+            r.check(not b.exists("#app [data-sign-in-list]"), "the sign-in page has a line back to the list, which the club's name makes needless")
+            b.click("#app-header .app-brand")
+            b.wait("return location.hash === '#/' && document.querySelector('#app h1')?.textContent.trim() === 'Sessions'", 20, "the app's first page, after the club's name")
+            r.note("the club's name, tapped on the sign-in page, opens the app's first page (" + b.js("return location.pathname + location.hash") + "), as before")
+        r.step("The top row has a link to the main site, the club's crest, beside the language switch: it opens the main site's home page in the same tab, "
+               "and Back returns to the app. The club's name still leads to the app's first page", b, link_leads_out, full=True)
 
         z = c.phone("visitor zh")
 
-        def name_leads_out_in_chinese():
-            z.get(APP_ON + "?lang=zh#/sign-in")
-            z.wait("return document.querySelector('#app h1')?.textContent.trim() === '登录'"
-                   " && document.querySelector('#app-header .app-brand')?.getAttribute('title') === 'CalBlue 网站首页'", 30, "the sign-in page in Chinese")
-            brand, back = z.js(BRAND_JS), z.js(BACK_JS)
-            r.note(f"in Chinese the top row begins with “{brand[0]}” (“{brand[3]}”), and the page with {back}")
-            r.check(brand[:2] == ["CALBLUE 成员", "../"] and back == ["全部活动", "#/sessions"], "the club's name and the way back should be in Chinese: " + str(brand) + " " + str(back))
+        def link_in_chinese():
+            z.get(APP_ON + "?lang=zh")
+            z.wait(LIST_JS % "活动" + " && document.querySelector('.app-site-link')?.textContent.trim() === '主网站'", 30, "the list of sessions in Chinese")
+            settle(z)
+            top_row(r, z, "the same phone in Chinese", words=True, zh=True)
             z.js("window.scrollTo({ top: 0, behavior: 'instant' })")
             scroll_settled(z)
-            z.shot(r.out / "brand-sign-in-zh.png")
-            z.click("#app-header .app-brand")
+            z.shot(r.out / "site-link-visitor-zh.png")
+            z.click("#app-header .app-site-link")
             z.wait(ON_SITE_JS + " && document.documentElement.dataset.lang === 'zh'", 30, "the public site's home page, in Chinese")
             settle(z)
-            there = z.js("return [location.href, document.documentElement.lang, document.querySelector('.site-header .brand').getAttribute('aria-label') || '']")
+            there = z.js("return [location.href, document.documentElement.lang]")
             pill = z.js(PILL_JS)
-            r.note(f"the club's name opens {there[0]} in Chinese (page language {there[1]}; its own crest is labelled “{there[2]}”); its top bar offers {pill}")
+            r.note(f"tapped, it opens {there[0]} in Chinese (page language {there[1]}); its top bar offers {pill}")
             r.check(there[0] == site_on and there[1].startswith("zh"), "the public site should open in the language the app was read in: " + str(there))
-            z.shot(r.out / "brand-site-zh.png")
-            # The site's own Sign in leads back into the app, still in Chinese. (On a width without that button: Back.)
+            z.shot(r.out / "site-link-site-zh.png")
             if pill:
                 r.check(pill[1] == "app/#/sign-in", "the site's Sign in should lead back into the app: " + str(pill))
                 z.click(".signin-bar")
             else:
                 z.js("history.back()")
-            z.wait("return location.pathname === '/app/' && document.querySelector('#app h1')?.textContent.trim() === '登录'", 30, "the app's sign-in page again, in Chinese")
-        r.step("In Chinese: the same, and the public site opens in Chinese; its Sign in leads back into the app", z, name_leads_out_in_chinese, full=True)
+            z.wait("return location.pathname === '/app/' && ['登录', '活动'].includes(document.querySelector('#app h1')?.textContent.trim())", 30, "the app again, in Chinese")
+        r.step("In Chinese the link reads 主网站 beside the crest, and the main site opens in Chinese; its Sign in leads back into the app", z, link_in_chinese, full=True)
+
+        def other_widths():
+            for width in (320, 360, 375, 412):
+                s = c.screen(f"app at {width} px", width, 740)
+                for zh in (False, True):
+                    s.get(APP_ON + ("?lang=zh" if zh else "?lang=en"))
+                    s.wait(LIST_JS % ("活动" if zh else "Sessions")
+                           + " && document.querySelector('.app-site-link')?.textContent.trim() === '%s'" % ("主网站" if zh else "Main site"), 30,
+                           f"the list at {width} px" + (" in Chinese" if zh else ""))
+                    settle(s)
+                    top_row(r, s, f"{width} px" + (" in Chinese" if zh else ""), zh=zh)
+                    s.js("window.scrollTo({ top: 0, behavior: 'instant' })")
+                    scroll_settled(s)
+                    s.shot(r.out / f"site-link-{width}{'-zh' if zh else ''}.png")
+        r.step("On narrower and wider phones (320, 360, 375 and 412 px), in English and in Chinese: the row holds, with the crest whole and nothing past the edge",
+               None, other_widths)
 
 
 # What a Chinese reader is shown: text on the page that still reads as an English sentence.
