@@ -3399,8 +3399,12 @@ def weekly(c):
                 b.reload()
                 b.wait("return Boolean(document.querySelector('[data-pickup-list] .app-pickup-row'))", 30, "Manage sessions after a reload")
                 titles = b.js("return [...document.querySelectorAll('.app-pickup-row h3')].map((x) => x.textContent.trim())")
+                listed = b.js("return [...document.querySelectorAll('.app-pickup-row[data-pickup-row]')].map((x) => x.getAttribute('data-pickup-row'))")
                 r.note("Manage sessions after a reload: " + " / ".join(titles))
-                r.check("Tuesday training" not in titles, "the deleted training is back on Manage sessions after a reload")
+                # By its id, not by its title. Late in the evening the app suggests next week's training (a weekly
+                # session is suggested from eight days before it starts), and the Organiser journey creates what is
+                # suggested: a draft of the same title, which is not the training that was deleted.
+                r.check(training not in listed and len(listed) == len(titles), "the deleted training is back on Manage sessions after a reload")
                 b.get(APP + f"#/sessions/{training}")
                 said = b.wait("const e = document.querySelector('.app-sessions [data-sessions-error]:not([hidden])'); return e ? e.textContent.trim() : ''", 20,
                               "the page to say that the session is not there")
