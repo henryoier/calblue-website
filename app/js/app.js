@@ -237,7 +237,8 @@ export function createApp({ root = document, session = defaultSession, loadClien
       accountLists: accountLists === true, teamWaiting: teamWaiting === true,
       createProfile: gated ? null : createProfile, league, profile, ...options });
   }
-  const renderSessions = (_params, _query, context) => sessionScreen(sessionsView, {}, context);
+  // The list tells the people who run sessions how many wait to be finished only where there is a page to finish them on.
+  const renderSessions = (_params, _query, context) => sessionScreen(sessionsView, { finishing: finishEnabled }, context);
   // A session's page has a Share button: the text for a chat and the address that opens the session.
   const renderSession = (params, _query, context) => sessionScreen(sessionDetailView,
     { session: params.session, share: typeof shareTools === "function" ? shareTools() : null }, context);

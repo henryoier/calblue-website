@@ -267,6 +267,11 @@ the switch is off:
 - A session's roster (`#/sessions/<id>/check-in`) has **no Finish section**, reads no preview of
   charges, and links back to Manage sessions.
 - `#/sessions/run`, the page of sessions to finish, answers "Page not found".
+- **The list of sessions does not say how many sessions wait to be finished**, and does not ask
+  the database (`finishing` in `sessionsView`, `views/sessions.js`). Until 2026-12-14 it did:
+  an admin or a captain read "1 session is waiting to be finished" above the list from the
+  first kick-off on, for good, since no session is finished any more, and the line led to the
+  page above, which is not there. (The owner's report of that day.)
 - **Attendance** does not speak of finishing: a session that has kicked off has been played
   (`sessionReportState(session, false)` is "Played" or "Not started").
 - Nothing else changes. The list is still locked at kick-off, and everyone on it still counts as
