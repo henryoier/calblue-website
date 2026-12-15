@@ -5947,6 +5947,18 @@ def phone_header(c, b, address, pill, ready=None):
     return seen
 
 
+def invented_game_day():
+    """The day of the invented game that the form of a new album offers, read from this copy of the site, where the
+    site's preparation wrote it as "five days ago". Worked out again here it is another day when a run crosses
+    midnight in California between the two: the form then offers the game under the day before, and is right."""
+    try:
+        with urllib.request.urlopen(SITE + "data/swpl.json", timeout=20) as answer:
+            held = json.loads(answer.read().decode("utf-8"))
+        return datetime.date.fromisoformat(next(game["date"] for game in held.get("results", []) if game.get("id") == "e2e-invented-united"))
+    except Exception:  # noqa: BLE001 - a copy without the game: the day it would have, which the step then reports as missing
+        return datetime.date.today() - datetime.timedelta(days=5)
+
+
 def b_has(browser, css):
     return bool(browser.exists(css))
 
@@ -6384,7 +6396,7 @@ def tutorial_journey(c):
     if not (FEATURES["uploads"] and FEATURES["removal"] and FEATURES["public_albums"] and STORE["port"]):
         r.step("The tutorial's pictures: NOT TAKEN, this tree or this run lacks what they show", None, lambda: r.note("uploads, removal, the public gallery or a store is missing"))
         return
-    day = datetime.date.today() - datetime.timedelta(days=5)
+    day = invented_game_day()
     title = "CalBlue vs Invented United"
     slug = f"{day}-calblue-vs-invented-united"
     own = "[data-albums-own] [data-album]"
@@ -6745,7 +6757,7 @@ def photographers_journey(c):
     r.step("The member opens Photos again: a photographer at once; Refresh my access puts Photos into the menu", m, holder, full=True)
 
     if FEATURES["albums"]:
-        day = datetime.date.today() - datetime.timedelta(days=5)
+        day = invented_game_day()
         slug = f"{day}-saturday-game-invented-united"
         own = "[data-albums-own] [data-album]"
         key = c.facts["key"]
