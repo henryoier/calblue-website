@@ -107,6 +107,7 @@ FEATURES = {
     "share_picture": _has("app/views/session-poster.js"),                                      # Share makes a picture with a code to scan
     "identity_details": _has("supabase/migrations/0010_player_details.sql"),                   # an identity has its own picture, a Chinese name and contact
     "presets": _has("app/views/presets.js"),                                     # presets on Manage sessions
+    "preset_edit": _has("app/views/presets.js", 'data-presets="edit"'),          # a preset is changed where it stands (migration 0026)
     "link_button": _has("app/js/auth.js", "token_hash"),                         # the email's link opens a page with one button, in any browser
     "typed_search": _has("app/views/typed-search.js"),                           # the search fields search while the person types
     "cn_search": _has("app/js/sessions.js", "SESSION_ONE_IS_ENOUGH"),            # Admins and the roster look in the Chinese name too, from one character
@@ -5611,6 +5612,110 @@ def presets_journey(c):
         r.check(made == f"draft|pickup|2|{holder['before'] + 1}", "one new draft with two teams was expected")
     r.step("Saving it makes one more draft, like any other", b, save_draft, full=True)
 
+    if FEATURES["preset_edit"]:
+        form = "[data-pickup-form] "
+        form_js = ("const f = document.querySelector('[data-pickup-form]');"
+                   " const v = (n) => f.elements.namedItem(n)?.value ?? null;"
+                   " return { heading: document.querySelector('[data-pickup-editor] h2').textContent.trim(),"
+                   " name: v('preset_name'), type: v('game_type'), title: v('title'), start: v('start_time'), gather: v('gather_time'),"
+                   " kit: v('kit_color'), capacity: v('capacity'),"
+                   " fee: Boolean(f.elements.namedItem('fee_override')), opponent: Boolean(f.elements.namedItem('opponent')),"
+                   " address: Boolean(f.elements.namedItem('address')),"
+                   " button: f.querySelector('button[type=\"submit\"]').textContent.trim(),"
+                   " teams: [...f.querySelectorAll('[data-team-name]')].map((n, at) => n.value + ' ' + f.querySelectorAll('[data-team-capacity]')[at].value) }")
+        # id | name | weekday | clock | limit | kit | teams | notes
+        stored_sql = ("select p.id || '|' || p.name || '|' || p.weekday || '|' || to_char(p.start_clock, 'HH24:MI') || '|' || coalesce(p.capacity::text, '')"
+                      " || '|' || coalesce(p.kit_color, '') || '|' || coalesce((select string_agg((listed.team ->> 'name') || ' ' || (listed.team ->> 'capacity'), ','"
+                      " order by listed.place) from jsonb_array_elements(p.teams) with ordinality as listed(team, place)), '')"
+                      " || '|' || coalesce(p.notes, '') from public.session_presets p")
+        to_top = "document.querySelector(arguments[0]).scrollIntoView({ block: 'start', behavior: 'instant' })"
+
+        def open_edit():
+            holder["stored"] = c.sql(stored_sql).split("|", 7)
+            holder["games"] = c.sql("select count(*) from public.games")
+            open_presets(b)
+            buttons = b.js(PRESET_ROWS_JS)[0]["buttons"]
+            r.note("each preset has: " + " / ".join(buttons))
+            r.check(buttons == ["New draft from this preset", "Edit preset", "Delete preset"], "a preset should have Edit preset between its two other buttons")
+            b.js(to_top, "[data-pickup-presets]")
+            scroll_settled(b)
+            b.shot(r.out / "preset-edit-button.png")
+            b.click(f'[data-presets="edit"][data-preset-id="{holder["preset"]}"]')
+            b.find("[data-pickup-preset-edit-note]")
+            seen = b.js(form_js)
+            r.note("the form: " + json.dumps(seen, ensure_ascii=False))
+            r.note("it says: " + re.sub(r"\s+", " ", (b.text("[data-pickup-editor] h2 + p") or "") + " " + (b.text("[data-pickup-preset-edit-note]") or "")))
+            was = holder["stored"]
+            day = datetime.date.fromisoformat(seen["start"][:10])
+            r.check(seen["heading"] == "Edit preset" and seen["button"] == "Save preset", "the form should be headed Edit preset, with a Save preset button")
+            r.check(seen["name"] == was[1], f"the form should start with the preset's name ({was[1]}), not {seen['name']}")
+            r.check(seen["start"][11:16] == was[3] and str(day.isoweekday()) == was[2],
+                    f"the form's kick-off is {seen['start']}; the preset is for weekday {was[2]} at {was[3]}")
+            r.check(",".join(seen["teams"]) == was[6] and seen["capacity"] == was[4] and seen["kit"] == was[5],
+                    "the form does not carry the preset's teams, limit and kit")
+            r.check(not seen["fee"] and not seen["opponent"] and seen["address"], "the form should ask for no fee and no opponent, and for the address")
+            r.check(not b.exists("[data-pickup-preset-note]"), "the form says it is a draft from a preset")
+            b.js(to_top, "[data-pickup-editor]")
+            scroll_settled(b)
+            b.shot(r.out / "preset-edit-form.png")
+        r.step("“Edit preset” opens the form with the preset's name and its details on its next day; no fee and no opponent are asked for", b, open_edit, full=True)
+
+        def change_preset():
+            was = holder["stored"]
+            b.type(form + '[name="preset_name"]', "Friday pickup")
+            # Every time that is set moves one day on: the preset is then for the next weekday, at the same clock times.
+            moved = b.js("const f = document.querySelector('[data-pickup-form]'); const out = [];"
+                         " for (const name of ['gather_time', 'start_time', 'end_time', 'registration_opens_at', 'registration_closes_at']) {"
+                         "   const input = f.elements.namedItem(name); if (!input.value) continue;"
+                         "   const [d, t] = input.value.split('T'); const [y, m, day] = d.split('-').map(Number);"
+                         "   out.push([name, new Date(Date.UTC(y, m - 1, day + 1)).toISOString().slice(0, 10) + 'T' + t]); }"
+                         " return out;")
+            for name, value in moved:
+                b.set_value(form + f'[name="{name}"]', value)
+            b.set_value(b.js("const all = document.querySelectorAll('[data-pickup-form] [data-team-capacity]'); return all[all.length - 1]"), "4")
+            b.set_value(form + '[name="kit_color"]', "Blue or yellow")
+            r.note("moved one day on: " + ", ".join(f"{name} to {value}" for name, value in moved) + "; the last team's limit to 4; the kit to Blue or yellow")
+            b.click(form + 'button[type="submit"]')
+            preset_wait(c, b, 'Preset "Friday pickup" saved.')
+            now = c.sql(stored_sql).split("|", 7)
+            listed = b.js(PRESET_ROWS_JS)
+            r.note("in the database: " + " | ".join(now[1:7]) + f" | the same preset as before: {now[0] == was[0]}")
+            r.note("the presets: " + json.dumps(listed, ensure_ascii=False))
+            teams = was[6].split(",")
+            teams[-1] = teams[-1].rsplit(" ", 1)[0] + " 4"
+            total = sum(int(team.rsplit(" ", 1)[1]) for team in teams)
+            r.check(now[0] == was[0], "the preset should keep its id: it was replaced, not changed")
+            r.check(now[1] == "Friday pickup" and now[2] == str(int(was[2]) % 7 + 1) and now[3] == was[3],
+                    f"the preset should be named Friday pickup, for the day after weekday {was[2]}, at {was[3]}: " + " | ".join(now[1:4]))
+            r.check(now[6] == ",".join(teams) and now[4] == str(total) and now[5] == "Blue or yellow",
+                    "the teams, their sum as the limit, and the kit were not saved as typed: " + " | ".join(now[4:7]))
+            r.check(c.sql("select count(*) from public.games") == holder["games"], "changing a preset made or removed a session")
+            r.check(not b.exists("[data-pickup-form]"), "the form is still open after the preset was saved")
+            r.check(len(listed) == 1 and listed[0]["id"] == was[0] and listed[0]["text"].startswith("Friday pickup Pickup Every "),
+                    "the list does not show the changed preset")
+            holder["name"] = "Friday pickup"
+            b.js(to_top, "[data-pickup-presets]")
+            scroll_settled(b)
+            b.shot(r.out / "preset-edit-saved.png")
+        r.step("Another name, the next weekday, one more place in a team and another kit: saving changes the preset where it stands, and makes no session",
+               b, change_preset, full=True)
+
+        def changed_elsewhere():
+            open_presets(b)
+            b.click(f'[data-presets="edit"][data-preset-id="{holder["preset"]}"]')
+            b.find("[data-pickup-preset-edit-note]")
+            # Another admin changes the preset while this form is open. (In SQL here: the table keeps when a preset was last changed.)
+            c.sql("update public.session_presets set notes = 'Changed elsewhere'")
+            b.set_value(form + '[name="kit_color"]', "Red")
+            b.click(form + 'button[type="submit"]')
+            preset_wait(c, b, "That preset was changed by someone else meanwhile.")
+            kept = c.sql("select name || '|' || coalesce(kit_color, '') || '|' || coalesce(notes, '') from public.session_presets")
+            r.note("in the database: " + kept)
+            r.check(kept == "Friday pickup|Blue or yellow|Changed elsewhere", "a preset that someone else changed meanwhile was overwritten")
+            r.check(not b.exists("[data-pickup-form]"), "the form should be closed once the preset on show is no longer the one there is")
+        r.step("A preset that someone else changed while the form was open is not overwritten: the form closes and the list is read again",
+               b, changed_elsewhere, full=True)
+
     def in_chinese():
         b.get(APP + "?preview=sessions&lang=zh#/manage/pickup")
         b.wait("return document.querySelector('#presets-title')?.textContent.trim() === '预设'", 30, "the presets block in Chinese")
@@ -5619,7 +5724,27 @@ def presets_journey(c):
         block = re.sub(r"\s+", " ", b.text("[data-pickup-presets]") or "")
         r.note("the block in Chinese: " + block)
         r.check("用这个预设新建草稿" in block and "删除预设" in block and "分队：" in block and "每周" in block, "the presets block is not in Chinese")
-        r.check("thursday PICKUP" in block and "Black" in block, "the names that were typed should stay as written")
+        r.check(holder.get("name", "thursday PICKUP") in block and "Black" in block, "the names that were typed should stay as written")
+        if FEATURES["preset_edit"]:
+            r.check("修改预设" in block, "the Edit preset button is not in Chinese")
+            b.click(f'[data-presets="edit"][data-preset-id="{holder["preset"]}"]')
+            b.wait("return document.querySelector('[data-pickup-editor] h2')?.textContent.trim() === '修改预设'", 20, "the form's heading in Chinese")
+            said = b.js("const f = document.querySelector('[data-pickup-form]'); return [document.querySelector('[data-pickup-editor] h2 + p').textContent.trim(),"
+                        " document.querySelector('[data-pickup-preset-edit-note]').textContent.trim(),"
+                        " document.querySelector('label[for=\"pickup-preset_name\"]').textContent.trim(), f.querySelector('button[type=\"submit\"]').textContent.trim(),"
+                        " f.elements.namedItem('preset_name').value]")
+            r.note("the form in Chinese: " + " · ".join(said))
+            r.check(said[2] == "预设名称" and said[3] == "保存预设" and said[0].startswith("保存后预设就改了") and said[1].startswith("预设只保存星期几和时间"),
+                    "the form that changes a preset is not in Chinese")
+            r.check(said[4] == holder.get("name", "thursday PICKUP"), "the preset's name should stay as it was typed")
+            b.js("document.querySelector('[data-pickup-editor]').scrollIntoView({ block: 'start', behavior: 'instant' })")
+            scroll_settled(b)
+            b.shot(r.out / "preset-edit-zh.png")
+            b.click('[data-pickup-form] [data-pickup-action="discard"]')
+            closed = b.wait("const s = document.querySelector('[data-pickup-status]'); return document.querySelector('[data-pickup-form]') ? '' : (s?.textContent.trim() || '')",
+                            15, "the form to close")
+            r.note("closed without saving, the page says: " + closed)
+            r.check(closed == "已关闭，预设没有改动。", "closing the form should say that the preset was not changed")
     r.step("The presets in Chinese; what was typed stays as written", b, in_chinese, full=True)
 
     def member_sees_none():
@@ -5640,14 +5765,14 @@ def presets_journey(c):
         asked = b.wait("return document.querySelector('[data-presets-ask]')?.textContent.trim() || ''", 15, "the question before deleting")
         buttons = b.js(PRESET_ROWS_JS)[0]["buttons"]
         r.note("the block asks: " + asked + " · buttons: " + " / ".join(buttons))
-        r.check(asked == "Delete this preset?" and buttons == ["New draft from this preset", "Yes, delete", "Keep"],
+        r.check(asked == "Delete this preset?" and buttons == ["New draft from this preset"] + (["Edit preset"] if FEATURES["preset_edit"] else []) + ["Yes, delete", "Keep"],
                 "deleting should ask first, with Yes, delete and Keep")
         r.check(c.sql("select count(*) from public.session_presets") == "1", "asking must not delete anything")
     r.step("“Delete preset” asks first", b, delete, full=True)
 
     def confirm_delete():
         b.click('[data-presets="confirm"]')
-        preset_wait(c, b, 'Preset "thursday PICKUP" deleted.')
+        preset_wait(c, b, f'Preset "{holder.get("name", "thursday PICKUP")}" deleted.')
         left = c.sql("select (select count(*) from public.session_presets) || '|' || (select count(*) from public.games where title = 'Thursday pickup, from the preset')")
         r.note("in the database: presets and the draft made from one: " + left)
         r.check(left == "0|1", "deleting the preset should leave no preset, and leave the draft that was made from it")
