@@ -334,6 +334,38 @@ testAsync("[sessions app] as shipped, sessions are not finished one by one: no p
     await toFinish.app.start(); await sessionTestSettle();
     t.equal(toFinish.main.querySelector("h1").textContent, "Page not found");
   } finally { toFinish.dispose(); }
+  // The list of sessions, for an admin, with a session the database would list as waiting to be finished: the list does
+  // not say so, has no link to the page that is not there, and does not ask the database. (The owner's report of
+  // 2026-12-14: "1 session is waiting to be finished" stood on the list and could not be opened.)
+  const listServices = [];
+  const listFactory = () => {
+    const service = sessionTestService();
+    service.dueCalls = 0;
+    service.toFinish = async () => { service.dueCalls += 1; return { sessions: [{}] }; };
+    listServices.push(service);
+    return service;
+  };
+  for (const hash of ["#/", "#/sessions"]) {
+    const listed = sessionAppFixture({ ...shipped, hash, factory: listFactory });
+    try {
+      await listed.app.start(); await sessionTestSettle(); await sessionTestSettle();
+      t.equal(listed.main.querySelector("h1").textContent, "Sessions", hash);
+      t.equal(listed.main.querySelectorAll("[data-session-row]").length, 1, hash);
+      t.equal(listed.main.querySelector("[data-sessions-due]").textContent, "", hash);
+      t.equal(listed.main.querySelector('a[href="#/sessions/run"]'), null, hash);
+      t.equal(listed.main.textContent.includes("waiting to be finished"), false, hash);
+    } finally { listed.dispose(); }
+  }
+  t.equal(listServices.length, 2);
+  t.equal(listServices.reduce((sum, service) => sum + service.dueCalls, 0), 0, "the database is not asked which sessions wait");
+  // Switched on, the list says it, and the line leads to the page, which is there.
+  const dueOn = sessionAppFixture({ session: admin(), sessionFinish: true, hash: "#/sessions", factory: listFactory });
+  try {
+    await dueOn.app.start(); await sessionTestSettle(); await sessionTestSettle();
+    const link = dueOn.main.querySelector("[data-sessions-due] a");
+    t.equal(`${link?.textContent} ${link?.getAttribute("href")}`, "1 session is waiting to be finished #/sessions/run");
+    t.equal(listServices[2].dueCalls, 1);
+  } finally { dueOn.dispose(); }
   const services = [];
   const page = sessionAppFixture({ ...shipped, hash: roster,
     factory: () => { const service = sessionRunTestService({ admin: true }); services.push(service); return service; },

@@ -625,10 +625,10 @@ testAsync("[run list] sessions past kick-off are listed with their counts and a 
   });
 });
 
-testAsync("[sessions list] people who run sessions are told how many wait to be finished", async (t) => {
-  const mount = async (service, check) => {
+testAsync("[sessions list] where sessions are finished one by one, people who run sessions are told how many wait to be finished", async (t) => {
+  const mount = async (service, check, options = { finishing: true }) => {
     const main = document.createElement("main"); document.body.append(main);
-    const cleanup = sessionsView(main, { service });
+    const cleanup = sessionsView(main, { service, ...options });
     try { await sessionTestSettle(); check(main); } finally { cleanup(); main.remove(); }
   };
   const due = (count) => {
@@ -656,6 +656,17 @@ testAsync("[sessions list] people who run sessions are told how many wait to be 
   signedOut.dueCalls = 0;
   signedOut.toFinish = async () => { signedOut.dueCalls += 1; return { sessions: [] }; };
   await mount(signedOut, () => t.equal(signedOut.dueCalls, 0, "signed-out visitors are not asked"));
+  // Where sessions are not finished one by one, which is how the app ships: no line, whatever the database
+  // would answer, and the database is not asked. The page the line leads to is not there then.
+  for (const options of [{}, { finishing: false }, { finishing: "yes" }, { finishing: 1 }]) {
+    const waiting = due(1);
+    await mount(waiting, (main) => {
+      t.equal(main.querySelector("[data-sessions-due]").textContent, "", JSON.stringify(options));
+      t.equal(main.querySelector('a[href="#/sessions/run"]'), null, JSON.stringify(options));
+      t.equal(waiting.dueCalls, 0, `${JSON.stringify(options)}: nothing is asked`);
+      t.equal(main.querySelectorAll("[data-session-row]").length, 1, "the list is as it was");
+    }, options);
+  }
 });
 
 testAsync("[session page] the people who run a session get a link to its check-in", async (t) => {

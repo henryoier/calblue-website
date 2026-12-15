@@ -173,7 +173,7 @@ async function change(service, button, players, reload, view, controllers, sessi
 // `accountLists`: the club's own lists are for registered players (app/config.js). A name this
 // phone remembers is then offered a sign-up only where another club has a team.
 export function sessionsView(mainEl, { service, context = {}, signInHref = "#/sign-in", createProfile = null, profile = null,
-  accountLists = false, teamWaiting = false } = {}) {
+  accountLists = false, teamWaiting = false, finishing = false } = {}) {
   mount(mainEl, html`
     <section class="app-sessions" aria-labelledby="sessions-title">
       <header class="app-sessions-head">
@@ -257,9 +257,13 @@ export function sessionsView(mainEl, { service, context = {}, signInHref = "#/si
 
   // For the people who run sessions: how many are waiting to be finished. Everyone else gets
   // an empty answer from the database, and a failure here never hides the list.
+  // Only where sessions are finished one by one (`finishing`; SESSION_FINISH_ENABLED in
+  // app/config.js). Where they are not, no session is ever finished: the line would stand on
+  // the list for good, and lead to a page that is not there. (The owner's report of 2026-12-14:
+  // "1 session is waiting to be finished", which could not be opened.) Nothing is asked then.
   async function loadDue(ticket, signal) {
     mount(due, null);
-    if (typeof service.toFinish !== "function") return;
+    if (finishing !== true || typeof service.toFinish !== "function") return;
     try {
       const waiting = (await service.toFinish({ signal })).sessions.length;
       if (ticket !== generation || !view.current() || waiting === 0) return;
