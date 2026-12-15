@@ -1,5 +1,6 @@
 // Manage sessions: the presets. What an admin types again every week is kept under a name; a new
-// draft starts from it with only the date left to check. All wording here is new copy.
+// draft starts from it with only the date left to check. A preset is changed in the form of
+// Manage sessions (views/pickup.js): this block opens it. All wording here is new copy.
 import { html, mount, raw } from "../js/dom.js";
 import { PRESET_LIMITS, presetClockText, presetDraft, presetName, presetWeekday } from "../js/presets.js";
 
@@ -15,13 +16,17 @@ const PROBLEMS = {
 
 /**
  * Draws into `root`. `presets` is the preset service (js/presets.js). `onStart(draft, preset)`
- * opens a new draft with the details `draft` holds. Returns
- * { saveFrom(session), lock(on), dispose() }: `saveFrom` asks for a name to keep a session of the
- * list under; `lock` switches the buttons that start a draft off while something else is open.
+ * opens a new draft with the details `draft` holds. `onEdit(draft, preset)` opens the form that
+ * changes `preset`, filled with the same details; each preset has "Edit preset" where the
+ * service can change one and `onEdit` is given. Returns
+ * { saveFrom(session), lock(on), refresh(note, failed), dispose() }: `saveFrom` asks for a name to
+ * keep a session of the list under; `lock` switches the buttons that open the form off while
+ * something else is open; `refresh` reads the list again and says `note` under it.
  */
-export function presetsBlock(root, { presets, onStart, isCurrent = () => true, now = () => Date.now() } = {}) {
+export function presetsBlock(root, { presets, onStart, onEdit = null, isCurrent = () => true, now = () => Date.now() } = {}) {
   const available = ["list", "saveFrom", "remove"].every((name) => typeof presets?.[name] === "function");
-  if (!available) { mount(root, html``); return { saveFrom() {}, lock() {}, dispose() {} }; }
+  if (!available) { mount(root, html``); return { saveFrom() {}, lock() {}, refresh() {}, dispose() {} }; }
+  const canEdit = typeof presets.update === "function" && typeof onEdit === "function";
   let state = "loading";   // loading | failed | denied | ready
   let list = [];
   let asking = null;       // the preset the admin is about to delete
@@ -53,6 +58,7 @@ export function presetsBlock(root, { presets, onStart, isCurrent = () => true, n
         <span class="app-muted">${teamsLine(preset)}</span></div>
       <div class="app-pickup-actions">
         <button type="button" class="app-button" data-presets="start" data-preset-id="${preset.id}">New draft from this preset</button>
+        ${canEdit ? html`<button type="button" class="app-button" data-presets="edit" data-preset-id="${preset.id}">Edit preset</button>` : null}
         ${asking === preset.id
           ? html`<span data-presets-ask>Delete this preset?</span>
             <button type="button" class="app-button" data-presets="confirm" data-preset-id="${preset.id}">Yes, delete</button>
@@ -92,7 +98,7 @@ export function presetsBlock(root, { presets, onStart, isCurrent = () => true, n
 
   function controls() {
     for (const button of root.querySelectorAll("button")) {
-      button.disabled = busy || (locked && button.dataset.presets === "start");
+      button.disabled = busy || (locked && ["start", "edit"].includes(button.dataset.presets));
     }
     const input = root.querySelector("#preset-name");
     if (input) input.readOnly = busy;
@@ -181,6 +187,16 @@ export function presetsBlock(root, { presets, onStart, isCurrent = () => true, n
     onStart(draft, preset);
   }
 
+  /** Opens the form that changes a preset. The form works with dates: it shows the preset's times on its next day, as a draft's are. */
+  function edit(id) {
+    const preset = list.find((item) => item.id === id);
+    if (!preset || busy || locked || !canEdit || !current()) return;
+    const draft = presetDraft(preset, now());
+    if (!draft) { say("No date could be worked out for this preset, so it cannot be opened here. Delete it, and save it again from a session.", true); return; }
+    asking = null; saving = null; message = ""; problem = false; draw();
+    onEdit(draft, preset);
+  }
+
   function click(event) {
     // Opening or closing the block is remembered while the page is on show: drawing it again
     // (after a save, say) leaves it as the admin left it.
@@ -194,6 +210,7 @@ export function presetsBlock(root, { presets, onStart, isCurrent = () => true, n
     const action = button.dataset.presets;
     if (action === "reload") void load();
     else if (action === "start") start(button.dataset.presetId);
+    else if (action === "edit") edit(button.dataset.presetId);
     else if (action === "ask") { asking = button.dataset.presetId; message = ""; problem = false; draw(); root.querySelector('[data-presets="keep"]')?.focus(); }
     else if (action === "keep") { asking = null; draw(); }
     else if (action === "confirm" && button.dataset.presetId === asking) void remove(asking);
@@ -223,6 +240,12 @@ export function presetsBlock(root, { presets, onStart, isCurrent = () => true, n
       return true;
     },
     lock(on) { locked = on === true; controls(); },
+    /** Reads the list again and says `note` under it: after the form changed a preset, or could not. */
+    refresh(note = "", failed = false) {
+      if (!current()) return;
+      saving = null;
+      void load(note, failed === true);
+    },
     dispose() {
       disposed = true;
       generation += 1;

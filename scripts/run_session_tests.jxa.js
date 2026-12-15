@@ -83,7 +83,7 @@ function run(argv) {
   evaluate(source("app/tests/pickup.sessions.data.test.js"));
   evaluate(`
     var pickup = { createPickupService, validatePickupDetails, pickupLocalInput, pickupLocalToInstant, PICKUP_LIMITS,
-      PICKUP_SESSION_TYPES, PICKUP_TEAM_LIMITS, pickupShiftLocal, pickupTeams };
+      PICKUP_SESSION_TYPES, PICKUP_TEAM_LIMITS, pickupShiftLocal, pickupTeams, pickupPresetDetails };
     pickupLogicTests(pickup, { test, assert, equal });
     pickupDataTests(pickup, { testAsync });
     pickupSessionDataTests(pickup, { testAsync });

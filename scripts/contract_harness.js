@@ -338,6 +338,43 @@ const { open, played, cancelled, sam, pat, lee, guest, from, to, teams, black, w
     "the list holds the one preset": (list) => list.length === 1 && list[0].name === "Thursday pickup"
       && list[0].id === SAMPLES["preset.save"].id,
   });
+  // Changing a preset where it stands (migration 0026). What the app makes of the form's details is, key for key, what
+  // the database was sent; the database took it, and its answer is the same preset as the app reads one.
+  await accepted("preset.update", async (data) => {
+    const listed = presetClean(SAMPLES["preset.save"]);   // the preset as the list showed it
+    const pickups = createPickupService({ sessions: true, client: answering({ pickup_game_options: SAMPLES.options }) });
+    const options = await pickups.options();
+    const details = pickupPresetDetails(FACTS.preset_form.details, { type: FACTS.preset_form.type, teams: FACTS.preset_form.teams, options });
+    let sent = null;
+    const answers = answering({ update_session_preset: data });
+    const client = { from: answers.from, rpc(name, parameters) { sent = parameters; return answers.rpc(name, parameters); } };
+    const saved = await createPresetService({ client }).update(listed, "Friday game", details);
+    return { listed, sent, saved };
+  }, {
+    "what the app sends is what the database was sent": ({ listed, sent }) => sent.p_preset === listed.id
+      && sent.p_expected_updated_at === listed.updated_at && sent.p_name === "Friday game"
+      && canonical(sent.p_details) === canonical(FACTS.preset_details),
+    "it is the same preset, under its new name": ({ listed, saved }) => saved.id === listed.id && saved.name === "Friday game"
+      && saved.title === "League game, Fridays" && saved.game_type === "friendly",
+    "it keeps the weekday and the clock of the kick-off it was sent, on Los Angeles's clock": ({ saved }) => {
+      const local = pickupLocalInput(FACTS.preset_details.start_time, "America/Los_Angeles");
+      const day = new Date(`${local.slice(0, 10)}T12:00:00Z`).getUTCDay();
+      return saved.start_clock === local.slice(11, 16) && saved.weekday === ((day + 6) % 7) + 1 && saved.timezone === "America/Los_Angeles";
+    },
+    "the other times are minutes from the kick-off": ({ saved }) => saved.gather_minutes === 30 && saved.duration_minutes === 100
+      && saved.closes_minutes === 60 && saved.opens_minutes === null,
+    "the teams, whose each is, and their sum as the limit": ({ saved }) => saved.capacity === 7
+      && saved.teams.map((team) => `${team.name}:${team.capacity}:${team.outside}`).join() === "Black:3:false,Visitors:4:true",
+    "the place, the kit and the address": ({ saved }) => saved.field_label === "Example Park, Field 3" && saved.kit_color === "Blue"
+      && saved.address === "2 Example Road, Example City" && saved.notes === null,
+    "the answer says when it was changed, so it can be changed again": ({ listed, saved }) => typeof saved.updated_at === "string"
+      && Date.parse(saved.updated_at) >= Date.parse(listed.updated_at),
+    "a draft made from it is at that clock, with those teams": ({ saved }) => {
+      const draft = presetDraft(saved, FACTS.now_ms);
+      return Boolean(draft) && pickupLocalInput(draft.start_time, "America/Los_Angeles").slice(11, 16) === saved.start_clock
+        && draft.teams.map((team) => `${team.id}:${team.name}:${team.outside}`).join() === "null:Black:false,null:Visitors:true";
+    },
+  });
   await accepted("preset.delete", (data) => presetsFor("delete_session_preset", data).remove(SAMPLES["preset.save"].id), {
     "the deleted preset is the one that was saved": (gone) => gone.id === SAMPLES["preset.save"].id,
   });

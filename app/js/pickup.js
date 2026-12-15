@@ -555,6 +555,28 @@ export function pickupTeams(teams) {
   return clean;
 }
 
+/**
+ * A session's details as the database takes them to change a preset (update_session_preset,
+ * migration 0026): what save() sends for a new draft, with the type and the teams, and without
+ * what a preset does not keep, a fee and an opponent. `details` are checked details, as
+ * validatePickupDetails answers them; `options` is what this account may use, as options()
+ * answered. Throws invalid_pickup with the fields that are wrong.
+ */
+export function pickupPresetDetails(details, { type, teams = [], options = null } = {}) {
+  const checked = pickupCheckDetails(details, { from: "save", options });
+  if (!PICKUP_SESSION_TYPES.includes(type)) checked.errors._form = "Choose pickup, training or game.";
+  const squads = pickupTeams(teams);
+  if (!squads) checked.errors.teams = "Give each team a name and a limit from 1 to 200. Names must differ.";
+  if (pickupHas(details || {}, "fee_override")) checked.errors.fee_override = "A preset keeps no fee.";
+  if (Object.keys(checked.errors).length) throw pickupError("invalid_pickup", checked.errors);
+  const data = { ...checked.data };
+  delete data.opponent;
+  // With teams, the limit is the sum of the team limits; the database sets the same.
+  if (squads.length) data.capacity = squads.reduce((sum, team) => sum + team.capacity, 0);
+  // A preset's teams are names, limits and whose each is: no team of a session, so no id.
+  return { ...data, game_type: type, teams: squads.map(({ name, capacity, outside }) => ({ name, capacity, outside })) };
+}
+
 /** The teams of a row as the database returned them; null when anything is off. */
 function pickupReadRowTeams(source) {
   if (!Array.isArray(source) || source.length > PICKUP_TEAM_LIMITS.teams) return null;

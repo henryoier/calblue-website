@@ -16,12 +16,13 @@ export function presetTestRow(number = 1, values = {}) {
   return presetClean({ id: id(number), name: "Thursday pickup", game_type: "pickup", team_id: TEAM, venue_id: null,
     title: "Thursday pickup", field_label: "Fair Oaks Park Field 2", timezone: "America/Los_Angeles", weekday: 4,
     start_clock: "19:05", gather_minutes: 20, duration_minutes: 95, opens_minutes: null, closes_minutes: 120, capacity: 22,
-    kit_color: "Black or white", notes: null, teams: [{ name: "Black", capacity: 11 }, { name: "White", capacity: 11 }], ...values });
+    kit_color: "Black or white", notes: null, teams: [{ name: "Black", capacity: 11 }, { name: "White", capacity: 11 }],
+    updated_at: "2026-12-03T05:00:00+00:00", ...values });
 }
 
 /** A double of the preset service: records each call; `fail` names a call and the code it ends with. */
 export function presetTestService({ presets = [presetTestRow()], fail = {}, gates = {} } = {}) {
-  const calls = { list: [], saveFrom: [], remove: [] };
+  const calls = { list: [], saveFrom: [], remove: [], update: [] };
   const state = { presets: [...presets] };
   const answer = async (name, value) => {
     if (gates[name]) await gates[name];
@@ -40,6 +41,16 @@ export function presetTestService({ presets = [presetTestRow()], fail = {}, gate
     remove: (preset) => { calls.remove.push([preset]); return answer("remove", () => {
       state.presets = state.presets.filter((item) => item.id !== preset);
       return { id: preset };
+    }); },
+    // Changes a preset where it stands: the name, and of the details what these tests look at.
+    update: (preset, name, details) => { calls.update.push([preset, name, details]); return answer("update", () => {
+      const current = state.presets.find((item) => item.id === preset.id);
+      if (!current) throw failing("missing");
+      if (state.presets.some((item) => item !== current && item.name.toLowerCase() === name.toLowerCase())) throw failing("exists");
+      const saved = presetClean({ ...current, name, title: details.title, game_type: details.game_type, kit_color: details.kit_color,
+        capacity: details.capacity, teams: details.teams, updated_at: "2026-12-14T06:00:00.123456+00:00" });
+      state.presets = state.presets.map((item) => (item === current ? saved : item));
+      return saved;
     }); } };
 }
 
@@ -301,6 +312,55 @@ testAsync("[presets view] a second press while saving sends nothing more, and a 
 
 // ---- The management screen with presets --------------------------------------------------------
 
+testAsync("[presets view] Edit preset is offered where a preset can be changed, and hands the preset over with its details on its next day", async (t) => {
+  const edited = [];
+  const onEdit = (draft, preset) => edited.push({ draft, preset });
+  await withBlock({ options: { onEdit } }, async (view) => {
+    t.equal([...view.rows()[0].querySelectorAll("button")].map((button) => button.textContent).join("|"),
+      "New draft from this preset|Edit preset|Delete preset");
+    view.button("edit", id(1)).click();
+    t.equal(edited.length, 1);
+    t.equal(view.started.length, 0, "no draft is started");
+    t.equal(`${edited[0].preset.id} ${edited[0].preset.name} ${edited[0].preset.updated_at}`, `${id(1)} Thursday pickup 2026-12-03T05:00:00+00:00`);
+    t.equal(`${edited[0].draft.day} ${edited[0].draft.start_time} ${edited[0].draft.gather_time}`, "2026-12-10 2026-12-11T03:05:00Z 2026-12-11T02:45:00Z");
+    t.equal(edited[0].draft.teams.map((team) => `${team.id}:${team.name}:${team.capacity}`).join(), "null:Black:11,null:White:11");
+    view.block.lock(true);
+    t.equal(view.button("edit", id(1)).disabled, true, "while something else is open no preset can be opened");
+    t.equal(view.button("ask", id(1)).disabled, false, "a preset can still be deleted");
+    view.button("edit", id(1)).click();
+    t.equal(edited.length, 1);
+    view.block.lock(false);
+    t.equal(view.button("edit", id(1)).disabled, false);
+    // After the form changed the preset, the list is read again, with what happened under it.
+    view.presets.state.presets = [presetTestRow(1, { name: "Friday pickup", weekday: 5 })];
+    view.block.refresh('Preset "Friday pickup" saved.');
+    await pickupTestSettle();
+    t.equal(view.presets.calls.list.length, 2);
+    t.equal(view.status().textContent, 'Preset "Friday pickup" saved.');
+    t.equal(view.status().getAttribute("role"), "status");
+    t.assert(view.rows()[0].textContent.includes("Every Friday"), view.rows()[0].textContent);
+    t.equal(view.root.querySelector("[data-presets-fold]").open, true, "the block is open when it has something to say");
+    view.block.refresh("That preset was deleted already. The list is reloaded.", true);
+    await pickupTestSettle();
+    t.equal(view.status().textContent, "That preset was deleted already. The list is reloaded.");
+    t.equal(view.status().getAttribute("role"), "alert");
+  });
+  // Without a form to open, or with a service that cannot change a preset, there is no such button.
+  await withBlock({}, async (view) => { t.equal(view.button("edit"), null); });
+  const before = presetTestService(); delete before.update;
+  await withBlock({ presets: before, options: { onEdit } }, async (view) => {
+    t.equal(view.button("edit"), null);
+    t.assert(Boolean(view.button("start", id(1))), "the rest is as it was");
+  });
+  // A preset whose time zone this browser does not know cannot be shown on a day.
+  await withBlock({ presets: presetTestService({ presets: [presetTestRow(1, { timezone: "Invented/Nowhere" })] }), options: { onEdit } }, async (view) => {
+    view.button("edit", id(1)).click();
+    t.equal(edited.length, 1);
+    t.equal(view.status().textContent, "No date could be worked out for this preset, so it cannot be opened here. Delete it, and save it again from a session.");
+    t.equal(view.status().getAttribute("role"), "alert");
+  });
+});
+
 async function withManage(setup, run) {
   const previousFocus = document.activeElement;
   const main = document.createElement("main"); main.className = "app-main"; document.body.append(main);
@@ -389,5 +449,174 @@ testAsync("[manage sessions] a preset whose team this account cannot use starts 
     view.preset("start", id(1)).click();
     t.equal(view.form(), null);
     t.equal(view.error().textContent, "This preset's team or venue is not available in the current options, so no draft can start from it. Save the preset again from a current session.");
+  });
+});
+
+// The weekday and the clock time of an instant in Los Angeles: "Friday 20:00".
+function presetTestLocal(instant) {
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", weekday: "long", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+    .formatToParts(new Date(instant));
+  const part = (type) => parts.find((item) => item.type === type)?.value;
+  return `${part("weekday")} ${part("hour")}:${part("minute")}`;
+}
+const presetTestNextDay = (day) => new Date(Date.parse(`${day}T12:00:00Z`) + 86400000).toISOString().slice(0, 10);
+
+testAsync("[manage sessions] Edit preset opens the form with the preset's name and details; saving changes the preset and makes no session", async (t) => {
+  const presets = presetTestService();
+  const saves = [];
+  const service = pickupTestService([typed(1, "pickup")], { save: async (details, request) => {
+    saves.push({ details, request });
+    return typed(900, request.type, details);
+  } });
+  await withManage({ service, sessions: true, presets }, async (view) => {
+    t.equal(view.preset("edit", id(1)).textContent, "Edit preset");
+    view.preset("edit", id(1)).click();
+    const editor = view.main.querySelector("[data-pickup-editor]");
+    t.equal(editor.hidden, false);
+    t.equal(editor.querySelector("h2").textContent, "Edit preset");
+    t.equal(editor.querySelector("h2 + p").textContent, "Saving changes the preset. Sessions and drafts made from it earlier stay as they are.");
+    t.equal(editor.querySelector("[data-pickup-preset-edit-note]").textContent,
+      "A preset keeps the weekday and the clock times, not the date. The times below are those of its next day: to move it to another weekday, pick a date on that weekday.");
+    t.equal(view.main.querySelector("[data-pickup-preset-note]"), null, "this is no draft from a preset");
+    // The preset's name stands first, under the legend; then the session's details, as a draft from the preset has them.
+    const name = view.field("preset_name");
+    t.equal(`${name.value} ${name.maxLength} ${view.main.querySelector('label[for="pickup-preset_name"]').textContent}`, "Thursday pickup 60 Preset name");
+    t.equal(view.form().querySelector("fieldset").children[1], view.main.querySelector("[data-pickup-preset-name]"));
+    t.equal(`${view.field("game_type").value} | ${view.field("title").value} | ${view.field("field_label").value} | ${view.field("kit_color").value}`,
+      "pickup | Thursday pickup | Fair Oaks Park Field 2 | Black or white");
+    const start = view.field("start_time").value;
+    t.assert(/^\d{4}-\d{2}-\d{2}T19:05$/.test(start), start);
+    t.equal(new Date(`${start.slice(0, 10)}T12:00:00Z`).getUTCDay(), 4, "its next Thursday");
+    t.equal([...view.main.querySelectorAll("[data-pickup-team]")].map((row) =>
+      `${row.dataset.teamId}:${row.querySelector("[data-team-name]").value}:${row.querySelector("[data-team-capacity]").value}`).join(), ":Black:11,:White:11");
+    // What a preset does not keep is not asked for: a fee and an opponent. The address is.
+    t.equal(view.field("fee_override"), null);
+    t.equal(view.field("opponent"), null);
+    t.assert(Boolean(view.field("address")), "the address");
+    t.equal(view.form().querySelector('button[type="submit"]').textContent, "Save preset");
+    t.equal(`${view.preset("edit", id(1)).disabled} ${view.preset("start", id(1)).disabled}`, "true true", "one thing at a time");
+    // Another name; Friday at 20:00 with its other times; nine places in the second team; another kit.
+    const friday = presetTestNextDay(start.slice(0, 10));
+    name.value = "  Friday pickup ";
+    view.field("start_time").value = `${friday}T20:00`;
+    view.field("gather_time").value = `${friday}T19:30`;
+    view.field("end_time").value = `${friday}T21:40`;
+    view.field("registration_closes_at").value = `${friday}T18:00`;
+    view.main.querySelectorAll("[data-team-capacity]")[1].value = "9";
+    view.field("kit_color").value = "Blue";
+    pickupTestSubmit(view.form());
+    await pickupTestSettle(); await pickupTestSettle();
+    t.equal(saves.length, 0, "no session is saved");
+    t.equal(presets.calls.update.length, 1);
+    const [preset, sentName, details] = presets.calls.update[0];
+    t.equal(`${preset.id} ${preset.updated_at} ${sentName}`, `${id(1)} 2026-12-03T05:00:00+00:00 Friday pickup`);
+    t.equal(`${details.game_type} | ${details.title} | ${details.kit_color} | ${details.capacity} | ${details.timezone}`, "pickup | Thursday pickup | Blue | 20 | America/Los_Angeles");
+    t.equal(JSON.stringify(details.teams), JSON.stringify([{ name: "Black", capacity: 11, outside: false }, { name: "White", capacity: 9, outside: false }]));
+    t.equal(`${presetTestLocal(details.start_time)} | ${presetTestLocal(details.gather_time)} | ${presetTestLocal(details.end_time)} | ${presetTestLocal(details.registration_closes_at)} | ${details.registration_opens_at}`,
+      "Friday 20:00 | Friday 19:30 | Friday 21:40 | Friday 18:00 | null");
+    t.equal(`${"fee_override" in details} ${"opponent" in details} ${"preset_name" in details} ${details.address}`, "false false false null");
+    // The form is closed, and the presets are read again with what happened under them.
+    t.equal(view.form(), null);
+    t.equal(editor.hidden, true);
+    t.equal(view.main.querySelector("[data-presets-status]").textContent, 'Preset "Friday pickup" saved.');
+    t.equal(view.main.querySelector("[data-presets-status]").getAttribute("role"), "status");
+    t.equal(presets.calls.list.length, 2);
+    t.assert(view.main.querySelector("[data-preset]").textContent.includes("Friday pickup"), view.main.querySelector("[data-preset]").textContent);
+    t.equal(`${view.preset("edit", id(1)).disabled} ${view.preset("start", id(1)).disabled}`, "false false");
+    t.equal(view.main.querySelectorAll("[data-pickup-row]").length, 1, "the list of sessions is as it was");
+  });
+});
+
+testAsync("[manage sessions] changing a preset: a name that is not one or is in use keeps the form open; Discard closes it and changes nothing", async (t) => {
+  const presets = presetTestService({ presets: [presetTestRow(1), presetTestRow(2, { name: "Tuesday training", game_type: "training" })] });
+  await withManage({ service: pickupTestService([]), sessions: true, presets }, async (view) => {
+    const nameError = () => view.main.querySelector('[data-pickup-field-error="preset_name"]');
+    view.preset("edit", id(1)).click();
+    view.field("preset_name").value = "   ";
+    pickupTestSubmit(view.form());
+    await pickupTestSettle();
+    t.equal(presets.calls.update.length, 0, "a name that is not one is not sent");
+    t.equal(view.error().textContent, "Check the preset's name before continuing.");
+    t.equal(`${nameError().textContent} ${nameError().hidden}`, "Give the preset a name of 1 to 60 characters. false");
+    t.equal(view.field("preset_name").getAttribute("aria-invalid"), "true");
+    // A name another preset has, whatever its capitals: sent, refused, and said under the name.
+    view.field("preset_name").value = "tuesday TRAINING";
+    pickupTestSubmit(view.form());
+    await pickupTestSettle(); await pickupTestSettle();
+    t.equal(presets.calls.update.length, 1);
+    t.equal(nameError().textContent, 'A preset named "tuesday TRAINING" exists. Choose another name.');
+    t.assert(Boolean(view.form()), "the form stays open");
+    t.equal(view.form().querySelector("fieldset").disabled, false);
+    t.equal(view.field("preset_name").value, "tuesday TRAINING", "what was typed is still there");
+    // A session's own checks hold here too: details without a title are not sent.
+    view.field("preset_name").value = "Thursday pickup";
+    view.field("title").value = "";
+    pickupTestSubmit(view.form());
+    await pickupTestSettle();
+    t.equal(presets.calls.update.length, 1);
+    t.equal(view.error().textContent, "Check the highlighted game details before continuing.");
+    view.button("discard").click();
+    t.equal(view.form(), null);
+    t.equal(view.main.querySelector("[data-pickup-status]").textContent, "Closed without changing the preset.");
+    t.equal(presets.state.presets[0].name, "Thursday pickup");
+    t.equal(view.preset("edit", id(1)).disabled, false);
+  });
+  // A preset whose team this account cannot use is not opened, and the screen says why.
+  await withManage({ service: pickupTestService([]), sessions: true, presets: presetTestService({ presets: [presetTestRow(1, { team_id: id(777) })] }) }, async (view) => {
+    view.preset("edit", id(1)).click();
+    t.equal(view.form(), null);
+    t.equal(view.error().textContent, "This preset's team or venue is not available in the current options, so it cannot be changed here. Delete it, and save it again from a current session.");
+  });
+});
+
+testAsync("[manage sessions] changing a preset: one that was changed or deleted meanwhile closes the form and reads the list again; other failures leave the form open", async (t) => {
+  for (const [code, said] of [["conflict", "That preset was changed by someone else meanwhile. The list is reloaded: open it again to change it."],
+    ["missing", "That preset was deleted already. The list is reloaded."],
+    ["unconfirmed", "We could not confirm that change. The list is reloaded; check it before trying again."],
+    ["access_denied", "Only admins can use presets."]]) {
+    const presets = presetTestService({ fail: { update: code } });
+    await withManage({ service: pickupTestService([]), sessions: true, presets }, async (view) => {
+      view.preset("edit", id(1)).click();
+      pickupTestSubmit(view.form());
+      await pickupTestSettle(); await pickupTestSettle();
+      t.equal(presets.calls.update.length, 1, code);
+      t.equal(view.form(), null, code);
+      t.equal(view.main.querySelector("[data-presets-status]").textContent, said, code);
+      t.equal(view.main.querySelector("[data-presets-status]").getAttribute("role"), "alert", code);
+      t.equal(presets.calls.list.length, 2, `${code}: the list is read again`);
+      t.equal(view.error().textContent, "", `${code}: said once, under the presets`);
+    });
+  }
+  for (const [code, said] of [["invalid", "The preset could not be saved with these details. Check them and try again."],
+    ["busy", "A change is already in progress. Wait for its result."],
+    ["load_failed", "The preset could not be saved. Check your connection and try again."]]) {
+    const presets = presetTestService({ fail: { update: code } });
+    await withManage({ service: pickupTestService([]), sessions: true, presets }, async (view) => {
+      view.preset("edit", id(1)).click();
+      pickupTestSubmit(view.form());
+      await pickupTestSettle(); await pickupTestSettle();
+      t.assert(Boolean(view.form()), code);
+      t.equal(view.error().textContent, said, code);
+      t.equal(view.form().querySelector("fieldset").disabled, false, code);
+      t.equal(presets.calls.list.length, 1, `${code}: the list is not read again`);
+    });
+  }
+  // While the change is on its way the form is locked, and a second press sends nothing more.
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const slow = presetTestService({ gates: { update: gate } });
+  await withManage({ service: pickupTestService([]), sessions: true, presets: slow }, async (view) => {
+    view.preset("edit", id(1)).click();
+    pickupTestSubmit(view.form());
+    await pickupTestSettle();
+    t.equal(view.form().querySelector("fieldset").disabled, true);
+    t.equal(view.main.querySelector("[data-pickup-status]").textContent, "Saving the preset…");
+    pickupTestSubmit(view.form());
+    await pickupTestSettle();
+    t.equal(slow.calls.update.length, 1);
+    release();
+    await pickupTestSettle(); await pickupTestSettle();
+    t.equal(view.form(), null);
+    t.equal(view.main.querySelector("[data-presets-status]").textContent, 'Preset "Thursday pickup" saved.');
   });
 });

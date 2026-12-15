@@ -133,6 +133,14 @@ Apply migrations in order, once each:
     album changes: one request, with the token of 0023. Needs 0023. One table no API role can
     touch, two functions no API role can call, and two triggers on the albums; no released
     function is replaced. No address is set by it: until one is, nothing is sent.
+26. [0026_preset_edit.sql](migrations/0026_preset_edit.sql): the owner's ask of 2026-12-14,
+    that a preset can be changed. Read the
+    [preset edit migration and test guide](0026-preset-edit.md). A preset could be kept from a
+    session, replaced by another session under its name, and deleted; to change one thing in it
+    an admin went through a draft. Now one call changes a preset where it stands: for admins,
+    only as the caller last saw it, from a session's details checked by a session's own
+    parsers. Needs 0012. One function for signed-in accounts; no table, no column, and no
+    released function is replaced.
 
 Migrations 0001–0004 have owner-reported scratch verification; PR #107 recorded the results and
 remaining manual coverage. Migration 0005 still needs its own owner-run execution checks. On a
@@ -192,8 +200,8 @@ python3 scripts/check_sql.py
 python3 -m unittest discover -s tests -v
 ```
 
-Default generation/checking now requires **0001 through 0025**. Sections 11 to 32 append
-forward-only verification, pickup, session, league-link, preset, date-of-birth, player-details, outside-team, opponent-and-address, names, report, league-template, delete, archive, photographer, gallery-album, gallery-upload, gallery-removal, gallery-import, import-trigger, team-waiting and site-build changes without rewriting released sections. Future files require explicit repeatable
+Default generation/checking now requires **0001 through 0026**. Sections 11 to 33 append
+forward-only verification, pickup, session, league-link, preset, date-of-birth, player-details, outside-team, opponent-and-address, names, report, league-template, delete, archive, photographer, gallery-album, gallery-upload, gallery-removal, gallery-import, import-trigger, team-waiting, site-build and preset-edit changes without rewriting released sections. Future files require explicit repeatable
 `--target` selections; they are not silently created as part of this issue. `--check` never writes
 files or creates directories and fails if a required file is missing or different.
 

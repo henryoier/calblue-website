@@ -24,7 +24,8 @@
 import { html, mount } from "../js/dom.js";
 import { presetsBlock } from "./presets.js";
 import { PICKUP_LIMITS, PICKUP_SESSION_TYPES, PICKUP_TEAM_LIMITS, validatePickupDetails, pickupLocalInput, pickupShiftLocal,
-  pickupTeams, pickupDetailsOf } from "../js/pickup.js";
+  pickupTeams, pickupDetailsOf, pickupPresetDetails } from "../js/pickup.js";
+import { PRESET_LIMITS, presetName } from "../js/presets.js";
 import { sessionClockText, sessionDayText } from "../js/sessions.js";
 
 // ---------------------------------------------------------------------------------------------
@@ -244,7 +245,8 @@ function pickupReadOnlyTemplate(row) {
 }
 
 /** What the form is called: by what is being done and, with sessions, by the type of what is edited. */
-function pickupFormHeading(row, copy, sessions, preset = null) {
+function pickupFormHeading(row, copy, sessions, preset = null, editing = false) {
+  if (editing) return "Edit preset";
   if (!sessions) return row ? "Edit pickup game" : "Create a pickup draft";
   if (row) return row.game_type === "friendly" ? "Edit game" : `Edit ${pickupTypeLabel(row.game_type).toLowerCase()} session`;
   return preset ? "New draft from a preset" : copy ? "Copy to a new date" : "Create a session draft";
@@ -254,9 +256,14 @@ function pickupFormHeading(row, copy, sessions, preset = null) {
  * The details form: for a new draft (`row` null) or for the game `row`. Its values are filled in
  * afterwards. With sessions it also has the type (chosen once, for a new draft) and the teams.
  * `copy` is the session a new draft is copied from. `preset` is the preset whose details `copy`
- * holds, with its times already set for the day the draft is for.
+ * holds, with its times already set for the day the draft is for. With `editing` the form
+ * changes that preset (migration 0026) and makes no draft: the preset's name stands first, and
+ * what a preset does not keep, a fee and an opponent, is not asked for.
  */
-function pickupFormTemplate(row, options, { sessions = false, copy = null, preset = null } = {}) {
+function pickupFormTemplate(row, options, { sessions = false, copy = null, preset = null, editing = false } = {}) {
+  // The name is the preset's, not the session's: the details read from the form leave it out.
+  const nameField = !editing ? null : html`<div class="app-pickup-preset-name" data-pickup-preset-name><label for="pickup-preset_name">Preset name</label>
+              <input id="pickup-preset_name" name="preset_name" type="text" maxlength="${PRESET_LIMITS.name}" value="${preset.name}" aria-describedby="pickup-preset_name-error">${pickupFieldError("preset_name")}</div>`;
   const input = ([name, label, type, max]) => html`<div><label for="pickup-${name}">${label}</label>
                 <input id="pickup-${name}" name="${name}" type="${type}" maxlength="${max ? max * 2 : 100}" aria-describedby="pickup-${name}-error">${pickupFieldError(name)}</div>`;
   const typeField = !sessions ? null : row ? html`<p data-pickup-type-fixed>Type: ${pickupTypeLabel(row.game_type)}. The type is fixed once a session is created.</p>`
@@ -288,13 +295,16 @@ function pickupFormTemplate(row, options, { sessions = false, copy = null, prese
   // 2026-12-08: the form was sixteen fields in a row.)
   const first = PICKUP_INPUTS.filter(([name]) => PICKUP_FIRST_INPUTS.includes(name));
   const rest = PICKUP_INPUTS.filter(([name]) => !PICKUP_FIRST_INPUTS.includes(name));
-  return html`<h2>${pickupFormHeading(row, copy, sessions, preset)}</h2>
-        <p>${row ? "Saving details does not change this game's publication status." : "A new game is private until you separately confirm publication."}</p>
-        ${preset ? html`<p data-pickup-preset-note>The details come from the preset "${preset.name}". Kick-off is set for ${
+  return html`<h2>${pickupFormHeading(row, copy, sessions, preset, editing)}</h2>
+        <p>${editing ? "Saving changes the preset. Sessions and drafts made from it earlier stay as they are."
+          : row ? "Saving details does not change this game's publication status." : "A new game is private until you separately confirm publication."}</p>
+        ${editing ? html`<p data-pickup-preset-edit-note>A preset keeps the weekday and the clock times, not the date. The times below are those of its next day: to move it to another weekday, pick a date on that weekday.</p>`
+          : preset ? html`<p data-pickup-preset-note>The details come from the preset "${preset.name}". Kick-off is set for ${
           pickupClockText(copy.start_time, copy.timezone)}: check the date before saving.</p>` : copy ? html`<p data-pickup-copy-note>The details are copied from "${pickupTitle(copy)}" and every time is moved one week later. Check the dates before saving.${
           (copy.teams || []).length ? " Each team keeps the limit it has now, including any place an organiser added: check the limits too." : ""}</p>` : null}
         <form data-pickup-form autocomplete="off" novalidate>
           <fieldset><legend>Game details</legend>
+            ${nameField}
             ${sessions ? html`<div class="app-pickup-grid">
               ${typeField}
               ${first.map(input)}
@@ -303,12 +313,12 @@ function pickupFormTemplate(row, options, { sessions = false, copy = null, prese
             <details class="app-pickup-options" data-pickup-options>
               <summary>More options</summary>
               <div class="app-pickup-grid">
-                ${PICKUP_SESSION_INPUTS.map(input)}
+                ${PICKUP_SESSION_INPUTS.filter(([name]) => !(editing && name === "opponent")).map(input)}
                 ${teamField}
                 ${venueField}
                 ${zoneField}
                 ${rest.map(input)}
-                ${feeField}
+                ${editing ? null : feeField}
               </div>
               ${notesField}
             </details>` : html`<div class="app-pickup-grid">
@@ -319,7 +329,7 @@ function pickupFormTemplate(row, options, { sessions = false, copy = null, prese
               ${feeField}
             </div>
             ${notesField}`}
-            <div class="app-pickup-actions"><button type="submit" class="app-button app-pickup-primary">${row ? "Save details" : "Save draft"}</button>
+            <div class="app-pickup-actions"><button type="submit" class="app-button app-pickup-primary">${editing ? "Save preset" : row ? "Save details" : "Save draft"}</button>
               <button type="button" class="app-button" data-pickup-action="discard">Discard unsaved changes</button></div>
           </fieldset>
           <div data-pickup-recovery class="app-error" hidden><p>Reloading discards this draft. Check the current game before retrying a change; a lost response does not undo it.</p>
@@ -644,23 +654,25 @@ export function pickupView(mainEl, { service, context = {}, sessions = false, pr
   /**
    * Opens the details of `row`, or the form of a new draft. `copy` is a session whose details
    * start a new draft one week later; `row` stays null for it. With `preset`, `copy` holds that
-   * preset's details with the times already set, and nothing is moved.
+   * preset's details with the times already set, and nothing is moved. With `editing` the form
+   * changes that preset and makes no draft.
    */
-  function openEditor(row = null, copy = null, preset = null) {
+  function openEditor(row = null, copy = null, preset = null, editing = false) {
     if (!current() || editor || !ready || loading || checkingAccess || recoveryRequired) return;
     const source = row || copy;
     if (source && (copy || pickupEditable(source)) && ((source.team_id && !options.teams.some((team) => team.id === source.team_id))
         || (source.venue_id && !options.venues.some((venue) => venue.id === source.venue_id)))) {
-      announce(preset ? "This preset's team or venue is not available in the current options, so no draft can start from it. Save the preset again from a current session."
+      announce(editing ? "This preset's team or venue is not available in the current options, so it cannot be changed here. Delete it, and save it again from a current session."
+        : preset ? "This preset's team or venue is not available in the current options, so no draft can start from it. Save the preset again from a current session."
         : copy ? "This session's team or venue is not available in the current options, so it cannot be copied. Reload games and check."
         : "This game's team or venue is not available in the current options. Reload games before editing; no details have been changed.", true, true);
       return;
     }
-    editor = { kind: "details", row: row ? { ...row } : null, busy: false, uncertain: false };
+    editor = { kind: "details", row: row ? { ...row } : null, busy: false, uncertain: false, preset: editing ? preset : null };
     announce("");
     if (row && !pickupEditable(row)) mount(panel, pickupReadOnlyTemplate(row));
     else {
-      mount(panel, pickupFormTemplate(row, options, { sessions, copy, preset }));
+      mount(panel, pickupFormTemplate(row, options, { sessions, copy, preset, editing }));
       try {
         const form = panel.querySelector("form");
         fillForm(form, source);
@@ -762,6 +774,53 @@ export function pickupView(mainEl, { service, context = {}, sessions = false, pr
     return reason;
   }
 
+  /**
+   * Sends the form of a preset that is being changed (migration 0026). Nothing is made or changed
+   * on the list of sessions. A name in use, or details the database refuses, leave the form open
+   * for a correction. When the preset was changed or deleted by someone else meanwhile, or the
+   * answer was lost, the form is closed and the presets are read again, with what happened under
+   * them: the preset on show is then the one there is.
+   */
+  async function submitPreset(form, state, data, teams) {
+    const name = presetName(form.elements.namedItem("preset_name")?.value ?? "");
+    if (!name) {
+      announce("Check the preset's name before continuing.", true);
+      fieldErrors({ preset_name: "Give the preset a name of 1 to 60 characters." }); return;
+    }
+    let details;
+    try { details = pickupPresetDetails(data, { type: form.elements.namedItem("game_type")?.value, teams, options }); }
+    catch (error) {
+      announce("Check the highlighted game details before continuing.", true); fieldErrors(error?.fields || {}); return;
+    }
+    const controller = new AbortController(); writeController = controller;
+    const ticket = generation;
+    state.busy = true; panel.setAttribute("aria-busy", "true"); controls();
+    announce("Saving the preset…");
+    const active = () => current() && editor === state && ticket === generation && !controller.signal.aborted;
+    try {
+      const saved = await presets.update(state.preset, name, details, { signal: controller.signal });
+      if (!active()) return;
+      emptyEditor(); controls(); announce("");
+      presetsPart?.refresh(`Preset "${saved.name}" saved.`);
+    } catch (error) {
+      if (!active()) return;
+      state.busy = false; panel.setAttribute("aria-busy", "false");
+      const told = { conflict: "That preset was changed by someone else meanwhile. The list is reloaded: open it again to change it.",
+        missing: "That preset was deleted already. The list is reloaded.",
+        unconfirmed: "We could not confirm that change. The list is reloaded; check it before trying again.",
+        access_denied: "Only admins can use presets." }[error?.code];
+      if (told) { emptyEditor(); announce(""); presetsPart?.refresh(told, true); }
+      else if (error?.code === "exists") {
+        announce("Check the preset's name before continuing.", true);
+        fieldErrors({ preset_name: `A preset named "${name}" exists. Choose another name.` });
+      }
+      else if (error?.code === "invalid") announce("The preset could not be saved with these details. Check them and try again.", true, true);
+      else if (error?.code === "busy") announce("A change is already in progress. Wait for its result.", true, true);
+      else announce("The preset could not be saved. Check your connection and try again.", true, true);
+      controls();
+    }
+  }
+
   async function submit(event) {
     const form = event.target;
     if (!form.matches("[data-pickup-form], [data-pickup-transition]") || !panel.contains(form)) return;
@@ -774,6 +833,7 @@ export function pickupView(mainEl, { service, context = {}, sessions = false, pr
       const read = readDetails(form, state);
       if (!read) return;
       ({ data, teams } = read);
+      if (state.preset) { await submitPreset(form, state, data, teams); return; }
     } else if (state.action === "cancel") {
       reason = readReason(form);
       if (!reason) return;
@@ -845,7 +905,8 @@ export function pickupView(mainEl, { service, context = {}, sessions = false, pr
     const action = control.dataset.pickupAction;
     // The two buttons inside the editor.
     if (action === "discard" && editor && !editor.busy && !editor.uncertain && !checkingAccess) {
-      emptyEditor(); controls(); announce("Closed without changing the game.", false, true); return;
+      const changing = Boolean(editor.preset);
+      emptyEditor(); controls(); announce(changing ? "Closed without changing the preset." : "Closed without changing the game.", false, true); return;
     }
     if (action === "recover" && editor?.uncertain && !editor.busy && !checkingAccess) {
       emptyEditor(); void loadPage(0); return;
@@ -928,7 +989,8 @@ export function pickupView(mainEl, { service, context = {}, sessions = false, pr
   context.signal?.addEventListener("abort", cleanup, { once: true });
   if (sessions && presets) {
     presetsPart = presetsBlock(section.querySelector("[data-pickup-presets]"), { presets, isCurrent: current,
-      onStart: (draft, preset) => openEditor(null, draft, preset) });
+      onStart: (draft, preset) => openEditor(null, draft, preset),
+      onEdit: (draft, preset) => openEditor(null, draft, preset, true) });
   }
   emptyEditor(); controls();
   if (available) void loadPage(0);
