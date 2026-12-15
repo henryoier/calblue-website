@@ -32,9 +32,16 @@ up, running sessions, the season's attendance) was not in front. On a phone the 
 every page was 320 to 420 pixels: a two-row header, the menu, and a note with a button about
 refreshing access. It is now two short rows, about 100 pixels:
 
-- **One row** with the club's name, the language switch, and for a visitor **Sign in**
-  (`renderLayout` in `js/layout.js`). The switch is put into `.app-header-lang`, the element
-  `app/index.html` names in `data-lang-switch-in`.
+- **One row** with the club's name, **Main site**, the language switch, and for a visitor
+  **Sign in** (`renderLayout` in `js/layout.js`). The switch is put into `.app-header-lang`, the
+  element `app/index.html` names in `data-lang-switch-in`.
+- **Main site**, with the club's crest, leads to the public site's home page in the same tab
+  (the owner's ask of 2026-12-14: the app's only way to the main site was the footer's "Public
+  site"). The site opens in the language the app was read in, and its **Sign in** leads back.
+  The club's name still leads to the app's first page. Where the row has no room for the words
+  "Main site" (a visitor's phone in English, with Sign in beside it) the crest alone is left:
+  the link is one line high and what does not fit on it is cut off (`.app-site-link` in
+  `css/app.css`), so no width is written down for any language or font.
 - **The menu**, for an account. A visitor has one page, the list, so no menu is drawn.
 - **The account is at the foot of the page:** who is signed in, **Sign out**, and **Refresh my
   access** with what it answers. Refreshing access is for someone an admin has just given a role;

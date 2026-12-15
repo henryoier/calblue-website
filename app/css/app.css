@@ -85,6 +85,42 @@ body {
   margin-left: auto;
   font-size: 0.9rem;
 }
+/* The way to the main site: the club's crest and "Main site". The link is one line high, and
+   what does not fit on that line is not shown. So where the row has no room for the words (on a
+   phone, with Sign in beside it) they go onto a second line, which is cut off, and the crest
+   alone is left, beside the language switch. A screen reader reads the words either way. The
+   switch and Sign in keep their width: this link is what gives way. */
+.app-site-link {
+  flex: 0 1 auto;
+  box-sizing: border-box;
+  min-width: calc(28px + 0.5rem);
+  height: 44px;
+  padding-inline: 0.25rem;
+  overflow: hidden;
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-content: flex-start;
+  column-gap: 0.4rem;
+  color: #fff;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.app-site-link::before {
+  content: "";
+  flex: none;
+  box-sizing: border-box;
+  width: 28px;
+  height: 28px;
+  margin-block: 8px;   /* the crest stands in the middle of the 44 px line */
+  border: 1px solid rgba(255, 255, 255, 0.8);
+  border-radius: 50%;
+  background: #fff url("../../assets/calblue-crest-180.png") center / cover no-repeat;
+}
+.app-site-link-words { line-height: 44px; }
+.app-site-link:hover .app-site-link-words { text-decoration: underline; text-underline-offset: 0.2em; }
+.app-header-tools > .app-header-lang, .app-header-tools > .app-link-primary { flex: none; white-space: nowrap; }
 /* The language switch (i18n/lang.js puts it here). */
 .app-header-lang .lang-switch {
   display: inline-flex;
@@ -448,6 +484,16 @@ body {
   .app-header-inner { gap: 0.35rem; }
   .app-nav { padding-inline: 0.75rem; }
   .app-main { padding-inline: 0.75rem; }
+}
+/* The narrowest phones. (This block stands after the one above, which it narrows further.) The
+   top row's parts stand closer, so that the crest of the main-site link still has its place
+   beside the language switch and Sign in. */
+@media (max-width: 359px) {
+  .app-header { padding-inline: 0.5rem; }
+  .app-header-inner, .app-header-tools { gap: 0.25rem; }
+  .app-brand small { font-size: 0.75em; margin-left: 0.25em; }
+  .app-header-lang .lang-switch { padding-inline: 0.25rem; }
+  .app-header .app-link-primary { padding-inline: 0.55rem; }
 }
 
 @media (min-width: 640px) {
