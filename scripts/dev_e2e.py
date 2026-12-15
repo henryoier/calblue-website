@@ -120,6 +120,7 @@ FEATURES = {
     "short_form": _has("app/views/pickup.js", "data-pickup-options"),            # a session's form starts with five fields; the rest is under More options
     "game_kit": _has("app/views/pickup.js", "data-pickup-publish-kit"),          # a game's kit colour: with the first fields, asked at publication, said on its page
     "finish_off": _has("app/config.js", "export const SESSION_FINISH_ENABLED = false;"),   # sessions are not finished one by one: attendance is counted by the quarter
+    "due_off": _has("app/views/sessions.js", "finishing !== true"),              # then the list does not say how many sessions wait to be finished
     "info_list": _has("app/views/sessions.js", "data-session-facts"),            # a session's page lists what there is to know, one thing on a line
     "same_name": _has("app/views/sessions.js", "data-session-same-name"),        # a typed name that is on the list already is asked about
     "two_tabs": _has("app/views/sign-in.js", "data-sign-in-by-code"),            # the sign-in page has two tabs, Sign in and Register
@@ -3101,6 +3102,26 @@ def run_session(c):
         facts = c.sql(f"select status || ' | charges ' || (select count(*) from public.charges where game_id = '{game}') from public.games where id = '{game}'")
         r.note("in the database: " + facts)
         r.check(facts.endswith("| charges 0") and not facts.startswith("locked"), "the game should be neither finished nor charged for: " + facts)
+        if FEATURES["due_off"]:
+            # The list of sessions, for this admin. The database would list the game as waiting to be finished; nobody
+            # finishes sessions, so the list must not say so, nor lead to the page that is not there.
+            started = c.sql("select count(*) from public.games where start_time < now() and status in ('published','reg_closed') and attendance_locked_at is null")
+            nav(c, b, "#/sessions")
+            time.sleep(1.5)   # what the list would say above itself is asked for after the list is drawn
+            due = b.js("return { text: (document.querySelector('[data-sessions-due]')?.textContent || '').replace(/\\s+/g, ' ').trim(),"
+                       " link: Boolean(document.querySelector('#app a[href=\"#/sessions/run\"]')), heading: document.querySelector('#app h1')?.textContent.trim() }")
+            r.note(f"the list of sessions for this admin, with {started} session(s) that kicked off and that nobody finished: above the list it says “{due['text']}”;"
+                   f" a link to the page of sessions to finish: {due['link']}")
+            r.check(int(started) >= 1 and due["heading"] == "Sessions", "the list of sessions was not opened with a session that has kicked off")
+            r.check(due["text"] == "" and not due["link"], "the list says that sessions are waiting to be finished, though nobody finishes sessions")
+            b.get(APP + "#/sessions/run")
+            gone = b.wait("return document.querySelector('#app h1')?.textContent.trim() || ''", 20, "the page of sessions to finish")
+            r.note("the address of the page of sessions to finish answers: " + gone)
+            r.check(gone == "Page not found", "the page of sessions to finish is there although sessions are not finished one by one")
+            nav(c, b, "#/sessions")
+            b.js("window.scrollTo({ top: 0, behavior: 'instant' })")
+            scroll_settled(b)
+            b.shot(r.out / "due-off.png")
     if FEATURES["finish_off"]:
         r.step("A game with no fee set: the list is the attendance, nobody finishes it, the report counts it", b, game_counts, full=True)
     else:
