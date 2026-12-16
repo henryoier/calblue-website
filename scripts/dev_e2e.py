@@ -1473,13 +1473,20 @@ class Browser:
 
     def shot(self, path, full=False):
         if full:
-            # From the top of the page, so that bars fixed to the screen sit where the first screen has them.
-            self.js("window.scrollTo({ top: 0, behavior: 'instant' })")
-            width, height = self.js("return [Math.max(document.documentElement.scrollWidth, innerWidth),"
-                                    " Math.max(document.documentElement.scrollHeight, innerHeight)]")
-            data = self._call("POST", "/goog/cdp/execute", {"cmd": "Page.captureScreenshot", "params": {
-                "format": "png", "captureBeyondViewport": True,
-                "clip": {"x": 0, "y": 0, "width": width, "height": min(height, 5000), "scale": 1}}})["data"]
+            # From the top of the page, so that bars fixed to the screen sit where the first screen has them. The bar
+            # with a session's one button is always there, and would lie across the middle of the page's picture: it is
+            # left out of a picture of the whole page (the picture of the screen shows it where the person has it).
+            self.js("window.scrollTo({ top: 0, behavior: 'instant' });"
+                    " const style = document.createElement('style'); style.id = 'e2e-whole';"
+                    " style.textContent = '.app-sessions-bar { visibility: hidden !important; }'; document.head.append(style);")
+            try:
+                width, height = self.js("return [Math.max(document.documentElement.scrollWidth, innerWidth),"
+                                        " Math.max(document.documentElement.scrollHeight, innerHeight)]")
+                data = self._call("POST", "/goog/cdp/execute", {"cmd": "Page.captureScreenshot", "params": {
+                    "format": "png", "captureBeyondViewport": True,
+                    "clip": {"x": 0, "y": 0, "width": width, "height": min(height, 5000), "scale": 1}}})["data"]
+            finally:
+                self.js("document.getElementById('e2e-whole')?.remove()")
         else:
             data = self._call("GET", "/screenshot")
         path.write_bytes(base64.b64decode(data))
