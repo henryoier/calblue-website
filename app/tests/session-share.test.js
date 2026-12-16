@@ -222,11 +222,15 @@ async function withSessionPage(setup, run) {
   }
 }
 
-testAsync("[session page] Share stands under the session's details, and gives its title, time, place and address", async (t) => {
+testAsync("[session page] Share stands in the bar at the bottom of the screen, and gives the session's title, time, place and address", async (t) => {
   const share = shareTools();
   await withSessionPage({ share }, async (page) => {
     const slot = page.main.querySelector("[data-session-share]");
-    t.equal(slot.closest("header").querySelector("h1").textContent, "Invented pickup 1", "in the session's own header");
+    const bar = slot.closest("[data-session-bar]");
+    t.assert(Boolean(bar), "in the bar, beside the page's one button");
+    t.equal(slot.closest("header"), null, "no longer under the session's details");
+    t.assert(Boolean(slot.compareDocumentPosition(bar.querySelector("[data-session-sheet-open]")) & Node.DOCUMENT_POSITION_FOLLOWING), "Share first, then the button");
+    t.assert(page.toggle().getBoundingClientRect().height >= 44 && page.toggle().getBoundingClientRect().bottom <= window.innerHeight, "on screen, a full touch target");
     t.equal(page.toggle().textContent, "Share");
     t.equal(page.area(), null);
     page.toggle().click();

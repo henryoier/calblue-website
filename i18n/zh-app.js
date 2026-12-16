@@ -221,6 +221,12 @@ window.CALBLUE_ZH = {
     "Full": "已满",
     // How many have signed up, on a session's page: "12" "/ 16 signed up", "12" "signed up"
     "signed up": "人已报名",
+    // The one button of a session's page, and the sheet it opens
+    "Change or cancel": "换队或取消",
+    "Open to cancel": "点开可取消",
+    "The list is locked.": "名单已锁定。",
+    "Choose a team first": "请先选择队伍",
+    "Full: wait for a place": "已满，排候补",
     "How many have signed up": "报名人数",
     "Place to be confirmed": "地点待定",
     "To be confirmed": "待定",
@@ -1116,6 +1122,9 @@ window.CALBLUE_ZH = {
     { "match": "^(\\d+) waiting$", "zh": "$1 人候补" },
     { "match": "^Cancelled: (.+)$", "zh": "已取消：$1" },
     { "match": "^(\\d+) sessions? (?:is|are) waiting to be finished$", "zh": "有 $1 场活动等待结束" },
+    // A phone with several names of its own, on a session's one button (before "… is in." below, which it ends with)
+    { "match": "^(\\d+) of your names (?:is|are) in\\.$", "zh": "你添加的名字有 $1 个已报名。" },
+    { "match": "^(\\d+) of your names (?:is|are) waiting\\.$", "zh": "你添加的名字有 $1 个在候补。" },
     // Where a person stands, and what was just done. A sentence that ends another comes first
     { "match": "^(.+) The list is locked\\.$", "zh": "{t:$1}名单已锁定。" },
     { "match": "^(.+) It was after the sign-up deadline, so it is recorded as a late cancellation\\.$", "zh": "{t:$1}当时已过报名截止时间，所以记为逾期取消。" },
@@ -1156,6 +1165,9 @@ window.CALBLUE_ZH = {
     { "match": "^(.+) \\((\\d+) of (\\d+)\\)$", "zh": "$1（$2/$3）" },
     // How full a team is, at the end of its heading on a session's page: "9 of 11"
     { "match": "^(\\d+) of (\\d+)$", "zh": "$1/$2" },
+    // The one button of a session's page, for someone who waits; and the choice of a team for somebody else
+    { "match": "^Waiting: number (\\d+)$", "zh": "候补第 $1 位" },
+    { "match": "^Choose a team for (.+)$", "zh": "为 $1 选择队伍" },
     { "match": "^(.+) \\(keeper\\)$", "zh": "$1（门将）" },
     // Roster and finishing
     { "match": "^((?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \\d{1,2}(?:, \\d{4})?), kick-off (\\d{1,2}:\\d{2} (?:AM|PM)(?: P[SD]T)?)$", "zh": "{t:$1}，{t:$2} 开球" },

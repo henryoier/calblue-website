@@ -174,10 +174,11 @@ list of sessions with a card that introduced it.
   **Sign up** (or where they stand, with **Cancel my place**). For a visitor, and for an account's
   first time, it is a **Sign up** link to the session's page, where the name is asked for. There
   is no introduction and no hint above the list; Reload stands after it, with Earlier and Later.
-- **A session's page** is in the order people use it: (1) what it is, then what there is to
-  know; (2) how many have signed up; (3) the sign-up; (4) who is coming, with the rule that the
-  list is locked at kick-off. What an organiser typed (the place, the address, the kit) is marked
-  as never translated.
+- **A session's page** is in the order people read it: (1) what it is, then what there is to
+  know; (2) how many have signed up; (3) who is coming, with the rule that the list is locked at
+  kick-off. The sign-up is not in the page's flow: it is a sheet that the page's one button opens
+  (see "One button, and the sign-up as a sheet" below). What an organiser typed (the place, the
+  address, the kit) is marked as never translated.
 - **What there is to know stands in a few rows** (`[data-session-facts]`, each row a `dl`), each
   with a mark in front of it that the stylesheet draws: ⏰ **When**, with **Be there** and **Ends**
   beside it; 🆚 **Opponent**; 📍 **Where**, with the **Address** under it in small type; 👕 **Kit**,
@@ -198,6 +199,54 @@ list of sessions with a card that introduced it.
 - **Adding another person's name** is folded away (`details[data-session-another]`, "Add another
   name") once the phone or the account has a name on the page. For whoever has none, the form is
   the way in and stands open.
+
+## One button, and the sign-up as a sheet
+
+The owner's ask of 2026-12-15, after the WeChat mini program the club's Thursday pickup used: one
+sign-up button at the bottom of the screen; which team, which teams can be joined and their
+details are chosen in a window that the button opens. Until then the sign-up stood in the page,
+between what there is to know and the names, with a button for each team: on a pickup of four
+teams the names began more than a screen down.
+
+- **The bar** (`[data-session-bar]`) is fixed to the bottom of the screen, wherever the page is
+  scrolled to: **Share**, and the page's one button (`[data-session-sheet-open]`). The button says
+  where the viewer stands, or what they can do (`data-session-bar-state`):
+  `open` "Sign up", "Join the waitlist", "Sign up Guest One" (the filled button);
+  `in` "You're in: Black." with "Change or cancel" under it ("Open to cancel" where the session
+  has no teams), or "The list is locked." after kick-off;
+  `waiting` "Waiting: number 2"; `none` why nothing can be done ("Sign-up is closed."). The viewer
+  is the account's own player, else the one name this phone has added. A phone with several
+  names and no account is told how many of them are on the list ("2 of your names are in.").
+- **One tap where there is nothing to choose** (`placeBar`): where the sheet would hold one
+  button and nothing else (a training or a game for the account's own player, on a list that
+  takes no typed names, as the app ships; the waitlist of such a session when it is full), the
+  bar's button does it at once and opens nothing, as the button did when it stood in the page.
+  With a team to choose, a second person to sign up, a form for a name or a profile to finish,
+  the button opens the sheet. Taking a name off a list is always in the sheet.
+- **The sheet** (`[data-session-sheet]`, `role="dialog"`) rises from the bottom over a dimmed page.
+  It says first which session this is (title, when, where), then holds what the page's Sign-up
+  part held: the viewer's lines, the form for a name, the notices, who the list is for. It is
+  put away by **Close**, a tap beside it, or Escape; the keyboard goes to its heading when it
+  opens and back to the button when it closes. The page behind does not move, and its own parts
+  (what there is to know, the count, the names, the bar) are `inert` while the sheet is open.
+  The app's top row and footer are outside this page and are not.
+- **A change that went through puts the sheet away**: what happened is read on the page (the
+  count, the names, the bar's button) and in the message above the bar. **A refusal leaves the
+  sheet open** with what is true now, and its message is shown at the top of the screen, where
+  the sheet does not reach. The sheet stays open while the page is drawn again.
+- **A team is chosen, then confirmed** (`teamChoices` in `views/sessions.js`): a row for each team
+  that has a place, with how full it is ("Black 9/11, 2 places left"), and a row for each line to
+  wait in ("Full: wait for a place"). A tap on a row signs nobody up. One button under the rows
+  (`[data-session-confirm]`) confirms: until a row is chosen it reads "Choose a team first" and
+  cannot be pressed; then it reads what the row is ("Join Black", "Wait for Visitors") and
+  carries the team. Where there is one row, it is chosen already. The form for a typed name
+  chooses its team the same way; Enter in its field before a choice moves to the first row. A
+  session without teams has no rows: one tap in the sheet signs up.
+- **Share** stands in the bar, and what it opens is a panel over the bar.
+- The page says by a class that it has the bar and that the sheet is open
+  (`.app-sessions-has-bar`, `.app-sessions-sheet-open`): its end stays clear of the bar, and a
+  message is placed clear of the bar or of the sheet. The footer under the page is kept clear of
+  the bar with `:has()`, where the browser knows it.
 
 ## Manage sessions: cards by date, one first button each
 

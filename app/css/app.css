@@ -706,6 +706,65 @@ body {
 .app-sessions-player p { margin: 0; font-weight: 700; }
 .app-sessions-people { margin: 0; padding-left: 1.4rem; line-height: 1.7; }
 .app-sessions-number { font-weight: 700; }
+/* The page's one button, in a bar fixed to the bottom of the screen beside Share: it is there wherever the page is
+   scrolled to. It says where the viewer stands, or what they can do, and opens the sign-up. On a wide screen the bar's
+   content keeps to the middle. */
+.app-sessions-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; display: flex; align-items: stretch; gap: 0.6rem;
+  padding: 0.6rem max(1rem, calc((100vw - 40rem) / 2)) calc(0.6rem + env(safe-area-inset-bottom, 0px));
+  background: rgba(255, 255, 255, 0.97); border-top: 1px solid #e2e8f0; box-shadow: 0 -4px 16px rgba(7, 27, 63, 0.08); }
+.app-sessions-bar .app-button { min-height: 48px; }
+.app-sessions-bar-main { flex: 1 1 auto; min-width: 0; display: grid; justify-items: center; align-content: center; gap: 0;
+  padding-block: 0.25rem; line-height: 1.25; font-size: 1.05rem; }
+.app-sessions-bar-main[data-session-bar-state="in"] { border-color: #15803d; color: #15803d; font-size: 0.95rem; }
+.app-sessions-bar-main[data-session-bar-state="in"] .app-sessions-bar-says::before { content: "\2713\00a0"; }
+.app-sessions-bar-main[data-session-bar-state="waiting"] { border-color: #b45309; color: #b45309; font-size: 0.95rem; }
+.app-sessions-bar-main[data-session-bar-state="none"] { font-size: 0.9rem; font-weight: 600; }
+.app-sessions-bar-more { font-size: 0.72rem; font-weight: 600; color: var(--app-muted); }
+/* Share stands in the bar; what it opens is a sheet over the bar. */
+.app-sessions-bar [data-session-share] { flex: none; display: flex; }
+.app-sessions-bar .app-share { display: flex; margin: 0; }
+.app-sessions-bar .app-share-panel { position: fixed; left: 0; right: 0; bottom: calc(4.2rem + env(safe-area-inset-bottom, 0px)); z-index: 19;
+  max-width: 40rem; margin-inline: auto; max-height: calc(100vh - 8rem); max-height: calc(100dvh - 8rem); overflow: auto; overscroll-behavior: contain;
+  padding: 0.9rem 1rem; border-radius: 1rem 1rem 0 0; border-bottom: 0; box-shadow: 0 -8px 24px rgba(7, 27, 63, 0.18); }
+/* The page ends clear of the bar, and so does the footer under it (where the browser can ask what a page holds). A
+   message is a bar of its own above this one. */
+.app-sessions-detail.app-sessions-has-bar { padding-bottom: 9.5rem; }
+body:has([data-session-bar]) .app-footer { padding-bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px)); }
+.app-sessions-detail.app-sessions-has-bar [data-sessions-status],
+.app-sessions-detail.app-sessions-has-bar [data-sessions-error]:not([hidden]) { bottom: calc(5.1rem + env(safe-area-inset-bottom, 0px)); }
+/* The sign-up is a sheet that rises from the bottom over a dimmed page: which session, then who signs up and for which
+   team. The dimmed page does not scroll under a finger, and the sheet's own scrolling stays in it. While the sheet is
+   open a message is shown at the top of the screen, clear of it. */
+.app-sessions-sheet-backdrop { position: fixed; inset: 0; z-index: 24; background: rgba(7, 27, 63, 0.5); touch-action: none; }
+.app-sessions-sheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 25; max-width: 40rem; margin-inline: auto;
+  max-height: 88vh; max-height: 88dvh; overflow: auto; overscroll-behavior: contain;
+  padding: 0.9rem 1rem calc(1rem + env(safe-area-inset-bottom, 0px)); border-radius: 1rem 1rem 0 0; background: #fff;
+  box-shadow: 0 -8px 24px rgba(7, 27, 63, 0.25); }
+.app-sessions-sheet > :first-child { margin-top: 0; }
+.app-sessions-sheet > :last-child { margin-bottom: 0; }
+.app-sessions-sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin-bottom: 0.5rem; }
+.app-main .app-sessions-sheet-head > h2 { margin: 0; font-size: 1.15rem; }
+.app-sessions-sheet-head > h2:focus { outline: none; }
+.app-sessions-sheet-what { display: grid; gap: 0.1rem; margin: 0 0 0.6rem; padding: 0.55rem 0.7rem; border-radius: 0.5rem; background: #f8fafc;
+  font-size: 0.9rem; line-height: 1.45; }
+.app-sessions-sheet-what > [data-session-sheet-when]::before { content: "\23F0\00a0"; }
+.app-sessions-sheet-what > [data-session-sheet-where]::before { content: "\1F4CD\00a0"; }
+.app-sessions-detail.app-sessions-sheet-open [data-sessions-status],
+.app-sessions-detail.app-sessions-sheet-open [data-sessions-error]:not([hidden]) {
+  bottom: auto; top: calc(0.75rem + env(safe-area-inset-top, 0px)); }
+.app-sessions-sheet .app-sessions-fields > .app-sessions-field { flex: 1 1 100%; }
+.app-sessions-sheet .app-sessions-field input[type="text"] { width: 100%; box-sizing: border-box; }
+/* In the sheet a team is chosen from rows, each with how full it is, and one button under them confirms the choice. */
+.app-sessions-choices { flex: 1 1 100%; display: grid; gap: 0.4rem; min-width: 0; margin: 0; padding: 0; border: 0; }
+.app-sessions-choices > legend { padding: 0; margin-bottom: 0.35rem; font-weight: 700; }
+.app-sessions-detail label.app-sessions-choice { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0.6rem;
+  min-height: 50px; margin: 0; padding: 0.35rem 0.7rem; border: 1px solid #cbd5e1; border-radius: 0.5rem; font-weight: 400; cursor: pointer; }
+.app-sessions-choice > input { width: 1.15rem; height: 1.15rem; margin: 0; accent-color: var(--navy, #071b3f); }
+.app-sessions-choice-name { min-width: 0; font-weight: 600; }
+.app-sessions-choice-about { display: grid; justify-items: end; font-size: 0.78rem; line-height: 1.3; color: var(--app-muted); text-align: right; }
+.app-sessions-choice.is-full .app-sessions-choice-about { color: #b45309; }
+.app-sessions-detail label.app-sessions-choice:has(input:checked) { border-color: var(--navy, #071b3f); box-shadow: inset 0 0 0 1px var(--navy, #071b3f); background: #f1f5ff; }
+.app-sessions-player > [data-session-confirm], .app-sessions-fields > [data-session-confirm] { flex: 1 1 100%; min-height: 48px; }
 /* Who is coming: under a small heading, each team a low card with its name at one end and how full it is at the other. */
 .app-sessions-roster { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.55rem; min-width: 0; container-type: inline-size; }
 .app-main .app-sessions-roster > h2 { margin: 0; font-size: 1rem; letter-spacing: 0; color: var(--app-muted); }

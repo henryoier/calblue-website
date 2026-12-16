@@ -46,19 +46,24 @@ const players = (count) => Array.from({ length: count }, (_, index) => ({ displa
 
 testAsync("[messages] after signing up on a long session page, the result is on screen and the page has not moved", async (t) => {
   const service = sessionTestService({ attendees: players(80) });
-  await onTallPage(sessionDetailView, { service, session: sessionTestSummary().id }, async (main) => {
-    const heading = () => main.querySelector("#session-sign-up-title");
-    bringToTop(main.querySelector('[data-session-action="sign_up"]'));
+  // As the app ships: a list of the club's own takes no typed names, so there is nothing to choose and one tap signs up.
+  await onTallPage(sessionDetailView, { service, session: sessionTestSummary().id, accountLists: true }, async (main) => {
+    // Somewhere down the names. The page's one button is on screen all the same, in its bar at the bottom.
+    const face = () => main.querySelectorAll(".app-sessions-faces li")[40];
+    bringToTop(face());
     await settled();
-    const before = top(heading());
-    const start = where(main, heading());
+    const before = top(face());
+    const start = where(main, face());
     t.assert(window.scrollY > 0 && document.documentElement.scrollHeight > window.innerHeight * 2, "the page is long and scrolled");
-    main.querySelector('[data-session-action="sign_up"]').click();
+    const button = main.querySelector('[data-session-bar] [data-session-action="sign_up"]');
+    t.assert(onScreen(button), JSON.stringify(button.getBoundingClientRect()));
+    button.click();
     await settled();
     const status = main.querySelector("[data-sessions-status]");
     t.equal(status.textContent, "You're in.");
     t.equal(document.activeElement, status);
-    t.assert(steady(top(heading()), before), `the heading above the tapped button has moved: ${start} then ${where(main, heading())}`);
+    t.equal(main.querySelector("[data-session-sheet]").hidden, true, "nothing was opened");
+    t.assert(steady(top(face()), before), `the page has moved: ${start} then ${where(main, face())}`);
     t.assert(onScreen(status), JSON.stringify(status.getBoundingClientRect()));
   });
 });
@@ -84,17 +89,25 @@ testAsync("[messages] after signing up far down the list, the result is on scree
 testAsync("[messages] a problem is on screen too, and the page has not moved", async (t) => {
   const service = sessionTestService({ attendees: players(80), players: [], signedIn: false });
   await onTallPage(sessionDetailView, { service, session: sessionTestSummary().id }, async (main) => {
-    const form = () => main.querySelector("[data-session-name-form]");
-    bringToTop(form());
+    // Somewhere down the names, with the sign-up open: the form for a name is in its sheet.
+    const face = () => main.querySelectorAll(".app-sessions-faces li")[40];
+    bringToTop(face());
     await settled();
-    const before = top(form());
-    const start = where(main, form());
+    main.querySelector("[data-session-sheet-open]").click();
+    await settled();
+    const form = () => main.querySelector("[data-session-name-form]");
+    t.assert(onScreen(form().elements.namedItem("name")), "the field is on screen, in the sheet");
+    const before = top(face());
+    const start = where(main, face());
     form().dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     await settled();
     const problem = main.querySelector("[data-sessions-error]");
     t.equal(problem.textContent, "Type a name of 1 to 40 characters.");
-    t.assert(steady(top(form()), before), `the form has moved: ${start} then ${where(main, form())}`);
+    t.assert(steady(top(face()), before), `the page has moved: ${start} then ${where(main, face())}`);
     t.assert(onScreen(problem), JSON.stringify(problem.getBoundingClientRect()));
+    // The sheet stays, and the message is where it does not reach: at the top of the screen.
+    t.equal(main.querySelector("[data-session-sheet]").hidden, false);
+    t.assert(problem.getBoundingClientRect().top < 40, JSON.stringify(problem.getBoundingClientRect()));
   });
 });
 

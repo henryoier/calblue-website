@@ -23,6 +23,25 @@ const teamsOf = (session) => session.teams || [];
 const teamOf = (session, id) => teamsOf(session).find((team) => team.id === id) || null;
 const roomIn = (team) => team.taken < team.capacity;
 
+// The teams of a session as a choice, on the session's own page: a row for each team that has a
+// place, with how full it is, and a row for each line to wait in (a full team's, or the one line
+// of the club's own teams). A tap on a row signs nobody up: one button under the rows confirms the
+// choice, and cannot be pressed before a row is chosen. A row carries what that button then says
+// ("Join Black", "Wait for Visitors"). Waiting for a team is asked for as joining it is: the
+// database seats the player, or puts them in the team's line.
+// (The owner's ask of 2026-12-15: one button, and the team chosen in a window, with its details.)
+const placesLeft = (team) => (team.capacity - team.taken === 1 ? "1 place left" : `${team.capacity - team.taken} places left`);
+function teamChoices(group, legend, free, lines, joinSays, waitSays) {
+  const option = (teamId, label, kind, says, about) => html`<label class="app-sessions-choice${kind === "wait" ? " is-full" : ""}">
+    <input type="radio" name="session-team-${group}" value="${teamId}" data-session-choice="${kind}" data-session-choice-says="${says}">
+    <span class="app-sessions-choice-name" translate="no">${label}</span> <span class="app-sessions-choice-about">${about}</span></label>`;
+  return html`<fieldset class="app-sessions-choices" data-session-choices="${group}">
+    <legend>${legend}</legend>
+    ${free.map((open) => option(open.id, open.name, "join", joinSays(open), html`<span>${open.taken}/${open.capacity}</span> <span>${placesLeft(open)}</span>`))}
+    ${lines.map((waited) => option(waited.team_id, waited.label, "wait", waitSays(waited), html`<span>Full: wait for a place</span>`))}
+  </fieldset>`;
+}
+
 // One line per identity the viewer acts for (their account's players and the names added from
 // this phone): where it stands, and what it can do. `teams` offers a session's teams to join or
 // to change to, which the session's own page does; the list links to that page instead.
@@ -71,17 +90,18 @@ function playerLines(session, players, signUps, { buttons, teams = false, blocke
       class="app-button${main ? " app-sessions-primary" : ""}"
       data-session-action="${action}" data-session-id="${session.id}" data-player-id="${player.id}"
       data-team-id="${teamId}">${label}</button>`;
-    // Waiting for a team is asked for as joining it is: the database seats the player, or puts them
-    // in the team's line. It is the filled button only where no team has a place.
-    const wait = (waited) => html`<button type="button" class="app-button${free.length ? "" : " app-sessions-primary"}"
-      data-session-action="join_team" data-session-wait="${waited.team_id}" data-session-id="${session.id}" data-player-id="${player.id}"
-      data-team-id="${waited.team_id}">${player.is_self ? `Wait for ${waited.label}` : `Add ${name} to the waitlist for ${waited.label}`}</button>`;
     const join = (open, main = true) => button("join_team", player.is_self ? `Join ${open.name}` : `Add ${name} to ${open.name}`, open.id, main);
+    // On a session's page the teams are a choice, and one button confirms it (teamChoices).
+    const choices = () => html`${teamChoices(player.id, player.is_self ? "Choose a team" : `Choose a team for ${name}`, free, lines,
+        (open) => (player.is_self ? `Join ${open.name}` : `Add ${name} to ${open.name}`),
+        (waited) => (player.is_self ? `Wait for ${waited.label}` : `Add ${name} to the waitlist for ${waited.label}`))}
+      <button type="button" class="app-button app-sessions-primary" data-session-action="join_team" data-session-confirm data-session-needs-choice
+        data-session-id="${session.id}" data-player-id="${player.id}" data-team-id="">Choose a team first</button>`;
     return html`<div class="app-sessions-player" data-player-line="${player.id}">
       ${text ? html`<p>${text}</p>` : null}
       ${!buttons || !choice.action || stopped ? null
         : !pick ? button(choice.action, sessionActionLabel(choice.action, player))
-        : teams ? html`${free.map((open) => join(open))}${lines.map(wait)}`
+        : teams ? choices()
         : html`<a class="app-button app-sessions-primary" href="${sessionHref(session)}">Choose a team</a>`}
       ${others.map((other) => button("join_team", `Move to ${other.name}`, other.id, false))}
       ${seats.map((open) => join(open, false))}
@@ -385,6 +405,10 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
   // The Share part keeps what it shows, too.
   let shareRoot = null;
   let sharePart = null;
+  // The sign-up is a sheet that the one button of the page opens. It stays open while the page is
+  // drawn again, so that a refusal leaves it there with what is true now; a change that went
+  // through closes it, and what happened is then read on the page.
+  let sheetOpen = false;
 
   // When the session is, as one piece of text: "Sat, Jun 15, 7:00 PM PDT".
   const whenText = (session) => `${sessionDayText(session)}, ${sessionClockText(session.start_time, session.timezone, true)}`;
@@ -423,8 +447,92 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
   }
 
   function controls() {
-    for (const button of section.querySelectorAll("button")) button.disabled = busy || !available || !key;
+    // The button that confirms a team cannot be pressed before a team is chosen.
+    for (const button of section.querySelectorAll("button")) {
+      button.disabled = busy || !available || !key || button.hasAttribute("data-session-needs-choice");
+    }
     body.setAttribute("aria-busy", busy ? "true" : "false");
+  }
+
+  // Puts the sheet where `sheetOpen` says: shown over a dimmed page, or away. With `focus`, the
+  // keyboard goes to the sheet's heading when it opens, and back to the button when it closes; the
+  // page itself does not move.
+  function placeSheet(focus = false) {
+    const sheet = body.querySelector("[data-session-sheet]");
+    const opener = body.querySelector("[data-session-sheet-open]");
+    if (!sheet) sheetOpen = false;
+    // The page says so itself: the stylesheet keeps its end clear of the bar, and shows a message clear of the sheet.
+    section.classList.toggle("app-sessions-has-bar", Boolean(body.querySelector("[data-session-bar]")));
+    section.classList.toggle("app-sessions-sheet-open", sheetOpen);
+    if (!sheet) return;
+    sheet.hidden = !sheetOpen;
+    const backdrop = body.querySelector("[data-session-sheet-backdrop]");
+    if (backdrop) backdrop.hidden = !sheetOpen;
+    // While the sheet is open, the page's own parts behind it take no keyboard and no touch.
+    for (const part of body.children) {
+      if (part !== sheet && part !== backdrop) part.inert = sheetOpen;
+    }
+    if (opener) opener.setAttribute("aria-expanded", sheetOpen ? "true" : "false");
+    if (focus) (sheetOpen ? sheet.querySelector("#session-sign-up-title") : opener)?.focus({ preventScroll: true });
+  }
+  function openSheet() {
+    if (!data || sheetOpen) return;
+    sheetOpen = true;
+    placeSheet(true);
+  }
+  function closeSheet(focus = true) {
+    if (!sheetOpen) return;
+    sheetOpen = false;
+    closeSame();
+    placeSheet(focus);
+  }
+  // A change that went through is said with the keyboard's focus on it: the sheet is closed first.
+  // A refusal leaves the sheet open, and is shown above it.
+  const said = view.say;
+  view.say = (message = "", failed = false, focus = false) => {
+    if (message && focus && !failed) closeSheet(false);
+    said(message, failed, focus);
+  };
+
+  // Where the sheet would hold one thing to press and nothing to choose, the page's one button does
+  // it at once: a session without teams signs the account's own player up with one tap, as it did
+  // when that button stood in the page (and so for the one name a phone remembers, and for the
+  // waitlist of a full session). Anything more is in the sheet, which the button then opens: a team
+  // to choose, a second person, a form for a name, a profile to finish.
+  function placeBar() {
+    const main = body.querySelector("[data-session-bar-main]");
+    const sheet = body.querySelector("[data-session-sheet]");
+    if (!main || !sheet || main.dataset.sessionBarState !== "open") return;
+    const held = [...sheet.querySelectorAll("[data-player-line] button, [data-player-line] a.app-button, [data-session-name-form], [data-session-profile-needed]")];
+    const only = held.length === 1 && held[0].matches('button[data-session-action="sign_up"], button[data-session-action="join_waitlist"]') ? held[0] : null;
+    if (!only) return;
+    for (const name of ["data-session-sheet-open", "aria-haspopup", "aria-expanded"]) main.removeAttribute(name);
+    for (const name of ["sessionAction", "sessionId", "playerId", "teamId"]) main.dataset[name] = only.dataset[name];
+  }
+
+  // A team is chosen: the button that confirms it says so, carries the team, and can be pressed.
+  // On a player's line the button signs that player up; in the form it adds the typed name.
+  function choose(input) {
+    const confirm = input.closest("[data-player-line], [data-session-name-form]")?.querySelector("[data-session-confirm]");
+    if (!confirm) return;
+    const waits = input.dataset.sessionChoice === "wait";
+    if ("nameTeam" in confirm.dataset) {
+      confirm.dataset.nameTeam = input.value;
+      if (waits) confirm.dataset.nameWait = input.value; else delete confirm.dataset.nameWait;
+    } else {
+      confirm.dataset.teamId = input.value;
+      if (waits) confirm.dataset.sessionWait = input.value; else delete confirm.dataset.sessionWait;
+    }
+    confirm.textContent = input.dataset.sessionChoiceSays;
+    confirm.removeAttribute("data-session-needs-choice");
+    confirm.disabled = busy || !available || !key;
+  }
+  // Where there is one team to choose, it is chosen already.
+  function placeChoices() {
+    for (const group of body.querySelectorAll("[data-session-choices]")) {
+      const options = group.querySelectorAll("input[data-session-choice]");
+      if (options.length === 1) { options[0].checked = true; choose(options[0]); }
+    }
   }
 
   function placePicker() {
@@ -484,6 +592,65 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
     ].map(([name, pieces]) => [name, pieces.filter(Boolean)]).filter(([, pieces]) => pieces.length > 0);
     return html`<div class="app-sessions-facts" data-session-facts>${rows.map(([name, pieces]) => html`
       <dl class="app-sessions-fact-row" data-session-fact-row="${name}">${pieces}</dl>`)}</div>`;
+  }
+
+  // The bar at the bottom of the screen: Share, and the page's one button. The button says where the
+  // viewer stands, or what they can do, and opens the sign-up. The viewer is the account's own
+  // player, else the one name this phone has added; with neither, the button speaks of the session.
+  // (The owner's ask of 2026-12-15, after the club's WeChat mini program: one button at the bottom.)
+  function bar() {
+    const { session, players, signUps } = data;
+    // The one name a phone remembers is spoken of where it may sign up (a list of the club's own takes no typed
+    // names, where that rule is on), and where it is on the list already.
+    const one = players.length === 1 ? players[0] : null;
+    const me = players.find((player) => player.is_self)
+      || (one && (sessionNamesAllowed(session, { accountLists }) || signUps.some((signUp) => signUp.player_id === one.id)) ? one : null);
+    const who = me || { id: "", display_name: "", is_self: true, can_sign_up: true };
+    const choice = sessionChoice(session, who, me ? signUps : []);
+    const mine = me ? signUps.find((signUp) => signUp.player_id === me.id) || null : null;
+    const team = mine ? teamOf(session, mine.team_id) : null;
+    const name = who.display_name.trim() || "This player";
+    // What the button opens for someone who is on a list: with teams, the way to another team too.
+    const change = teamsOf(session).length ? "Change or cancel" : "Open to cancel";
+    // A phone that has added several names, with no account: how many of them are on the list.
+    const theirs = me ? [] : signUps.filter((signUp) => players.some((player) => player.id === signUp.player_id));
+    const listed = theirs.filter((signUp) => signUp.status === "registered").length;
+    let state = "none";
+    let says = "";
+    let more = "";
+    if (theirs.length && session.status !== "cancelled" && !(session.started && !listed)) {
+      state = listed ? "in" : "waiting";
+      says = listed ? (listed === 1 ? "1 of your names is in." : `${listed} of your names are in.`)
+        : theirs.length === 1 ? "1 of your names is waiting." : `${theirs.length} of your names are waiting.`;
+      more = session.started ? "The list is locked." : change;
+    } else if (choice.state === "in" && session.status !== "cancelled") {
+      state = "in";
+      says = team ? (who.is_self ? `You're in: ${team.name}.` : `${name} is in: ${team.name}.`) : (who.is_self ? "You're in." : `${name} is in.`);
+      more = choice.action ? change : session.started ? "The list is locked." : "";
+    } else if (choice.state === "waiting" && session.status !== "cancelled" && !session.started) {
+      state = "waiting";
+      says = `Waiting: number ${choice.position}`;
+      more = choice.action ? change : "";
+    } else if (choice.action) {
+      state = "open";
+      says = sessionActionLabel(choice.action, who);
+    } else {
+      says = sessionStateText(choice, who, session) || "Sign-up";
+    }
+    return html`<div class="app-sessions-bar" data-session-bar>
+      ${share && session.status !== "cancelled" && shareWords() ? html`<div data-session-share></div>` : null}
+      <button type="button" class="app-button app-sessions-bar-main${state === "open" ? " app-sessions-primary" : ""}" data-session-bar-main
+        data-session-sheet-open data-session-bar-state="${state}" aria-haspopup="dialog" aria-expanded="false"><span class="app-sessions-bar-says" data-session-bar-says>${
+        says}</span>${more ? html`<span class="app-sessions-bar-more" data-session-bar-more>${more}</span>` : null}</button>
+    </div>`;
+  }
+
+  // What the sheet says first: which session this is, when, and where.
+  function summary(session) {
+    const place = [session.venue?.name.trim(), session.field_label?.trim()].filter(Boolean).join(", ");
+    return html`<p class="app-sessions-sheet-what" data-session-sheet-what><strong>${sessionTitle(session)}</strong> <span
+      data-session-sheet-when>${sessionDayText(session)} · ${sessionClockText(session.start_time, session.timezone, true)}</span> <span
+      data-session-sheet-where>${place ? html`<span translate="no">${place}</span>` : "Place to be confirmed"}</span></p>`;
   }
 
   // How many have signed up, right under what there is to know: the first thing a phone shows after
@@ -609,12 +776,11 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
     const form = html`<form data-session-name-form="${member ? "member" : "name"}" class="app-sessions-fields" autocomplete="off" novalidate>
       <div class="app-sessions-field"><label for="session-name">${member ? "Your name on the list" : first ? "Your name" : "Name"}</label>
         <input id="session-name" name="name" type="text" maxlength="40" value="${known}"></div>
-      ${lines.length ? html`${open.map((team) => html`<button type="button" class="app-button${filled}"
-          data-name-team="${team.id}">Join ${team.name}</button>`)}${lines.map((line) => html`<button type="button"
-          class="app-button${open.length ? "" : filled}" data-name-team="${line.team_id}" data-name-wait="${line.team_id}">Wait for ${line.label}</button>`)}`
+      ${lines.length || open.length
+        // With teams to join or lines to wait in, the team is chosen as on a player's own line, and one button confirms it.
+        ? html`${teamChoices("name", "Choose a team", open, lines, (team) => `Join ${team.name}`, (line) => `Wait for ${line.label}`)}
+          <button type="button" class="app-button${filled}" data-name-team="" data-session-confirm data-session-needs-choice>Choose a team first</button>`
         : full ? html`<button type="submit" class="app-button${filled}">Join the waitlist</button>`
-        : open.length ? open.map((team) => html`<button type="button" class="app-button${filled}"
-          data-name-team="${team.id}">Join ${team.name}</button>`)
         : html`<button type="submit" class="app-button${filled}">${member ? "Sign up" : first ? "Add my name" : "Add this name"}</button>`}
       <div class="app-sessions-ask" data-session-same-name role="group" aria-label="The same name" hidden></div>
       ${member
@@ -737,11 +903,13 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
 
   function render() {
     sameName = null;   // the page is drawn again: a question that was open is gone with its form
-    if (!data) { mount(body, html`<h1 id="session-title">Session</h1>`); return; }
+    if (!data) { mount(body, html`<h1 id="session-title">Session</h1>`); placeSheet(); return; }
     const { session, players, signUps, viewer } = data;
-    // The page in the order people use it: what, then when and where in a few rows, then how many
-    // have signed up, then the button, then who is coming. (The owner's requests of 2026-12-08, when
-    // the button and the list were a screen down, and of 2026-12-15, for the count at once.)
+    // The page in the order people read it: what, then when and where in a few rows, then how many
+    // have signed up, then who is coming. The one button is in a bar at the bottom of the screen,
+    // beside Share, wherever the page is scrolled to; it opens the sign-up as a sheet. (The owner's
+    // requests of 2026-12-08, when the button and the list were a screen down, and of 2026-12-15:
+    // the names were still far down, under a button for each team.)
     mount(body, html`
       <header class="app-sessions-head" data-session-head>
         <p class="app-sessions-type">${sessionTypeLabel(session.game_type)}</p>
@@ -751,11 +919,22 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
         ${facts(session)}
         ${session.notes ? html`<p class="app-sessions-notes">${typed(session.notes)}</p>` : null}
         ${viewer.canCheckIn ? html`<p><a href="#/sessions/${session.id}/check-in" data-session-check-in>Run this session: the roster and teams</a></p>` : null}
-        ${share && session.status !== "cancelled" && shareWords() ? html`<div data-session-share></div>` : null}
       </header>
       ${count(session)}
-      <section class="app-state app-sessions-act" aria-labelledby="session-sign-up-title">
-        <h2 id="session-sign-up-title">Sign-up</h2>
+      <section class="app-sessions-roster" aria-labelledby="session-people-title">
+        <h2 id="session-people-title">Who's coming (${session.places_taken})</h2>
+        ${people()}
+        ${["published", "reg_closed"].includes(session.status) && !session.started
+          ? html`<p class="app-muted" data-session-rule>The list is locked at kick-off: after that nobody can be taken off, and everyone on it counts as having played.</p>` : null}
+      </section>
+      ${bar()}
+      <div class="app-sessions-sheet-backdrop" data-session-sheet-backdrop hidden></div>
+      <section class="app-sessions-sheet app-sessions-act" data-session-sheet role="dialog" aria-modal="true" aria-labelledby="session-sign-up-title" hidden>
+        <header class="app-sessions-sheet-head">
+          <h2 id="session-sign-up-title" tabindex="-1">Sign-up</h2>
+          <button type="button" class="app-button" data-session-sheet-close>Close</button>
+        </header>
+        ${summary(session)}
         ${playerLines(session, players, signUps, { buttons: true, teams: true, blocked: Boolean(needs), accountLists, teamWaiting })}
         ${needs ? (session.sign_up_open && !signUps.some((signUp) => players.some((player) => player.is_self && player.id === signUp.player_id))
             ? profileNotice(needs, profile.href) : null)
@@ -765,15 +944,12 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
         ${leagueNote ? html`<p class="app-muted" data-session-league-note>${leagueNote}</p>` : null}
         ${whoFor()}
         ${waitNote()}
-      </section>
-      <section class="app-sessions-roster" aria-labelledby="session-people-title">
-        <h2 id="session-people-title">Who's coming (${session.places_taken})</h2>
-        ${people()}
-        ${["published", "reg_closed"].includes(session.status) && !session.started
-          ? html`<p class="app-muted" data-session-rule>The list is locked at kick-off: after that nobody can be taken off, and everyone on it counts as having played.</p>` : null}
       </section>`);
     placePicker();
     placeShare();
+    placeChoices();
+    placeBar();
+    placeSheet();
   }
 
   async function load() {
@@ -814,9 +990,13 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
   }
 
   section.addEventListener("click", (event) => {
+    // A tap beside the sheet, on the dimmed page, puts it away.
+    if (event.target.closest?.("[data-session-sheet-backdrop]") && view.current()) { closeSheet(); return; }
     const button = event.target.closest("button");
     if (!button || button.disabled || !section.contains(button) || !view.current()) return;
     if (button.dataset.sessionsAction === "reload") void load();
+    else if (button.hasAttribute("data-session-sheet-open")) openSheet();
+    else if (button.hasAttribute("data-session-sheet-close")) closeSheet();
     else if (button.dataset.sessionSame === "add" && sameName && data) {
       void addName(sameName.name, sameName.team, true);
     } else if (button.dataset.sessionSame === "back") {
@@ -831,13 +1011,25 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
       });
     }
   });
+  section.addEventListener("change", (event) => {
+    const input = event.target.closest?.("input[data-session-choice]");
+    if (input && input.checked && section.contains(input) && view.current()) choose(input);
+  });
+  section.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && sheetOpen && view.current()) { event.preventDefault(); closeSheet(); }
+  });
   section.addEventListener("submit", (event) => {
     if (!event.target.matches("[data-session-name-form]")) return;
     event.preventDefault();
-    // Enter in the field. With one team or one line on offer, that one; else no team is named, as before.
-    const offers = event.target.querySelectorAll("[data-name-team]");
+    // Enter in the field. Where a team is to be chosen and none is yet, the choice is what is missing:
+    // the keyboard goes to its first row. Else the name is added, to the team that is chosen.
+    const confirm = event.target.querySelector("[data-session-confirm]");
+    if (confirm?.hasAttribute("data-session-needs-choice")) {
+      event.target.querySelector("input[data-session-choice]")?.focus();
+      return;
+    }
     if (view.current() && data) {
-      void addName(event.target.elements.namedItem("name").value, offers.length === 1 ? sessionId(offers[0].dataset.nameTeam) : null);
+      void addName(event.target.elements.namedItem("name").value, confirm ? sessionId(confirm.dataset.nameTeam) : null);
     }
   });
 
