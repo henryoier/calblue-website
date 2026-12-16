@@ -583,7 +583,8 @@ testAsync("[sessions app] a session's page gets its Share from the app: the page
     t.equal(shipped.main.querySelector("h1").textContent, "Invented pickup 1");
     t.equal(toggle(shipped).textContent, "Share");
     toggle(shipped).click();
-    t.equal(shipped.main.querySelector("[data-share-text]").value, "Invented pickup 1\nSat, Jun 15, 2030, 7:00 PM PDT · Invented Park, Field 2\n"
+    // An empty line stands before the way to sign up.
+    t.equal(shipped.main.querySelector("[data-share-text]").value, "Invented pickup 1\nSat, Jun 15, 2030, 7:00 PM PDT · Invented Park, Field 2\n\n"
       + `Sign up: ${location.origin}${location.pathname}?lang=en#/sessions/${sessionTestId(1)}`);
     t.equal(document.title, "Invented pickup 1 · Sat, Jun 15, 2030, 7:00 PM PDT — CalBlue members");
     // And the app as it ships makes the picture, here in this browser.

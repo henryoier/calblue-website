@@ -39,7 +39,7 @@ export function sessionShare(root, { text = () => "", link = () => null, clipboa
       <button type="button" class="app-button" data-share-action="toggle" aria-expanded="${open ? "true" : "false"}">${open ? "Close" : "Share"}</button>
       ${!open ? null : html`<div class="app-share-panel">
         <label for="session-share-text">Text for a chat</label>
-        <textarea id="session-share-text" data-share-text readonly rows="3" spellcheck="false"></textarea>
+        <textarea id="session-share-text" data-share-text readonly rows="4" spellcheck="false"></textarea>
         <div class="app-sessions-actions">
           <button type="button" class="app-button app-share-primary" data-share-action="copy">Copy the text</button>
           ${typeof picture === "function" && !shot ? html`<button type="button" class="app-button" data-share-action="picture">Make a picture</button>` : null}
