@@ -583,9 +583,10 @@ testAsync("[sessions app] a session's page gets its Share from the app: the page
     t.equal(shipped.main.querySelector("h1").textContent, "Invented pickup 1");
     t.equal(toggle(shipped).textContent, "Share");
     toggle(shipped).click();
-    // An empty line stands before the way to sign up.
-    t.equal(shipped.main.querySelector("[data-share-text]").value, "Invented pickup 1\nSat, Jun 15, 2030, 7:00 PM PDT · Invented Park, Field 2\n\n"
-      + `Sign up: ${location.origin}${location.pathname}?lang=en#/sessions/${sessionTestId(1)}`);
+    // Each line has its mark (a ball for this pickup, a clock, a pin, a clipboard), and an empty line stands before the way to sign up.
+    t.equal(shipped.main.querySelector("[data-share-text]").value,
+      "\u26BD\uFE0F Invented pickup 1\n\u23F0 Sat, Jun 15, 2030, 7:00 PM PDT\n\u{1F4CD} Invented Park, Field 2\n\n"
+      + `\u{1F4CB} Sign up: ${location.origin}${location.pathname}?lang=en#/sessions/${sessionTestId(1)}`);
     t.equal(document.title, "Invented pickup 1 · Sat, Jun 15, 2030, 7:00 PM PDT — CalBlue members");
     // And the app as it ships makes the picture, here in this browser.
     const make = shipped.main.querySelector('[data-share-action="picture"]');
@@ -609,7 +610,7 @@ testAsync("[sessions app] a session's page gets its Share from the app: the page
     const before = document.title;
     await own.app.start(); await sessionTestSettle();
     toggle(own).click();
-    t.assert(own.main.querySelector("[data-share-text]").value.endsWith(`Sign up: https://calblue.example.invalid/app/?lang=zh#/sessions/${sessionTestId(1)}`));
+    t.assert(own.main.querySelector("[data-share-text]").value.endsWith(`\n\n\u{1F4CB} Sign up: https://calblue.example.invalid/app/?lang=zh#/sessions/${sessionTestId(1)}`));
     t.equal(JSON.stringify(asked), JSON.stringify(["Invented pickup 1 · Sat, Jun 15, 2030, 7:00 PM PDT"]));
     t.equal(document.title.includes("Invented pickup 1"), false, `the page's real title is left to the tools: ${before}`);
   } finally { own.dispose(); }

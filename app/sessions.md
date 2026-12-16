@@ -543,9 +543,20 @@ sessions are counted with the club's own, as before.
 ## Sharing a session
 
 A session's page has a **Share** button under its details (not for a cancelled session). It opens
-the text for a chat: the title, when and where, then an empty line, and "Sign up:" with the address
-that opens the session. (The empty line is the owner's feedback of 2026-12-15: in a chat the way to
-sign up ran into the lines before it.) The app's own words in it (the date, "Place to be confirmed", "Sign up:") are in
+the text for a chat, each line with a mark in front of it:
+
+    💪 Tuesday training
+    ⏰ Tue, Dec 15, 8:00 PM PST
+    📍 Fair Oaks Park Field 2
+
+    📋 Sign up: https://calbluefc.com/app/?lang=en#/sessions/…
+
+The first mark says what kind of session it is: 💪 a training, ⚽️ a pickup, 🏟️ a game, and ⚽️ for
+anything else. A title that already begins with a mark of its own keeps it and is given no second
+one. When and where have a line each, and a line with nothing to say is left out. The empty line
+sets the way to sign up apart. (Both are feedback of 2026-12-15: the marks from the club's chat,
+where the plain text read flat; the empty line from the owner.) The marks are the same in every
+language. The app's own words in it (the date, "Place to be confirmed", "Sign up:") are in
 the language the page is shown in; what an organiser typed stays as written. The address carries
 that language (`?lang=zh`), so the people who open it read the page as the sharer did, and nothing
 else of the sharer's address: `js/share.js`.
