@@ -3540,8 +3540,11 @@ def weekly(c):
         said = m.wait("return document.querySelector('[data-session-cancelled]')?.textContent.trim()", 20, "the page to say the session is cancelled")
         r.note("the session's page says: " + said)
         r.check("Field closed after the rain" in said, "the reason is not shown")
-        buttons = m.js("return [...document.querySelectorAll('[aria-labelledby=\"session-sign-up-title\"] button')].map((x) => x.textContent.trim())")
+        # (The sign-up's sheet has a button that closes it: that one is not a way to sign up or to cancel.)
+        buttons = m.js("return [...document.querySelectorAll('[aria-labelledby=\"session-sign-up-title\"] button:not([data-session-sheet-close])')].map((x) => x.textContent.trim())")
         r.note("buttons in the sign-up part: " + (", ".join(buttons) or "none"))
+        if FEATURES["session_bar"]:
+            r.note("the page's one button says: " + re.sub(r"\s+", " ", m.text("[data-session-bar-main], [data-session-sheet-open]") or "nothing"))
         r.check(not buttons and not m.exists("[data-session-name-form]"), "a cancelled session still offers a sign-up or cancel button")
         part = re.sub(r"\s+", " ", m.text('[aria-labelledby="session-sign-up-title"]') or "")
         r.note("sign-up part: " + part)
