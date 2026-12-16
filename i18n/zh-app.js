@@ -219,6 +219,9 @@ window.CALBLUE_ZH = {
     "Session": "活动",
     "Cancelled": "已取消",
     "Full": "已满",
+    // How many have signed up, on a session's page: "12" "/ 16 signed up", "12" "signed up"
+    "signed up": "人已报名",
+    "How many have signed up": "报名人数",
     "Place to be confirmed": "地点待定",
     "To be confirmed": "待定",
     "When": "时间",
@@ -1107,6 +1110,10 @@ window.CALBLUE_ZH = {
     { "match": "^(\\d+) signed up$", "zh": "$1 人已报名" },
     { "match": "^(\\d+) signed up, (\\d+) waiting$", "zh": "$1 人已报名，$2 人候补" },
     { "match": "^Full, (\\d+) waiting$", "zh": "已满，$1 人候补" },
+    // The same on a session's page, in pieces: a large number, then "/ 16 signed up", "4 places left", "2 waiting"
+    { "match": "^/ (\\d+) signed up$", "zh": "/ $1 人已报名" },
+    { "match": "^(\\d+) places? left$", "zh": "还剩 $1 个名额" },
+    { "match": "^(\\d+) waiting$", "zh": "$1 人候补" },
     { "match": "^Cancelled: (.+)$", "zh": "已取消：$1" },
     { "match": "^(\\d+) sessions? (?:is|are) waiting to be finished$", "zh": "有 $1 场活动等待结束" },
     // Where a person stands, and what was just done. A sentence that ends another comes first
@@ -1147,6 +1154,8 @@ window.CALBLUE_ZH = {
     { "match": "^waiting for (.+)$", "zh": "候补 $1" },
     { "match": "^No team yet \\((\\d+)\\)$", "zh": "未分队（$1）" },
     { "match": "^(.+) \\((\\d+) of (\\d+)\\)$", "zh": "$1（$2/$3）" },
+    // How full a team is, at the end of its heading on a session's page: "9 of 11"
+    { "match": "^(\\d+) of (\\d+)$", "zh": "$1/$2" },
     { "match": "^(.+) \\(keeper\\)$", "zh": "$1（门将）" },
     // Roster and finishing
     { "match": "^((?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \\d{1,2}(?:, \\d{4})?), kick-off (\\d{1,2}:\\d{2} (?:AM|PM)(?: P[SD]T)?)$", "zh": "{t:$1}，{t:$2} 开球" },

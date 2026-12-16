@@ -614,12 +614,60 @@ body {
 .app-main .app-sessions-head h1 { font-size: clamp(1.5rem, 4vw, 2rem); }
 .app-sessions-head > div:empty { display: none; }
 .app-sessions-when { font-weight: 600; }
-/* A session's page: what there is to know, one thing on a line, the name of each in a first column. */
-.app-sessions-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.15rem 0.9rem; margin: 0.15rem 0; }
-.app-sessions-facts dt { color: var(--app-muted); }
-.app-sessions-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
-.app-sessions-facts [data-session-when] { font-weight: 600; }
+/* Text that is said and not drawn: the name of a piece whose mark says it to the eye, a sentence a picture stands for. */
+.app-visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap; }
+/* A session's page is short above its names: a small way back, the kind as a pill, the title, and a few rows. */
 .app-sessions-back { margin: 0; }
+.app-sessions-detail .app-sessions-back { font-size: 0.9rem; }
+.app-sessions-detail .app-sessions-back a::before { content: "\2039\00a0"; }
+.app-sessions-detail [data-session-body] { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.75rem; min-width: 0; }
+.app-sessions-detail .app-sessions-head { gap: 0.3rem; }
+.app-sessions-detail .app-sessions-type { justify-self: start; padding: 0.1rem 0.6rem; border-radius: 999px; background: var(--navy, #071b3f);
+  color: #fff; font-size: 0.72rem; letter-spacing: 0.04em; }
+.app-main .app-sessions-detail .app-sessions-head h1 { font-size: 1.35rem; }
+/* What there is to know, in a few rows: a mark in front of each row says what its first piece is (the clock: when; the pin:
+   where), and a piece beside it carries its name ("Be there 7:45 PM"). The address stands under its place, in small type. */
+.app-sessions-facts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.2rem; margin: 0.1rem 0; font-size: 0.95rem; line-height: 1.35; }
+.app-sessions-fact-row { position: relative; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.7rem; margin: 0; padding-left: 1.6rem; min-width: 0; }
+.app-sessions-fact-row::before, .app-sessions-head .app-sessions-notes::before { position: absolute; left: 0; top: 0; width: 1.4rem; text-align: center; }
+.app-sessions-fact-row[data-session-fact-row="when"]::before { content: "\23F0"; }
+.app-sessions-fact-row[data-session-fact-row="opponent"]::before { content: "\1F19A"; }
+.app-sessions-fact-row[data-session-fact-row="where"]::before { content: "\1F4CD"; }
+.app-sessions-fact-row[data-session-fact-row="kit"]::before { content: "\1F455"; }
+.app-sessions-fact-row[data-session-fact-row="fee"]::before { content: "\1F4B5"; }
+.app-sessions-fact { display: flex; align-items: baseline; gap: 0.3rem; min-width: 0; }
+.app-sessions-fact dt { color: var(--app-muted); font-size: 0.85rem; white-space: nowrap; }
+.app-sessions-fact dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.app-sessions-fact-row > .app-sessions-fact:first-child > dt, .app-sessions-fact[data-session-fact="address"] > dt {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); }
+.app-sessions-fact[data-session-fact="address"] { flex: 1 1 100%; font-size: 0.82rem; color: var(--app-muted); }
+.app-sessions-facts [data-session-when] { font-weight: 600; }
+.app-sessions-head .app-sessions-notes { position: relative; padding-left: 1.6rem; font-size: 0.95rem; line-height: 1.35; }
+.app-sessions-head .app-sessions-notes::before { content: "\1F4DD"; }
+/* How many have signed up, right under those rows: a large number, the places left, a bar, and each team with how full it is. */
+.app-sessions-count { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.4rem; padding: 0.6rem 0.75rem;
+  border: 1px solid #e5e7eb; border-radius: 0.6rem; background: #fff; min-width: 0; }
+.app-sessions-count p, .app-sessions-count ul { margin: 0; }
+.app-sessions-count-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.15rem 0.4rem; }
+.app-sessions-count-number { font-size: 1.7rem; line-height: 1; font-weight: 800; color: var(--navy, #071b3f); }
+.app-sessions-count-of { font-weight: 600; }
+.app-sessions-count-left, .app-sessions-count-waiting { font-size: 0.82rem; font-weight: 600; white-space: nowrap; }
+.app-sessions-count-left { margin-left: auto; color: #15803d; }
+.app-sessions-count-left.is-full { color: #b45309; }
+.app-sessions-count-waiting { color: var(--app-muted); }
+.app-sessions-count-of + .app-sessions-count-waiting { margin-left: auto; }
+.app-sessions-count-left + .app-sessions-count-waiting::before { content: "\00b7\00a0"; }
+.app-sessions-meter { display: block; width: 100%; height: 6px; border: 0; border-radius: 999px; overflow: hidden; background: #e2e8f0;
+  -webkit-appearance: none; appearance: none; }
+.app-sessions-meter::-webkit-progress-bar { background: #e2e8f0; border-radius: 999px; }
+.app-sessions-meter::-webkit-progress-value { background: var(--blue, #1268e8); border-radius: 999px; }
+.app-sessions-meter::-moz-progress-bar { background: var(--blue, #1268e8); border-radius: 999px; }
+.app-sessions-count-teams { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.2rem 1rem; font-size: 0.8rem; }
+.app-sessions-count-teams li { display: flex; justify-content: space-between; align-items: baseline; gap: 0.4rem; min-width: 0; }
+.app-sessions-count-team { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--app-muted); }
+.app-sessions-count-teams b { flex: none; font-weight: 700; white-space: nowrap; }
+.app-sessions-count-teams .is-full b { color: #b45309; }
 /* A session's roster: a player is one line, the name and the team. What can be done with the
    player opens under the line when it is tapped. */
 .app-checkin-rows { gap: 0.3rem; }
@@ -658,14 +706,40 @@ body {
 .app-sessions-player p { margin: 0; font-weight: 700; }
 .app-sessions-people { margin: 0; padding-left: 1.4rem; line-height: 1.7; }
 .app-sessions-number { font-weight: 700; }
-/* Who is coming: a round avatar over each name, in sign-up order, as many to a row as fit. */
-.app-sessions-faces { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(4.75rem, 1fr));
-  gap: 0.9rem 0.5rem; counter-reset: face; line-height: 1.3; }
-.app-sessions-faces li { counter-increment: face; display: grid; justify-items: center; align-content: start; gap: 0.3rem;
-  min-width: 0; text-align: center; font-size: 0.85rem; }
-.app-sessions-face-name::before { content: counter(face) ". "; color: var(--app-muted); }
+/* Who is coming: under a small heading, each team a low card with its name at one end and how full it is at the other. */
+.app-sessions-roster { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.55rem; min-width: 0; container-type: inline-size; }
+.app-main .app-sessions-roster > h2 { margin: 0; font-size: 1rem; letter-spacing: 0; color: var(--app-muted); }
+.app-sessions-roster > p { margin: 0; font-size: 0.8rem; }
+.app-sessions-team { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 0.5rem 0.4rem;
+  padding: 0.55rem 0.45rem 0.65rem; border: 1px solid #e5e7eb; border-radius: 0.6rem; background: #fff; min-width: 0; }
+.app-main .app-sessions-team > h3 { display: flex; align-items: baseline; gap: 0.4rem; min-width: 0; margin: 0 0 0 0.3rem; font-size: 0.95rem; letter-spacing: 0; }
+.app-sessions-team-name { min-width: 0; }
+.app-sessions-team-count { margin-left: auto; font-size: 0.85rem; font-weight: 600; color: var(--app-muted); white-space: nowrap; }
+.app-sessions-team-count.is-full { color: #b45309; }
+/* The brackets of "Black (9 of 11)" are in the heading's text and are not drawn. */
+.app-sessions-bracket { font-size: 0; }
+/* "Another club's team": a small label at the end of the team's heading line. */
+.app-sessions-team > .app-sessions-team-note { margin: 0 0.3rem 0 0; padding: 0 0.4rem; border: 1px solid #cbd5e1; border-radius: 999px;
+  color: var(--app-muted); font-size: 0.68rem; font-weight: 600; white-space: nowrap; }
+.app-sessions-team > :not(h3):not(.app-sessions-team-note) { grid-column: 1 / -1; margin: 0; }
+.app-sessions-team > p:not(.app-sessions-team-note) { padding-inline: 0.3rem; }
+/* A round avatar over each name, in sign-up order. On a phone they stand six to a row, so a team of eleven is two rows:
+   where the list is 30rem wide or less (the list's own width is asked, not the screen's). Wider, as many as fit. A
+   browser that cannot ask for the list's width has as many as fit everywhere, which is six or seven on a phone.
+   A shirt number is a small badge on the avatar's corner. */
+.app-sessions-faces { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(3rem, 1fr));
+  gap: 0.5rem 0.15rem; line-height: 1.25; }
+@container (max-width: 30rem) { .app-sessions-faces { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+.app-sessions-faces li { position: relative; display: grid; justify-items: center; align-content: start; gap: 0.15rem;
+  min-width: 0; text-align: center; font-size: 0.72rem; }
+.app-sessions-faces .app-avatar { width: 2.5rem; height: 2.5rem; font-size: 0.85rem; }
+/* A name is two lines at most. */
+.app-sessions-face-name { display: block; max-width: 100%; max-height: 2.5em; overflow: hidden; overflow-wrap: anywhere; }
+.app-sessions-faces .app-sessions-number { position: absolute; top: 1.6rem; left: calc(50% + 0.3rem); min-width: 1.15rem; padding: 0 0.2rem;
+  border: 1px solid #cbd5e1; border-radius: 999px; background: #fff; color: var(--navy, #071b3f); font-size: 0.6rem; line-height: 0.95rem; white-space: nowrap; }
 /* A player's Chinese name, under the name. */
-.app-sessions-face-alias { margin-top: -0.2rem; color: var(--app-muted); font-size: 0.8rem; overflow-wrap: anywhere; }
+.app-sessions-face-alias { display: block; max-width: 100%; margin-top: -0.1rem; color: var(--app-muted); font-size: 0.66rem;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* An avatar is a photo, or two characters of the name (data-initials) on one of eight colours. */
 .app-avatar { display: grid; place-items: center; width: 3rem; height: 3rem; border-radius: 50%; overflow: hidden;
   background: var(--navy, #071b3f); color: #fff; font-size: 1rem; font-weight: 700; line-height: 1; }
@@ -858,4 +932,3 @@ body {
 /* The tick that says a team is another club's: one line, a full touch target, its words beside the box. */
 .app-pickup-team label.app-pickup-team-outside { display: flex; align-items: center; gap: 0.5rem; min-height: 44px; font-weight: 400; }
 .app-pickup-team-outside input { width: 1.25rem; height: 1.25rem; margin: 0; flex: none; }
-.app-sessions-team-note { margin-block: -0.25rem 0.5rem; }

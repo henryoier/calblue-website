@@ -174,13 +174,25 @@ list of sessions with a card that introduced it.
   **Sign up** (or where they stand, with **Cancel my place**). For a visitor, and for an account's
   first time, it is a **Sign up** link to the session's page, where the name is asked for. There
   is no introduction and no hint above the list; Reload stands after it, with Earlier and Later.
-- **A session's page** is in the order people use it: (1) what it is, then a short list of what
-  there is to know, one thing on a line under its name: **When, Be there, Ends, Where, Address,
-  Kit, Fee** (a line is there only for what the session has; `dl[data-session-facts]`), then the
-  organiser's notes and Share; (2) the sign-up; (3) who is coming, with the count and the rule
-  that the list is locked at kick-off. Until 2026-12-09 the same facts ran together in two lines
-  ("Be there … · Ends … · Kit: … · Fee: …"); the admins asked for a list. What an organiser typed
-  (the place, the address, the kit) is marked as never translated.
+- **A session's page** is in the order people use it: (1) what it is, then what there is to
+  know; (2) how many have signed up; (3) the sign-up; (4) who is coming, with the rule that the
+  list is locked at kick-off. What an organiser typed (the place, the address, the kit) is marked
+  as never translated.
+- **What there is to know stands in a few rows** (`[data-session-facts]`, each row a `dl`), each
+  with a mark in front of it that the stylesheet draws: ⏰ **When**, with **Be there** and **Ends**
+  beside it; 🆚 **Opponent**; 📍 **Where**, with the **Address** under it in small type; 👕 **Kit**,
+  with the **Fee** beside it (💵 where there is no kit); 📝 the organiser's notes. A piece is there
+  only for what the session has. Each piece is still a name and its value: the name of a row's
+  first piece, which the mark says, and of the address are not drawn, and are read by a screen
+  reader. Until 2026-12-09 the facts ran together in two lines; the admins asked for a list, and
+  from then until 2026-12-15 each stood on a line of its own under its name. The owner then asked
+  for a shorter page with everything kept: on a phone the names of who is coming began more than
+  a screen down.
+- **How many have signed up** (`[data-session-count]`) stands right under those rows: the number
+  in large type, the limit ("12 / 16 signed up"), how many places are left while the sign-up is
+  open ("4 places left", or "Full"), how many wait, a bar, and with teams each team and how full
+  it is. All of that is for the eye; the sentence that says it (`[data-session-places]`, "12 of
+  16 places taken") is kept for a screen reader and is not drawn.
 - **Signing up is the filled button** (`.app-sessions-primary`); leaving and changing team are
   quiet ones.
 - **Adding another person's name** is folded away (`details[data-session-another]`, "Add another
@@ -408,7 +420,18 @@ that on a phone it is on the screen without scrolling the table sideways; the co
 
 ## The list of who is coming
 
-The names are in sign-up order and numbered, grouped by team in a session with teams. Each name
+The names are in sign-up order, grouped by team in a session with teams. Each team is a low card
+(`.app-sessions-team`): its name at one end of the heading, how full it is at the other ("9 of
+11"; the heading's text is still "Black (9 of 11)", with brackets that are not drawn), and
+"Another club's team" as a small label beside it. **On a phone the faces stand six to a row, so
+a team of eleven is two rows** (`.app-sessions-faces`: six where the list is 30rem wide or less,
+asked of the list's own width with a container query; wider, as many as fit; a browser without
+container queries has as many as fit everywhere, which is six or seven on a phone). Until
+2026-12-15 they stood three to a row with "1." "2." before the names;
+the owner found three too few, and the numbers went with the wide cells (the count is on the
+card). A shirt number is a small badge on the avatar's corner; a name is two lines at most.
+
+Each name
 has a round avatar over it: two characters of the name on one of eight colours (`sessionAvatar` in
 `js/sessions.js`), so the same name looks the same everywhere. The stylesheet draws the characters
 from `data-initials`; they are not part of the page's text, are skipped by screen readers, and need

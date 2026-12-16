@@ -374,14 +374,26 @@ testAsync("[sessions list] a missing service is reported instead of a blank scre
   });
 });
 
-testAsync("[session page] what there is to know is a list, one thing on a line under its name: when, be there, ends, where, address, kit, fee", async (t) => {
+testAsync("[session page] what there is to know stands in a few rows, each piece with its name: when, be there, ends, where, address, kit, fee", async (t) => {
   await withDetail({}, async (view) => {
     t.equal(view.main.querySelector("h1").textContent, "Invented pickup 1");
     t.equal(view.service.calls.detail[0][0], sessionTestId(1));
     const text = view.text();
     const facts = view.main.querySelector("[data-session-facts]");
-    t.equal(facts.tagName, "DL");
-    t.equal([...facts.children].map((part) => part.tagName).join(""), "DTDD".repeat(7), "a name, then its value, seven times");
+    // Three rows: when, with when to be there and when it ends; where, with the address; the kit, with the fee.
+    t.equal([...facts.children].map((row) => `${row.tagName} ${row.dataset.sessionFactRow}: `
+      + [...row.querySelectorAll("dt")].map((name) => name.textContent).join(", ")).join(" | "),
+    "DL when: When, Be there, Ends | DL where: Where, Address | DL kit: Kit, Fee");
+    // Each piece is a name, then its value: seven of them.
+    const pieces = [...facts.querySelectorAll(".app-sessions-fact")];
+    t.equal(pieces.map((piece) => [...piece.children].map((part) => part.tagName).join("")).join(" "), Array(7).fill("DTDD").join(" "));
+    t.equal(pieces.map((piece) => piece.dataset.sessionFact).join(" "), "when gather end where address kit fee");
+    // A row's mark says what its first piece is (a clock, a pin, a shirt), and the address stands under its place:
+    // those names are not drawn. The others are.
+    const drawn = (name) => getComputedStyle(name).position !== "absolute";
+    t.equal([...facts.querySelectorAll("dt")].filter(drawn).map((name) => name.textContent).join(" | "), "Be there | Ends | Fee");
+    t.equal([...facts.children].map((row) => getComputedStyle(row, "::before").content).join(" "), '"\u23F0" "\u{1F4CD}" "\u{1F455}"');
+    t.equal(getComputedStyle(view.main.querySelector(".app-sessions-notes"), "::before").content, '"\u{1F4DD}"', "the notes have their mark too");
     t.equal([...facts.querySelectorAll("dt")].map((name) => name.textContent).join(" | "), "When | Be there | Ends | Where | Address | Kit | Fee");
     const values = [...facts.querySelectorAll("dd")].map((value) => value.textContent.replace(/\s+/g, " ").trim());
     t.assert(/^Sat, Jun 15, 2030 · 7:00 PM (PDT|GMT-7)$/.test(values[0]), values[0]);
@@ -393,14 +405,15 @@ testAsync("[session page] what there is to know is a list, one thing on a line u
     t.equal(facts.querySelector("[data-session-kit]").getAttribute("translate"), "no");
     t.equal(view.main.querySelector("[data-session-more]"), null, "the pieces no longer run together in one line");
     t.assert(text.includes("Bring both shirts"), text);
-    // Then the sign-up, then who is coming: the count and the rule stand with the list.
+    // Then how many have signed up, then the sign-up, then who is coming, with the rule.
     const head = view.main.querySelector("[data-session-head]");
+    const count = view.main.querySelector("[data-session-count]");
     const act = view.main.querySelector('[aria-labelledby="session-sign-up-title"]');
     const people = view.main.querySelector('[aria-labelledby="session-people-title"]');
-    t.assert(Boolean(head.compareDocumentPosition(act) & Node.DOCUMENT_POSITION_FOLLOWING)
-      && Boolean(act.compareDocumentPosition(people) & Node.DOCUMENT_POSITION_FOLLOWING), "what and when, the sign-up, who is coming");
+    const before = (first, second) => Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
+    t.assert(before(head, count) && before(count, act) && before(act, people), "what and when, how many, the sign-up, who is coming");
     t.equal(head.classList.contains("app-state"), false, "the heading is not a card");
-    t.assert(people.contains(view.main.querySelector("[data-session-rule]")) && people.contains(view.main.querySelector("[data-session-places]")));
+    t.assert(people.contains(view.main.querySelector("[data-session-rule]")) && count.contains(view.main.querySelector("[data-session-places]")));
     t.equal(act.querySelector('[data-session-action="sign_up"]').classList.contains("app-sessions-primary"), true, "Sign up is the filled button");
     t.equal(view.main.querySelector("[data-session-rule]").textContent,
       "The list is locked at kick-off: after that nobody can be taken off, and everyone on it counts as having played.");
@@ -427,6 +440,79 @@ testAsync("[session page] a free session with no venue says so plainly", async (
     t.assert(!text.includes("No fee") && !text.includes("Fee") && !text.includes("Kit") && !text.includes("(map)"), text);
     t.equal(view.main.querySelector("[data-session-address]"), null);
     t.equal(view.main.querySelector("[data-session-places]").textContent, "12 signed up");
+    // Two rows, with one piece each.
+    t.equal([...facts.children].map((row) => `${row.dataset.sessionFactRow}:${row.children.length}`).join(" "), "when:1 where:1");
+  });
+  // A fee with no kit beside it has the row to itself, under its own mark; an opponent has a row.
+  const game = sessionTestService({ sessions: [sessionTestSummary(1, { kit_color: null, opponent: "Invented Rovers" })] });
+  await withDetail({ service: game }, async (view) => {
+    const rows = [...view.main.querySelectorAll("[data-session-fact-row]")];
+    t.equal(rows.map((row) => `${row.dataset.sessionFactRow}: ${[...row.querySelectorAll("dt")].map((name) => name.textContent).join(", ")}`).join(" | "),
+      "when: When, Be there, Ends | opponent: Opponent | where: Where, Address | fee: Fee");
+    t.equal(rows.map((row) => getComputedStyle(row, "::before").content).join(" "), '"\u23F0" "\u{1F19A}" "\u{1F4CD}" "\u{1F4B5}"');
+  });
+});
+
+testAsync("[session page] how many have signed up stands right under what there is to know: a number, the places left, a bar, each team", async (t) => {
+  const words = (element) => (element ? element.textContent.replace(/\s+/g, " ").trim() : null);
+  const shown = (view) => {
+    const card = view.main.querySelector("[data-session-count]");
+    const part = (name) => card.querySelector(`[data-session-count-${name}]`);
+    const meter = part("meter");
+    return { card, line: [part("number"), part("of"), part("left"), part("waiting")].map((piece) => String(words(piece))).join(" · "),
+      meter: meter ? `${meter.getAttribute("value")}/${meter.getAttribute("max")}` : null,
+      teams: [...card.querySelectorAll("[data-session-count-team]")].map(words).join(" | "),
+      said: words(card.querySelector("[data-session-places]")) };
+  };
+  // A session with a limit, open for sign-up: the number, the limit, what is left, and a bar.
+  await withDetail({}, async (view) => {
+    const count = shown(view);
+    t.equal(count.line, "12 · / 16 signed up · 4 places left · null");
+    t.equal(count.meter, "12/16");
+    t.equal(count.teams, "", "no teams, no line for them");
+    t.equal(count.card.querySelector("[data-session-count-teams]"), null);
+    t.equal(count.card.getAttribute("aria-label"), "How many have signed up");
+    // What is drawn is for the eye. The sentence that says it is given to a screen reader, and is not drawn.
+    t.equal(count.said, "12 of 16 places taken");
+    t.equal(count.card.querySelector(".app-sessions-count-line").getAttribute("aria-hidden"), "true");
+    t.equal(count.card.querySelector("[data-session-count-meter]").getAttribute("aria-hidden"), "true");
+    const said = count.card.querySelector("[data-session-places]").getBoundingClientRect();
+    t.assert(said.width <= 1 && said.height <= 1, `the sentence is drawn ${said.width} by ${said.height} px`);
+    t.assert(parseFloat(getComputedStyle(count.card.querySelector("[data-session-count-number]")).fontSize) >= 24, "the number is large");
+    // It is a card of its own, and not inside the sign-up or the list of names.
+    t.equal(count.card.closest('[aria-labelledby="session-sign-up-title"], [aria-labelledby="session-people-title"]'), null);
+  });
+  for (const [overrides, line, meter, said] of [
+    // One place left; none: "Full", and who waits.
+    [{ places_taken: 15 }, "15 · / 16 signed up · 1 place left · null", "15/16", "15 of 16 places taken"],
+    [{ places_taken: 16, waiting: 2 }, "16 · / 16 signed up · Full · 2 waiting", "16/16", "Full, 2 waiting"],
+    // No limit: nothing is left to count, and there is no bar.
+    [{ capacity: null }, "12 · signed up · null · null", null, "12 signed up"],
+    // Once the sign-up is closed nothing is "left": the number and the limit stay.
+    [{ sign_up_open: false, started: true }, "12 · / 16 signed up · null · null", "12/16", "12 of 16 places taken"],
+  ]) {
+    await withDetail({ service: sessionTestService({ sessions: [sessionTestSummary(1, overrides)] }) }, async (view) => {
+      const count = shown(view);
+      t.equal(count.line, line);
+      t.equal(count.meter, meter, line);
+      t.equal(count.said, said, line);
+    });
+  }
+  // With teams, each team and how full it is; a full one says so. A team's name stays as it was typed.
+  await withDetail({ service: sessionTestService({ sessions: [withTeams(9, 11)] }) }, async (view) => {
+    const count = shown(view);
+    t.equal(count.line, "20 · / 22 signed up · 2 places left · null");
+    t.equal(count.teams, "Black 9/11 | White 11/11 Full");
+    t.assert([...count.card.querySelectorAll(".app-sessions-count-team")].every((name) => name.getAttribute("translate") === "no"));
+    t.equal(count.card.querySelector("[data-session-count-teams]").getAttribute("aria-hidden"), "true");
+    t.equal([...count.card.querySelectorAll("[data-session-count-team]")].map((team) => team.className).join("|"), "|is-full");
+  });
+  // After a sign-up the number is the new one.
+  const service = sessionTestService();
+  await withDetail({ service }, async (view) => {
+    view.action("sign_up", SESSION_TEST_ME.id).click();
+    await sessionTestSettle();
+    t.equal(shown(view).line, "13 · / 16 signed up · 3 places left · null");
   });
 });
 
@@ -535,6 +621,19 @@ testAsync("[session page] with teams, the names are grouped by team", async (t) 
   await withDetail({ service }, async (view) => {
     const headings = [...view.main.querySelectorAll("[data-session-team]")].map((heading) => heading.textContent);
     t.equal(headings.join("|"), "Black (2 of 11)|White (1 of 11)|No team yet (1)");
+    // Each team is a card of its own: its heading, then its names. The team's name stays as it was typed, how
+    // full it is stands at the heading's other end, and the brackets around it are in the text and are not drawn.
+    const cards = [...view.main.querySelectorAll(".app-sessions-team")];
+    t.equal(cards.map((card) => [...card.children].map((part) => part.tagName).join("")).join("|"), "H3OL|H3OL|H3OL");
+    t.equal(cards.map((card) => card.dataset.sessionTeamCard).join("|"), `${TEAM_BLACK}|${TEAM_WHITE}|`);
+    const black = view.main.querySelector(`[data-session-team="${TEAM_BLACK}"]`);
+    t.equal(black.querySelector(".app-sessions-team-name").textContent, "Black");
+    t.equal(black.querySelector(".app-sessions-team-name").getAttribute("translate"), "no");
+    t.equal(black.querySelector(".app-sessions-team-count").textContent, "(2 of 11)");
+    t.equal([...black.querySelectorAll(".app-sessions-bracket")].map((bracket) => getComputedStyle(bracket).fontSize).join(" "), "0px 0px");
+    t.assert(black.querySelector(".app-sessions-team-count").getBoundingClientRect().left > black.querySelector(".app-sessions-team-name").getBoundingClientRect().right,
+      "the count stands after the name, at the other end");
+    t.equal(black.querySelector(".app-sessions-team-count").classList.contains("is-full"), false);
     const lists = [...view.main.querySelectorAll(".app-sessions-people")].map((list) => (
       [...list.children].map((item) => item.textContent.replace(/\s+/g, " ").trim()).join(",")));
     t.equal(lists.join("|"), "#7 Sam Example,Pat Example|Kim Example|Lee Example");
@@ -1054,16 +1153,47 @@ testAsync("[session page] the same name has the same avatar wherever it stands, 
   });
 });
 
-testAsync("[session page] a long list of avatars fits a phone's width", async (t) => {
+testAsync("[session page] the faces stand six to a row on a phone, so a team of eleven is two rows", async (t) => {
+  // How many faces stand in each row, from the top one down.
+  const rows = (view) => {
+    const tops = [...view.main.querySelectorAll(".app-sessions-faces li")].map((face) => Math.round(face.getBoundingClientRect().top));
+    return [...new Set(tops)].map((top) => tops.filter((other) => other === top).length);
+  };
   const attendees = Array.from({ length: 22 }, (_, index) => ({ display_name: `Invented Player ${index + 1}`,
-    jersey_number: null, participation: "player", team_id: null }));
+    jersey_number: index === 0 ? 7 : null, participation: "player", team_id: null }));
   await withDetail({ service: sessionTestService({ players: [], signedIn: false, attendees }) }, async (view) => {
-    view.main.style.width = "360px";
-    t.assert(view.main.scrollWidth <= 360, `the list is ${view.main.scrollWidth}px wide`);
-    const faces = [...view.main.querySelectorAll(".app-sessions-faces li")];
-    t.equal(faces.length, 22);
-    const firstRow = faces.filter((face) => face.getBoundingClientRect().top === faces[0].getBoundingClientRect().top).length;
-    t.assert(firstRow >= 3, `only ${firstRow} avatars to a row at 360px`);
+    t.equal(view.main.querySelectorAll(".app-sessions-faces li").length, 22);
+    // From a narrow phone to the widest: six to a row. Nothing runs off the page.
+    for (const width of [320, 360, 375, 390, 393, 412, 430]) {
+      view.main.style.width = `${width}px`;
+      t.assert(view.main.scrollWidth <= width, `at ${width}px the list is ${view.main.scrollWidth}px wide`);
+      t.equal(rows(view)[0], 6, `faces in the first row at ${width}px`);
+    }
+    // On a wide screen, as many as fit.
+    view.main.style.width = "700px";
+    t.assert(rows(view)[0] >= 10, `faces in the first row at 700px: ${rows(view)[0]}`);
+    view.main.style.width = "390px";
+    t.equal(rows(view).join(" "), "6 6 6 4");
+    // A shirt number is a badge on the avatar, out of the name's line; the names carry no numbers of their own.
+    const first = view.main.querySelector(".app-sessions-faces li");
+    t.equal(first.querySelector(".app-sessions-number").textContent, "#7");
+    t.equal(getComputedStyle(first.querySelector(".app-sessions-number")).position, "absolute");
+    t.equal(getComputedStyle(first.querySelector(".app-sessions-face-name"), "::before").content, "none", "no “1.” before a name");
+    // A long name is two lines at most, inside its cell.
+    const name = first.querySelector(".app-sessions-face-name").getBoundingClientRect();
+    const cell = first.getBoundingClientRect();
+    t.assert(name.width <= cell.width + 1 && name.height <= 2.6 * parseFloat(getComputedStyle(first).fontSize), `${name.width} by ${name.height}`);
+  });
+  // A team of eleven is two rows at each of those widths.
+  const eleven = Array.from({ length: 11 }, (_, index) => ({ display_name: `Invented Player ${index + 1}`,
+    jersey_number: null, participation: "player", team_id: TEAM_BLACK }));
+  await withDetail({ service: sessionTestService({ players: [], signedIn: false, sessions: [withTeams(11, 0)], attendees: eleven }) }, async (view) => {
+    for (const width of [320, 360, 375, 390, 393, 412, 430]) {
+      view.main.style.width = `${width}px`;
+      t.equal(rows(view).join(" "), "6 5", `rows of eleven at ${width}px`);
+    }
+    // And the team is full: its count says so by its colour.
+    t.equal(view.main.querySelector(`[data-session-team="${TEAM_BLACK}"] .app-sessions-team-count`).classList.contains("is-full"), true);
   });
 });
 
