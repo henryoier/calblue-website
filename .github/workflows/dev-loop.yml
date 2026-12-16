@@ -76,7 +76,7 @@ jobs:
         run: |
           python3 scripts/run_db_tests.py contract --db-url "$SCRATCH_DB" --save app/tests/gallery-samples.json > contract.log 2>&1 && echo "VERDICT contract PASS" || { tail -30 contract.log; echo "VERDICT contract FAIL"; }
       - name: Install a Chinese font (the runner has none, so Chinese text would be drawn as empty boxes)
-        run: sudo apt-get update -qq > /dev/null 2>&1; sudo apt-get install -y -qq fonts-noto-cjk > /dev/null 2>&1 && fc-list :lang=zh | head -3 || echo "VERDICT fonts FAIL"
+        run: sudo apt-get update -qq > /dev/null 2>&1; sudo apt-get install -y -qq fonts-noto-cjk fonts-noto-color-emoji > /dev/null 2>&1 && fc-list :lang=zh | head -3 && fc-list | grep -i -m 2 emoji || echo "VERDICT fonts FAIL"
       - name: Photograph every screen in Chinese
         run: |
           python3 scripts/dev_screenshots.py "$RUNNER_TEMP/shots" zh || echo "VERDICT screenshots FAIL"
@@ -148,7 +148,7 @@ jobs:
             > start.log 2>&1 || echo "VERDICT e2e-stack-start FAIL"
           grep -v -i -E 'publishable|secret|key|jwt|password|postgresql://' start.log | grep -v -E '^\s*$|Pulling|Waiting|Download|Extracting|Verifying|Pull complete|Digest|Status:' | tail -30 || true
       - name: Install a Chinese font (the runner has none, so Chinese text would be drawn as empty boxes)
-        run: sudo apt-get update -qq > /dev/null 2>&1; sudo apt-get install -y -qq fonts-noto-cjk > /dev/null 2>&1 && fc-list :lang=zh | head -3 || echo "VERDICT fonts FAIL"
+        run: sudo apt-get update -qq > /dev/null 2>&1; sudo apt-get install -y -qq fonts-noto-cjk fonts-noto-color-emoji > /dev/null 2>&1 && fc-list :lang=zh | head -3 && fc-list | grep -i -m 2 emoji || echo "VERDICT fonts FAIL"
       - name: Install a QR reader, to read the session picture's code back
         run: python3 -m pip install --quiet --disable-pip-version-check zxing-cpp pillow > /dev/null 2>&1 && python3 -c "import zxingcpp, PIL; print('zxing-cpp', zxingcpp.__version__)" || echo "no QR reader could be installed; the picture is kept for a reader elsewhere"
       - name: Start two S3-compatible stores for the media bucket (the harness uses the first that takes signed links as S3 does)

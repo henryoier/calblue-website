@@ -2585,6 +2585,24 @@ def member(c):
                         "the second line is not when and where: " + (lines[1] if len(lines) > 1 else ""))
             r.check(len(lines) == SHARE_LINES and lines[SIGN_LINE] == f"{SIGN_UP}Sign up: {APP}?lang=en#/sessions/{pickup}",
                     "the last line is not the address that opens this session: " + (lines[SIGN_LINE] if len(lines) > SIGN_LINE else ""))
+            if MARKS:
+                # Does this machine draw the six emoji, as a phone does, or boxes for characters it has no picture of? Each is drawn
+                # in the field's font on a canvas and compared with a character no font has; all but the ball are in colour.
+                drawn = b.js("const marks = arguments[0]; const c = document.createElement('canvas'); c.width = 64; c.height = 64;"
+                             " const x = c.getContext('2d', { willReadFrequently: true });"
+                             " const font = getComputedStyle(document.querySelector('[data-share-text]')).fontFamily;"
+                             " const draw = (mark) => { x.clearRect(0, 0, 64, 64); x.font = `40px ${font}`; x.textBaseline = 'top'; x.fillStyle = '#000';"
+                             " x.fillText(mark, 4, 8); return x.getImageData(0, 0, 64, 64).data; };"
+                             " const none = Array.from(draw('\\uE000')).join(',');"
+                             " return marks.map((mark) => { const d = draw(mark); let inked = 0, coloured = 0;"
+                             " for (let i = 0; i < d.length; i += 4) { if (d[i + 3] > 40) { inked += 1;"
+                             " if (Math.abs(d[i] - d[i + 1]) + Math.abs(d[i + 1] - d[i + 2]) > 50) coloured += 1; } }"
+                             " return { inked, coloured, box: Array.from(d).join(',') === none }; })", [BALL, ARM, GROUND, CLOCK, PIN, LIST])
+                r.note("the six emoji as this browser draws them, in the field's font at 40 px (pixels with ink / of them in colour): "
+                       + ", ".join(f"{name} {d['inked']}/{d['coloured']}" for name, d in zip(("ball", "arm", "ground", "clock", "pin", "clipboard"), drawn)))
+                r.check(not any(d["box"] for d in drawn) and all(d["inked"] > 100 for d in drawn),
+                        "this machine has no picture for an emoji of the text: the screenshots would show boxes, not what a phone shows")
+                r.check(all(d["coloured"] > 30 for d in drawn[1:]), "an emoji of the text is drawn without colour on this machine")
             r.check(not b.exists('[data-share-action="send"]') or b.js("return typeof navigator.share") == "function",
                     "Share the link… is offered although this browser has no share menu")
             r.note("this browser has a share menu of its own: " + str(b.js("return typeof navigator.share === 'function'")))
