@@ -121,6 +121,7 @@ FEATURES = {
     "game_kit": _has("app/views/pickup.js", "data-pickup-publish-kit"),          # a game's kit colour: with the first fields, asked at publication, said on its page
     "finish_off": _has("app/config.js", "export const SESSION_FINISH_ENABLED = false;"),   # sessions are not finished one by one: attendance is counted by the quarter
     "due_off": _has("app/views/sessions.js", "finishing !== true"),              # then the list does not say how many sessions wait to be finished
+    "share_gap": _has("app/js/share.js", '.join("\\n\\n")'),                     # the text for a chat has an empty line before its "Sign up:" line
     "info_list": _has("app/views/sessions.js", "data-session-facts"),            # a session's page lists what there is to know, one thing on a line
     "same_name": _has("app/views/sessions.js", "data-session-same-name"),        # a typed name that is on the list already is asked about
     "two_tabs": _has("app/views/sign-in.js", "data-sign-in-by-code"),            # the sign-in page has two tabs, Sign in and Register
@@ -2512,6 +2513,24 @@ def member(c):
     if FEATURES["share"]:
         pickup = c.ids["Thursday pickup"]
         SHARED_JS = "const a = document.querySelector('[data-share-text]'); return a ? a.value : ''"
+        # With the empty line before it, the line with the address is the fourth of four; before that, the third of three.
+        SHARE_LINES, SIGN_LINE = (4, 3) if FEATURES["share_gap"] else (3, 2)
+        # The field that shows the text: is all of it in sight, with nothing to scroll inside the field?
+        SHARE_FIELD_JS = ("const a = document.querySelector('[data-share-text]'); const box = a.getBoundingClientRect();"
+                          " return { rows: a.rows, text: a.scrollHeight, field: a.clientHeight, width: Math.round(box.width),"
+                          " page: document.documentElement.scrollWidth - document.documentElement.clientWidth }")
+
+        def share_shape(lines, what):
+            """The text's shape: its lines, and with the empty line, that it is the one before the address and the only one."""
+            if not FEATURES["share_gap"]:
+                return
+            r.check(len(lines) == 4 and lines[2] == "" and all(line.strip() for index, line in enumerate(lines) if index != 2),
+                    f"{what}: the one empty line should be the third of four, before the line that says where to sign up: " + json.dumps(lines, ensure_ascii=False))
+            field = b.js(SHARE_FIELD_JS)
+            r.note(f"{what}: the field has {field['rows']} rows; its text is {field['text']} px tall in a field of {field['field']} px, "
+                   f"{field['width']} px wide; the page runs {field['page']} px past the screen")
+            r.check(field["text"] <= field["field"] + 2, f"{what}: part of the text is scrolled out of sight inside its field")
+            r.check(field["page"] <= 0, f"{what}: the page runs past the screen")
         COPY_SAID_JS = "const s = document.querySelector('[data-share-status]'); return s && s.textContent.trim() ? s.textContent.trim() : ''"
 
         def card():
@@ -2541,10 +2560,12 @@ def member(c):
             text = b.js(SHARED_JS)
             r.note("the text for a chat: " + json.dumps(text.split("\n")))
             lines = text.split("\n")
-            r.check(len(lines) == 3 and lines[0] == "Thursday pickup", "the text is not three lines that begin with the session's title")
+            r.check(len(lines) == SHARE_LINES and lines[0] == "Thursday pickup", f"the text is not {SHARE_LINES} lines that begin with the session's title")
+            share_shape(lines, "in English")
             r.check(re.fullmatch(r"(Mon|Tue|Wed|Thu|Fri|Sat|Sun), [A-Z][a-z]{2} \d{1,2}(, \d{4})?, \d{1,2}:\d{2} (AM|PM) P[SD]T · Fair Oaks Park Field 2", lines[1] if len(lines) > 1 else ""),
                     "the second line is not when and where: " + (lines[1] if len(lines) > 1 else ""))
-            r.check(len(lines) == 3 and lines[2] == f"Sign up: {APP}?lang=en#/sessions/{pickup}", "the third line is not the address that opens this session: " + (lines[2] if len(lines) > 2 else ""))
+            r.check(len(lines) == SHARE_LINES and lines[SIGN_LINE] == f"Sign up: {APP}?lang=en#/sessions/{pickup}",
+                    "the last line is not the address that opens this session: " + (lines[SIGN_LINE] if len(lines) > SIGN_LINE else ""))
             r.check(not b.exists('[data-share-action="send"]') or b.js("return typeof navigator.share") == "function",
                     "Share the link… is offered although this browser has no share menu")
             r.note("this browser has a share menu of its own: " + str(b.js("return typeof navigator.share === 'function'")))
@@ -2554,6 +2575,9 @@ def member(c):
             r.check(said in ("Copied. Paste it into the chat.", "This browser did not copy it. Press and hold the text, then choose Copy."),
                     "Copy answered neither that it copied nor how to copy by hand")
             b.js("document.querySelector('[data-session-share]').scrollIntoView({ block: 'center' })")
+            if FEATURES["share_gap"]:
+                scroll_settled(b)
+                b.shot(r.out / "share-gap.png")
         r.step("Share the pickup: the text for a chat, and Copy", b, share, full=True)
 
         if FEATURES["share_picture"]:
@@ -2567,7 +2591,7 @@ def member(c):
             r.step("The open page's card says which session it is, for a phone's share menu", b, card_of_session)
 
             def picture():
-                address = b.js(SHARED_JS).split("\n")[2][len("Sign up: "):]
+                address = b.js(SHARED_JS).split("\n")[SIGN_LINE][len("Sign up: "):]
                 r.check(b.exists('[data-share-action="picture"]'), "Share has no Make a picture button")
                 b.click('[data-share-action="picture"]')
                 src = b.wait("return document.querySelector('[data-share-picture]')?.getAttribute('src') || ''", 30, "the picture")
@@ -2606,7 +2630,7 @@ def member(c):
             def scanned():
                 # What scanning does: open the address the code holds, in a browser that is not signed in.
                 other = c.phone("friend")
-                address = b.js(SHARED_JS).split("\n")[2][len("Sign up: "):]
+                address = b.js(SHARED_JS).split("\n")[SIGN_LINE][len("Sign up: "):]
                 other.get("about:blank")
                 other.get(address)
                 other.wait("return (document.querySelector('#session-title')?.textContent || '').trim() === 'Thursday pickup'", 30, "the scanned session to open")
@@ -2616,7 +2640,7 @@ def member(c):
         def opens():
             # The shared address, opened by somebody who is not signed in, in a browser of their own.
             other = c.phone("friend")
-            other.get(b.js(SHARED_JS).split("\n")[2][len("Sign up: "):])
+            other.get(b.js(SHARED_JS).split("\n")[SIGN_LINE][len("Sign up: "):])
             other.wait("return (document.querySelector('#session-title')?.textContent || '').trim() === 'Thursday pickup'", 30, "the shared session to open")
             r.note("opened in another browser: " + other.text("#session-title") + " · language " + other.js("return document.documentElement.lang")
                    + " · " + re.sub(r"\s+", " ", other.text("[data-session-places]") or ""))
@@ -2631,9 +2655,15 @@ def member(c):
             text = b.js(SHARED_JS)
             lines = text.split("\n")
             r.note("the text for a chat, in Chinese: " + json.dumps(lines, ensure_ascii=False))
-            r.check(len(lines) == 3 and lines[0] == "Thursday pickup", "what the organiser typed did not stay as written")
-            r.check(len(lines) == 3 and re.search(r"\d{1,2}月\d{1,2}日 周[一二三四五六日] [上下]午 \d{1,2}:\d{2} P[SD]T · Fair Oaks Park Field 2", lines[1]), "the date is not in Chinese: " + (lines[1] if len(lines) > 1 else ""))
-            r.check(len(lines) == 3 and lines[2] == f"报名： {APP}?lang=zh#/sessions/{pickup}", "the address does not carry the Chinese page: " + (lines[2] if len(lines) > 2 else ""))
+            r.check(len(lines) == SHARE_LINES and lines[0] == "Thursday pickup", "what the organiser typed did not stay as written")
+            r.check(len(lines) == SHARE_LINES and re.search(r"\d{1,2}月\d{1,2}日 周[一二三四五六日] [上下]午 \d{1,2}:\d{2} P[SD]T · Fair Oaks Park Field 2", lines[1]), "the date is not in Chinese: " + (lines[1] if len(lines) > 1 else ""))
+            r.check(len(lines) == SHARE_LINES and lines[SIGN_LINE] == f"报名： {APP}?lang=zh#/sessions/{pickup}",
+                    "the address does not carry the Chinese page: " + (lines[SIGN_LINE] if len(lines) > SIGN_LINE else ""))
+            share_shape(lines, "in Chinese")
+            if FEATURES["share_gap"]:
+                b.js("document.querySelector('[data-session-share]').scrollIntoView({ block: 'center' })")
+                scroll_settled(b)
+                b.shot(r.out / "share-gap-zh.png")
             buttons = b.js("return [...document.querySelectorAll('[data-session-share] button')].map((x) => x.textContent.trim())")
             r.note("buttons: " + " · ".join(buttons) + " · title of the page: " + b.js("return document.title"))
             r.check("复制文字" in buttons and "收起" in buttons, "the Share buttons are not in Chinese")
