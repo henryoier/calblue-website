@@ -442,9 +442,14 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
     slot.append(leagueRoot);
   }
 
-  // What there is to know about a session, one thing on a line, each under its name: when, when to
-  // be there, when it ends, where, the address, the kit and the fee. A line is there only for what
-  // the session has. (The admins' feedback of 2026-12-08: the pieces ran together in two lines.)
+  // What there is to know about a session, in a few rows, each with a mark in front of it (drawn by
+  // the stylesheet): when, with when to be there and when it ends beside it; who the game is
+  // against; where, with the address under it; the kit, with the fee beside it. A piece is there
+  // only for what the session has. Each piece keeps its name: the first of a row is named by the
+  // row's mark and the address stands under its place, so their names are not drawn, and are read
+  // by a screen reader. (The admins' feedback of 2026-12-08 asked for the pieces apart, each with
+  // its name; the owner's of 2026-12-15, for a shorter page with all of it kept: the names of who
+  // is coming were more than a screen down.)
   // What an organiser typed (the place, the address, the kit) is never translated.
   // What an organiser typed, with the web addresses in it as links (js/sessions.js: sessionTextParts).
   // A map link pasted as the address, or in the notes, can then be tapped. An address is never translated.
@@ -454,30 +459,67 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
   function facts(session) {
     const zone = session.timezone;
     const place = [session.venue?.name.trim(), session.field_label?.trim()].filter(Boolean).join(", ");
+    const piece = (key, name, value) => html`<div class="app-sessions-fact" data-session-fact="${key}"><dt>${name}</dt>${value}</div>`;
+    const kit = session.kit_color ? piece("kit", "Kit", html`<dd data-session-kit translate="no">${session.kit_color}</dd>`)
+      // A game is played in a kit. Until its organiser has said which, the page says that it is
+      // open: with no line at all, players took it that the page had left it out (2026-12-12).
+      : session.game_type === "friendly" && !session.started && ["published", "reg_closed"].includes(session.status)
+        ? piece("kit", "Kit", html`<dd data-session-kit-open>To be confirmed</dd>`) : null;
     const rows = [
-      ["When", html`<dd data-session-when>${sessionDayText(session)} · ${sessionClockText(session.start_time, zone, true)}</dd>`],
-      session.gather_time ? ["Be there", html`<dd data-session-gather>${sessionClockText(session.gather_time, zone)}</dd>`] : null,
-      session.end_time ? ["Ends", html`<dd data-session-end>${sessionClockText(session.end_time, zone)}</dd>`] : null,
-      session.opponent ? ["Opponent", html`<dd data-session-opponent translate="no">${session.opponent}</dd>`] : null,
-      ["Where", html`<dd data-session-place>${place ? html`<span translate="no">${place}</span>` : "Place to be confirmed"}${
-        session.venue?.map_url ? html` (<a href="${session.venue.map_url}" rel="noopener noreferrer">map</a>)` : null}</dd>`],
-      // An address typed for this session stands in the place of the saved venue's.
-      session.address || session.venue?.address
-        ? ["Address", html`<dd data-session-address translate="no">${typed(session.address || session.venue.address)}</dd>`] : null,
-      session.kit_color ? ["Kit", html`<dd data-session-kit translate="no">${session.kit_color}</dd>`]
-        // A game is played in a kit. Until its organiser has said which, the page says that it is
-        // open: with no line at all, players took it that the page had left it out (2026-12-12).
-        : session.game_type === "friendly" && !session.started && ["published", "reg_closed"].includes(session.status)
-          ? ["Kit", html`<dd data-session-kit-open>To be confirmed</dd>`] : null,
-      session.fee > 0 ? ["Fee", html`<dd data-session-fee>${sessionFeeText(session.fee)}</dd>`] : null,
-    ].filter(Boolean);
-    return html`<dl class="app-sessions-facts" data-session-facts>${rows.map(([name, value]) => html`<dt>${name}</dt>${value}`)}</dl>`;
+      ["when", [
+        piece("when", "When", html`<dd data-session-when>${sessionDayText(session)} · ${sessionClockText(session.start_time, zone, true)}</dd>`),
+        session.gather_time ? piece("gather", "Be there", html`<dd data-session-gather>${sessionClockText(session.gather_time, zone)}</dd>`) : null,
+        session.end_time ? piece("end", "Ends", html`<dd data-session-end>${sessionClockText(session.end_time, zone)}</dd>`) : null]],
+      ["opponent", [session.opponent
+        ? piece("opponent", "Opponent", html`<dd data-session-opponent translate="no">${session.opponent}</dd>`) : null]],
+      ["where", [
+        piece("where", "Where", html`<dd data-session-place>${place ? html`<span translate="no">${place}</span>` : "Place to be confirmed"}${
+          session.venue?.map_url ? html` (<a href="${session.venue.map_url}" rel="noopener noreferrer">map</a>)` : null}</dd>`),
+        // An address typed for this session stands in the place of the saved venue's.
+        session.address || session.venue?.address
+          ? piece("address", "Address", html`<dd data-session-address translate="no">${typed(session.address || session.venue.address)}</dd>`) : null]],
+      // The fee stands beside the kit; where a session has no kit to speak of, it has the row to itself.
+      [kit ? "kit" : "fee", [kit,
+        session.fee > 0 ? piece("fee", "Fee", html`<dd data-session-fee>${sessionFeeText(session.fee)}</dd>`) : null]],
+    ].map(([name, pieces]) => [name, pieces.filter(Boolean)]).filter(([, pieces]) => pieces.length > 0);
+    return html`<div class="app-sessions-facts" data-session-facts>${rows.map(([name, pieces]) => html`
+      <dl class="app-sessions-fact-row" data-session-fact-row="${name}">${pieces}</dl>`)}</div>`;
   }
 
-  // The list is in sign-up order and numbered, as the club's group-chat lists are. Each name has a
-  // round avatar over it: the player's own picture, else the league's photo of them when they linked
-  // one, else two characters of the name on a colour. The characters are drawn by the stylesheet, so
-  // they are not page text. A player's Chinese name stands under the name.
+  // How many have signed up, right under what there is to know: the first thing a phone shows after
+  // it, where the count used to stand below the sign-up, with the names. A large number, how many
+  // places are left while the sign-up is open, how many wait, a bar, and each team with how full it
+  // is. What is drawn is for the eye; the sentence that says it (sessionPlacesText) is kept for a
+  // screen reader, and is not drawn. (The owner's feedback of 2026-12-15: "on a phone, see at once
+  // how many have signed up".)
+  function count(session) {
+    const taken = session.places_taken;
+    const capacity = session.capacity;
+    const full = capacity !== null && taken >= capacity;
+    const left = capacity === null ? "" : full ? "Full"
+      : !session.sign_up_open ? "" : capacity - taken === 1 ? "1 place left" : `${capacity - taken} places left`;
+    return html`<section class="app-sessions-count" data-session-count aria-label="How many have signed up">
+      <p class="app-sessions-count-line" aria-hidden="true"><strong
+        class="app-sessions-count-number" data-session-count-number>${taken}</strong> <span
+        class="app-sessions-count-of" data-session-count-of>${capacity === null ? "signed up" : `/ ${capacity} signed up`}</span>${
+        left ? html` <span class="app-sessions-count-left${full ? " is-full" : ""}" data-session-count-left>${left}</span>` : null}${
+        session.waiting > 0 ? html` <span class="app-sessions-count-waiting" data-session-count-waiting>${session.waiting} waiting</span>` : null}</p>
+      ${capacity === null ? null
+        : html`<progress class="app-sessions-meter" data-session-count-meter value="${Math.min(taken, capacity)}" max="${capacity}" aria-hidden="true"></progress>`}
+      ${teamsOf(session).length ? html`<ul class="app-sessions-count-teams" data-session-count-teams aria-hidden="true">${teamsOf(session).map((team) => html`
+        <li class="${roomIn(team) ? "" : "is-full"}" data-session-count-team="${team.id}"><span class="app-sessions-count-team" translate="no">${team.name}</span> <b>${
+          team.taken}/${team.capacity}${roomIn(team) ? null : html` <span>Full</span>`}</b></li>`)}</ul>` : null}
+      <p class="app-visually-hidden" data-session-places>${sessionPlacesText(session)}</p>
+    </section>`;
+  }
+
+  // The list is in sign-up order. Each name has a round avatar over it: the player's own picture,
+  // else the league's photo of them when they linked one, else two characters of the name on a
+  // colour. The characters are drawn by the stylesheet, so they are not page text. A shirt number
+  // is drawn as a small badge on the avatar; a player's Chinese name stands under the name.
+  // Each team is a low card: its name, how full it is, and its faces, as many to a row as fit, which
+  // is six on a phone, so a team of eleven is two rows. (The owner's feedback of 2026-12-15: three to
+  // a row was too few. The numbers "1." "2." before the names went with it: the count is on the card.)
   function people() {
     const { session, attendees, waitlist } = data;
     const person = (entry) => {
@@ -492,18 +534,25 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
     const numbered = (entries) => html`<ol class="app-sessions-people app-sessions-faces">${entries.map(person)}</ol>`;
     const teams = teamsOf(session);
     const loose = attendees.filter((entry) => !teamOf(session, entry.team_id));
+    // A team's heading reads "Black (9 of 11)", as it did. Its name is what an organiser typed, and
+    // stays as written; the brackets are not drawn, and the count stands at the card's other end.
+    const heading = (team, members) => html`<h3 data-session-team="${team.id}"><span class="app-sessions-team-name" translate="no">${
+      team.name}</span> <span class="app-sessions-team-count${members.length >= team.capacity ? " is-full" : ""}"><span
+      class="app-sessions-bracket">(</span>${members.length} of ${team.capacity}<span class="app-sessions-bracket">)</span></span></h3>`;
     return html`
-      ${!teams.length ? (attendees.length ? numbered(attendees) : html`<p>Nobody has signed up yet.</p>`)
+      ${!teams.length ? html`<div class="app-sessions-team" data-session-list>${
+          attendees.length ? numbered(attendees) : html`<p>Nobody has signed up yet.</p>`}</div>`
         : teams.map((team) => {
           const members = attendees.filter((entry) => entry.team_id === team.id);
-          return html`<h3 data-session-team="${team.id}">${team.name} (${members.length} of ${team.capacity})</h3>
-            ${team.outside ? html`<p class="app-muted app-sessions-team-note" data-session-team-outside="${team.id}">Another club's team</p>` : null}
-            ${members.length ? numbered(members) : html`<p class="app-muted">Nobody yet.</p>`}`;
+          return html`<div class="app-sessions-team" data-session-team-card="${team.id}">${heading(team, members)}
+            ${team.outside ? html`<p class="app-sessions-team-note" data-session-team-outside="${team.id}">Another club's team</p>` : null}
+            ${members.length ? numbered(members) : html`<p class="app-muted">Nobody yet.</p>`}</div>`;
         })}
-      ${teams.length && loose.length ? html`<h3 data-session-team="">No team yet (${loose.length})</h3>${numbered(loose)}` : null}
-      ${waiting(session, waitlist).map((group) => html`<h3 data-session-waiting-head="${group.key}">${
+      ${teams.length && loose.length ? html`<div class="app-sessions-team" data-session-team-card=""><h3
+        data-session-team="">No team yet (${loose.length})</h3>${numbered(loose)}</div>` : null}
+      ${waiting(session, waitlist).map((group) => html`<div class="app-sessions-team app-sessions-team-waiting"><h3 data-session-waiting-head="${group.key}">${
           group.label ? `Waiting for ${group.label} (${group.entries.length})` : `Waiting (${group.entries.length})`}</h3>
-        <ol class="app-sessions-people app-sessions-faces" data-session-waiting="${group.key}">${group.entries.map(person)}</ol>`)}`;
+        <ol class="app-sessions-people app-sessions-faces" data-session-waiting="${group.key}">${group.entries.map(person)}</ol></div>`)}`;
   }
 
   // The waiters by the line they stand in (migration 0024), each line in sign-up order: the club's
@@ -690,8 +739,9 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
     sameName = null;   // the page is drawn again: a question that was open is gone with its form
     if (!data) { mount(body, html`<h1 id="session-title">Session</h1>`); return; }
     const { session, players, signUps, viewer } = data;
-    // The page in the order people use it: what, then when and where as a short list, then the
-    // button, then who is coming. (The owner's request of 2026-12-08: the button and the list were a screen down.)
+    // The page in the order people use it: what, then when and where in a few rows, then how many
+    // have signed up, then the button, then who is coming. (The owner's requests of 2026-12-08, when
+    // the button and the list were a screen down, and of 2026-12-15, for the count at once.)
     mount(body, html`
       <header class="app-sessions-head" data-session-head>
         <p class="app-sessions-type">${sessionTypeLabel(session.game_type)}</p>
@@ -703,6 +753,7 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
         ${viewer.canCheckIn ? html`<p><a href="#/sessions/${session.id}/check-in" data-session-check-in>Run this session: the roster and teams</a></p>` : null}
         ${share && session.status !== "cancelled" && shareWords() ? html`<div data-session-share></div>` : null}
       </header>
+      ${count(session)}
       <section class="app-state app-sessions-act" aria-labelledby="session-sign-up-title">
         <h2 id="session-sign-up-title">Sign-up</h2>
         ${playerLines(session, players, signUps, { buttons: true, teams: true, blocked: Boolean(needs), accountLists, teamWaiting })}
@@ -715,9 +766,8 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
         ${whoFor()}
         ${waitNote()}
       </section>
-      <section class="app-state" aria-labelledby="session-people-title">
+      <section class="app-sessions-roster" aria-labelledby="session-people-title">
         <h2 id="session-people-title">Who's coming (${session.places_taken})</h2>
-        <p class="app-muted" data-session-places>${sessionPlacesText(session)}</p>
         ${people()}
         ${["published", "reg_closed"].includes(session.status) && !session.started
           ? html`<p class="app-muted" data-session-rule>The list is locked at kick-off: after that nobody can be taken off, and everyone on it counts as having played.</p>` : null}
