@@ -24,7 +24,10 @@ export function shareTitle({ title, when } = {}) {
 }
 
 /**
- * The text for a chat: the session's title, when and where, and the address on a line of its own.
+ * The text for a chat: the session's title, when and where, then an empty line, and "Sign up:"
+ * with the address on a line of its own. The empty line sets the way to sign up apart from what
+ * the session is: in a chat the three lines ran together. (The owner's feedback of 2026-12-15.)
+ * It is there only between the two: a text without an address, or with nothing but one, has none.
  * `translate` puts a piece of the app's own wording into the language the page is shown in
  * (window.CalBlueLang.t). What an organiser typed stays as written.
  */
@@ -37,7 +40,8 @@ export function shareText({ title, when, place, address } = {}, translate = (tex
   };
   const where = [shareLine(when), shareLine(place)].filter(Boolean).map(say).join(" · ");
   const link = shareLine(address);
-  return [shareLine(title), where, link ? `${say("Sign up:")} ${link}` : ""].filter(Boolean).join("\n");
+  const about = [shareLine(title), where].filter(Boolean).join("\n");
+  return [about, link ? `${say("Sign up:")} ${link}` : ""].filter(Boolean).join("\n\n");
 }
 
 // The tags a phone's share menu reads for a link's card, and which part of a session each carries.

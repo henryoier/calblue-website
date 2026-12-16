@@ -5,7 +5,7 @@ import { sessionDetailView } from "../views/sessions.js";
 import { testAsync } from "./runner.js";
 import { sessionTestService, sessionTestSummary, sessionTestSettle, sessionTestId } from "./sessions.test.js";
 
-const SHARE_TEXT = "Invented pickup 1\nSat, Jun 15, 2030, 7:00 PM PDT · Invented Park, Field 2\nSign up: https://calblue.example.invalid/app/?lang=en#/sessions/"
+const SHARE_TEXT = "Invented pickup 1\nSat, Jun 15, 2030, 7:00 PM PDT · Invented Park, Field 2\n\nSign up: https://calblue.example.invalid/app/?lang=en#/sessions/"
   + sessionTestId(1);
 
 async function withShare(options, run) {
@@ -35,6 +35,9 @@ testAsync("[session share] one button until it is pressed; then the text for a c
     t.equal(view.button("toggle").textContent, "Close");
     t.equal(view.button("toggle").getAttribute("aria-expanded"), "true");
     t.equal(view.area().value, SHARE_TEXT);
+    // The field is as tall as its four lines, the empty one included: nothing of the text is scrolled out of sight.
+    t.equal(view.area().rows, 4);
+    t.assert(view.area().scrollHeight <= view.area().clientHeight + 2, `the text is ${view.area().scrollHeight} px tall in a field of ${view.area().clientHeight}`);
     t.equal(view.area().readOnly, true);
     t.equal(view.root.querySelector(`label[for="${view.area().id}"]`).textContent, "Text for a chat");
     t.equal(document.activeElement, view.area(), "the text has the focus");
@@ -255,7 +258,7 @@ testAsync("[session page] the app's own wording in the text is in the page's lan
   const service = sessionTestService({ sessions: [sessionTestSummary(1, { venue: null, field_label: null })] });
   await withSessionPage({ share, service }, async (page) => {
     page.toggle().click();
-    t.equal(page.area().value, "Invented pickup 1\n2030年6月15日 周六 下午 7:00 PDT · 地点待定\n报名： https://calblue.example.invalid/app/?lang=zh#/sessions/"
+    t.equal(page.area().value, "Invented pickup 1\n2030年6月15日 周六 下午 7:00 PDT · 地点待定\n\n报名： https://calblue.example.invalid/app/?lang=zh#/sessions/"
       + sessionTestId(1));
   });
 });

@@ -35,25 +35,43 @@ export function shareLogicTests(share, t) {
     t.equal(share.shareTitle({ title: 7, when: null }), "");
   });
 
-  t.test("the text for a chat is three lines: the title, when and where, and the address", () => {
+  t.test("the text for a chat: the title, when and where, then an empty line, and the address", () => {
     const address = "https://calbluefc.com/app/?lang=en" + hash;
-    t.equal(share.shareText({ title: "Thursday pickup", when: "Thu, Dec 10, 7:00 PM PST", place: "Invented Park, Field 2", address }),
-      "Thursday pickup\nThu, Dec 10, 7:00 PM PST · Invented Park, Field 2\nSign up: " + address);
-    // What is missing leaves no empty line and no stray separator.
+    const whole = share.shareText({ title: "Thursday pickup", when: "Thu, Dec 10, 7:00 PM PST", place: "Invented Park, Field 2", address });
+    t.equal(whole, "Thursday pickup\nThu, Dec 10, 7:00 PM PST · Invented Park, Field 2\n\nSign up: " + address);
+    // Four lines, and the empty one is the third: between what the session is and the way to sign up.
+    t.equal(JSON.stringify(whole.split("\n")),
+      JSON.stringify(["Thursday pickup", "Thu, Dec 10, 7:00 PM PST · Invented Park, Field 2", "", "Sign up: " + address]));
+    // What is missing leaves no stray separator, and no second empty line.
     t.equal(share.shareText({ title: "Thursday pickup", when: "Thu, Dec 10, 7:00 PM PST", address }),
-      "Thursday pickup\nThu, Dec 10, 7:00 PM PST\nSign up: " + address);
-    t.equal(share.shareText({ title: "Thursday pickup", place: "Invented Park", address }), "Thursday pickup\nInvented Park\nSign up: " + address);
+      "Thursday pickup\nThu, Dec 10, 7:00 PM PST\n\nSign up: " + address);
+    t.equal(share.shareText({ title: "Thursday pickup", place: "Invented Park", address }), "Thursday pickup\nInvented Park\n\nSign up: " + address);
+    t.equal(share.shareText({ title: "Thursday pickup", address }), "Thursday pickup\n\nSign up: " + address);
+    t.equal(share.shareText({ when: "Thu, Dec 10, 7:00 PM PST", place: "Invented Park", address }), "Thu, Dec 10, 7:00 PM PST · Invented Park\n\nSign up: " + address);
+    // The empty line stands between the two only: a text without an address ends with its last line, and an address
+    // with nothing before it is the first line.
     t.equal(share.shareText({ title: "Thursday pickup", when: "Thu, Dec 10, 7:00 PM PST", place: "Invented Park" }),
       "Thursday pickup\nThu, Dec 10, 7:00 PM PST · Invented Park");
+    t.equal(share.shareText({ address }), "Sign up: " + address);
+    t.equal(share.shareText({ title: "   ", when: "", place: null, address }), "Sign up: " + address);
     t.equal(share.shareText({}), "");
     t.equal(share.shareText(), "");
+    // Never an empty line at the beginning or the end, and never two in a row.
+    for (const given of [{ title: "T", when: "W", place: "P", address }, { title: "T", address }, { when: "W", address }, { address }, { title: "T" }, {}]) {
+      const text = share.shareText(given);
+      t.assert(!/^\n|\n$|\n\n\n/.test(text), JSON.stringify(text));
+      t.equal(text.split("\n\n").length, given.address && (given.title || given.when || given.place) ? 2 : 1, JSON.stringify(text));
+    }
   });
 
   t.test("what an organiser typed cannot add lines to the message", () => {
     const address = "https://calbluefc.com/app/?lang=en" + hash;
     t.equal(share.shareText({ title: "  Thursday\npickup\r\n\tSign up: https://elsewhere.example.invalid ", when: "Thu, Dec 10,\n7:00 PM PST",
       place: "Invented\nPark", address }),
-    "Thursday pickup Sign up: https://elsewhere.example.invalid\nThu, Dec 10, 7:00 PM PST · Invented Park\nSign up: " + address);
+    "Thursday pickup Sign up: https://elsewhere.example.invalid\nThu, Dec 10, 7:00 PM PST · Invented Park\n\nSign up: " + address);
+    // Nor an empty line of their own: the one empty line is the app's.
+    t.equal(share.shareText({ title: "Thursday\n\npickup", when: "Thu, Dec 10,\n\n7:00 PM PST", place: "\n\nInvented Park\n\n", address }),
+      "Thursday pickup\nThu, Dec 10, 7:00 PM PST · Invented Park\n\nSign up: " + address);
     t.equal(share.shareText({ title: 7, when: {}, place: null, address: ["x"] }), "");
   });
 
@@ -64,21 +82,22 @@ export function shareLogicTests(share, t) {
     const translate = (text) => { asked.push(text); return chinese[text] || text; };
     const address = "https://calbluefc.com/app/?lang=zh" + hash;
     t.equal(share.shareText({ title: "Thursday pickup", when: "Thu, Dec 10, 7:00 PM PST", place: "Place to be confirmed", address }, translate),
-      "Thursday pickup\n12月10日 周四 下午 7:00 PST · 地点待定\n报名： " + address);
+      "Thursday pickup\n12月10日 周四 下午 7:00 PST · 地点待定\n\n报名： " + address);
     t.equal(asked.join("|"), "Thu, Dec 10, 7:00 PM PST|Place to be confirmed|Sign up:");
     // A place somebody typed has no Chinese and stays.
     t.equal(share.shareText({ title: "Thursday pickup", when: "Thu, Dec 10, 7:00 PM PST", place: "Invented Park", address }, translate),
-      "Thursday pickup\n12月10日 周四 下午 7:00 PST · Invented Park\n报名： " + address);
+      "Thursday pickup\n12月10日 周四 下午 7:00 PST · Invented Park\n\n报名： " + address);
   });
 
   t.test("a translation that fails, or answers with nothing, leaves the wording as written", () => {
     const address = "https://calbluefc.com/app/?lang=zh" + hash;
-    const english = "Thursday pickup\nThu, Dec 10, 7:00 PM PST · Invented Park\nSign up: " + address;
+    const english = "Thursday pickup\nThu, Dec 10, 7:00 PM PST · Invented Park\n\nSign up: " + address;
     for (const translate of [() => { throw new Error("no dictionary"); }, () => "", () => "   ", () => null, () => 7, () => undefined]) {
       t.equal(share.shareText({ title: "Thursday pickup", when: "Thu, Dec 10, 7:00 PM PST", place: "Invented Park", address }, translate), english);
     }
     // A translation with a line break in it is one line too.
-    t.equal(share.shareText({ title: "T", when: "W", address }, (text) => (text === "W" ? "一\n二" : text)), "T\n一 二\nSign up: " + address);
+    t.equal(share.shareText({ title: "T", when: "W", address }, (text) => (text === "W" ? "一\n二" : text)), "T\n一 二\n\nSign up: " + address);
+    t.equal(share.shareText({ title: "T", when: "W", address }, (text) => (text === "Sign up:" ? "报\n\n名：" : text)), "T\nW\n\n报 名： " + address);
   });
 
   t.test("the tools are read from the page that is open: its address, its language, its clipboard and its share menu", () => {

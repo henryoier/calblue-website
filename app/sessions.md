@@ -543,8 +543,9 @@ sessions are counted with the club's own, as before.
 ## Sharing a session
 
 A session's page has a **Share** button under its details (not for a cancelled session). It opens
-the text for a chat, three lines: the title, when and where, and "Sign up:" with the address that
-opens the session. The app's own words in it (the date, "Place to be confirmed", "Sign up:") are in
+the text for a chat: the title, when and where, then an empty line, and "Sign up:" with the address
+that opens the session. (The empty line is the owner's feedback of 2026-12-15: in a chat the way to
+sign up ran into the lines before it.) The app's own words in it (the date, "Place to be confirmed", "Sign up:") are in
 the language the page is shown in; what an organiser typed stays as written. The address carries
 that language (`?lang=zh`), so the people who open it read the page as the sharer did, and nothing
 else of the sharer's address: `js/share.js`.
