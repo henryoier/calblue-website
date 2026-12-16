@@ -2520,7 +2520,11 @@ def member(c):
         open_session(c, b, "Tuesday training")
         facts_note(r, b)
         where = where_note(r, b)
-        if FEATURES["sessions_first"]:
+        if FEATURES["compact_page"]:
+            # How many have signed up stands above the sign-up, so the button is lower than it was. It is still on the first screen, whole, and so is the start of the list.
+            r.check(where["button"] < where["people"] <= where["screen"] and where["button"] + 44 <= where["screen"],
+                    "the sign-up button and the start of the list are not on the first screen")
+        elif FEATURES["sessions_first"]:
             r.check(where["button"] < where["people"] <= where["screen"] and where["button"] <= where["screen"] * 0.6,
                     "the sign-up button and the start of the list are not on the first screen, the button within its first 60%")
         act(c, b, lambda: b.click('[data-session-action="sign_up"]'), "You're in")
@@ -2533,7 +2537,10 @@ def member(c):
         nav(c, b, "#/sessions")
         open_session(c, b, "Thursday pickup")
         where = where_note(r, b)
-        if FEATURES["sessions_first"]:
+        if FEATURES["compact_page"]:
+            r.check(where["button"] < where["people"] <= where["screen"] and where["button"] + 44 <= where["screen"],
+                    "the team buttons and the start of the list are not on the first screen")
+        elif FEATURES["sessions_first"]:
             r.check(where["button"] < where["people"] <= where["screen"] and where["button"] <= where["screen"] * 0.6,
                     "the team buttons and the start of the list are not on the first screen, the buttons within its first 60%")
         black = teams_on_page(b)["Black"]
@@ -3932,7 +3939,7 @@ def chinese(c):
         fine, text = act(c, b, lambda: b.click(f'[data-name-team="{team}"]'), "已报名")
         people = people_on_page(b)
         r.note("the names, as the page lists them: " + json.dumps(people, ensure_ascii=False))
-        r.check(any(key.startswith("Black（1/") and "张三" in names for key, names in people.items()), "张三 is not listed under Black")
+        r.check(any(re.match(r"Black\s*[（(]1/", key) and "张三" in names for key, names in people.items()), "张三 is not listed under Black")
         left = b.js(LEFT_ENGLISH_JS)
         r.check(not left, "English left on the session's page: " + " | ".join(left[:6]))
     r.step("Add “张三” to Black: every word on the way is Chinese", b, add, full=True)
@@ -8557,7 +8564,7 @@ def photographers_journey(c):
         phone.wait("return Boolean(document.querySelector('[data-sessions-list]'))", 30, "the app, opened again as the tree ships it")
 
 
-RUN_INTRO = False    # the pictures of the captains' introduction: on for the run that takes them, off again afterwards
+RUN_INTRO = True     # the pictures of the captains' introduction: on for the run that takes them, off again afterwards (on for the session page's new layout)
 
 
 def intro_journey(c):
