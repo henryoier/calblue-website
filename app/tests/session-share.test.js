@@ -5,7 +5,8 @@ import { sessionDetailView } from "../views/sessions.js";
 import { testAsync } from "./runner.js";
 import { sessionTestService, sessionTestSummary, sessionTestSettle, sessionTestId } from "./sessions.test.js";
 
-const SHARE_TEXT = "Invented pickup 1\nSat, Jun 15, 2030, 7:00 PM PDT · Invented Park, Field 2\n\nSign up: https://calblue.example.invalid/app/?lang=en#/sessions/"
+// The text as the app gives it for the tests' own pickup: ⚽️ its title, ⏰ when, 📍 where, an empty line, 📋 the address.
+const SHARE_TEXT = "\u26BD\uFE0F Invented pickup 1\n\u23F0 Sat, Jun 15, 2030, 7:00 PM PDT\n\u{1F4CD} Invented Park, Field 2\n\n\u{1F4CB} Sign up: https://calblue.example.invalid/app/?lang=en#/sessions/"
   + sessionTestId(1);
 
 async function withShare(options, run) {
@@ -35,8 +36,8 @@ testAsync("[session share] one button until it is pressed; then the text for a c
     t.equal(view.button("toggle").textContent, "Close");
     t.equal(view.button("toggle").getAttribute("aria-expanded"), "true");
     t.equal(view.area().value, SHARE_TEXT);
-    // The field is as tall as its four lines, the empty one included: nothing of the text is scrolled out of sight.
-    t.equal(view.area().rows, 4);
+    // The field is as tall as its five lines, the empty one included: nothing of the text is scrolled out of sight.
+    t.equal(view.area().rows, 5);
     t.assert(view.area().scrollHeight <= view.area().clientHeight + 2, `the text is ${view.area().scrollHeight} px tall in a field of ${view.area().clientHeight}`);
     t.equal(view.area().readOnly, true);
     t.equal(view.root.querySelector(`label[for="${view.area().id}"]`).textContent, "Text for a chat");
@@ -189,7 +190,7 @@ testAsync("[session share] an open panel shows the text as it now is after the s
     view.button("toggle").click();
     words = SHARE_TEXT.replace("Invented pickup 1", "Invented pickup, renamed");
     view.part.refresh();
-    t.assert(view.area().value.startsWith("Invented pickup, renamed\n"), view.area().value);
+    t.assert(view.area().value.startsWith("\u26BD\uFE0F Invented pickup, renamed\n"), view.area().value);
   });
 });
 
@@ -258,9 +259,25 @@ testAsync("[session page] the app's own wording in the text is in the page's lan
   const service = sessionTestService({ sessions: [sessionTestSummary(1, { venue: null, field_label: null })] });
   await withSessionPage({ share, service }, async (page) => {
     page.toggle().click();
-    t.equal(page.area().value, "Invented pickup 1\n2030年6月15日 周六 下午 7:00 PDT · 地点待定\n\n报名： https://calblue.example.invalid/app/?lang=zh#/sessions/"
+    t.equal(page.area().value, "\u26BD\uFE0F Invented pickup 1\n\u23F0 2030年6月15日 周六 下午 7:00 PDT\n\u{1F4CD} 地点待定\n\n\u{1F4CB} 报名： https://calblue.example.invalid/app/?lang=zh#/sessions/"
       + sessionTestId(1));
   });
+});
+
+testAsync("[session page] the first mark of the text says what kind of session it is", async (t) => {
+  // A ball for a pickup, an arm for a training, a ground for a game (stored as type "friendly").
+  const marks = { pickup: "\u26BD\uFE0F", training: "\u{1F4AA}", friendly: "\u{1F3DF}\uFE0F" };
+  for (const [type, mark] of Object.entries(marks)) {
+    const service = sessionTestService({ sessions: [sessionTestSummary(1, { game_type: type, title: `Invented ${type}` })] });
+    await withSessionPage({ share: shareTools(), service }, async (page) => {
+      page.toggle().click();
+      const lines = page.area().value.split("\n");
+      t.equal(lines[0], `${mark} Invented ${type}`, type);
+      t.equal(lines.length, 5, `${type}: ${JSON.stringify(lines)}`);
+      t.assert(lines[1].startsWith("\u23F0 Sat, Jun 15, 2030") && lines[2] === "\u{1F4CD} Invented Park, Field 2" && lines[3] === ""
+        && lines[4] === `\u{1F4CB} Sign up: https://calblue.example.invalid/app/?lang=en#/sessions/${sessionTestId(1)}`, `${type}: ${JSON.stringify(lines)}`);
+    });
+  }
 });
 
 testAsync("[session page] an open Share stays open, with its text, when the page is loaded again", async (t) => {
@@ -423,7 +440,7 @@ testAsync("[session share] closing Share puts the picture away, and a session th
     view.part.refresh();
     t.equal(view.root.querySelector("[data-share-picture]"), null, "a picture of the session as it was is taken away");
     t.equal(view.button("picture").textContent, "Make a picture");
-    t.assert(view.area().value.startsWith("Invented pickup, renamed\n"), view.area().value);
+    t.assert(view.area().value.startsWith("\u26BD\uFE0F Invented pickup, renamed\n"), view.area().value);
     view.button("picture").click();
     await sessionTestSettle();
     t.equal(made, 2);

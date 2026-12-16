@@ -23,25 +23,65 @@ export function shareTitle({ title, when } = {}) {
   return [shareLine(title), shareLine(when)].filter(Boolean).join(" · ");
 }
 
+// What each line of the text for a chat begins with. A chat shows a bare list of facts as flat text;
+// a mark in front of each line says at a glance which is the time, which the place and which the
+// way to sign up, and the first one what kind of session it is. (Feedback from the club's chat,
+// passed on by the owner on 2026-12-15.) They are written as escapes, so that the unseen second
+// half of two of them cannot be lost in an editor.
+const SHARE_TYPE_MARKS = Object.freeze({
+  pickup: "\u26BD\uFE0F",        // ⚽️ a ball
+  training: "\u{1F4AA}",         // 💪 an arm
+  friendly: "\u{1F3DF}\uFE0F",   // 🏟️ a ground: a game is stored as type "friendly"
+});
+const SHARE_BALL = SHARE_TYPE_MARKS.pickup;   // for a session of a kind this text does not know
+const SHARE_WHEN = "\u23F0";         // ⏰
+const SHARE_PLACE = "\u{1F4CD}";     // 📍
+const SHARE_SIGN_UP = "\u{1F4CB}";   // 📋
+
+// Does a title begin with a mark of its own (an emoji, or another symbol)? Told from the number of
+// its first character, with no list of emoji to keep up to date: the blocks emoji and symbols live in.
+const shareMarked = (text) => {
+  const first = text.codePointAt(0);
+  return (first >= 0x1F000 && first <= 0x1FAFF) || (first >= 0x2300 && first <= 0x2BFF);
+};
+
 /**
- * The text for a chat: the session's title, when and where, then an empty line, and "Sign up:"
- * with the address on a line of its own. The empty line sets the way to sign up apart from what
- * the session is: in a chat the three lines ran together. (The owner's feedback of 2026-12-15.)
- * It is there only between the two: a text without an address, or with nothing but one, has none.
+ * The text for a chat, each line with a mark in front of it:
+ *
+ *   💪 Tuesday training
+ *   ⏰ Tue, Dec 15, 8:00 PM PST
+ *   📍 Fair Oaks Park Field 2
+ *
+ *   📋 Sign up: https://calbluefc.com/app/?lang=en#/sessions/…
+ *
+ * The first mark says what kind of session it is (`type`: "pickup", "training", or "friendly",
+ * which is a game; the ball for anything else). A title that begins with a mark of its own keeps
+ * it and is given no second one. When and where have a line each; a line with nothing to say is
+ * left out, mark and all. The empty line sets the way to sign up apart from what the session is
+ * (the owner's feedback of 2026-12-15). It is there only between the two: a text without an
+ * address, or with nothing but one, has none.
  * `translate` puts a piece of the app's own wording into the language the page is shown in
- * (window.CalBlueLang.t). What an organiser typed stays as written.
+ * (window.CalBlueLang.t). What an organiser typed stays as written, and the marks are the same in
+ * every language.
  */
-export function shareText({ title, when, place, address } = {}, translate = (text) => text) {
+export function shareText({ title, when, place, address, type } = {}, translate = (text) => text) {
   const say = (text) => {
     try {
       const said = translate(text);
       return typeof said === "string" && said.trim() ? shareLine(said) : text;
     } catch { return text; }
   };
-  const where = [shareLine(when), shareLine(place)].filter(Boolean).map(say).join(" · ");
+  const heading = shareLine(title);
+  const time = shareLine(when);
+  const spot = shareLine(place);
   const link = shareLine(address);
-  const about = [shareLine(title), where].filter(Boolean).join("\n");
-  return [about, link ? `${say("Sign up:")} ${link}` : ""].filter(Boolean).join("\n\n");
+  const kind = typeof type === "string" && Object.prototype.hasOwnProperty.call(SHARE_TYPE_MARKS, type) ? SHARE_TYPE_MARKS[type] : SHARE_BALL;
+  const about = [
+    !heading ? "" : shareMarked(heading) ? heading : `${kind} ${heading}`,
+    time ? `${SHARE_WHEN} ${say(time)}` : "",
+    spot ? `${SHARE_PLACE} ${say(spot)}` : "",
+  ].filter(Boolean).join("\n");
+  return [about, link ? `${SHARE_SIGN_UP} ${say("Sign up:")} ${link}` : ""].filter(Boolean).join("\n\n");
 }
 
 // The tags a phone's share menu reads for a link's card, and which part of a session each carries.

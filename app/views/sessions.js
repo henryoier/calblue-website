@@ -392,8 +392,8 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
     if (!data || typeof share?.address !== "function") return "";
     const { session } = data;
     const address = share.address(sessionHref(session));
-    return !address ? "" : shareText({ title: sessionTitle(session), when: whenText(session), place: sessionPlace(session), address },
-      typeof share.translate === "function" ? share.translate : undefined);
+    return !address ? "" : shareText({ title: sessionTitle(session), when: whenText(session), place: sessionPlace(session), address,
+      type: session.game_type }, typeof share.translate === "function" ? share.translate : undefined);
   };
 
   // What the picture says. Canvas text is not page text, so the app's own words are put into the
