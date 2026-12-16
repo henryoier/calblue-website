@@ -405,13 +405,16 @@ testAsync("[session page] what there is to know stands in a few rows, each piece
     t.equal(facts.querySelector("[data-session-kit]").getAttribute("translate"), "no");
     t.equal(view.main.querySelector("[data-session-more]"), null, "the pieces no longer run together in one line");
     t.assert(text.includes("Bring both shirts"), text);
-    // Then how many have signed up, then the sign-up, then who is coming, with the rule.
+    // Then how many have signed up, then who is coming, with the rule. The sign-up is not in the page's flow: it is
+    // a sheet, put away until the one button in the bar at the bottom of the screen is pressed.
     const head = view.main.querySelector("[data-session-head]");
     const count = view.main.querySelector("[data-session-count]");
     const act = view.main.querySelector('[aria-labelledby="session-sign-up-title"]');
     const people = view.main.querySelector('[aria-labelledby="session-people-title"]');
     const before = (first, second) => Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
-    t.assert(before(head, count) && before(count, act) && before(act, people), "what and when, how many, the sign-up, who is coming");
+    t.assert(before(head, count) && before(count, people), "what and when, how many, who is coming");
+    t.equal(`${act.hidden}|${act.getAttribute("role")}`, "true|dialog", "the sign-up is a sheet, put away");
+    t.assert(before(people, view.main.querySelector("[data-session-bar]")) && before(view.main.querySelector("[data-session-bar]"), act));
     t.equal(head.classList.contains("app-state"), false, "the heading is not a card");
     t.assert(people.contains(view.main.querySelector("[data-session-rule]")) && count.contains(view.main.querySelector("[data-session-places]")));
     t.equal(act.querySelector('[data-session-action="sign_up"]').classList.contains("app-sessions-primary"), true, "Sign up is the filled button");
@@ -572,6 +575,20 @@ const withTeams = (black = 9, white = 11) => sessionTestSummary(1, { capacity: 2
   teams: [{ id: TEAM_BLACK, name: "Black", capacity: 11, taken: black }, { id: TEAM_WHITE, name: "White", capacity: 11, taken: white }] });
 const sessionAct = (view, selector) => { view.main.querySelector(selector).click(); return sessionTestSettle(); };
 const sessionLine = (view, player) => view.main.querySelector(`[data-player-line="${player}"]`).textContent.replace(/\s+/g, " ").trim();
+// On a session's page the teams are rows to choose from, and one button under them confirms the choice. This chooses
+// a team's row, as a tap on it does: on a player's own line, or in the form for a typed name (`within`).
+const sessionChoose = (view, team, within = "[data-player-line]") => {
+  const row = view.main.querySelector(`${within} input[data-session-choice][value="${team}"]`);
+  row.checked = true;
+  row.dispatchEvent(new Event("change", { bubbles: true }));
+  return row;
+};
+// What the form for a typed name offers: each row by what the one button says once that row is chosen.
+const nameOffers = (view) => [...view.main.querySelectorAll("[data-session-name-form] input[data-session-choice]")]
+  .map((row) => `${row.dataset.sessionChoiceSays}${row.dataset.sessionChoice === "wait" ? " (a line)" : ""}`).join("|");
+// The rows of a player's own line, as they read: the team, how full it is, what is left.
+const lineRows = (view, player) => [...view.main.querySelectorAll(`[data-player-line="${player}"] label.app-sessions-choice`)]
+  .map((row) => row.textContent.replace(/\s+/g, " ").trim()).join("|");
 
 testAsync("[session page] a session with teams offers each team that has room, and joining names the team", async (t) => {
   const service = sessionTestService({ sessions: [withTeams(9, 11)] });
@@ -592,6 +609,7 @@ testAsync("[session page] a session with teams offers each team that has room, a
 testAsync("[session page] a player in a team moves to another team that has room", async (t) => {
   const service = sessionTestService({ sessions: [withTeams(9, 5)] });
   await withDetail({ service }, async (view) => {
+    sessionChoose(view, TEAM_BLACK);
     await sessionAct(view, `[data-session-action="join_team"][data-team-id="${TEAM_BLACK}"]`);
     const move = view.main.querySelector(`[data-session-action="join_team"][data-team-id="${TEAM_WHITE}"]`);
     t.equal(move.textContent, "Move to White");
@@ -606,6 +624,7 @@ testAsync("[session page] a full team is explained and the page shows where thin
   const service = sessionTestService({ sessions: [withTeams(9, 5)] },
     { signUp: async () => { throw sessionTestError("team_full"); } });
   await withDetail({ service }, async (view) => {
+    sessionChoose(view, TEAM_BLACK);
     await sessionAct(view, `[data-session-action="join_team"][data-team-id="${TEAM_BLACK}"]`);
     t.equal(view.main.querySelector("[data-sessions-error]").textContent, "That team is full. Pick another team.");
     t.equal(service.calls.detail.length, 2);
@@ -694,6 +713,8 @@ testAsync("[session page] a typed name that is on the list already is asked abou
   const listed = [{ display_name: "Sam Example", jersey_number: 7, participation: "player", team_id: null, chinese_name: "山姆" }];
   const service = sessionTestService({ players: [], signedIn: false, attendees: listed, waitlist: [{ display_name: "Lee Example" }] });
   await withDetail({ service }, async (view) => {
+    // The form is in the sheet. It is open, as it is for the person who types: the keyboard can go to what is in it.
+    view.main.querySelector("[data-session-sheet-open]").click();
     const form = () => view.main.querySelector("[data-session-name-form]");
     const ask = () => view.main.querySelector("[data-session-same-name]");
     const submit = async (name) => {
@@ -963,14 +984,14 @@ testAsync("[session page] a member with no player profile is asked for a name on
   });
 });
 
-testAsync("[session page] a first-time member picks the team with the same tap", async (t) => {
+testAsync("[session page] a first-time member chooses the team in the same form", async (t) => {
   const service = sessionTestService({ sessions: [withTeams(9, 10)], players: [] });
   const createProfile = sessionTestProfiles(service);
   await withDetail({ service, createProfile }, async (view) => {
-    const teams = [...view.main.querySelectorAll("[data-name-team]")];
-    t.equal(teams.map((button) => button.textContent).join("|"), "Join Black|Join White");
+    t.equal(nameOffers(view), "Join Black|Join White");
     view.main.querySelector("#session-name").value = "Robin Example";
-    teams[1].click(); await sessionTestSettle();
+    sessionChoose(view, TEAM_WHITE, "[data-session-name-form]");
+    await sessionAct(view, `[data-name-team="${TEAM_WHITE}"]`);
     t.equal(createProfile.calls[0][0], "Robin Example");
     t.equal(service.calls.signUp[0][1], sessionTestId(977));
     t.equal(service.calls.signUp[0][2].team, TEAM_WHITE);
@@ -1364,8 +1385,13 @@ const withVisitors = (black = 9, visitors = 5, extra = {}) => sessionTestSummary
     { id: TEAM_VISITORS, name: "Visitors", capacity: 11, taken: visitors, outside: true }], ...extra });
 const GUEST_ONE = { id: sessionTestId(960), display_name: "Guest One", is_self: false, can_sign_up: true, by_name: true };
 const words = (element) => element.textContent.replace(/\s+/g, " ").trim();
-const lineButtons = (view, player) => [...view.main.querySelectorAll(`[data-player-line="${player}"] button, [data-player-line="${player}"] a.app-button`)]
-  .map((button) => button.textContent.trim()).join("|");
+// What a player's line offers: each row of its choice of a team, by what the one button says once that row is chosen;
+// then the line's own buttons and links. The button that confirms a choice is the rows' own, and is not listed again.
+const lineButtons = (view, player) => {
+  const line = view.main.querySelector(`[data-player-line="${player}"]`);
+  return [...line.querySelectorAll("input[data-session-choice]")].map((row) => row.dataset.sessionChoiceSays)
+    .concat([...line.querySelectorAll("button:not([data-session-confirm]), a.app-button")].map((button) => button.textContent.trim())).join("|");
+};
 
 testAsync("[session page] a list of the club's own is for registered players: a visitor gets no name form, and the two ways to an account", async (t) => {
   const training = () => sessionTestService({ sessions: [sessionTestSummary(1, { game_type: "training", title: "Invented training" })], players: [], signedIn: false });
@@ -1515,8 +1541,14 @@ testAsync("[session page] at 360px the sentence about registered players fits, a
   await withDetail({ service, ...LISTS }, async (view) => {
     view.main.style.width = "360px";
     t.assert(view.main.scrollWidth <= 360, `the page overflowed: ${view.main.scrollWidth}px`);
+    // The sentence is in the sign-up's sheet, which a visitor opens to sign up. The sheet is as wide as the screen:
+    // here it is held to a phone's 360 px, as the page is.
+    view.main.querySelector("[data-session-sheet-open]").click();
+    const sheet = view.main.querySelector("[data-session-sheet]");
+    sheet.style.maxWidth = "360px";
+    t.assert(Math.round(sheet.getBoundingClientRect().width) === 360 && sheet.scrollWidth <= 360, `the sheet is ${sheet.getBoundingClientRect().width}px wide and holds ${sheet.scrollWidth}px`);
     const told = view.main.querySelector("[data-session-account-needed]");
-    t.assert(told.getBoundingClientRect().width <= 360, "the sentence stays inside the page");
+    t.assert(told.getBoundingClientRect().width > 0 && told.getBoundingClientRect().width <= 360, "the sentence stays inside the sheet");
     for (const link of told.querySelectorAll("a")) t.assert(link.getBoundingClientRect().height > 0 && link.getBoundingClientRect().width > 0, link.textContent);
   });
 });
@@ -1609,8 +1641,6 @@ const fourTeams = (black, white, visitors, reds, extra = {}) => sessionTestSumma
     { id: TEAM_WHITE, name: "White", capacity: 11, taken: white, outside: false },
     { id: TEAM_VISITORS, name: "Visitors", capacity: 11, taken: visitors, outside: true },
     { id: TEAM_REDS, name: "Reds", capacity: 11, taken: reds, outside: true }], ...extra });
-const nameOffers = (view) => [...view.main.querySelectorAll("[data-name-team]")]
-  .map((button) => `${button.textContent}${button.dataset.nameWait ? " (a line)" : ""}`).join("|");
 const waitAnswer = (number) => async (_id, playerOrName, { team } = {}) => ({ playerId: typeof playerOrName === "string" ? playerOrName : sessionTestId(961),
   status: "waitlisted", waitlistPosition: number, teamId: null, lateCancel: false, waitingTeamId: team ?? playerOrName?.team });
 const waiter = (service, values) => service.signUps.get(sessionTestId(1)).push({ player_id: SESSION_TEST_ME.id, display_name: "Sam Example",
@@ -1621,10 +1651,15 @@ testAsync("[session page] a full team of another club is a line to wait in: a na
   const service = sessionTestService({ sessions: [fourTeams(9, 5, 11, 4)], players: [], signedIn: false }, { signUpByName: waitAnswer(3) });
   await withDetail({ service, ...WAITING }, async (view) => {
     t.equal(nameOffers(view), "Join Reds|Wait for Visitors (a line)");
-    t.equal(view.main.querySelector("[data-name-wait]").dataset.nameTeam, TEAM_VISITORS);
-    // The team with a place is the filled button; waiting is the quiet one beside it.
-    t.equal(view.main.querySelector(`[data-name-team="${TEAM_REDS}"]`).classList.contains("app-sessions-primary"), true);
-    t.equal(view.main.querySelector("[data-name-wait]").classList.contains("app-sessions-primary"), false);
+    t.equal([...sessionNameForm(view).querySelectorAll("label.app-sessions-choice")].map(words).join("|"),
+      "Reds 4/11 7 places left|Visitors Full: wait for a place", "a team with a place says how full it is; a full one, that it is a line");
+    // One button under the rows. It waits for a row to be chosen, and then says what that row is.
+    const confirm = sessionNameForm(view).querySelector("[data-session-confirm]");
+    t.equal(`${confirm.textContent}|${confirm.disabled}|${confirm.dataset.nameTeam}`, "Choose a team first|true|");
+    t.equal(view.main.querySelector("[data-name-wait]"), null);
+    sessionChoose(view, TEAM_VISITORS, "[data-session-name-form]");
+    t.equal(`${confirm.textContent}|${confirm.disabled}|${confirm.dataset.nameTeam}|${confirm.dataset.nameWait}`,
+      `Wait for Visitors|false|${TEAM_VISITORS}|${TEAM_VISITORS}`);
     t.equal(view.main.querySelector("[data-session-wait-note]").textContent, "A team that is full has its own waitlist. CalBlue's own teams share one.");
     sessionNameForm(view).elements.namedItem("name").value = "Guest One";
     await sessionAct(view, "[data-name-wait]");
@@ -1636,8 +1671,8 @@ testAsync("[session page] a full team of another club is a line to wait in: a na
   // where it used to say that the teams are full.
   await withDetail({ service: sessionTestService({ sessions: [fourTeams(9, 5, 11, 11)], players: [], signedIn: false }), ...WAITING }, async (view) => {
     t.equal(nameOffers(view), "Wait for Visitors (a line)|Wait for Reds (a line)");
-    t.equal([...view.main.querySelectorAll("[data-name-wait]")].every((button) => button.classList.contains("app-sessions-primary")), true,
-      "with no place for a name anywhere, waiting is the filled button");
+    t.equal([...sessionNameForm(view).querySelectorAll("input[data-session-choice]")].map((row) => row.dataset.sessionChoice).join("|"), "wait|wait",
+      "with no place for a name anywhere, both rows are lines to wait in");
     t.equal(view.main.querySelector("[data-session-names-full]"), null);
     t.assert(Boolean(view.main.querySelector("[data-session-sign-in]")), "and still the way to the club's own teams");
   });
@@ -1668,12 +1703,14 @@ testAsync("[session page] an account waits for the club's own teams as one line,
   // Black is full and White has a place: an account joins White; the full team of another club is a line.
   await withDetail({ service: sessionTestService({ sessions: [fourTeams(11, 5, 11, 4)] }), ...WAITING }, async (view) => {
     t.equal(lineButtons(view, SESSION_TEST_ME.id), "Join White|Join Reds|Wait for Visitors");
-    t.equal(view.main.querySelector("[data-session-wait]").classList.contains("app-sessions-primary"), false);
+    t.equal(lineRows(view, SESSION_TEST_ME.id), "White 5/11 6 places left|Reds 4/11 7 places left|Visitors Full: wait for a place");
   });
   // Both of the club's own are full: one line for the two, named by both, and asked for by the first.
   const service = sessionTestService({ sessions: [fourTeams(11, 11, 11, 4)] }, { signUp: waitAnswer(2) });
   await withDetail({ service, ...WAITING }, async (view) => {
     t.equal(lineButtons(view, SESSION_TEST_ME.id), "Join Reds|Wait for Black / White|Wait for Visitors");
+    t.equal(view.main.querySelector("[data-session-wait]"), null, "no line is asked for before its row is chosen");
+    sessionChoose(view, TEAM_BLACK);
     t.equal(view.main.querySelector(`[data-session-wait="${TEAM_BLACK}"]`).dataset.teamId, TEAM_BLACK);
     await sessionAct(view, `[data-session-wait="${TEAM_BLACK}"]`);
     t.equal(service.calls.signUp.length, 1);
@@ -1684,7 +1721,8 @@ testAsync("[session page] an account waits for the club's own teams as one line,
   await withDetail({ service: sessionTestService({ sessions: [fourTeams(11, 11, 11, 11)] }), ...WAITING }, async (view) => {
     t.equal(lineButtons(view, SESSION_TEST_ME.id), "Wait for Black / White|Wait for Visitors|Wait for Reds");
     t.equal(view.action("join_waitlist"), null);
-    t.equal([...view.main.querySelectorAll("[data-session-wait]")].every((button) => button.classList.contains("app-sessions-primary")), true);
+    t.equal([...view.main.querySelectorAll(`[data-player-line="${SESSION_TEST_ME.id}"] input[data-session-choice]`)]
+      .map((row) => row.dataset.sessionChoice).join("|"), "wait|wait|wait");
   });
   // A pickup of the club's own teams alone: one line when both are full, and no note about other clubs.
   await withDetail({ service: sessionTestService({ sessions: [withTeams(11, 11)] }), ...WAITING }, async (view) => {
@@ -1769,6 +1807,299 @@ testAsync("[session page] without the switch a full team is no line: the page is
   await withDetail({ service: sessionTestService({ sessions: [fourTeams(9, 5, 11, 11)], players: [], signedIn: false }), ...LISTS }, async (view) => {
     t.equal(sessionNameForm(view), null);
     t.equal(view.main.querySelector("[data-session-names-full]").textContent, "The other clubs' teams are full.");
+  });
+});
+
+// ---- One button, in a bar at the bottom of the screen; the sign-up is a sheet (the owner's ask of 2026-12-15) ----
+const sessionBar = (view) => {
+  const bar = view.main.querySelector("[data-session-bar]");
+  const button = bar ? bar.querySelector("[data-session-bar-main]") : null;
+  const part = (name) => (button && button.querySelector(`[data-session-bar-${name}]`) ? words(button.querySelector(`[data-session-bar-${name}]`)) : "");
+  return { bar, button, sheet: view.main.querySelector("[data-session-sheet]"), backdrop: view.main.querySelector("[data-session-sheet-backdrop]"),
+    line: button ? `${button.dataset.sessionBarState}: ${part("says")}${part("more") ? ` / ${part("more")}` : ""}` : null };
+};
+const signedUp = (service, player, values = {}) => service.signUps.get(sessionTestId(1)).push({ player_id: player.id, display_name: player.display_name,
+  attendance: "unknown", team_id: null, status: "registered", waitlist_position: null, ...values });
+
+testAsync("[session page] one button stands in a bar at the bottom of the screen, and opens the sign-up as a sheet", async (t) => {
+  // An account that signs up two people: there is something to choose, so the button opens the sheet.
+  await withDetail({ service: sessionTestService({ players: [SESSION_TEST_ME, SESSION_TEST_CHILD] }) }, async (view) => {
+    const { bar, button, sheet, backdrop } = sessionBar(view);
+    const page = view.main.querySelector("section.app-sessions-detail");
+    // The bar is fixed to the bottom of the screen, wherever the page is scrolled to.
+    t.equal(getComputedStyle(bar).position, "fixed");
+    t.assert(Math.abs(bar.getBoundingClientRect().bottom - window.innerHeight) <= 1,
+      `the bar ends ${bar.getBoundingClientRect().bottom} px down a screen of ${window.innerHeight} px`);
+    t.equal(sessionBar(view).line, "open: Sign up");
+    t.equal(button.classList.contains("app-sessions-primary"), true, "signing up is the filled button");
+    t.equal(`${button.getAttribute("aria-haspopup")}|${button.getAttribute("aria-expanded")}`, "dialog|false");
+    t.assert(button.getBoundingClientRect().height >= 44, "a full touch target");
+    t.equal(page.classList.contains("app-sessions-has-bar"), true);
+    t.assert(parseFloat(getComputedStyle(page).paddingBottom) >= bar.getBoundingClientRect().height, "the page ends clear of the bar");
+    // The sign-up is put away: it takes no room, and nothing of it is drawn.
+    t.equal(`${sheet.hidden}|${backdrop.hidden}`, "true|true");
+    t.equal(sheet.getBoundingClientRect().height + backdrop.getBoundingClientRect().height, 0);
+    t.equal(`${sheet.getAttribute("role")}|${sheet.getAttribute("aria-modal")}|${sheet.getAttribute("aria-labelledby")}`, "dialog|true|session-sign-up-title");
+    // Pressed: the sheet rises from the bottom of the screen over a dimmed page, and the keyboard is on its heading.
+    button.click();
+    t.equal(`${sheet.hidden}|${backdrop.hidden}|${button.getAttribute("aria-expanded")}`, "false|false|true");
+    t.equal(getComputedStyle(sheet).position, "fixed");
+    const box = sheet.getBoundingClientRect();
+    t.assert(Math.abs(box.bottom - window.innerHeight) <= 1 && box.height > 100 && box.top >= 0, JSON.stringify(box));
+    t.equal(`${getComputedStyle(backdrop).position}|${Math.round(backdrop.getBoundingClientRect().height)}`, `fixed|${window.innerHeight}`);
+    t.equal(document.activeElement, sheet.querySelector("#session-sign-up-title"));
+    t.equal(page.classList.contains("app-sessions-sheet-open"), true);
+    // The page's own parts behind the sheet take no keyboard and no touch while it is open: what there is to know,
+    // the count, the names and the bar. The sheet and the dimmed page in front of them do.
+    const parts = () => [...view.main.querySelector("[data-session-body]").children].map((part) => `${part.tagName}:${part.inert === true}`).join(" ");
+    t.equal(parts(), "HEADER:true SECTION:true SECTION:true DIV:true DIV:false SECTION:false");
+    // It says first which session this is, then offers what the page used to offer.
+    const what = words(sheet.querySelector("[data-session-sheet-what]"));
+    t.assert(/^Invented pickup 1 Sat, Jun 15, 2030 · 7:00 PM (PDT|GMT-7) Invented Park, Field 2$/.test(what), what);
+    t.equal(sheet.querySelector('[data-session-sheet-where] [translate="no"]').textContent, "Invented Park, Field 2", "the place stays as it was typed");
+    t.equal([...sheet.querySelectorAll('[data-session-action="sign_up"]')].map((own) => own.textContent).join("|"), "Sign up|Sign up Lee Example");
+    t.equal(bar.querySelector("[data-session-action]"), null, "the bar's button opens, and signs nobody up");
+    // Close puts it away, and the keyboard is back on the button.
+    t.equal(sheet.querySelector("[data-session-sheet-close]").textContent, "Close");
+    sheet.querySelector("[data-session-sheet-close]").click();
+    t.equal(`${sheet.hidden}|${backdrop.hidden}|${button.getAttribute("aria-expanded")}`, "true|true|false");
+    t.equal(document.activeElement, button);
+    t.equal(page.classList.contains("app-sessions-sheet-open"), false);
+    t.equal(parts(), "HEADER:false SECTION:false SECTION:false DIV:false DIV:false SECTION:false");
+    // So does a tap beside it, on the dimmed page; and so does the Escape key.
+    button.click();
+    backdrop.click();
+    t.equal(sheet.hidden, true, "a tap beside the sheet");
+    button.click();
+    t.equal(sheet.hidden, false);
+    sheet.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    t.equal(sheet.hidden, true, "Escape");
+    t.equal(view.service.calls.signUp.length, 0, "opening and closing signs nobody up");
+  });
+  // Nothing to choose: a session without teams, for the account's own player, on a list that takes no typed names
+  // (as the app ships). The button signs up at once, with one tap, as it did when it stood in the page; nothing opens.
+  const service = sessionTestService();
+  await withDetail({ service, ...LISTS }, async (view) => {
+    const { bar, button, sheet } = sessionBar(view);
+    t.equal(sessionBar(view).line, "open: Sign up");
+    t.equal(`${button.hasAttribute("data-session-sheet-open")}|${button.getAttribute("aria-haspopup")}|${button.dataset.sessionAction}|${button.dataset.playerId}`,
+      `false|null|sign_up|${SESSION_TEST_ME.id}`);
+    t.equal(bar.querySelectorAll("button").length, 1);
+    button.click();
+    await sessionTestSettle();
+    t.equal(service.calls.signUp.length, 1);
+    t.equal(`${service.calls.signUp[0][0]}|${service.calls.signUp[0][1]}`, `${sessionTestId(1)}|${SESSION_TEST_ME.id}`);
+    t.equal(sheet.isConnected ? sheet.hidden : true, true, "the sheet was never opened");
+    t.equal(view.status().textContent, "You're in.");
+    // From then on the button says where they stand, and opens the sheet: to cancel is in it.
+    const after = sessionBar(view);
+    t.equal(after.line, "in: You're in. / Open to cancel");
+    t.equal(`${after.button.hasAttribute("data-session-sheet-open")}|${after.button.dataset.sessionAction}`, "true|undefined");
+    after.button.click();
+    t.equal(after.sheet.hidden, false);
+    t.equal(after.sheet.querySelector('[data-session-action="cancel"]').textContent, "Cancel my place");
+  });
+  // So for the waitlist of a full session.
+  await withDetail({ service: sessionTestService({ sessions: [sessionTestSummary(1, { places_taken: 16 })] }), ...LISTS }, async (view) => {
+    t.equal(`${sessionBar(view).line}|${sessionBar(view).button.dataset.sessionAction}`, "open: Join the waitlist|join_waitlist");
+  });
+  // With anything more in the sheet, the button opens it: a team to choose (also where one team alone has a place),
+  // a second person to sign up, a form for a typed name, a profile to finish, a sentence about who the list is for.
+  const lacking = sessionProfile({ id: SESSION_TEST_ME.id, missing: ["phone"], leaguePhoto: false, photo: null });
+  for (const [why, setup, says] of [
+    ["teams", { service: sessionTestService({ sessions: [withTeams(9, 5)] }), ...LISTS }, "Sign up"],
+    ["one team with a place", { service: sessionTestService({ sessions: [withTeams(9, 11)] }), ...LISTS }, "Sign up"],
+    ["two people", { service: sessionTestService({ players: [SESSION_TEST_ME, SESSION_TEST_CHILD] }), ...LISTS }, "Sign up"],
+    ["a form for a typed name", { service: sessionTestService() }, "Sign up"],
+    ["a visitor", { service: sessionTestService({ players: [], signedIn: false }), ...LISTS }, "Sign up"],
+    ["a profile to finish", { service: sessionTestService(), ...LISTS, profile: lacking }, "Sign up"],
+    // A name this phone remembers cannot join a list of the club's own: the button does not speak of it.
+    ["a remembered name on the club's own list", { service: sessionTestService({ players: [GUEST_ONE], signedIn: false }), ...LISTS }, "Sign up"]]) {
+    await withDetail(setup, async (view) => {
+      const { button } = sessionBar(view);
+      t.equal(`${button.hasAttribute("data-session-sheet-open")}|${button.dataset.sessionAction}|${sessionBar(view).line}`, `true|undefined|open: ${says}`, why);
+    });
+  }
+  // A session with no place has the same sheet's first lines, with the app's own words for the place.
+  await withDetail({ service: sessionTestService({ sessions: [sessionTestSummary(1, { venue: null, field_label: null })] }) }, async (view) => {
+    t.equal(words(view.main.querySelector("[data-session-sheet-where]")), "Place to be confirmed");
+    t.equal(view.main.querySelector('[data-session-sheet-where] [translate="no"]'), null);
+  });
+});
+
+testAsync("[session page] the bar's button says where the viewer stands, or what they can do", async (t) => {
+  // Not signed up: what the button does. Signed up: where they stand, and that it can be changed.
+  const service = sessionTestService();
+  await withDetail({ service }, async (view) => {
+    t.equal(sessionBar(view).line, "open: Sign up");
+    view.action("sign_up", SESSION_TEST_ME.id).click();
+    await sessionTestSettle();
+    t.equal(sessionBar(view).line, "in: You're in. / Open to cancel");
+    t.equal(sessionBar(view).button.classList.contains("app-sessions-primary"), false, "no longer the filled button");
+    view.action("cancel", SESSION_TEST_ME.id).click();
+    await sessionTestSettle();
+    t.equal(sessionBar(view).line, "open: Sign up");
+  });
+  // In a team: the team is named.
+  await withDetail({ service: sessionTestService({ sessions: [withTeams(9, 11)] }) }, async (view) => {
+    t.equal(sessionBar(view).line, "open: Sign up");
+    await sessionAct(view, `[data-session-action="join_team"][data-team-id="${TEAM_BLACK}"]`);
+    t.equal(sessionBar(view).line, "in: You're in: Black. / Change or cancel");
+  });
+  // A full session that keeps a waitlist; then the place in the line.
+  await withDetail({ service: sessionTestService({ sessions: [sessionTestSummary(1, { places_taken: 16 })] }) }, async (view) => {
+    t.equal(sessionBar(view).line, "open: Join the waitlist");
+    view.action("join_waitlist", SESSION_TEST_ME.id).click();
+    await sessionTestSettle();
+    t.equal(sessionBar(view).line, "waiting: Waiting: number 1 / Open to cancel");
+  });
+  // After kick-off the list is locked.
+  const started = sessionTestService({ sessions: [sessionTestSummary(1, { started: true, sign_up_open: false })] });
+  signedUp(started, SESSION_TEST_ME);
+  await withDetail({ service: started }, async (view) => {
+    t.equal(sessionBar(view).line, "in: You're in. / The list is locked.");
+  });
+  // Nothing to do: the button says why, and is not the filled one.
+  for (const [overrides, line] of [[{ sign_up_open: false }, "none: Sign-up is closed."],
+    [{ started: true, sign_up_open: false }, "none: This session has started."],
+    [{ status: "cancelled", sign_up_open: false }, "none: This session is cancelled."],
+    [{ places_taken: 16, waitlist_enabled: false }, "none: This session is full."]]) {
+    await withDetail({ service: sessionTestService({ sessions: [sessionTestSummary(1, overrides)] }) }, async (view) => {
+      t.equal(sessionBar(view).line, line);
+      t.equal(sessionBar(view).button.classList.contains("app-sessions-primary"), false, line);
+    });
+  }
+  // A visitor: the button is the way in.
+  await withDetail({ service: sessionTestService({ players: [], signedIn: false }) }, async (view) => {
+    t.equal(sessionBar(view).line, "open: Sign up");
+  });
+  // The one name a phone remembers: the button speaks of it.
+  await withDetail({ service: sessionTestService({ players: [GUEST_ONE], signedIn: false }) }, async (view) => {
+    t.equal(sessionBar(view).line, "open: Sign up Guest One");
+    view.action("sign_up", GUEST_ONE.id).click();
+    await sessionTestSettle();
+    t.equal(sessionBar(view).line, "in: Guest One is in. / Open to cancel");
+  });
+  // A phone with several names of its own: how many of them are on the list.
+  const second = { ...GUEST_ONE, id: sessionTestId(963), display_name: "Guest Two" };
+  await withDetail({ service: sessionTestService({ players: [GUEST_ONE, second], signedIn: false }) }, async (view) => {
+    t.equal(sessionBar(view).line, "open: Sign up");
+    view.action("sign_up", GUEST_ONE.id).click();
+    await sessionTestSettle();
+    t.equal(sessionBar(view).line, "in: 1 of your names is in. / Open to cancel");
+    view.action("sign_up", second.id).click();
+    await sessionTestSettle();
+    t.equal(sessionBar(view).line, "in: 2 of your names are in. / Open to cancel");
+  });
+});
+
+testAsync("[session page] a team is chosen from rows that say how full each is, and one button under them confirms it", async (t) => {
+  const service = sessionTestService({ sessions: [withTeams(10, 5)], players: [SESSION_TEST_ME, SESSION_TEST_CHILD] });
+  await withDetail({ service }, async (view) => {
+    const line = view.main.querySelector(`[data-player-line="${SESSION_TEST_ME.id}"]`);
+    t.equal(words(line.querySelector("legend")), "Choose a team");
+    t.equal(lineRows(view, SESSION_TEST_ME.id), "Black 10/11 1 place left|White 5/11 6 places left");
+    const rows = [...line.querySelectorAll("input[data-session-choice]")];
+    t.equal(rows.map((row) => `${row.type}:${row.name}:${row.checked}`).join("|"),
+      `radio:session-team-${SESSION_TEST_ME.id}:false|radio:session-team-${SESSION_TEST_ME.id}:false`, "one choice, and nothing chosen yet");
+    t.assert([...line.querySelectorAll(".app-sessions-choice-name")].every((name) => name.getAttribute("translate") === "no"), "a team's name stays as it was typed");
+    t.assert(rows.every((row) => row.closest("label").getBoundingClientRect().height === 0), "the rows are in the sheet, which is put away");
+    // The button waits for the choice: until then it cannot be pressed.
+    const confirm = line.querySelector("[data-session-confirm]");
+    t.equal(`${confirm.textContent}|${confirm.disabled}|${confirm.dataset.teamId}`, "Choose a team first|true|");
+    t.equal(line.querySelectorAll("button").length, 1, "one button");
+    t.equal(confirm.classList.contains("app-sessions-primary"), true);
+    // A tap on a row signs nobody up; the button then says what the row is.
+    sessionChoose(view, TEAM_WHITE);
+    t.equal(`${confirm.textContent}|${confirm.disabled}|${confirm.dataset.teamId}`, `Join White|false|${TEAM_WHITE}`);
+    t.equal(service.calls.signUp.length, 0, "choosing is not signing up");
+    sessionChoose(view, TEAM_BLACK);
+    t.equal(`${confirm.textContent}|${confirm.dataset.teamId}`, `Join Black|${TEAM_BLACK}`, "the choice can be changed");
+    // Someone else the account signs up has a choice of their own, in their name.
+    const other = view.main.querySelector(`[data-player-line="${SESSION_TEST_CHILD.id}"]`);
+    t.equal(words(other.querySelector("legend")), "Choose a team for Lee Example");
+    t.equal(lineButtons(view, SESSION_TEST_CHILD.id), "Add Lee Example to Black|Add Lee Example to White");
+    t.equal(other.querySelector("[data-session-confirm]").disabled, true, "each line's button waits for its own rows");
+    confirm.click(); await sessionTestSettle();
+    t.equal(service.calls.signUp.length, 1);
+    t.equal(`${service.calls.signUp[0][1]}|${service.calls.signUp[0][2].team}`, `${SESSION_TEST_ME.id}|${TEAM_BLACK}`);
+    t.equal(view.status().textContent, "You're in.");
+    // Black is now full: the other line is offered what is left, and that one row is chosen already.
+    t.equal(lineRows(view, SESSION_TEST_CHILD.id), "White 5/11 6 places left");
+  });
+  // One team to choose: it is chosen already, and the button says so.
+  await withDetail({ service: sessionTestService({ sessions: [withTeams(9, 11)] }) }, async (view) => {
+    const line = view.main.querySelector(`[data-player-line="${SESSION_TEST_ME.id}"]`);
+    t.equal(lineRows(view, SESSION_TEST_ME.id), "Black 9/11 2 places left");
+    t.equal(line.querySelector("input[data-session-choice]").checked, true);
+    const confirm = line.querySelector("[data-session-confirm]");
+    t.equal(`${confirm.textContent}|${confirm.disabled}|${confirm.dataset.teamId}`, `Join Black|false|${TEAM_BLACK}`);
+  });
+  // A session without teams has no rows: one tap in the sheet signs up, as before.
+  await withDetail({}, async (view) => {
+    t.equal(view.main.querySelectorAll("[data-session-choices], [data-session-confirm]").length, 0);
+    t.equal(view.action("sign_up", SESSION_TEST_ME.id).textContent, "Sign up");
+  });
+});
+
+testAsync("[session page] a typed name chooses its team from the same rows; Enter before a choice goes to the rows", async (t) => {
+  const service = sessionTestService({ sessions: [withTeams(9, 5)], players: [], signedIn: false });
+  await withDetail({ service }, async (view) => {
+    sessionBar(view).button.click();
+    const form = sessionNameForm(view);
+    t.equal(nameOffers(view), "Join Black|Join White");
+    t.equal([...form.querySelectorAll("label.app-sessions-choice")].map(words).join("|"), "Black 9/11 2 places left|White 5/11 6 places left");
+    t.equal(words(form.querySelector("legend")), "Choose a team");
+    const confirm = form.querySelector("[data-session-confirm]");
+    t.equal(`${confirm.textContent}|${confirm.disabled}|${confirm.type}|${confirm.dataset.nameTeam}`, "Choose a team first|true|button|");
+    t.equal(form.querySelectorAll("button").length, 1, "one button");
+    // Enter in the field with no team chosen adds nothing: the keyboard goes to the first row.
+    await sessionSubmitName(view, "Guest One");
+    t.equal(service.calls.signUpByName.length, 0);
+    t.equal(document.activeElement, form.querySelector("input[data-session-choice]"));
+    t.equal(sessionBar(view).sheet.hidden, false);
+    // With a team chosen, Enter adds the name to it, and so does the button.
+    sessionChoose(view, TEAM_WHITE, "[data-session-name-form]");
+    t.equal(`${confirm.textContent}|${confirm.disabled}|${confirm.dataset.nameTeam}`, `Join White|false|${TEAM_WHITE}`);
+    await sessionSubmitName(view, "Guest One");
+    t.equal(service.calls.signUpByName.length, 1);
+    t.equal(`${service.calls.signUpByName[0][1].name}|${service.calls.signUpByName[0][1].team}`, `Guest One|${TEAM_WHITE}`);
+    t.equal(view.status().textContent, "Guest One is in.");
+    t.equal(sessionBar(view).sheet.hidden, true, "the sheet is put away once the name is on the list");
+  });
+});
+
+testAsync("[session page] the sheet is put away when the change went through, and stays on a refusal, with the message clear of it", async (t) => {
+  const two = () => sessionTestService({ players: [SESSION_TEST_ME, SESSION_TEST_CHILD] });
+  await withDetail({ service: two() }, async (view) => {
+    sessionBar(view).button.click();
+    t.equal(sessionBar(view).sheet.hidden, false);
+    view.main.querySelector(`[data-session-sheet] [data-session-action="sign_up"][data-player-id="${SESSION_TEST_ME.id}"]`).click();
+    await sessionTestSettle();
+    t.equal(view.status().textContent, "You're in.");
+    const { bar, button, sheet, backdrop } = sessionBar(view);
+    t.equal(`${sheet.hidden}|${backdrop.hidden}|${button.getAttribute("aria-expanded")}`, "true|true|false", "what happened is read on the page");
+    t.equal(document.activeElement, view.status(), "the keyboard is on the message");
+    // The message is a bar of its own, above the button's bar.
+    t.assert(view.status().getBoundingClientRect().bottom <= bar.getBoundingClientRect().top + 1,
+      `the message ends ${view.status().getBoundingClientRect().bottom} px down, the bar starts ${bar.getBoundingClientRect().top} px down`);
+    t.equal(view.main.querySelector("[data-session-count-number]").textContent, "13", "and the page is the new one");
+  });
+  const refused = sessionTestService({ players: [SESSION_TEST_ME, SESSION_TEST_CHILD] }, { signUp: async () => { throw sessionTestError("full"); } });
+  await withDetail({ service: refused }, async (view) => {
+    sessionBar(view).button.click();
+    view.main.querySelector(`[data-session-sheet] [data-session-action="sign_up"][data-player-id="${SESSION_TEST_ME.id}"]`).click();
+    await sessionTestSettle();
+    const problem = view.main.querySelector("[data-sessions-error]");
+    t.equal(problem.textContent, "This session is full and has no waitlist.");
+    const { sheet, button } = sessionBar(view);
+    t.equal(`${sheet.hidden}|${button.getAttribute("aria-expanded")}`, "false|true", "the sheet is still there, with what is true now");
+    t.equal(document.activeElement, problem);
+    // The message is at the top of the screen, where the sheet does not reach.
+    t.assert(problem.getBoundingClientRect().top < 40 && problem.getBoundingClientRect().height > 0, JSON.stringify(problem.getBoundingClientRect()));
+    // A tap takes the message away, and the sheet stays.
+    problem.click();
+    t.equal(`${problem.hidden}|${sessionBar(view).sheet.hidden}`, "true|false");
   });
 });
 

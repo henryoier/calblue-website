@@ -845,7 +845,8 @@ testAsync("[sessions app] as shipped, a team that is full is a line to wait in; 
   const factory = () => sessionTestService({ sessions: [sessionTestSummary(1, { capacity: 22, places_taken: 15,
     teams: [{ id: black, name: "Black", capacity: 11, taken: 11, outside: false }, { id: visitors, name: "Visitors", capacity: 11, taken: 4, outside: true }] })] });
   const here = `#/sessions/${sessionTestId(1)}`;
-  const offers = (view) => [...view.main.querySelectorAll("[data-player-line] button")].map((button) => button.textContent.trim()).join("|");
+  // The rows of the choice, each by what the one button says once it is chosen.
+  const offers = (view) => [...view.main.querySelectorAll("[data-player-line] input[data-session-choice]")].map((row) => row.dataset.sessionChoiceSays).join("|");
   const shipped = sessionAppFixture({ factory, hash: here, teamWaiting: "shipped" });
   try {
     await shipped.app.start(); await sessionTestSettle();
