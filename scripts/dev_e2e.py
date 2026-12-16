@@ -2233,9 +2233,11 @@ WHERE_JS = ("const y = (e) => (e ? Math.round(e.getBoundingClientRect().top + wi
             " const faces = [...document.querySelectorAll('.app-sessions-faces li')];"
             " const tops = faces.map((face) => Math.round(face.getBoundingClientRect().top));"
             " const bar = document.querySelector('[data-session-bar]');"
-            " return { button: y(document.querySelector(bar ? '[data-session-sheet-open]' : '[data-player-line] button, [data-session-name-form] button')),"
+            " const main = bar ? (bar.querySelector('[data-session-bar-main]') || bar.querySelector('[data-session-sheet-open]')) : null;"
+            " return { button: y(bar ? main : document.querySelector('[data-player-line] button, [data-session-name-form] button')),"
             " bar: bar ? [Math.round(bar.getBoundingClientRect().top), Math.round(bar.getBoundingClientRect().bottom), getComputedStyle(bar).position] : null,"
-            " barSays: bar ? bar.querySelector('[data-session-sheet-open]').innerText.replace(/\\s+/g, ' ').trim() : null,"
+            " barSays: main ? main.innerText.replace(/\\s+/g, ' ').trim() : null,"
+            " barDoes: main ? (main.hasAttribute('data-session-sheet-open') ? 'opens the sign-up' : 'signs up at once') : null,"
             " firstFace: y(document.querySelector('.app-sessions-faces li')),"
             " people: y(document.querySelector('#session-people-title')), title: y(document.querySelector('#session-title')), screen: window.innerHeight,"
             " count: y(count), countEnd: count ? Math.round(count.getBoundingClientRect().bottom + window.scrollY) : null,"
@@ -2281,7 +2283,7 @@ def bar_check(r, where):
     """A session's page with one button: the button is in a bar fixed to the bottom of the screen, and above it the first
     screen has how many have signed up and the start of the names."""
     bar = where["bar"]
-    r.note(f"the page's one button says “{where['barSays']}” and stands in a bar {bar[0]} to {bar[1]} px down a screen of {where['screen']} px ({bar[2]}); "
+    r.note(f"the page's one button says “{where['barSays']}” ({where['barDoes']}) and stands in a bar {bar[0]} to {bar[1]} px down a screen of {where['screen']} px ({bar[2]}); "
            f"the names start {where['people']} px down" + (f", the first face {where['firstFace']} px" if where["firstFace"] else ""))
     r.check(bar[2] == "fixed" and bar[1] == where["screen"] and bar[0] >= where["screen"] - 110, "the page's one button is not in a bar at the bottom of the screen")
     r.check(where["count"] < where["people"] < bar[0], "how many have signed up and the start of the names are not on the first screen, above the bar")
