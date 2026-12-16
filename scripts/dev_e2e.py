@@ -8711,7 +8711,7 @@ def intro_journey(c):
                    + "; ".join(f"{card['name']}: {card['faces']} faces in rows of {'+'.join(str(n) for n in card['rows'])}" for card in page["cards"]))
             r.check(page["count"][0] + page["count"][1] <= page["screen"][1], "how many have signed up is not on the first screen")
             r.check(all(card["rows"][0] == 6 for card in page["cards"] if card["faces"] >= 6), "a team's faces are not six to a row on this phone")
-            r.check(all(len(card["rows"]) <= 2 for card in page["cards"] if card["faces"] <= 12), "a team of eleven or twelve is more than two rows")
+            r.check(all(card["rows"] == [6, 5] for card in page["cards"] if card["faces"] == 11), "a team of eleven is not two rows, of six and of five")
             r.check(len(page["teams"]) == 4 and page["wider"] <= 0, "the count does not name the four teams, or the page runs past the screen")
     r.step("Intro: a phone without an account finds the pickup, adds a name to another club's team, and a friend's name", v, visitor, full=True)
 
