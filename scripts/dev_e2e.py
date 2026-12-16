@@ -123,6 +123,7 @@ FEATURES = {
     "due_off": _has("app/views/sessions.js", "finishing !== true"),              # then the list does not say how many sessions wait to be finished
     "share_gap": _has("app/js/share.js", '.join("\\n\\n")'),                     # the text for a chat has an empty line before its "Sign up:" line
     "share_marks": _has("app/js/share.js", "SHARE_TYPE_MARKS"),                  # each line of the text for a chat begins with a mark (an emoji)
+    "compact_page": _has("app/views/sessions.js", "data-session-count"),         # a session's page: a few rows, the count under them, six faces to a row
     "info_list": _has("app/views/sessions.js", "data-session-facts"),            # a session's page lists what there is to know, one thing on a line
     "same_name": _has("app/views/sessions.js", "data-session-same-name"),        # a typed name that is on the list already is asked about
     "two_tabs": _has("app/views/sign-in.js", "data-sign-in-by-code"),            # the sign-in page has two tabs, Sign in and Register
@@ -2166,16 +2167,29 @@ def add_name(c, b, name, team=None, expect=None):
 # The journeys.
 
 WHERE_JS = ("const y = (e) => (e ? Math.round(e.getBoundingClientRect().top + window.scrollY) : null);"
+            " const count = document.querySelector('[data-session-count]');"
+            " const faces = [...document.querySelectorAll('.app-sessions-faces li')];"
+            " const tops = faces.map((face) => Math.round(face.getBoundingClientRect().top));"
             " return { button: y(document.querySelector('[data-player-line] button, [data-session-name-form] button')),"
-            " people: y(document.querySelector('#session-people-title')), title: y(document.querySelector('#session-title')), screen: window.innerHeight }")
+            " people: y(document.querySelector('#session-people-title')), title: y(document.querySelector('#session-title')), screen: window.innerHeight,"
+            " count: y(count), countEnd: count ? Math.round(count.getBoundingClientRect().bottom + window.scrollY) : null,"
+            " countSays: count ? [...count.querySelectorAll('[data-session-count-number], [data-session-count-of], [data-session-count-left], [data-session-count-waiting]')]"
+            "   .map((e) => e.textContent.replace(/\\s+/g, ' ').trim()).join(' ') : null,"
+            " countTeams: count ? [...count.querySelectorAll('[data-session-count-team]')].map((e) => e.textContent.replace(/\\s+/g, ' ').trim()) : [],"
+            " said: (document.querySelector('[data-session-places]')?.textContent || '').trim(),"
+            " faces: faces.length, firstRow: tops.filter((top) => top === tops[0]).length, wider: document.documentElement.scrollWidth - window.innerWidth }")
 
 
 FACTS_JS = ("const list = document.querySelector('[data-session-facts]'); if (!list) return null;"
             " const names = [...list.querySelectorAll('dt')], values = [...list.querySelectorAll('dd')];"
             " const box = list.getBoundingClientRect();"
+            " const drawn = (name) => getComputedStyle(name).position !== 'absolute';"
             " return { lines: names.map((name, i) => name.textContent.trim() + ': ' + values[i].textContent.replace(/\\s+/g, ' ').trim()),"
             "   height: Math.round(box.height), right: Math.round(box.right), width: window.innerWidth,"
-            "   oneLineEach: names.every((name, i) => Math.abs(name.getBoundingClientRect().top - values[i].getBoundingClientRect().top) < 4) };")
+            "   rows: [...list.querySelectorAll('[data-session-fact-row]')].map((row) => row.dataset.sessionFactRow + ' ' + getComputedStyle(row, '::before').content.replace(/\"/g, '')"
+            "     + ' ' + Math.round(row.getBoundingClientRect().height) + 'px'),"
+            "   hidden: names.filter((name) => !drawn(name)).map((name) => name.textContent.trim()),"
+            "   oneLineEach: names.every((name, i) => !drawn(name) || Math.abs(name.getBoundingClientRect().bottom - values[i].getBoundingClientRect().bottom) < 6) };")
 
 
 def facts_note(r, b):
@@ -2186,6 +2200,11 @@ def facts_note(r, b):
     if not r.check(facts is not None, "the session's page has no list of what there is to know"):
         return
     r.note(f"what the page lists ({facts['height']} px tall): " + " | ".join(facts["lines"]))
+    if FEATURES["compact_page"]:
+        r.note("in rows, each with its mark: " + "; ".join(facts["rows"]) + "; names that are said and not drawn: " + ", ".join(facts["hidden"]))
+        r.check(facts["rows"] and facts["rows"][0].startswith("when ") and all(len(row.split(" ")) == 3 and row.split(" ")[1] not in ("none", "") for row in facts["rows"]),
+                "a row of what there is to know has no mark in front of it")
+        r.check(len(facts["hidden"]) >= 2, "the rows' first names (when, where) should be said and not drawn")
     r.check(facts["oneLineEach"], "a name of the list and its value are not on one line")
     r.check(facts["right"] <= facts["width"], "the list is wider than the screen")
     r.check(facts["lines"][0].startswith("When: ") and any(line.startswith("Where: ") for line in facts["lines"]),
@@ -2197,6 +2216,17 @@ def where_note(r, b):
     where = b.js(WHERE_JS)
     r.note(f"on this page the session's name starts {where['title']} px down, the sign-up button {where['button']} px and “Who's coming” "
            f"{where['people']} px; the screen is {where['screen']} px high")
+    if FEATURES["compact_page"]:
+        r.note(f"how many have signed up stands {where['count']} to {where['countEnd']} px down and says: {where['countSays']}"
+               + (" · " + ", ".join(where["countTeams"]) if where["countTeams"] else "") + f"; said to a screen reader: {where['said']}; "
+               f"{where['faces']} face(s), {where['firstRow']} in the first row")
+        r.check(where["count"] is not None and where["countEnd"] <= where["screen"], "how many have signed up is not on the first screen")
+        r.check(where["count"] < (where["button"] or 10 ** 6) and where["count"] < where["people"], "the count should stand above the sign-up and the names")
+        # The sentence begins with the number, unless it begins with "Full" (or its Chinese).
+        leading = re.match(r"\D{0,3}(\d+)", where["said"])
+        r.check(bool(where["said"]) and (leading is None or leading[1] == where["countSays"].split(" ")[0]),
+                "the number that is drawn is not the one the sentence says")
+        r.check(where["wider"] <= 0, "the page runs past the screen")
     return where
 
 
@@ -8657,8 +8687,32 @@ def intro_journey(c):
         clear_bar(c, v)
         picture(v, "06-two", "[data-player-line]", 70)
         whole(v, "07-page", "[data-session-places]")
-        picture(v, "08-names", "[data-session-places]", 90)
+        picture(v, "08-names", "#session-people-title" if FEATURES["compact_page"] else "[data-session-places]", 20 if FEATURES["compact_page"] else 90)
         r.note("the teams now: " + counts())
+        if FEATURES["compact_page"]:
+            v.js("window.scrollTo({ top: 0, behavior: 'instant' })")
+            page = v.js("const y = (e) => Math.round(e.getBoundingClientRect().top + window.scrollY);"
+                        " const count = document.querySelector('[data-session-count]');"
+                        " const cards = [...document.querySelectorAll('[data-session-team-card]')].map((card) => {"
+                        "   const tops = [...card.querySelectorAll('.app-sessions-faces li')].map((face) => Math.round(face.getBoundingClientRect().top));"
+                        "   const rows = [...new Set(tops)].map((top) => tops.filter((other) => other === top).length);"
+                        "   return { name: card.querySelector('h3').textContent.replace(/\\s+/g, ' ').trim(), faces: tops.length, rows }; });"
+                        " const faces = [...document.querySelectorAll('.app-sessions-faces li')];"
+                        " return { screen: [window.innerWidth, window.innerHeight], page: document.documentElement.scrollHeight,"
+                        "   count: [y(count), Math.round(count.getBoundingClientRect().height)],"
+                        "   says: [...count.querySelectorAll('[data-session-count-number], [data-session-count-of], [data-session-count-left], [data-session-count-waiting]')]"
+                        "     .map((e) => e.textContent.replace(/\\s+/g, ' ').trim()).join(' '),"
+                        "   teams: [...count.querySelectorAll('[data-session-count-team]')].map((e) => e.textContent.replace(/\\s+/g, ' ').trim()),"
+                        "   names: y(document.querySelector('#session-people-title')), firstFace: faces.length ? y(faces[0]) : null, cards,"
+                        "   wider: document.documentElement.scrollWidth - window.innerWidth }")
+            r.note(f"the pickup's page on a phone {page['screen'][0]} by {page['screen'][1]} px, {page['page']} px long: how many have signed up stands {page['count'][0]} px down "
+                   f"({page['count'][1]} px high) and says “{page['says']}” · " + ", ".join(page["teams"]))
+            r.note(f"the names start {page['names']} px down, the first face {page['firstFace']} px; by team: "
+                   + "; ".join(f"{card['name']}: {card['faces']} faces in rows of {'+'.join(str(n) for n in card['rows'])}" for card in page["cards"]))
+            r.check(page["count"][0] + page["count"][1] <= page["screen"][1], "how many have signed up is not on the first screen")
+            r.check(all(card["rows"][0] == 6 for card in page["cards"] if card["faces"] >= 6), "a team's faces are not six to a row on this phone")
+            r.check(all(len(card["rows"]) <= 2 for card in page["cards"] if card["faces"] <= 12), "a team of eleven or twelve is more than two rows")
+            r.check(len(page["teams"]) == 4 and page["wider"] <= 0, "the count does not name the four teams, or the page runs past the screen")
     r.step("Intro: a phone without an account finds the pickup, adds a name to another club's team, and a friend's name", v, visitor, full=True)
 
     def shares():
