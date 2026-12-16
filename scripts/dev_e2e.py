@@ -124,6 +124,7 @@ FEATURES = {
     "share_gap": _has("app/js/share.js", '.join("\\n\\n")'),                     # the text for a chat has an empty line before its "Sign up:" line
     "share_marks": _has("app/js/share.js", "SHARE_TYPE_MARKS"),                  # each line of the text for a chat begins with a mark (an emoji)
     "compact_page": _has("app/views/sessions.js", "data-session-count"),         # a session's page: a few rows, the count under them, six faces to a row
+    "session_bar": _has("app/views/sessions.js", "data-session-sheet-open"),     # a session's page has one button, in a bar at the bottom; the sign-up is a sheet
     "info_list": _has("app/views/sessions.js", "data-session-facts"),            # a session's page lists what there is to know, one thing on a line
     "same_name": _has("app/views/sessions.js", "data-session-same-name"),        # a typed name that is on the list already is asked about
     "two_tabs": _has("app/views/sign-in.js", "data-sign-in-by-code"),            # the sign-in page has two tabs, Sign in and Register
@@ -1350,6 +1351,10 @@ class Browser:
             time.sleep(0.2)
 
     def exists(self, css):
+        # Where a team is a row to tick, "is there a button for this team" asks for its row.
+        row = team_row(css)
+        if row and self.js("return Boolean(document.querySelector(arguments[0]))", row):
+            return True
         return bool(self.js("return Boolean(document.querySelector(arguments[0]))", css))
 
     def text(self, css):
@@ -1360,11 +1365,27 @@ class Browser:
         middle of the screen, press it where it is. Something lying on top of it is an error."""
         deadline = time.time() + timeout
         last = "never found"
+        # Where a session's page has one button, a press on a team is a tap on the team's row and then a press of the
+        # button under the rows, which by then carries that team: the row is ticked first, as a person does.
+        row = team_row(target)
+        if row and self.js("const r = document.querySelector(arguments[0]); return Boolean(r && !r.querySelector('input').checked)", row):
+            self.click(row, timeout)
         while True:
             try:
                 element = target if isinstance(target, dict) else self._call("POST", "/element", {"using": "css selector", "value": target})
-                state = self.js("const e = arguments[0]; if (!e.isConnected) return 'gone'; if (e.disabled) return 'disabled';"
+                # The sign-up of a session's page is a sheet. What is in it is reached by opening it with the page's one
+                # button; what is beside it, by closing it first. (A message is shown clear of the sheet.)
+                state = self.js("const e = arguments[0]; if (!e.isConnected) return 'gone';"
+                                " const sheet = document.querySelector('[data-session-sheet]');"
+                                " if (sheet && sheet.contains(e) && sheet.hidden) return 'in the closed sheet';"
+                                " if (sheet && !sheet.hidden && !sheet.contains(e) && !e.closest('[data-sessions-status], [data-sessions-error]')) return 'beside the open sheet';"
+                                " if (e.disabled) return 'disabled';"
                                 " e.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' }); return 'ready';", element)
+                if state in ("in the closed sheet", "beside the open sheet"):
+                    self.click("[data-session-sheet-open]" if state == "in the closed sheet" else "[data-session-sheet-close]", timeout)
+                    self.wait("const s = document.querySelector('[data-session-sheet]'); return Boolean(s) && s.hidden === arguments[0]", 10,
+                              "the sign-up's sheet to open" if state == "in the closed sheet" else "the sign-up's sheet to close", args=(state != "in the closed sheet",))
+                    continue
                 if state == "ready":
                     # Two taps on the same spot of the screen within a third of a second are a double tap
                     # to a phone's browser (each control is brought to the middle of the screen first).
@@ -1468,7 +1489,7 @@ class Browser:
         (the picture of the screen shows those where the person has them)."""
         self.js("window.scrollTo({ top: 0, behavior: 'instant' });"
                 " const style = document.createElement('style'); style.id = 'e2e-hide';"
-                " style.textContent = '.app-sessions [data-sessions-status], .app-sessions [data-sessions-error], .skip-link { visibility: hidden !important; }';"
+                " style.textContent = '.app-sessions [data-sessions-status], .app-sessions [data-sessions-error], .app-sessions-bar, .skip-link { visibility: hidden !important; }';"
                 " document.head.append(style);")
         try:
             top, width, height = self.js("const main = document.querySelector('#app');"
@@ -1716,6 +1737,47 @@ def admin_places(b, there=True, label="what only an admin is offered"):
     else:
         found = "Boolean(document.querySelector('#app-nav a[href=\"#/admin/fees\"]'))"
         b.wait("return " + (found if there else "!" + found), 25, label)
+
+
+TEAM_PRESS = re.compile(r'^(?:\[data-player-line\] )?\[data-session-action="join_team"\]\[data-team-id="([0-9a-f-]+)"\]$'
+                        r'|^\[data-session-wait="([0-9a-f-]+)"\]$|^\[data-name-team="([0-9a-f-]+)"\]$|^\[data-name-wait="([0-9a-f-]+)"\]$')
+
+
+def team_row(selector):
+    """Where a session's page has one button, the teams are rows to choose from: the row a press on a team stands for
+    (on a player's own line, or in the form for a typed name), or None for any other press."""
+    if not FEATURES["session_bar"] or not isinstance(selector, str):
+        return None
+    found = TEAM_PRESS.match(selector)
+    if not found:
+        return None
+    joined, waited, named, name_waited = found.groups()
+    scope = "[data-player-line]" if (joined or waited) else "[data-session-name-form]"
+    kind = '[data-session-choice="wait"]' if (waited or name_waited) else ""
+    return f'{scope} label.app-sessions-choice:has(input{kind}[value="{joined or waited or named or name_waited}"])'
+
+
+def offers_js(scope):
+    """What a form or a player's lines offer, as a list of words. Where the teams are rows, each row is given by what the
+    one button says once that row is chosen, in the page's language; then the buttons other than that one."""
+    if not FEATURES["session_bar"]:
+        return f"[...document.querySelectorAll('{scope} button')].map((x) => x.textContent.trim())"
+    return ("((say) => [...document.querySelectorAll('" + scope + " input[data-session-choice]')].map((row) => say(row.dataset.sessionChoiceSays))"
+            ".concat([...document.querySelectorAll('" + scope + " button')].filter((x) => !x.hasAttribute('data-session-confirm')).map((x) => x.textContent.trim())))"
+            "((text) => (window.CalBlueLang && typeof window.CalBlueLang.t === 'function' ? window.CalBlueLang.t(text) : text))")
+
+
+def sheet_for(phone, selector=None):
+    """Before a picture: the sign-up's sheet is opened when what the picture is of stands in it, and put away when not."""
+    if not FEATURES["session_bar"]:
+        return
+    where = phone.js("const s = document.querySelector('[data-session-sheet]'); if (!s) return '';"
+                     " const e = arguments[0] ? document.querySelector(arguments[0]) : null;"
+                     " return e && s.contains(e) ? (s.hidden ? 'closed' : '') : (s.hidden ? '' : 'open');", selector)
+    if where:
+        phone.click("[data-session-sheet-open]" if where == "closed" else "[data-session-sheet-close]")
+        phone.wait("const s = document.querySelector('[data-session-sheet]'); return Boolean(s) && s.hidden === arguments[0]", 10, "the sign-up's sheet", args=(where != "closed",))
+        time.sleep(0.9)   # the mark a tap leaves on the screen fades before the picture is taken
 
 
 def clear_bar(c, b):
@@ -2152,7 +2214,7 @@ def add_name(c, b, name, team=None, expect=None):
             raise AssertionError(f"the page shows no team called {team}")
         if not b.exists(f'[data-name-team="{key}"]'):
             raise AssertionError(f"there is no “Join {team}” button for a typed name; buttons: "
-                                 + ", ".join(b.js("return [...document.querySelectorAll('[data-session-name-form] button')].map((x) => x.textContent.trim())")))
+                                 + ", ".join(b.js("return " + offers_js('[data-session-name-form]'))))
         act(c, b, lambda: b.click(f'[data-name-team="{key}"]'), expect)
     else:
         act(c, b, lambda: b.click('[data-session-name-form] button[type="submit"]'), expect)
@@ -2170,7 +2232,11 @@ WHERE_JS = ("const y = (e) => (e ? Math.round(e.getBoundingClientRect().top + wi
             " const count = document.querySelector('[data-session-count]');"
             " const faces = [...document.querySelectorAll('.app-sessions-faces li')];"
             " const tops = faces.map((face) => Math.round(face.getBoundingClientRect().top));"
-            " return { button: y(document.querySelector('[data-player-line] button, [data-session-name-form] button')),"
+            " const bar = document.querySelector('[data-session-bar]');"
+            " return { button: y(document.querySelector(bar ? '[data-session-sheet-open]' : '[data-player-line] button, [data-session-name-form] button')),"
+            " bar: bar ? [Math.round(bar.getBoundingClientRect().top), Math.round(bar.getBoundingClientRect().bottom), getComputedStyle(bar).position] : null,"
+            " barSays: bar ? bar.querySelector('[data-session-sheet-open]').innerText.replace(/\\s+/g, ' ').trim() : null,"
+            " firstFace: y(document.querySelector('.app-sessions-faces li')),"
             " people: y(document.querySelector('#session-people-title')), title: y(document.querySelector('#session-title')), screen: window.innerHeight,"
             " count: y(count), countEnd: count ? Math.round(count.getBoundingClientRect().bottom + window.scrollY) : null,"
             " countSays: count ? [...count.querySelectorAll('[data-session-count-number], [data-session-count-of], [data-session-count-left], [data-session-count-waiting]')]"
@@ -2209,6 +2275,17 @@ def facts_note(r, b):
     r.check(facts["right"] <= facts["width"], "the list is wider than the screen")
     r.check(facts["lines"][0].startswith("When: ") and any(line.startswith("Where: ") for line in facts["lines"]),
             "the list does not start with When, or has no Where")
+
+
+def bar_check(r, where):
+    """A session's page with one button: the button is in a bar fixed to the bottom of the screen, and above it the first
+    screen has how many have signed up and the start of the names."""
+    bar = where["bar"]
+    r.note(f"the page's one button says “{where['barSays']}” and stands in a bar {bar[0]} to {bar[1]} px down a screen of {where['screen']} px ({bar[2]}); "
+           f"the names start {where['people']} px down" + (f", the first face {where['firstFace']} px" if where["firstFace"] else ""))
+    r.check(bar[2] == "fixed" and bar[1] == where["screen"] and bar[0] >= where["screen"] - 110, "the page's one button is not in a bar at the bottom of the screen")
+    r.check(where["count"] < where["people"] < bar[0], "how many have signed up and the start of the names are not on the first screen, above the bar")
+    r.check(not where["firstFace"] or where["firstFace"] + 40 <= bar[0], "the first of the names is not on the first screen")
 
 
 def where_note(r, b):
@@ -2520,7 +2597,9 @@ def member(c):
         open_session(c, b, "Tuesday training")
         facts_note(r, b)
         where = where_note(r, b)
-        if FEATURES["compact_page"]:
+        if FEATURES["session_bar"]:
+            bar_check(r, where)
+        elif FEATURES["compact_page"]:
             # How many have signed up stands above the sign-up, so the button is lower than it was. It is still on the first screen, whole, and so is the start of the list.
             r.check(where["button"] < where["people"] <= where["screen"] and where["button"] + 44 <= where["screen"],
                     "the sign-up button and the start of the list are not on the first screen")
@@ -2537,7 +2616,9 @@ def member(c):
         nav(c, b, "#/sessions")
         open_session(c, b, "Thursday pickup")
         where = where_note(r, b)
-        if FEATURES["compact_page"]:
+        if FEATURES["session_bar"]:
+            bar_check(r, where)
+        elif FEATURES["compact_page"]:
             r.check(where["button"] < where["people"] <= where["screen"] and where["button"] + 44 <= where["screen"],
                     "the team buttons and the start of the list are not on the first screen")
         elif FEATURES["sessions_first"]:
@@ -2845,7 +2926,7 @@ def guests(c):
         mine = my_lines(one)
         r.check(c.ids.get("Guest Alpha") in mine, "after reloading, the phone no longer shows Guest Alpha as its own")
         r.note("this phone's own lines: " + (one.js("return [...document.querySelectorAll('[data-player-line]')].map((e) => e.innerText.replace(/\\n/g, ' ')).join(' / ')") or ""))
-        buttons = one.js("return [...document.querySelectorAll('[data-session-name-form] button')].map((x) => x.textContent.trim())")
+        buttons = one.js("return " + offers_js('[data-session-name-form]'))
         r.note("buttons for another name: " + ", ".join(buttons))
         r.check("Join Black" not in buttons, "Black is full (2 of 2) but a typed name is still offered “Join Black”")
         add_name(c, one, "Guest Beta", "White", "Guest Beta is in")
@@ -2876,7 +2957,7 @@ def guests(c):
     r.step("A second phone opens the session's address and adds “Guest Gamma”: the session is now full", two, gamma, full=True)
 
     def delta():
-        buttons = two.js("return [...document.querySelectorAll('[data-session-name-form] button')].map((x) => x.textContent.trim())")
+        buttons = two.js("return " + offers_js('[data-session-name-form]'))
         r.note("buttons when full: " + ", ".join(buttons))
         if FEATURES["team_waiting"]:
             # A full team has its own waitlist: with every team full, the form offers each team's line.
@@ -2888,7 +2969,7 @@ def guests(c):
         people = people_on_page(two)
         r.note("teams: " + json.dumps(people))
         r.check(any(key.startswith("Waiting") and "Guest Delta" in names for key, names in people.items()), "Guest Delta is not under Waiting")
-        theirs = two.js("return [...document.querySelectorAll('[data-player-line] button')].map((x) => x.textContent.trim())")
+        theirs = two.js("return " + offers_js('[data-player-line]'))
         r.note("what the second phone can press for its names: " + ", ".join(theirs))
         r.check(not any("Alpha" in text or "Beta" in text for text in theirs), "the second phone is offered a button for a name another phone added")
     r.step("The second phone adds “Guest Delta”, who goes on the waitlist", two, delta, full=True)
@@ -2911,7 +2992,7 @@ def guests(c):
         open_session(c, one, c.ids["game"])
         lines = one.js("return [...document.querySelectorAll('[data-player-line]')].map((e) => e.innerText.replace(/\\n/g, ' ').trim())")
         r.note("this phone's names on the game's page: " + " / ".join(lines))
-        r.note("buttons for a new name: " + ", ".join(one.js("return [...document.querySelectorAll('[data-session-name-form] button')].map((x) => x.textContent.trim())")))
+        r.note("buttons for a new name: " + ", ".join(one.js("return " + offers_js('[data-session-name-form]'))))
         alpha = c.ids.get("Guest Alpha")
         if FEATURES["names_db"]:
             # This copy of the app has the pages' rule switched off, so the page still offers the name a button.
@@ -3931,7 +4012,7 @@ def chinese(c):
             r.check(any(line.endswith("Fair Oaks Park Field 2") for line in facts["lines"]), "the place that was typed did not stay as written")
         else:
             r.check(any(("前到场" in line or "周" in line) if FEATURES["sessions_first"] else "开球" in line for line in head), "the day and times are not in Chinese")
-        buttons = b.js("return [...document.querySelectorAll('[data-session-name-form] button')].map((x) => x.textContent.trim())")
+        buttons = b.js("return " + offers_js('[data-session-name-form]'))
         r.note("buttons for a name: " + ", ".join(buttons))
         r.check(buttons and all(text.startswith("加入 ") for text in buttons), "the buttons for a typed name are not in Chinese")
         team = b.js("const h = [...document.querySelectorAll('h3[data-session-team]')].find((x) => x.dataset.sessionTeam && x.textContent.trim().startsWith('Black')); return h ? h.dataset.sessionTeam : ''")
@@ -6323,13 +6404,13 @@ const q = (s) => document.querySelector(s);
 const words = (e) => e ? e.innerText.replace(/\s+/g, ' ').trim() : '';
 const form = q('[data-session-name-form]');
 return { form: Boolean(form), folded: Boolean(form && form.closest('details[data-session-another]')),
-  buttons: form ? [...form.querySelectorAll('button')].map((b) => b.textContent.trim()) : [],
+  buttons: form ? FORM_OFFERS : [],
   note: words(q('[data-session-names-note]')), needed: words(q('[data-session-account-needed]')),
   own: words(q('[data-session-sign-in]')), full: words(q('[data-session-names-full]')),
   links: [...document.querySelectorAll('[data-session-account-needed] a, [data-session-sign-in] a')].map((a) => a.textContent.trim() + ' -> ' + a.getAttribute('href')),
   lines: [...document.querySelectorAll('[data-player-line]')].map((e) => e.innerText.replace(/\s+/g, ' ').trim()),
-  mine: [...document.querySelectorAll('[data-player-line] button')].map((b) => b.textContent.trim()) };
-"""
+  mine: LINE_OFFERS };
+""".replace("FORM_OFFERS", offers_js("[data-session-name-form]")).replace("LINE_OFFERS", offers_js("[data-player-line]"))
 
 
 def lists_rule(c, shipped):
@@ -8586,6 +8667,7 @@ def intro_journey(c):
 
     def picture(phone, name, top=None, lift=0):
         """One picture: the screen from the top of the page, or with an element near the top. Where the element lies is noted, for cutting the picture."""
+        sheet_for(phone, top)
         if top:
             phone.js("const e = document.querySelector(arguments[0]); if (e) { e.scrollIntoView({ block: 'start', behavior: 'instant' });"
                      " window.scrollBy({ top: -(84 + arguments[1]), behavior: 'instant' }); }", top, lift)
@@ -8600,6 +8682,7 @@ def intro_journey(c):
 
     def whole(phone, name, part):
         """The whole page as one picture, with where a part of it lies."""
+        sheet_for(phone)
         phone.js("const a = document.activeElement; if (a && a !== document.body && !a.matches('input, textarea, select')) a.blur();")
         phone.shot(r.out / f"intro-{name}.png", True)
         box = phone.js("const e = document.querySelector(arguments[0]); if (!e) return null; const s = e.closest('section') || e; const b = s.getBoundingClientRect();"
@@ -8670,7 +8753,7 @@ def intro_journey(c):
         v.find("#session-name")
         v.wait("return !(document.querySelector('[data-session-body]')?.getAttribute('aria-busy') === 'true')", 20, "the session to load")
         picture(v, "02-session")
-        buttons = v.js("return [...document.querySelectorAll('[data-session-name-form] button')].map((x) => x.textContent.trim())")
+        buttons = v.js("return " + offers_js('[data-session-name-form]'))
         said = v.js("return [...document.querySelectorAll('[data-session-names-note], [data-session-sign-in], [data-session-names-full]')].map((x) => x.innerText.replace(/\\s+/g, ' ').trim())")
         r.note("a phone without an account is offered: " + ", ".join(buttons) + " · the page says: " + " | ".join(said))
         if FEATURES["team_waiting"]:
@@ -8749,7 +8832,7 @@ def intro_journey(c):
         w.get(APP + f"?lang=zh#/sessions/{kept['game']}")
         w.find("#session-name")
         w.wait("return !(document.querySelector('[data-session-body]')?.getAttribute('aria-busy') === 'true')", 20, "the session to load")
-        buttons = w.js("return [...document.querySelectorAll('[data-session-name-form] button')].map((x) => x.textContent.trim())")
+        buttons = w.js("return " + offers_js('[data-session-name-form]'))
         r.note("with every place taken a second phone is offered: " + ", ".join(buttons))
         r.check(buttons == ["加入候补"], "a full session should offer the waitlist and nothing else")
         picture(w, "11-full", "[data-session-name-form]", 70)
@@ -8766,7 +8849,7 @@ def intro_journey(c):
         w.get(APP + f"?lang=zh#/sessions/{kept['game']}")
         w.find("#session-name")
         w.wait("return !(document.querySelector('[data-session-body]')?.getAttribute('aria-busy') === 'true')", 20, "the session to load")
-        buttons = w.js("return [...document.querySelectorAll('[data-session-name-form] button')].map((x) => x.textContent.trim())")
+        buttons = w.js("return " + offers_js('[data-session-name-form]'))
         said = w.text("[data-session-wait-note]") or ""
         r.note("a second phone is offered: " + ", ".join(buttons) + " · under the sign-up: " + said)
         r.check(buttons == ["加入 友队 A", "加入 友队 B 的候补"], "a full team should be offered as a line, beside the team that has a place")
@@ -9004,6 +9087,7 @@ def waiting_journey(c):
     rule = lists_rule(c, True)
 
     def picture(phone, name, top=None, lift=0):
+        sheet_for(phone, top)
         if top:
             phone.js("const e = document.querySelector(arguments[0]); if (e) { e.scrollIntoView({ block: 'start', behavior: 'instant' });"
                      " window.scrollBy({ top: -(84 + arguments[1]), behavior: 'instant' }); }", top, lift)
