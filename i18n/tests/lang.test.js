@@ -444,3 +444,103 @@ testAsync("[language] Join and Contact share one captain card and still offer em
   t.assert(doc.querySelector('#join a[href^="mailto:"]').textContent.includes("给球队发邮件"));
   t.assert(doc.querySelector('#contact a[href^="mailto:"]'));
 }));
+
+// Real markup and scripts, but a local image, deterministic clock and no calls to the gallery.
+async function heroPage({ reduced = false, width = 390 } = {}) {
+  const source = await (await fetch("../../index.html")).text();
+  const hero = source.match(/<section class="hero"[\s\S]*?<\/section>/)[0];
+  const urls = [...hero.matchAll(/(?:data-)?src="([^"]+)"/g)].map(m => m[1]);
+  const local = hero.replace(/(?:https:\/\/)[^"]+\.jpg/g, "../../assets/calblue-logo-web.jpg");
+  const markup = `<!doctype html><html lang="en"><head>
+    <link rel="stylesheet" href="../../hero-photos.css">
+    <script src="../zh.js"></script><script src="../lang.js"></script>
+    <script>
+      const clock = new Map(), set = window.setTimeout, clear = window.clearTimeout;
+      window.clock = clock;
+      window.setTimeout = (fn,ms,...args) => {
+        if (ms !== 7000) return set(fn,ms,...args);
+        const token = {}; clock.set(token,fn); return token;
+      };
+      window.clearTimeout = id => clock.delete(id) || clear(id);
+      const media = window.matchMedia.bind(window);
+      window.matchMedia = query => query.includes('prefers-reduced-motion')
+        ? { matches: ${reduced}, addEventListener() {} } : media(query);
+      window.IntersectionObserver = class { constructor(cb) { window.inView = on => cb([{isIntersecting:on}]); } observe() {} };
+      HTMLImageElement.prototype.decode = () => Promise.resolve();
+    </script><script defer src="../../hero-photos.js"></script></head><body>${local}</body></html>`;
+  const page = await open("club photos", { markup, width });
+  const { doc, win } = page;
+  return { ...page, urls, frame: doc.querySelector('[data-hero-photos]'),
+    photos: [...doc.querySelectorAll('[data-hero-photos] img')], toggle: doc.querySelector('[data-rotate]'),
+    counter: () => doc.querySelector('.hero-position').textContent,
+    tick: async () => { const [task] = win.clock.values(); task(); await settle(); } };
+}
+
+testAsync("[language] six photos, only one eager image, rotation pauses offscreen and after manual choice", (t) => withPages(async () => {
+  localStorage.setItem(KEY, "zh");
+  const { doc, win, frame, photos, urls, toggle, counter, tick } = await heroPage();
+  t.equal(new Set(urls).size, 6);
+  t.equal(new Set(urls.map(url => url.split('/thumb/')[0])).size, 5);
+  t.assert(urls[1].endsWith('/tiger/thumb/075.jpg') && urls[3].endsWith('/tiger/thumb/089.jpg'),
+    'the NCCSF final contributes the old huddle and full-squad trophy photo');
+  t.assert(urls[2].endsWith('/swpl-sf-glens/thumb/026.jpg') && urls[4].endsWith('/upsl-athletico/thumb/030.jpg'),
+    'both season-opening lineups are included');
+  t.equal(photos.filter(img => img.hasAttribute('src')).length, 1);
+  t.equal(toggle.getAttribute('aria-label'), '暂停轮播');
+  t.equal(frame.querySelector('[data-next]').getAttribute('aria-label'), '下一张');
+  t.equal(counter(), '01 / 06');
+  t.equal(win.clock.size, 1);
+  const top = doc.querySelector('.hero-register').getBoundingClientRect().top;
+  win.inView(false);
+  t.equal(win.clock.size, 0);
+  win.inView(true);
+  await tick();
+  t.equal(counter(), '02 / 06');
+  t.equal(photos[1].alt, 'CalBlue 球员赛前围成一圈');
+  t.equal(doc.querySelector('.hero-register').getBoundingClientRect().top, top);
+  t.equal(frame.querySelector('.hero-credit').textContent, photos[1].dataset.credit);
+  frame.querySelector('[data-previous]').click();
+  await settle();
+  t.equal(counter(), '01 / 06');
+  t.equal(win.clock.size, 0);
+  t.equal(toggle.getAttribute('aria-label'), '播放轮播');
+  t.assert(frame.querySelector('.hero-credit').textContent.includes('PHOTO HA'));
+  toggle.click();
+  t.equal(win.clock.size, 1);
+  toggle.click();
+  t.equal(win.clock.size, 0);
+}));
+
+testAsync("[language] reduced motion, keyboard wrap, horizontal swipes and failed images", (t) => withPages(async () => {
+  localStorage.setItem(KEY, "en");
+  const { win, frame, photos, toggle, counter } = await heroPage({ reduced: true, width: 320 });
+  t.equal(win.clock.size, 0);
+  t.equal(toggle.getAttribute('aria-label'), 'Play slideshow');
+  toggle.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+  await settle();
+  t.equal(counter(), '06 / 06');
+  t.equal(photos.filter(img => !img.hidden).length, 1);
+  const swipe = async (x, y) => {
+    for (const [type, dx, dy] of [['pointerdown', 0, 0], ['pointerup', x, y]]) {
+      frame.dispatchEvent(new win.PointerEvent(type, { pointerType: 'touch', isPrimary: true, pointerId: 4, clientX: 150 + dx, clientY: 80 + dy }));
+    }
+    await settle();
+  };
+  await swipe(-74, 90);
+  t.equal(counter(), '06 / 06', 'leave vertical scrolling alone');
+  await swipe(-74, 4);
+  t.equal(counter(), '01 / 06');
+  photos[1].decode = () => Promise.reject(new Error('missing photo'));
+  frame.querySelector('[data-next]').click();
+  await settle();
+  t.equal(counter(), '03 / 06');
+  t.equal(win.clock.size, 0);
+  t.assert(!photos[2].hidden && photos[1].hidden);
+  let complete;
+  photos[3].decode = () => new Promise(resolve => { complete = resolve; });
+  frame.querySelector('[data-next]').click();
+  frame.querySelector('[data-previous]').click();
+  complete();
+  await settle();
+  t.equal(counter(), '01 / 06', 'a stale download cannot replace the newer choice');
+}));

@@ -91,6 +91,10 @@ window.CALBLUE_ZH = {
 
     // ---- Home page -------------------------------------------------------------------------------
     "CalBlue in action against Athletic Capybara": "CalBlue 对阵 Athletic Capybara 的比赛瞬间",
+    "The full CalBlue squad with the 2026 NCCSF Cup trophy": "CalBlue 全队与 2026 NCCSF 杯冠军奖杯合影",
+    "Club photos": "球队照片",
+    "Pause slideshow": "暂停轮播",
+    "Play slideshow": "播放轮播",
     "A Chinese American soccer club in the Bay Area": "扎根湾区的华人足球俱乐部",
     "Weekly training and pickup, league games and cups.": "从每周训练、野球，到联赛和杯赛。",
     "View the SWPL Pacific Premier League teams directory": "查看 SWPL Pacific Premier League 球队名录",
