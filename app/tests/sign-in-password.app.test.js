@@ -128,6 +128,39 @@ testAsync("[sign-in password app] a new account that must confirm its address st
   } finally { view.dispose(); }
 });
 
+testAsync("[sign-in password app] Register from a session keeps that destination through the inline code", async (t) => {
+  const here = "#/sessions/c0380000-0000-4000-8000-000000000002";
+  const destinations = [];
+  const view = passwordFixture({ hash: `#/sign-in?returnTo=${encodeURIComponent(here)}&tab=register`, flow: { ...allThree,
+    createAccount: async (_session, _client, _email, _password, returnTo) => {
+      destinations.push(returnTo);
+      return { signedIn: false, confirm: true };
+    },
+    verifyCode: async (session, _client, _email, _code, returnTo) => {
+      destinations.push(returnTo);
+      session.signIn();
+      return { signedIn: true, returnTo };
+    } } });
+  try {
+    await view.app.start(); await settle();
+    const q = (selector) => view.main.querySelector(selector);
+    t.equal(q("h1").textContent, "Create a player account");
+    t.equal(q("[data-sign-in-back]").getAttribute("href"), here);
+    t.equal(q("[data-sign-in-guest] a").getAttribute("href"), here);
+    q("#app-sign-in-register-email").value = "new@example.invalid";
+    q("#app-sign-in-register-password").value = "long enough";
+    q(".app-sign-in-register-submit").click();
+    await settle();
+    t.equal(q("[data-sign-in-register-code]").hidden, false);
+    t.equal(location.hash.startsWith("#/sign-in?"), true);
+    q("#app-sign-in-register-code").value = "654321";
+    q(".app-sign-in-register-code-submit").click();
+    await settle();
+    t.equal(destinations.join("|"), `${here}|${here}`);
+    t.equal(location.hash, here);
+  } finally { view.dispose(); }
+});
+
 testAsync("[sign-in password app] a refused password stays on the sign-in page", async (t) => {
   const view = passwordFixture({ passwordSignIn: true, flow: { ...allThree,
     signInWithPassword: async () => { const error = new Error("raw"); error.code = "password_failed"; throw error; } } });

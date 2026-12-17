@@ -346,15 +346,105 @@ body {
 .app-sign-in-code-send-status { margin: 0; }
 .app-sign-in-code-send-status:empty { display: none; }
 #app-sign-in-link-title { margin: 1.5rem 0 0; }
-/* The page with two tabs, Sign in and Register. The way in without a password is folded under the
-   password form; a new account's code field appears under the form that made the account. */
-.app-sign-in-by-code { margin-block: 0 1.5rem; }
-.app-sign-in-by-code > summary { cursor: pointer; font-weight: 700; color: var(--app-link); padding-block: 0.65rem;
-  min-height: 44px; box-sizing: border-box; }
-.app-sign-in-by-code .app-sign-in-form { margin-block: 0.5rem 0; }
-.app-sign-in-by-code .app-sign-in-form > p, .app-sign-in-register > p { margin: 0; }
-.app-sign-in-register h2 { margin: 0; }
-.app-sign-in-register-code { margin-top: -0.5rem; }
+/* The two-tab account page. The heading, tabs and guest route stay outside the active form card. */
+.app-sign-in-account {
+  --entry-blue: #0953d3;
+  --entry-muted: #4a6080;
+  max-width: 30rem;
+  margin-inline: auto;
+  color: var(--navy, #071b3f);
+}
+.app-main .app-sign-in-account a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--entry-blue);
+  font-weight: 700;
+  text-decoration: none;
+}
+.app-main .app-sign-in-account a:hover { text-decoration: underline; }
+.app-sign-in-back { gap: 0.55rem; margin-bottom: 0.625rem; padding-inline: 0.25rem; }
+.app-sign-in-back::before {
+  content: "";
+  width: 0.45rem;
+  height: 0.45rem;
+  border: solid currentColor;
+  border-width: 0 0 2px 2px;
+  transform: rotate(45deg);
+}
+.app-sign-in-account h1 { margin: 0; font-size: clamp(1.625rem, 4vw, 2rem); }
+.app-sign-in-intro { margin: 0.625rem 0 0; color: var(--entry-muted); font-size: 0.9375rem; }
+.app-sign-in-account .app-sign-in-tabs { margin-top: 1rem; border: 0; border-radius: 0.7rem; background: #e4eaf2; }
+.app-sign-in-account .app-sign-in-tab {
+  flex: 1 1 0;
+  margin: 0;
+  border: 3px solid transparent;
+  border-radius: 0.7rem;
+  color: var(--entry-muted);
+}
+.app-sign-in-account .app-sign-in-tab[aria-selected="true"] { color: var(--entry-blue); background: white padding-box; }
+.app-sign-in-account .app-sign-in-panel {
+  margin-top: 1.125rem;
+  padding: 1.375rem 1.0625rem;
+  border: 1px solid #d4ddeb;
+  border-radius: 0.875rem;
+  background: #fff;
+}
+.app-sign-in-account .app-sign-in-form { grid-template-columns: minmax(0, 1fr); margin: 0; }
+.app-sign-in-account .app-sign-in-form > p { margin: 0; }
+.app-sign-in-account .app-sign-in-form > input, .app-sign-in-secret {
+  min-height: 50px;
+  border: 1px solid #798fae;
+  border-radius: 0.55rem;
+}
+.app-sign-in-account input::placeholder { color: var(--entry-muted); opacity: 1; }
+.app-sign-in-account .app-sign-in-form > input + label, .app-sign-in-label { margin-top: 0.625rem; }
+.app-sign-in-label { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; column-gap: 0.5rem; }
+.app-sign-in-form .app-sign-in-label .app-sign-in-help { color: var(--entry-muted); font-size: 0.8125rem; }
+/* A separate column leaves room for the reveal button and any password manager in the input. */
+.app-sign-in-secret { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+.app-sign-in-form .app-sign-in-secret input { border: 0; border-radius: inherit; }
+.app-sign-in-toggle {
+  min-height: 44px;
+  min-width: 4rem;
+  padding: 0 0.75rem;
+  border: 0;
+  border-radius: inherit;
+  background: none;
+  color: var(--entry-blue);
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.app-sign-in-secret :focus-visible { outline-offset: -3px; }
+.app-sign-in-account .app-sign-in-actions { margin-top: 0.875rem; }
+.app-sign-in-account .app-sign-in-actions button { width: 100%; min-height: 50px; border-radius: 0.55rem; font-weight: 700; }
+.app-sign-in-register .app-sign-in-next { padding-top: 0.625rem; color: var(--entry-muted); text-align: center; font-size: 0.8125rem; }
+.app-sign-in-by-code { margin-top: 0.875rem; }
+.app-sign-in-by-code > summary { cursor: pointer; font-weight: 700; color: var(--entry-blue); padding-block: 0.65rem; min-height: 44px; }
+.app-sign-in-by-code .app-sign-in-form, .app-sign-in-account .app-sign-in-register-code { margin-top: 1rem; }
+/* When the code form opens, finishing with it takes priority over starting again. */
+.app-sign-in-register:has(.app-sign-in-register-error:not([hidden])) .app-sign-in-next,
+.app-sign-in-register:has(+ .app-sign-in-register-code:not([hidden])) .app-sign-in-next { display: none; }
+.app-sign-in-register:has(+ .app-sign-in-register-code:not([hidden])) .app-sign-in-register-submit:enabled,
+.app-sign-in-password:has(+ .app-sign-in-by-code[open]) .app-sign-in-password-submit:enabled {
+  background: #fff;
+  color: var(--navy, #071b3f);
+}
+.app-sign-in-guest {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.625rem;
+  margin-top: 1.25rem;
+  padding: 1.125rem;
+  border-radius: 0.75rem;
+  background: #e6f0ff;
+}
+.app-sign-in-guest > div { flex: 1 1 10rem; }
+.app-sign-in-guest p { margin: 0.625rem 0 0; color: var(--entry-muted); font-size: 0.8125rem; }
+.app-sign-in-guest a { padding: 0.5rem 1.5rem; border-radius: 0.55rem; background: #fff; font-size: 0.875rem; }
 .app-sign-in-register-status:empty, .app-sign-in-register-code-status:empty, .app-sign-in-code-status:empty { display: none; }
 .app-sign-in-register-submit, .app-sign-in-register-code-submit {
   background: var(--navy, #071b3f); color: #fff; border-color: var(--navy, #071b3f); }
