@@ -7,7 +7,7 @@
 //
 // The screen has three parts, from the top:
 //   - a status line and an error box, where every action says what came of it;
-//   - the list of the games this account manages, 20 to a page, newest created first;
+//   - in sessions mode, quick drafts, then status filters on each 20-row page (newest created first);
 //   - the editor, which is empty, or holds one game's details, or the confirmation step of one
 //     change (publish, close registration, cancel).
 //
@@ -111,43 +111,39 @@ function pickupFieldError(name) {
   return html`<p id="pickup-${name}-error" class="app-pickup-field-error" data-pickup-field-error="${name}" hidden></p>`;
 }
 
-/**
- * Manage sessions, with the session screens on: what the menu's Manage entry opens. The page is
- * its heading, for an admin the links to the other admin pages (Attendance, Fees, Admins), the
- * way to create a session, and the sessions. The form for one session opens above the list and takes no room
- * until it is opened. Reload stands after the list, with the page buttons. (The owner's request
- * of 2026-12-08: this page showed too much.)
- */
+// The schedule is available with or without presets, including while their separate read is pending.
+const pickupSchedule = html`<a href="#/manage/drafts" data-pickup-drafts>Drafts from the schedule</a>`;
+
 function pickupSessionsPageTemplate(admin = false, photographers = false) {
   return html`
     <section class="app-pickup app-pickup-sessions" aria-labelledby="pickup-heading">
-      <header class="app-sessions-head">
+      <header class="app-sessions-head app-pickup-head">
         <h1 id="pickup-heading">Manage sessions</h1>
-        ${admin ? html`<nav aria-label="More for admins" data-manage-links><ul class="app-manage-links">
-          <li><a href="#/admin/attendance">Attendance</a></li>
-          <li><a href="#/admin/fees">Fees</a></li>
-          <li><a href="#/admin/admins">Admins</a></li>
-          ${photographers ? html`<li><a href="#/admin/photographers">Photographers</a></li>` : null}
-        </ul></nav>` : null}
-      </header>
-      <div class="app-pickup-actions">
         <button type="button" class="app-button app-pickup-primary" data-pickup-action="new">Create a session</button>
-        <a href="#/manage/drafts" data-pickup-drafts>Drafts from the schedule</a>
-      </div>
-      <div data-pickup-presets></div>
+      </header>
+      <div data-pickup-presets>${pickupSchedule}</div>
       <p data-pickup-status role="status" aria-live="polite" tabindex="-1"></p>
       <div data-pickup-error class="app-error" role="alert" tabindex="-1" hidden></div>
       <section class="app-state" data-pickup-editor tabindex="-1" aria-label="Session details" hidden></section>
       <section class="app-pickup-listing" aria-labelledby="pickup-list-title">
-        <h2 id="pickup-list-title">Sessions</h2>
+        <h2 id="pickup-list-title" class="app-visually-hidden">Sessions</h2>
+        <p class="app-muted" data-pickup-page role="status"></p>
         <div data-pickup-list aria-busy="true"></div>
         <nav class="app-pickup-actions" aria-label="Session pages">
           <button type="button" class="app-button" data-pickup-action="previous">Previous page</button>
-          <p data-pickup-page></p>
           <button type="button" class="app-button" data-pickup-action="next">Next page</button>
           <button type="button" class="app-button" data-pickup-action="reload">Reload games</button>
         </nav>
       </section>
+      ${admin ? html`<nav aria-labelledby="pickup-tools" data-manage-links>
+        <h2 id="pickup-tools">Admin tools</h2>
+        <ul class="app-manage-links">
+          <li><a href="#/admin/attendance">Attendance</a></li>
+          <li><a href="#/admin/fees">Fees</a></li>
+          <li><a href="#/admin/admins">Admins</a></li>
+          ${photographers ? html`<li><a href="#/admin/photographers">Photographers</a></li>` : null}
+        </ul>
+      </nav>` : null}
     </section>
   `;
 }
@@ -181,31 +177,37 @@ function pickupPageTemplate(sessions, admin = false, photographers = false) {
   `;
 }
 
-/**
- * One session of Manage sessions, with the session screens on: a card. What it is and when, in
- * three lines; then the one thing most often done with it in its state (a draft is published, a
- * published session's list is opened), Edit, and the rest under "More".
- */
-function pickupSessionRowTemplate(row, venues, presets = false) {
+// A team organiser need not be a captain. Only admins are known here to have roster access;
+// everyone else reaches it via the session page and its per-session canCheckIn decision.
+function pickupSessionRowTemplate(row, venues, presets, admin) {
   const venue = row.venue_id ? venues.find((item) => item.id === row.venue_id) : null;
-  const place = [venue ? pickupOptionLabel(venue, "venue") : null, row.field_label || null].filter(Boolean).join(" · ") || "Place to be confirmed";
+  const place = [venue ? pickupOptionLabel(venue, "venue") : null, row.field_label || null].filter(Boolean).join(" · ");
   const act = (action, label, filled = false) => html`<button type="button" class="app-button${filled ? " app-pickup-primary" : ""}"
     data-pickup-action="${action}" data-pickup-id="${row.id}">${label}</button>`;
+  const live = ["published", "reg_closed"].includes(row.status);
+  const publish = row.status === "draft" && !pickupHasStarted(row);
+  const teams = row.teams || [];
+  // Managed sessions return occupancy per team, not a headcount for an ungrouped list.
+  const capacity = teams.length ? `${teams.reduce((sum, team) => sum + team.taken, 0)} / ${row.capacity ?? teams.reduce((sum, team) => sum + team.capacity, 0)}`
+    : row.capacity == null ? "No player limit" : `Player limit: ${row.capacity}`;
   return html`
       <li class="app-pickup-row" data-pickup-row="${row.id}">
-        <p class="app-pickup-row-top"><span class="app-sessions-type" data-pickup-type>${pickupTypeLabel(row.game_type)}</span>
-          <strong data-pickup-state>${pickupStatus(row.status)}</strong></p>
-        <h3>${pickupTitle(row)}</h3>
-        <p data-pickup-when>${sessionDayText(row)} · ${sessionClockText(row.start_time, row.timezone, true)} · ${place}</p>
-        ${row.teams?.length ? html`<p data-pickup-teams-line>Teams: ${row.teams.map((team) => `${team.name} ${team.taken}/${team.capacity}`).join(" · ")}</p>` : null}
+        <p class="app-pickup-row-top"><span data-pickup-when>${sessionDayText(row)} · ${sessionClockText(row.start_time, row.timezone, true)}</span>
+          <strong data-pickup-state="${row.status}">${pickupStatus(row.status)}</strong></p>
+        <h3 translate="${row.title.trim() ? "no" : "yes"}">${pickupTitle(row)}</h3>
+        <p class="app-muted"><span data-pickup-type>${pickupTypeLabel(row.game_type)}</span> · <span translate="${place ? "no" : "yes"}">${place || "Place to be confirmed"}</span></p>
         ${row.status === "cancelled" ? html`<p class="app-pickup-reason">Cancellation reason: ${row.cancellation_reason || "Not recorded"}</p>` : null}
         <div class="app-pickup-actions">
-          ${row.status === "draft" ? act("publish", "Review publication", true) : null}
-          ${["published", "reg_closed"].includes(row.status)
-            ? html`<a class="app-button app-sessions-primary" href="#/sessions/${row.id}" data-pickup-session-page>Open the list</a>` : null}
-          ${act("open", pickupEditable(row) ? "Edit details" : "View details")}
+          <strong data-pickup-capacity>${capacity}${teams.length ? html` · <span>${teams.length === 1 ? "1 team" : `${teams.length} teams`}</span>` : null}</strong>
+          ${publish ? act("publish", "Review publication", true)
+            : live && admin ? html`<a class="app-button app-sessions-primary" href="#/sessions/${row.id}/check-in" data-pickup-roster>Open the roster</a>`
+            : live ? html`<a class="app-button app-sessions-primary" href="#/sessions/${row.id}" data-pickup-session-page>Open the list</a>`
+            : act("open", pickupEditable(row) ? "Edit details" : "View details", true)}
           <details class="app-pickup-more" data-pickup-more><summary>More</summary>
+            ${teams.length ? html`<p data-pickup-teams-line>Teams: ${teams.map((team) => `${team.name} ${team.taken}/${team.capacity}`).join(" · ")}</p>` : null}
             <div class="app-pickup-actions">
+              ${live && admin ? html`<a class="app-button" href="#/sessions/${row.id}" data-pickup-session-page>Session page</a>` : null}
+              ${publish || live ? act("open", "Edit details") : null}
               ${row.status === "published" ? act("close", "Close registration") : null}
               ${pickupEditable(row) ? act("cancel", "Cancel game") : null}
               ${act("copy", "Copy to a new date")}
@@ -218,8 +220,8 @@ function pickupSessionRowTemplate(row, venues, presets = false) {
 }
 
 /** One game of the list, with the buttons its state allows. With the session screens on, a row is drawn by pickupSessionRowTemplate. */
-function pickupRowTemplate(row, venues, sessions, presets = false) {
-  if (sessions) return pickupSessionRowTemplate(row, venues, presets);
+function pickupRowTemplate(row, venues, sessions, presets, admin) {
+  if (sessions) return pickupSessionRowTemplate(row, venues, presets, admin);
   const venue = row.venue_id ? venues.find((item) => item.id === row.venue_id) : null;
   return html`
       <li class="app-pickup-row">
@@ -498,7 +500,12 @@ export function pickupView(mainEl, { service, context = {}, sessions = false, pr
     button("reload").disabled = blocked;
     button("previous").disabled = blocked || !ready || recoveryRequired || offset === 0;
     button("next").disabled = blocked || !ready || recoveryRequired || !hasMore;
-    for (const action of list.querySelectorAll("button")) action.disabled = blocked || recoveryRequired;
+    for (const action of list.querySelectorAll("button")) action.disabled = blocked || recoveryRequired || action.dataset.empty === "true";
+    if (sessions) {
+      const onePage = !offset && !hasMore;
+      button("previous").hidden = onePage;
+      button("next").hidden = onePage;
+    }
     const fieldset = panel.querySelector("fieldset");
     if (fieldset) fieldset.disabled = Boolean(editor?.busy || editor?.uncertain || checkingAccess);
     const recover = panel.querySelector('[data-pickup-action="recover"]');
@@ -508,23 +515,38 @@ export function pickupView(mainEl, { service, context = {}, sessions = false, pr
 
   // ---- The list
 
-  function renderRows() {
-    page.textContent = `Page ${Math.floor(offset / PICKUP_LIMITS.page) + 1} · ${rows.length} shown`;
-    const items = (group) => html`<ul class="app-pickup-rows">${group.map((row) => pickupRowTemplate(row, options.venues, sessions, Boolean(presetsPart)))}</ul>`;
+  let group = "upcoming";
+  function renderRows(selectId = null) {
+    const number = Math.floor(offset / PICKUP_LIMITS.page) + 1;
+    const items = (records) => html`<ul class="app-pickup-rows">${records.map((row) =>
+      pickupRowTemplate(row, options.venues, sessions, Boolean(presetsPart), admin === true))}</ul>`;
     if (!sessions) {
+      page.textContent = `Page ${number} · ${rows.length} shown`;
       mount(list, rows.length ? items(rows) : html`<p>No pickup games on this page. Create a draft to start.</p>`);
       return;
     }
-    // The database hands over a page of sessions, the newest created first. On the page, what is
-    // still to come stands first, the soonest at the top; what has kicked off is folded away,
-    // the latest first.
-    const kickoff = (row) => Date.parse(pickupText(row.start_time).replace(/\.\d+/, "")) || 0;
-    const coming = rows.filter((row) => !pickupHasStarted(row)).sort((one, other) => kickoff(one) - kickoff(other));
-    const past = rows.filter((row) => pickupHasStarted(row)).sort((one, other) => kickoff(other) - kickoff(one));
-    mount(list, !rows.length ? html`<p>No sessions on this page. Create a draft to start.</p>` : html`
-      ${coming.length ? html`<h3 class="app-pickup-group" data-pickup-coming>Coming up</h3>${items(coming)}`
-        : html`<p class="app-muted" data-pickup-none-coming>Nothing on this page is still to come.</p>`}
-      ${past.length ? html`<details class="app-pickup-past" data-pickup-past><summary>Past sessions (${past.length})</summary>${items(past)}</details>` : null}`);
+    // The API pages by creation, not status. Label the scope, keep paging outside the
+    // filter, and never strand someone on an empty group when a page changes.
+    page.textContent = offset || hasMore ? `Page ${number} · Filter this page` : "";
+    if (!rows.length) {
+      mount(list, html`<p>No sessions on this page. Create a draft to start.</p>`);
+      return;
+    }
+    const groups = { upcoming: [], drafts: [], past: [] };
+    for (const row of rows) {
+      const key = row.status === "draft" ? "drafts" : pickupEditable(row) && !pickupHasStarted(row) ? "upcoming" : "past";
+      groups[key].push(row);
+      if (row.id === selectId) group = key;
+    }
+    const labels = { upcoming: "Coming up", drafts: "Drafts", past: "Past & cancelled" };
+    const keys = Object.keys(groups);
+    if (!groups[group].length) group = keys.find((key) => groups[key].length);
+    const kickoff = (row) => Date.parse(row.start_time);
+    if (group !== "drafts") groups[group].sort((a, b) => (kickoff(a) - kickoff(b)) * (group === "past" ? -1 : 1));
+    mount(list, html`<div class="app-pickup-groups" role="group" aria-label="Session status">
+      ${keys.map((key) => html`<button type="button" data-pickup-action="group" data-pickup-group="${key}"
+        aria-pressed="${String(group === key)}" data-empty="${String(!groups[key].length)}"><span>${labels[key]}</span> <span>${groups[key].length}</span></button>`)}
+    </div>${items(groups[group])}`);
   }
 
   function checkedOptions(value) {
@@ -550,10 +572,12 @@ export function pickupView(mainEl, { service, context = {}, sessions = false, pr
   }
 
   /** Reads the options and one page of games. `confirmed` is the result of a change to keep on show. */
-  async function loadPage(nextOffset = offset, confirmed = "") {
+  async function loadPage(nextOffset = offset, confirmed = "", selectId = null) {
     if (!current() || !available || editor || checkingAccess) return;
+    const paging = sessions && !confirmed && nextOffset !== offset;
     // After a lost answer, a new draft may be at the top of the first page: look there.
     if (recoveryRequired) nextOffset = 0;
+    if (sessions) page.textContent = "";
     const ticket = ++generation;
     readController?.abort();
     const controller = new AbortController(); readController = controller;
@@ -568,14 +592,17 @@ export function pickupView(mainEl, { service, context = {}, sessions = false, pr
       const result = checkedPage(await service.list({ offset, signal: controller.signal }));
       if (!active()) return;
       options = nextOptions; rows = result.rows; hasMore = result.hasMore; ready = true; recoveryRequired = false;
-      renderRows(); announce(confirmed, false, Boolean(confirmed));
+      renderRows(selectId); announce(confirmed, false, Boolean(confirmed));
     } catch (error) {
       if (!active()) return;
       if (error?.code === "access_denied") denyAccess();
       else mount(list, html`<p>No games are available. Use Reload games to try again.</p>`);
       announce(pickupViewError(error), true, Boolean(confirmed), confirmed);
     } finally {
-      if (active()) { loading = false; list.setAttribute("aria-busy", "false"); controls(); }
+      if (active()) {
+        loading = false; list.setAttribute("aria-busy", "false"); controls();
+        if (paging) (list.querySelector('[data-pickup-group][aria-pressed="true"]') || button("reload")).focus();
+      }
     }
   }
 
@@ -874,7 +901,8 @@ export function pickupView(mainEl, { service, context = {}, sessions = false, pr
       if (state.kind === "transition" && state.action !== "delete" && saved.timezone !== state.row.timezone) {
         confirmation += " The saved venue's current timezone was applied; existing game times kept their instants.";
       }
-      emptyEditor(); loading = false; void loadPage(0, confirmation);
+      emptyEditor(); loading = false;
+      void loadPage(sessions && state.row ? offset : 0, confirmation, saved.id);
     } catch (error) {
       if (!active()) return;
       state.busy = false; panel.setAttribute("aria-busy", "false");
@@ -909,6 +937,7 @@ export function pickupView(mainEl, { service, context = {}, sessions = false, pr
       emptyEditor(); controls(); announce(changing ? "Closed without changing the preset." : "Closed without changing the game.", false, true); return;
     }
     if (action === "recover" && editor?.uncertain && !editor.busy && !checkingAccess) {
+      if (sessions && editor.kind === "details" && !editor.row) group = "drafts";
       emptyEditor(); void loadPage(0); return;
     }
     // The teams of the form, while it can be edited.
@@ -921,6 +950,11 @@ export function pickupView(mainEl, { service, context = {}, sessions = false, pr
     // Everything else belongs to the list, which is locked while the editor is open.
     if (editor || loading || checkingAccess || !available) return;
     if (action === "reload") void loadPage(offset);
+    else if (action === "group" && sessions && ready) {
+      group = control.dataset.pickupGroup;
+      renderRows(); controls();
+      list.querySelector('[data-pickup-group][aria-pressed="true"]').focus({ preventScroll: true });
+    }
     else if (action === "new") openEditor();
     else if (action === "previous" && offset > 0) void loadPage(Math.max(0, offset - PICKUP_LIMITS.page));
     else if (action === "next" && hasMore) void loadPage(offset + PICKUP_LIMITS.page);
@@ -988,7 +1022,7 @@ export function pickupView(mainEl, { service, context = {}, sessions = false, pr
   section.addEventListener("click", click); section.addEventListener("submit", submit); section.addEventListener("change", change);
   context.signal?.addEventListener("abort", cleanup, { once: true });
   if (sessions && presets) {
-    presetsPart = presetsBlock(section.querySelector("[data-pickup-presets]"), { presets, isCurrent: current,
+    presetsPart = presetsBlock(section.querySelector("[data-pickup-presets]"), { presets, isCurrent: current, schedule: pickupSchedule,
       onStart: (draft, preset) => openEditor(null, draft, preset),
       onEdit: (draft, preset) => openEditor(null, draft, preset, true) });
   }

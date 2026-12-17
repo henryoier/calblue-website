@@ -1044,7 +1044,8 @@ testAsync("[sessions app] Manage sessions has the presets for an admin when they
       presetFactory: (scope) => { const service = presetTestService(); made.push({ scope, service }); return service; } });
     try {
       await view.app.start(); await sessionTestSettle(); await sessionTestSettle();
-      t.equal(view.main.querySelector("#presets-title")?.textContent || null, shown ? "Presets" : null, label);
+      t.equal(view.main.querySelector("#presets-title")?.textContent || null, shown ? "Manage presets" : null, label);
+      t.equal(Boolean(view.main.querySelector('[data-presets="quick"]')), shown, label);
       t.equal(made.length, shown ? 1 : 0, `${label}: a preset service is made only when it is used`);
       if (shown) {
         t.equal(made[0].scope.client, client, "with the client the app loaded");
