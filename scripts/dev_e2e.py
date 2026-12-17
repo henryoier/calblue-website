@@ -258,6 +258,14 @@ class Photos(SimpleHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        if self.path == '/test/rovers.svg':
+            body = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 64"><path fill="#932339" d="M2 2h56v31Q57 51 30 63Q3 51 2 33Z"/><path fill="#fff" d="M7 9h46v8H7ZM7 22h46v8H7Z"/><text x="30" y="50" font-size="20" font-weight="bold" text-anchor="middle" fill="#fff">R</text></svg>'
+            self.send_response(200)
+            self.send_header('Content-Type', 'image/svg+xml')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         PHOTO_HITS.append(self.path)
         match = LEAGUE_PHOTO.match(self.path)
         if not match or int(match[1]) != int(match[2]) // 100:
@@ -665,7 +673,7 @@ def build_site(target, key, sessions_on, passwords_on=False):
         fixture = {"id": "e2e-invented-rovers", "date": str(coming), "startsAt": f"{coming}T19:30:00-08:00", "timeLabel": "7:30 pm PT",
                    "competition": "League", "conference": "", "status": "scheduled",
                    "home": {"name": "CalBlue FC", "url": "", "logo": "assets/calblue-logo-web.jpg"},
-                   "away": {"name": "Invented Rovers", "url": "", "logo": "assets/calblue-logo-web.jpg"},
+                   "away": {"name": "Invented Rovers", "url": "", "logo": "https://nccsf.org/test/rovers.svg" if _has('index.html','data-strip-crest') else "assets/calblue-logo-web.jpg"},
                    "venue": {"name": "Invented Park", "mapUrl": ""}, "sourceUrl": ""}
         held.setdefault("fixtures", []).append(fixture)
         schedule.write_text(json.dumps(held, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -6772,6 +6780,26 @@ def site(c):
             z.wait("return Boolean(document.querySelector('#sessions-title'))",25,'guest sessions')
             r.check(z.url().endswith('#/sessions'), 'visitor should land in sessions')
         r.step('Home: find a session without an account, contact the club separately', z, doors)
+    if _has('index.html', 'data-strip-crest'):
+        def badges():
+            for screen, lang in ((tiny,'en'), (small,'zh'), (z,'zh'), (narrow,'en'), (tablet,'zh'), (wide,'en')):
+                screen.get(SITE + 'index.html?lang=' + lang)
+                screen.wait("return document.querySelector('[data-strip-away]')?.textContent.trim()==='Invented Rovers' && [...document.querySelectorAll('[data-strip-crest] img')].every(im=>im.naturalWidth>0) && document.fonts.status==='loaded'", 18, 'fixture and both team crests')
+                facts = screen.js("""const a=document.querySelector('[data-match-strip]'), score=a.querySelector('[data-strip-score]').getBoundingClientRect();
+const logos=[...a.querySelectorAll('[data-strip-crest] img')], boxes=logos.map(i=>i.getBoundingClientRect());
+return {width:innerWidth, top:a.getBoundingClientRect().top, overflow:document.documentElement.scrollWidth-innerWidth,
+ size:boxes.map(b=>Math.round(b.width)), display:boxes.every((b,i)=>b.width>=32 && b.height>=32 && b.left>0 && b.right<innerWidth && getComputedStyle(logos[i]).objectFit==='contain'),
+ order:boxes[0].right<=score.left && boxes[1].left>=score.right && logos[0].src.endsWith('calblue-logo-web.jpg') && logos[1].src.endsWith('/test/rovers.svg')};""")
+                r.note('fixture badges ' + str(facts))
+                r.check(facts['display'] and facts['order'] and facts['overflow']<=0,'full crests in home, score, away order')
+                screen.js("const a=document.querySelector('[data-match-strip]');a.scrollIntoView({block:'center',behavior:'instant'});const style=document.createElement('style');style.textContent='.hero-photo img,.news-grid img{filter:blur(16px)}';document.head.append(style)")
+                screen.shot(r.out / f"badges-{facts['width']}.png")
+                if screen is z:
+                    screen.js("document.querySelector('[data-strip-crest=away] img').src='data:image/png;base64,AAAA'")
+                    screen.wait("return document.querySelector('[data-strip-crest=away] img').hidden", 10, 'missing crest hidden')
+                    r.check(screen.js("const b=document.querySelector('[data-strip-crest=away]');return b.dataset.initial==='I' && b.offsetWidth>30 && !document.querySelector('[data-strip-crest=home] img').hidden"), 'the other badge is intact')
+                    screen.shot(r.out / 'badges-fallback.png')
+        r.step('Fixture strip: home and away crests, score and fallback at six widths', z, badges)
     if _has('index.html', 'id="captain-wechat"'):
         def captain():
             for screen, lang in ((p, 'zh'), (wide, 'en')):
