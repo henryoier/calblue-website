@@ -165,15 +165,22 @@ session" and the sessions.
 
 ## The list and a session's page: what people come for is first
 
-Second step of the owner's request of 2026-12-08. On a phone the sign-up button and the list of
-who is coming were a screen down: the page began with a card of the session's details, and the
-list of sessions with a card that introduced it.
-
-- **The list** is its heading and the sessions. Each session is a card with its type, name, time,
-  place, how full it is, and one button. For an account with a player profile that is the one-tap
-  **Sign up** (or where they stand, with **Cancel my place**). For a visitor, and for an account's
-  first time, it is a **Sign up** link to the session's page, where the name is asked for. There
-  is no introduction and no hint above the list; Reload stands after it, with Earlier and Later.
+- **Sessions** groups cards by month and year. The tile, weekday and 24-hour clock use the
+  session's time zone, not the device's or UTC. The first line shows time, type and, for a
+  visitor, whether signing up needs an account. Venue and any fee sit under the title.
+- **Places** are for the whole session. A separate outside-team count adds only the open
+  places a guest may take and never exceeds the session's remaining capacity. A guest can
+  see “Outside teams: waitlist only” even when CalBlue still has room. No queue is offered
+  when waiting is off and the outside teams are full. The title always opens the session.
+- **Filter by type** appears only when the loaded page has more than one type. It filters
+  those rows in place, without a request or a change to their order. On paginated lists the
+  control says it applies only to this page. Refresh and a sign-up keep the filter when
+  available; Earlier or Later resets it. Only available directions are drawn. Refresh is
+  beside the heading, including after an error.
+- **One player** can still sign up or join a session-wide waitlist directly from the list.
+  Teams or multiple identities lead to the session page. On the list, cancelling or leaving
+  a queue opens a separate confirmation with focus on **Keep my sign-up**. On the session
+  page the bar only opens the sheet for a player already on the list; it never cancels.
 - **A session's page** is in the order people read it: (1) what it is, then what there is to
   know; (2) how many have signed up; (3) who is coming, with the rule that the list is locked at
   kick-off. The sign-up is not in the page's flow: it is a sheet that the page's one button opens

@@ -8,7 +8,7 @@ import { avatarTemplate, avatarFallback } from "./avatar.js";
 import { leaguePicker } from "./league-picker.js";
 import { sessionShare } from "./session-share.js";
 import { shareHost, shareText, shareTitle } from "../js/share.js";
-import { SESSION_LIMITS, sessionId, sessionActionLabel, sessionChoice, sessionClockText, sessionDayText,
+import { SESSION_LIMITS, sessionId, sessionActionLabel, sessionCalendar, sessionChoice, sessionClockText, sessionDayText,
   sessionFeeText, sessionListName, sessionNameOnList, sessionNamesAllowed, sessionPlacesText, sessionProblemText, sessionResultText,
   sessionWaitLabel, sessionWaitLines, sessionWaitTeams, sessionWaitText,
   sessionStateText, sessionTeamsFor, sessionTextParts, sessionTypeLabel } from "../js/sessions.js";
@@ -22,6 +22,28 @@ const sessionPlace = (session) => [session.venue?.name.trim(), session.field_lab
 const teamsOf = (session) => session.teams || [];
 const teamOf = (session, id) => teamsOf(session).find((team) => team.id === id) || null;
 const roomIn = (team) => team.taken < team.capacity;
+
+const clock = (session, value = session.start_time, zone = true) => sessionClockText(value, session.timezone, zone, true);
+const guest = { by_name: true, can_sign_up: true, is_self: true };
+
+// Describe the form we can actually offer. A free CalBlue place does not help a guest.
+// Before per-team queues a full *session* could still offer its one shared waitlist.
+function guestOffer(session, accountLists, teamWaiting) {
+  const allowed = sessionNamesAllowed(session, { accountLists });
+  const teams = sessionTeamsFor(session, guest, { accountLists });
+  const action = sessionChoice(session, guest, []).action;
+  const free = teams.filter(roomIn);
+  const canWait = action === "join_waitlist" || (teamWaiting && sessionWaitLines(session, teams).length > 0);
+  const seats = free.reduce((sum, team) => sum + team.capacity - team.taken, 0);
+  const left = session.capacity === null ? seats : Math.min(seats, Math.max(0, session.capacity - session.places_taken));
+  const outside = accountLists && allowed;
+  const label = !allowed ? "Sign in required" : outside ? "Outside teams: no login needed" : "No login needed";
+  const places = !outside ? "" : left === 1 ? "1 outside spot left" : left ? `${left} outside spots left`
+    : canWait ? "Outside teams: waitlist only" : "Outside teams full";
+  const available = Boolean(allowed && action && (!teams.length || left || canWait));
+  const cta = !available ? "View details" : canWait && !left ? "Join the waitlist" : teams.length ? "Choose a team" : "Sign up";
+  return { allowed, available, label, places, cta };
+}
 
 // The teams of a session as a choice, on the session's own page: a row for each team that has a
 // place, with how full it is, and a row for each line to wait in (a full team's, or the one line
@@ -195,19 +217,20 @@ async function change(service, button, players, reload, view, controllers, sessi
 export function sessionsView(mainEl, { service, context = {}, signInHref = "#/sign-in", createProfile = null, profile = null,
   accountLists = false, teamWaiting = false, finishing = false } = {}) {
   mount(mainEl, html`
-    <section class="app-sessions" aria-labelledby="sessions-title">
+    <section class="app-sessions app-sessions-index" aria-labelledby="sessions-title">
       <header class="app-sessions-head">
-        <h1 id="sessions-title">Sessions</h1>
+        <div class="app-sessions-heading"><h1 id="sessions-title">Sessions</h1>
+          <button type="button" data-sessions-action="reload">Refresh</button></div>
         <div data-sessions-hint></div>
         <div data-sessions-due></div>
       </header>
       <p data-sessions-status role="status" aria-live="polite" tabindex="-1"></p>
       <div data-sessions-error class="app-error" role="alert" tabindex="-1" hidden></div>
+      <div data-sessions-filter hidden></div>
       <div data-sessions-list aria-busy="true"></div>
-      <nav class="app-sessions-actions" aria-label="Session pages">
-        <button type="button" class="app-button" data-sessions-action="previous">Earlier sessions</button>
-        <button type="button" class="app-button" data-sessions-action="next">Later sessions</button>
-        <button type="button" class="app-button" data-sessions-action="reload">Reload</button>
+      <nav class="app-sessions-actions" aria-label="Session pages" hidden>
+        <button type="button" class="app-button" data-sessions-action="previous" hidden>Earlier sessions</button>
+        <button type="button" class="app-button" data-sessions-action="next" hidden>Later sessions</button>
       </nav>
     </section>
   `);
@@ -224,13 +247,54 @@ export function sessionsView(mainEl, { service, context = {}, signInHref = "#/si
   let generation = 0;
   let busy = false;
 
+  const filter = section.querySelector("[data-sessions-filter]");
+  const previous = section.querySelector('[data-sessions-action="previous"]');
+  const next = section.querySelector('[data-sessions-action="next"]');
+  let type = "";
+
   function controls() {
     const blocked = busy || !available;
-    section.querySelector('[data-sessions-action="reload"]').disabled = blocked;
-    section.querySelector('[data-sessions-action="previous"]').disabled = blocked || !data || offset === 0;
-    section.querySelector('[data-sessions-action="next"]').disabled = blocked || !data || !data.hasMore;
-    for (const button of list.querySelectorAll("button")) button.disabled = blocked;
+    previous.hidden = offset === 0;
+    next.hidden = !data?.hasMore;
+    previous.parentElement.hidden = previous.hidden && next.hidden;
+    for (const button of section.querySelectorAll("button")) button.disabled = blocked || button.hidden;
     list.setAttribute("aria-busy", busy ? "true" : "false");
+  }
+
+  function card(session, date) {
+    const single = data.players.length === 1;
+    const cancelled = session.status === "cancelled";
+    const visitor = !data.signedIn;
+    const offer = visitor && session.sign_up_open && !cancelled ? guestOffer(session, accountLists, teamWaiting) : null;
+    const signed = data.players.filter((player) => session.my_sign_ups.some((entry) => entry.player_id === player.id));
+    const prompt = offer?.cta || (teamsOf(session).length ? "Choose a team" : "Sign up");
+    const details = offer && !offer.available;
+    const first = !data.players.length || (visitor && !signed.length && details);
+    const place = sessionPlace(session);
+    return html`<li class="app-sessions-row" data-session-row="${session.id}">
+      <time class="app-sessions-tile" datetime="${session.start_time}">
+        <span class="app-visually-hidden app-sessions-day">${sessionDayText(session)}</span>
+        <b aria-hidden="true">${date.day}</b><span aria-hidden="true">${date.weekday}</span>
+      </time>
+      <div class="app-sessions-info">
+        <div class="app-sessions-top"><time datetime="${session.start_time}" translate="no">${clock(session)}</time>
+          <span class="app-sessions-type">${sessionTypeLabel(session.game_type)}</span>
+          ${offer ? html`<span class="app-sessions-badge${details ? " is-limited" : ""}" data-session-access>${offer.label}</span>` : null}</div>
+        <h3><a href="${sessionHref(session)}" translate="no">${sessionTitle(session)}</a></h3>
+        <p class="app-sessions-location">${place === "Place to be confirmed" ? html`<span>${place}</span>` : html`<span translate="no">${place}</span>`}${
+          !cancelled && session.fee > 0 ? html` · <span>${sessionFeeText(session.fee)}</span>` : null}</p>
+        <div class="app-sessions-row-bottom">
+          ${cancelled ? html`<p class="app-error" data-session-cancelled>Cancelled${session.cancellation_reason ? `: ${session.cancellation_reason}` : ""}</p>`
+            : html`<div class="app-sessions-availability"><span>${sessionPlacesText(session)}</span>${offer?.places
+              ? html` <span class="app-sessions-outside" data-session-outside>${offer.places}</span>` : null}</div>`}
+          ${playerLines(session, single ? data.players : signed, session.my_sign_ups,
+            { buttons: single, blocked: Boolean(needs), accountLists, teamWaiting })}
+          ${!cancelled && first && session.sign_up_open && !needs
+            ? html`<a class="app-button${details ? "" : " app-sessions-primary"}" href="${sessionHref(session)}" data-session-go>${prompt}</a>`
+            : data.players.length > 1 && !cancelled ? html`<a class="app-button" href="${sessionHref(session)}">Choose who to sign up</a>` : null}
+        </div>
+      </div>
+    </li>`;
   }
 
   function render() {
@@ -240,39 +304,27 @@ export function sessionsView(mainEl, { service, context = {}, signInHref = "#/si
       : data && data.players.length === 0 && data.signedIn && typeof createProfile !== "function"
         ? html`<p>To sign up with your account, first add your player profile in <a href="#/identity">My identity</a>. Or open a session and add your name.</p>`
         : null);
+    // This is deliberately a filter over the one page the service returned, never over unseen rows.
+    const types = ["pickup", "training", "friendly"].filter((kind) => data?.sessions.some((row) => row.game_type === kind));
+    filter.hidden = types.length < 2;
+    if (filter.hidden || !types.includes(type)) type = "";
+    mount(filter, filter.hidden ? null : html`<div role="group" aria-label="Session type">
+      ${["", ...types].map((kind) => html`<button type="button" data-sessions-type="${kind}" aria-pressed="${type === kind}">${kind ? sessionTypeLabel(kind) : "All"}</button>`)}
+    </div>${offset || data.hasMore ? html`<p class="app-muted">Filters apply to this page only.</p>` : null}`);
     if (!data) { mount(list, null); return; }
     if (data.sessions.length === 0) {
       mount(list, html`<p>${offset === 0 ? "No sessions are open for sign-up right now." : "No more sessions."}</p>`);
       return;
     }
-    const days = [];
+    const months = [];
     for (const session of data.sessions) {
-      const day = sessionDayText(session);
-      if (!days.length || days[days.length - 1].day !== day) days.push({ day, sessions: [] });
-      days[days.length - 1].sessions.push(session);
+      if (type && type !== session.game_type) continue;
+      const date = sessionCalendar(session);
+      if (!months.length || months[months.length - 1].month !== date.month) months.push({ month: date.month, rows: [] });
+      months[months.length - 1].rows.push(card(session, date));
     }
-    // One identity: act straight from the list. Several: say where each stands, choose on the session's page.
-    const single = data.players.length === 1;
-    mount(list, days.map((group) => html`
-      <h2 class="app-sessions-day">${group.day}</h2>
-      <ul class="app-sessions-rows">${group.sessions.map((session) => html`
-        <li class="app-sessions-row" data-session-row="${session.id}">
-          <p class="app-sessions-type">${sessionTypeLabel(session.game_type)}</p>
-          <h3><a href="${sessionHref(session)}">${sessionTitle(session)}</a></h3>
-          <p>${sessionClockText(session.start_time, session.timezone, true)} · ${sessionPlace(session)}</p>
-          ${session.status === "cancelled"
-            ? html`<p class="app-error" data-session-cancelled>Cancelled${session.cancellation_reason ? `: ${session.cancellation_reason}` : ""}</p>`
-            : html`<p>${sessionPlacesText(session)}${session.fee > 0 ? ` · ${sessionFeeText(session.fee)}` : ""}</p>`}
-          ${playerLines(session, single ? data.players
-            : data.players.filter((player) => session.my_sign_ups.some((signUp) => signUp.player_id === player.id)),
-            session.my_sign_ups, { buttons: single, blocked: Boolean(needs), accountLists, teamWaiting })}
-          ${data.players.length > 1 && session.status !== "cancelled"
-            ? html`<p><a class="app-button" href="${sessionHref(session)}">Choose who to sign up</a></p>`
-            // Nobody to sign up with one tap yet (a visitor, or an account's first time): the
-            // session's page asks for the name.
-            : data.players.length === 0 && session.sign_up_open && !needs
-              ? html`<p><a class="app-button app-sessions-primary" href="${sessionHref(session)}" data-session-go>Sign up</a></p>` : null}
-        </li>`)}</ul>`));
+    mount(list, months.map((group) => html`<h2 class="app-sessions-month">${group.month}</h2>
+      <ul class="app-sessions-rows">${group.rows}</ul>`));
   }
 
   // For the people who run sessions: how many are waiting to be finished. Everyone else gets
@@ -305,6 +357,7 @@ export function sessionsView(mainEl, { service, context = {}, signInHref = "#/si
       // Read before the list is drawn, so that a button that would be refused is never shown.
       const lacking = loaded.signedIn ? await profileNeeds(profile, controller.signal) : null;
       if (ticket !== generation || !view.current()) return;
+      if (offset !== nextOffset) type = "";
       data = loaded; offset = nextOffset; needs = lacking;
       render();
       view.say("");
@@ -320,8 +373,33 @@ export function sessionsView(mainEl, { service, context = {}, signInHref = "#/si
   }
 
   section.addEventListener("click", (event) => {
-    const button = event.target.closest("button");
-    if (!button || button.disabled || !section.contains(button) || !view.current()) return;
+    let button = event.target.closest("button");
+    if (!button || busy || button.disabled || button.hidden || !section.contains(button) || !view.current()) return;
+    if (button.hasAttribute("data-sessions-type")) {
+      type = button.dataset.sessionsType;
+      render();
+      filter.querySelector('[aria-pressed="true"]').focus({ preventScroll: true });
+      return;
+    }
+    // A second tap in the same spot after a one-tap join must never undo it. Leave only
+    // through the distinct confirmation; filtering, paging or refreshing drops the prompt.
+    if (button.hasAttribute("data-session-keep") || button.hasAttribute("data-session-leave")) {
+      const prompt = button.parentElement;
+      const original = prompt.previousElementSibling;
+      prompt.remove();
+      original.hidden = false;
+      if (button.hasAttribute("data-session-keep")) { original.focus(); return; }
+      button = original;
+    } else if (["cancel", "leave_waitlist"].includes(button.dataset.sessionAction)) {
+      const prompt = mainEl.ownerDocument.createElement("div");
+      prompt.className = "app-sessions-actions";
+      mount(prompt, html`<button type="button" class="app-button" data-session-keep>Keep my sign-up</button>
+        <button type="button" class="app-button" data-session-leave>${button.dataset.sessionAction === "cancel" ? "Confirm cancellation" : "Confirm leaving the waitlist"}</button>`);
+      button.hidden = true;
+      button.after(prompt);
+      prompt.querySelector("button").focus();
+      return;
+    }
     const page = button.dataset.sessionsAction;
     if (page === "reload") void load(offset);
     else if (page === "previous") void load(Math.max(0, offset - SESSION_LIMITS.page));
