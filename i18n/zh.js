@@ -62,6 +62,10 @@ window.CALBLUE_ZH = {
     "CalBlue Soccer Club": "CalBlue 足球俱乐部",
     "Made for the Bay Area football community.": "献给湾区的足球社区。",
 
+    // Home page actions.
+    "Find a session": "活动报名",
+    "Ask to join": "联系入队",
+
     // The menus script.js adds under Gallery and Competitions.
     "Latest gallery competitions": "最新相册，按赛事",
     "Current competitions": "当前赛事",
@@ -79,13 +83,23 @@ window.CALBLUE_ZH = {
     "EST. 1996 · BAY AREA · SWPL PACIFIC PREMIER": "成立于 1996 · 湾区 · SWPL PACIFIC PREMIER",
 
     // ---- Home page -------------------------------------------------------------------------------
-    "We are": "我们是",
+    "CalBlue in action against Athletic Capybara": "CalBlue 对阵 Athletic Capybara 的比赛瞬间",
+    "A Chinese American soccer club in the Bay Area": "扎根湾区的华人足球俱乐部",
+    "Weekly training and pickup, league games and cups.": "从每周训练、野球，到联赛和杯赛。",
     "View the SWPL Pacific Premier League teams directory": "查看 SWPL Pacific Premier League 球队名录",
-    "Register to join us": "报名加入我们",
-    "Club values": "俱乐部理念",
-    "COMPETE WITH PURPOSE": "为目标而战",
-    "PLAY AS ONE": "团结如一",
-    "REPRESENT THE BAY": "代表湾区",
+    "Next match": "下场比赛",
+    "Time TBA": "时间待定",
+    "TBA PT": "时间待定",
+    "Latest result": "最近赛果",
+    "Full time": "完场",
+    "View results": "查看战绩",
+    "Opponent TBA": "对手待定",
+    "Fair Oaks Park Field 1": { "[data-strip-venue]": "Fair Oaks Park 1 号场" },
+    "Fair Oaks Park Field 2": { "[data-strip-venue]": "Fair Oaks Park 2 号场" },
+    "Fair Oaks Park Field 3": { "[data-strip-venue]": "Fair Oaks Park 3 号场" },
+    "Venue TBA": "场地待定",
+    "CalBlue fixture": "CalBlue 比赛",
+    "Use the official schedules for the latest update.": "最新信息请查看官方赛程。",
 
     "Latest": "最新动态",
     "Results, the next match-day poster, new photo albums and club updates, newest first.": "比赛结果、下一场比赛的海报、新相册和球队动态，最新的排在最前。",
@@ -408,9 +422,8 @@ window.CALBLUE_ZH = {
 
   "blocks": [
     // Home page
-    { "en": ["the first community soccer club representing Chinese-Americans in the", "semi-professional USSF league", "↗", "."],
-      "zh": ["首支代表美国华人征战", "美国足协（USSF）半职业联赛 ", "↗", "的社区足球俱乐部。"] },
-    { "en": ["Fresh from", "the club."], "zh": ["来自球队的", "最新消息。"] },
+    { "en": ["CalBlue FC is the first community soccer club representing Chinese-Americans in the", "semi-professional USSF league", "↗", "."],
+      "zh": ["CalBlue FC 是首支代表美国华人征战", "美国足协（USSF）半职业联赛 ", "↗", "的社区足球俱乐部。"] },
     { "en": ["Find your place", "on the pitch."], "zh": ["在球场上，", "找到你的位置。"] },
     { "en": ["One club.", "Every match day."], "zh": ["同一支球队，", "每一个比赛日。"] },
     { "en": ["Your next team", "could be this one."], "zh": ["你的下一支球队，", "也许就在这里。"] },

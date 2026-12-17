@@ -100,6 +100,20 @@ if (toggle && nav) {
   mobileNavigation.addEventListener('change', () => setNavigationState(false));
 }
 
+document.addEventListener('DOMContentLoaded', () => {
+  const heroImage = document.querySelector('.hero-photo img');
+  if (heroImage) {
+    // The front page can still show club photography if the gallery CDN is down.
+    const fallback = () => {
+      heroImage.closest('.hero-photo').querySelector('.hero-credit').hidden = true;
+      heroImage.alt = '';
+      heroImage.src = 'assets/hero/match-ballwork.jpg';
+    };
+    if (heroImage.complete && !heroImage.naturalWidth) fallback();
+    else heroImage.addEventListener('error', fallback, { once: true });
+  }
+}, { once: true });
+
 const year = document.querySelector('[data-year]');
 if (year) year.textContent = new Date().getFullYear();
 

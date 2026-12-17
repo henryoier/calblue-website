@@ -1,6 +1,4 @@
-"""The public site's way into the members app: "Sign in", the button that ends every page's menu, beside the menu button on a phone, and in the footer.
-
-Without it the app can only be reached by someone who was sent its address."""
+"""Public app entry points: retain sign-in and separate sessions from joining by email."""
 import pathlib
 import re
 import unittest
@@ -59,20 +57,33 @@ class SiteSignInLinkTest(unittest.TestCase):
                 self.assertEqual(columns[0].count(LINK), 1)
                 self.assertTrue(columns[0].endswith(LINK + "</div>"), "the link is the column's last")
 
-    def test_no_page_reaches_the_app_any_other_way(self):
-        # One address, written one way: relative, so it works wherever the site is served from.
+    def test_the_only_public_app_entries_are_sign_in_and_the_session_list(self):
+        # Only the home page adds a static sessions CTA.
         for page in sorted(ROOT.glob("*.html")):
             with self.subTest(page=page.name):
                 source = page.read_text(encoding="utf-8")
                 targets = re.findall(r'href="([^"]*)"', source)
                 into_the_app = [target for target in targets if re.match(r"(\./|/|https?://[^/]*calbluefc\.com/)?app(/|$|#)", target)]
-                self.assertEqual(set(into_the_app) - {"app/#/sign-in"}, set())
-                self.assertEqual(len(into_the_app), 3 if page in pages_with_a_menu() else 0)
+                expected = ["app/#/sign-in"] * (3 if page in pages_with_a_menu() else 0)
+                if page.name == "index.html":
+                    expected.append("app/#/sessions")
+                self.assertCountEqual(into_the_app, expected)
+
+    def test_session_signup_and_email_have_distinct_destinations(self):
+        home = (ROOT / "index.html").read_text(encoding="utf-8")
+        actions = home.split('class="hero-actions">')[1].split('</div>')[0]
+        self.assertEqual(re.findall(r'href="(.*?)"', actions), ["app/#/sessions", "#join"])
+        self.assertIn('href="mailto:calblue1996@gmail.com?', home.split('id="join"')[1].split('</section>')[0])
+        self.assertLess(home.index('data-match-strip='), home.index('id="news"'))
+        ids = re.findall(r'\sid="([^"]+)"', home)
+        self.assertEqual(len(ids), len(set(ids)))
 
     def test_the_link_leads_somewhere(self):
         self.assertTrue((ROOT / "app" / "index.html").is_file())
         routes = (ROOT / "app" / "js" / "app.js").read_text(encoding="utf-8")
         self.assertIn('"/sign-in"', routes)
+        self.assertIn('{ pattern: "/sessions", title: "Sessions", view: renderSessions }', routes)
+        self.assertIn('export const SESSIONS_ENABLED = true;', (ROOT / 'app/config.js').read_text())
 
     def test_the_link_has_chinese(self):
         dictionary = (ROOT / "i18n" / "zh.js").read_text(encoding="utf-8")
