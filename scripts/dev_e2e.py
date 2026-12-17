@@ -85,6 +85,7 @@ IMPORT_WAITS = _import_waits()
 # What the tree this harness runs on carries. The same harness serves each pull request's own tree:
 # a journey, or a check inside one, runs only where its feature is.
 FEATURES = {
+    "site_menu": _has("script.js", "nav-sessions"),
     "front_door": _has("index.html", "data-match-strip"),
     "archive_search": _has("gallery.html", "data-archive-search"),
     "account_heading": _has("app/views/sign-in.js", "class=\"app-sign-in-toggle\""),
@@ -6618,7 +6619,7 @@ def b_has(browser, css):
 
 def menu_end(chinese=False):
     """The last three things in the public menu, as a visitor reads them."""
-    if FEATURES["front_door"]:
+    if FEATURES["site_menu"]:
         return ["English", "登录", "活动报名"] if chinese else ["中文", "Sign in", "Find a session"]
     if FEATURES["nav_button"]:   # the pages, Join CalBlue, the language, and Sign in as the button
         return ["加入 CalBlue", "English", "登录"] if chinese else ["Join CalBlue", "中文", "Sign in"]
@@ -6636,7 +6637,7 @@ def site(c):
             r.check(seen["labels"][-3:] == menu_end(), "the menu does not end as expected: " + " · ".join(seen["labels"]))
             if FEATURES["nav_button"]:
                 last = wide.js("const a = document.querySelector('.site-nav').lastElementChild; return [a.textContent.trim(), a.classList.contains('button'), a.getAttribute('href')]")
-                wanted = ["Find a session", True, "app/#/sessions"] if FEATURES["front_door"] else ["Sign in", True, "app/#/sign-in"]
+                wanted = ["Find a session", True, "app/#/sessions"] if FEATURES["site_menu"] else ["Sign in", True, "app/#/sign-in"]
                 r.check(last == wanted, "the menu's main action is wrong: " + json.dumps(last))
             foot = wide.js("return [...document.querySelectorAll('footer a')].filter((a) => a.getAttribute('href') === 'app/#/sign-in').map((a) => a.textContent.trim())")
             r.check(foot == ["Sign in"], "the footer has no Sign in link: " + json.dumps(foot))
@@ -6661,7 +6662,7 @@ def site(c):
         time.sleep(0.6)   # the menu slides in
         labels = p.js("return [...document.querySelectorAll('.site-nav > a')].filter((a) => getComputedStyle(a).display !== 'none').map((a) => a.textContent.trim())")
         r.note("the folded menu: " + " · ".join(labels))
-        if FEATURES["front_door"]:
+        if FEATURES["site_menu"]:
             items = p.js("return [...document.querySelectorAll('.nav-actions a, .nav-member a')].map(a=>a.getAttribute('href'))")
             r.check(items == ['app/#/sessions', '#join', 'app/#/sign-in'], 'menu targets: ' + str(items))
             r.check(not p.exists('.nav-group [aria-expanded=true]'), 'the groups should start folded')
@@ -6672,7 +6673,7 @@ def site(c):
     r.step("On a phone: the folded menu, opened", p, folded)
 
     def folded_end():
-        if FEATURES["front_door"]:
+        if FEATURES["site_menu"]:
             p.click('.nav-club > button')
             p.click('.nav-gallery > button')
             r.check(p.js("return document.querySelectorAll('.nav-group [aria-expanded=true]').length === 1 && !document.querySelector('#site-nav-gallery').hidden && document.querySelector('#site-nav-club').hidden"), 'one group at a time')
@@ -6789,7 +6790,7 @@ def site(c):
     if FEATURES["nav_button"]:
         def button():
             header(c, wide, "index.html?lang=en", link=True)
-            if FEATURES["front_door"]:
+            if FEATURES["site_menu"]:
                 wide.click(".site-nav a.nav-sessions")
                 wide.wait("return Boolean(document.querySelector('#sessions-title'))", 25, 'the sessions list')
                 r.check(wide.url().endswith('#/sessions') and not wide.exists('[data-preview-banner]'), 'sessions must open without signing in or entering preview')
