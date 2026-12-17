@@ -601,10 +601,7 @@ body {
 .app-sessions-found li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.75rem; padding-block: 0.35rem; border-bottom: 1px solid #e2e8f0; }
 .app-sessions p, .app-sessions h1, .app-sessions h2, .app-sessions h3, .app-sessions li { overflow-wrap: anywhere; }
 .app-sessions-actions { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; }
-/* A day of the list: a small label over that day's sessions, with room above it after the day before. */
-.app-main .app-sessions-day { margin: 0; font-size: 1rem; letter-spacing: 0; color: var(--app-muted); }
-.app-sessions [data-sessions-list] { display: grid; gap: 0.5rem; }
-.app-sessions-rows + .app-sessions-day { margin-top: 0.75rem; }
+.app-sessions [data-sessions-list] { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.65rem; }
 .app-sessions-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.6rem; }
 /* Each session on the list is a card of its own, with its button. */
 .app-sessions-row { min-width: 0; padding: 0.9rem 1rem; border: 1px solid #e5e7eb; border-radius: 0.5rem; background: #fff; }
@@ -617,6 +614,47 @@ body {
 /* Text that is said and not drawn: the name of a piece whose mark says it to the eye, a sentence a picture stands for. */
 .app-visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden;
   clip-path: inset(50%); white-space: nowrap; }
+/* Member calendar. No change to the shared rows used for running a session. */
+.app-sessions-index { color: var(--navy, #071b3f); gap: 0.75rem; }
+.app-sessions-heading { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.app-sessions-heading h1 { margin: 0; }
+.app-sessions-heading button, .app-sessions-index [data-sessions-type] { min-height: 44px; border: 0; background: transparent;
+  color: #154fb7; font: inherit; font-size: 0.9rem; font-weight: 700; cursor: pointer; }
+.app-sessions-index [data-sessions-filter] [role="group"] { display: flex; padding: 3px; border-radius: 0.75rem; background: #e4e9f1; }
+.app-sessions-index [data-sessions-type] { flex: 1 1 0; min-width: 0; padding: 0.35rem 0.15rem; border-radius: 0.6rem; color: var(--app-muted); }
+.app-sessions-index [data-sessions-type][aria-pressed="true"] { background: white; color: #154fb7; box-shadow: 0 1px 2px #071b3f12; }
+.app-sessions-index [data-sessions-filter] p { margin: 0.3rem 0 0; font-size: 0.82rem; }
+.app-main .app-sessions-index .app-sessions-month { margin: 0; font-size: 0.95rem; color: var(--app-muted); letter-spacing: 0; }
+.app-sessions-index .app-sessions-rows { grid-template-columns: minmax(0, 1fr); gap: 0.75rem; }
+.app-sessions-index .app-sessions-row { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.85rem;
+  padding: 0.8rem 0.7rem 0.5rem; border-radius: 0.85rem; border-color: #d6deea; }
+.app-sessions-tile { align-self: start; display: grid; justify-items: center; width: 3.05rem; padding: 0.42rem 0;
+  font-size: 0.76rem; font-weight: 700; line-height: 1.25; background: #eff3f8; color: var(--app-muted); border-radius: 0.6rem; }
+.app-sessions-tile b { font-size: 1.4rem; color: var(--navy, #071b3f); }
+.app-sessions-rows:first-of-type > li:first-child .app-sessions-tile { background: var(--navy, #071b3f); color: #ffc727; }
+.app-sessions-rows:first-of-type > li:first-child .app-sessions-tile b { color: white; }
+.app-sessions-top, .app-sessions-row-bottom { display: flex; align-items: center; gap: 0.35rem 0.55rem; flex-wrap: wrap; }
+.app-sessions-top time { font-weight: 800; font-size: 1rem; font-variant-numeric: tabular-nums; }
+.app-sessions-info .app-sessions-type { color: #154fb7; letter-spacing: 0; text-transform: none; }
+.app-sessions-badge { margin-left: auto; border-radius: 0.45rem; padding: 0.18rem 0.5rem; font-size: 0.75rem; font-weight: 700;
+  background: #e6f6f0; color: #06644c; }
+.app-sessions-badge.is-limited { background: #e6efff; color: #154fb7; }
+.app-main .app-sessions-info h3 { margin: 0.45rem 0 0; font-size: 1.1rem; line-height: 1.3; }
+.app-main .app-sessions-info h3 a { color: inherit; text-decoration: none; }
+.app-main .app-sessions-info h3 a:hover { text-decoration: underline; }
+.app-sessions-info .app-sessions-location { margin: 0.2rem 0 0.45rem; font-size: 0.87rem; color: var(--app-muted); }
+.app-sessions-row-bottom { padding-top: 0.4rem; border-top: 1px solid #e8edf3; justify-content: space-between; }
+.app-sessions-row-bottom .app-sessions-player { margin: 0; gap: 0.4rem; font-size: 0.9rem; min-width: 0; }
+.app-sessions-row-bottom .app-button { max-width: 100%; padding: 0.45rem 0.7rem; border-radius: 0.6rem; font-size: 0.87rem;
+  line-height: 1.3; justify-content: center; overflow-wrap: anywhere; }
+.app-sessions-index [data-session-go]:not(.app-sessions-primary) { background: #e6efff; color: #154fb7; border-color: transparent; }
+.app-sessions-availability { display: flex; flex-wrap: wrap; gap: 0.1rem 0.55rem; font-weight: 700; font-size: 0.87rem; }
+.app-sessions-outside { font-weight: 700; font-size: 0.83rem; color: #06644c; }
+.app-sessions-index nav button { flex: 1; border-radius: 0.6rem; color: #154fb7; border-color: #cbd5e1; }
+@media (max-width: 23rem) {
+  .app-sessions-index .app-sessions-row { padding-inline: 0.55rem; gap: 0.55rem; }
+  .app-sessions-tile { width: 2.6rem; }
+}
 /* A session's page is short above its names: a small way back, the kind as a pill, the title, and a few rows. */
 .app-sessions-back { margin: 0; }
 .app-sessions-detail .app-sessions-back { font-size: 0.9rem; }

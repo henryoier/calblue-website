@@ -201,6 +201,14 @@ window.CALBLUE_ZH = {
 
     // ---- Sessions: the list and a session's page (app/views/sessions.js, app/js/sessions.js) -----
     "Loading sessions…": "正在载入活动…",
+    "All": "全部",
+    "Filters apply to this page only.": "仅筛选本页活动。",
+    "Outside teams: no login needed": "外队可免登录",
+    "No login needed": "可免登录报名",
+    "Outside teams: waitlist only": "外队仅可候补",
+    "Outside teams full": "外队已满",
+    "Keep my sign-up": "保留报名",
+    "Confirm leaving the waitlist": "确认退出候补",
     "Loading session…": "正在载入活动…",
     "Reload": "重新载入",
     "Reloading…": "正在重新载入…",
@@ -1107,6 +1115,9 @@ window.CALBLUE_ZH = {
     { "match": "^\\. Roles: (.+)\\.$", "zh": "。角色：{t:$1}。" },
     { "match": "^(admin|player|coach|treasurer|developer|photographer), (.+)$", "zh": "{t:$1}、{t:$2}" },
     // A session's day and times
+    { "match": "^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)$", "zh": "{weekday:$1}" },
+    { "match": "^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\\d{4})$", "zh": "$2 年 {month:$1} 月" },
+    { "match": "^(\\d+) outside spots? left$", "zh": "外队剩 $1 席" },
     { "match": "^Sign-up opens ((?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \\d{1,2}(?:, \\d{4})?) at (\\d{1,2}:\\d{2} (?:AM|PM)(?: P[SD]T)?)\\.$", "zh": "报名于 {t:$1} {t:$2} 开始。" },
     // A typed name that is on the list already
     { "match": "^(.+) is already on this list\\. Add another person with the same name\\?$", "zh": "$1 已经在这份名单上了。要再添加一个同名的人吗？" },

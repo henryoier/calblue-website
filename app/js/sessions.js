@@ -172,10 +172,19 @@ export function sessionDayText(session, now = Date.now()) {
   return sessionDayOf(session.start_time, session.timezone, now);
 }
 
-/** "7:00 PM" in the session's own timezone, or "7:00 PM PST" with the zone named. */
-export function sessionClockText(value, timezone, withZone = false) {
+// On the member screens the day and weekday sit in a tile under the month. Use the same
+// instant and session zone for all three pieces (not the phone's date, or a split UTC string).
+export function sessionCalendar(session) {
+  const local = (options) => sessionFormat(session.start_time, session.timezone, options);
+  return { month: local({ month: "short", year: "numeric" }), day: local({ day: "numeric" }),
+    weekday: local({ weekday: "short" }) };
+}
+
+/** "7:00 PM" by default; compact 24-hour times on the member screens. */
+export function sessionClockText(value, timezone, withZone = false, compact = false) {
   if (!value) return "";
-  const options = { hour: "numeric", minute: "2-digit", hour12: true };
+  const options = compact ? { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }
+    : { hour: "numeric", minute: "2-digit", hour12: true };
   if (withZone) options.timeZoneName = "short";
   return sessionFormat(value, timezone, options) || "Time unavailable";
 }

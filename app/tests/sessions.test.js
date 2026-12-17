@@ -133,7 +133,7 @@ async function withView(render, setup, run) {
 const withList = (setup, run) => withView(sessionsView, setup, run);
 const withDetail = (setup, run) => withView(sessionDetailView, { session: sessionTestId(1), ...setup }, run);
 
-testAsync("[sessions list] sessions are grouped by day with time, place, places and fee", async (t) => {
+testAsync("[sessions list] sessions are grouped by month with time, place, places and fee", async (t) => {
   const service = sessionTestService({ sessions: [sessionTestSummary(1),
     sessionTestSummary(2, { game_type: "training", title: "Invented training", fee: 0, capacity: null, places_taken: 3,
       venue: null, field_label: null, start_time: "2030-06-16T16:00:00+00:00", game_date: "2030-06-16" })] });
@@ -144,8 +144,10 @@ testAsync("[sessions list] sessions are grouped by day with time, place, places 
     t.equal(view.rows().length, 2);
     const first = view.rows()[0].textContent.replace(/\s+/g, " ");
     t.assert(first.includes("Pickup") && first.includes("Invented pickup 1"), first);
-    t.assert(/7:00 PM (PDT|GMT-7) · Invented Park, Field 2/.test(first), first);
-    t.assert(first.includes("12 of 16 places taken · $5.00"), first);
+    t.equal(view.main.querySelector(".app-sessions-month").textContent, "Jun 2030");
+    t.equal(view.rows()[0].querySelector(".app-sessions-tile b").textContent, "15");
+    t.assert(/19:00 (PDT|GMT-7)/.test(first), first);
+    t.assert(first.includes("Invented Park, Field 2 · $5.00") && first.includes("12 of 16 places taken"), first);
     const second = view.rows()[1].textContent.replace(/\s+/g, " ");
     t.assert(second.includes("Training") && second.includes("Place to be confirmed"), second);
     t.assert(second.includes("3 signed up") && !second.includes("No fee"), second);
@@ -165,17 +167,16 @@ testAsync("[sessions list] the page is its heading and the list: a visitor's row
     // No card of introduction above the list, and no hint: each row says what can be done.
     t.equal(view.main.querySelector(".app-eyebrow"), null);
     t.equal(view.main.querySelector("header.app-state"), null);
-    t.equal(view.main.querySelector("header").textContent.replace(/\s+/g, " ").trim(), "Sessions");
+    t.equal(view.main.querySelector("header").textContent.replace(/\s+/g, " ").trim(), "Sessions Refresh");
     t.equal(view.main.querySelectorAll("[data-session-action]").length, 0);
     const go = view.rows()[0].querySelector("[data-session-go]");
     t.equal(go.textContent, "Sign up");
     t.equal(go.getAttribute("href"), `#/sessions/${sessionTestId(1)}`);
     t.assert(go.classList.contains("app-button") && go.classList.contains("app-sessions-primary"), "the way to sign up is the filled button");
-    // Reload stands after the list, with the buttons for earlier and later sessions.
+    t.equal(view.main.querySelector("header [data-sessions-action=reload]"), view.page("reload"));
     const pages = view.main.querySelector('nav[aria-label="Session pages"]');
-    t.equal([...pages.querySelectorAll("button")].map((button) => button.textContent).join("|"), "Earlier sessions|Later sessions|Reload");
-    t.assert(Boolean(view.main.querySelector("[data-sessions-list]").compareDocumentPosition(pages) & Node.DOCUMENT_POSITION_FOLLOWING),
-      "the page buttons come after the list");
+    t.assert(pages.hidden && view.page("previous").hidden && view.page("next").hidden, "no dead navigation");
+    t.assert(view.main.querySelector("[data-sessions-filter]").hidden, "no filtering one type");
   });
 });
 
@@ -199,7 +200,7 @@ testAsync("[sessions list] an account with no player profile is pointed to My id
   });
 });
 
-testAsync("[sessions list] one tap signs the member up and the row then offers to cancel", async (t) => {
+testAsync("[sessions list] one tap signs the member up and the row then asks before cancelling", async (t) => {
   await withList({}, async (view) => {
     const button = view.action("sign_up");
     t.equal(button.textContent, "Sign up");
@@ -215,6 +216,14 @@ testAsync("[sessions list] one tap signs the member up and the row then offers t
     t.equal(view.action("sign_up"), null);
     t.equal(view.action("cancel").textContent, "Cancel my place");
     view.action("cancel").click();
+    t.equal(view.service.calls.cancel.length, 0, "a tap after signing up cannot cancel");
+    const keep = view.main.querySelector("[data-session-keep]");
+    t.equal(document.activeElement, keep, "the safe action has focus");
+    keep.click();
+    t.equal(view.service.calls.cancel.length, 0);
+    t.equal(document.activeElement, view.action("cancel"));
+    view.action("cancel").click();
+    view.main.querySelector("[data-session-leave]").click();
     await sessionTestSettle();
     t.equal(JSON.stringify(view.service.calls.cancel[0].slice(0, 2)), JSON.stringify([sessionTestId(1), SESSION_TEST_ME.id]));
     t.equal(view.status().textContent, "Your sign-up is cancelled.");
@@ -235,6 +244,8 @@ testAsync("[sessions list] a full session offers the waitlist and reports the po
     t.assert(view.rows()[0].textContent.includes("You're number 2 on the waitlist. If a place opens you move in automatically."));
     t.equal(view.action("leave_waitlist").textContent, "Leave the waitlist");
     view.action("leave_waitlist").click();
+    t.equal(service.calls.cancel.length, 0);
+    view.main.querySelector("[data-session-leave]").click();
     await sessionTestSettle();
     t.equal(view.status().textContent, "Your sign-up is cancelled.");
     t.assert(view.rows()[0].textContent.includes("Full, 1 waiting"));
@@ -298,6 +309,7 @@ testAsync("[sessions list] an unconfirmed change says that trying again is safe"
     view.action("sign_up").click();
     await sessionTestSettle();
     view.action("cancel").click();
+    view.main.querySelector("[data-session-leave]").click();
     await sessionTestSettle();
     t.assert(view.error().textContent.includes("We could not confirm that change.")
       && view.error().textContent.includes("Trying again is safe."), view.error().textContent);
@@ -327,14 +339,14 @@ testAsync("[sessions list] pages move twenty sessions at a time", async (t) => {
   const service = sessionTestService({ sessions: Array.from({ length: 23 }, (_, index) => sessionTestSummary(index + 1)) });
   await withList({ service }, async (view) => {
     t.equal(view.rows().length, 20);
-    t.assert(view.page("previous").disabled);
-    t.assert(!view.page("next").disabled);
+    t.assert(view.page("previous").disabled && view.page("previous").hidden);
+    t.assert(!view.page("next").disabled && !view.page("next").hidden);
     view.page("next").click();
     await sessionTestSettle();
     t.equal(service.calls.list[1][0].offset, 20);
     t.equal(view.rows().length, 3);
-    t.assert(view.page("next").disabled);
-    t.assert(!view.page("previous").disabled);
+    t.assert(view.page("next").disabled && view.page("next").hidden);
+    t.assert(!view.page("previous").disabled && !view.page("previous").hidden);
     view.page("previous").click();
     await sessionTestSettle();
     t.equal(service.calls.list[2][0].offset, 0);
@@ -926,10 +938,12 @@ testAsync("[sessions list] a session with a field but no saved venue shows the f
     sessionTestSummary(2, { venue: null, field_label: "   " }),
     sessionTestSummary(3, { venue: { name: "Invented Park", address: null, map_url: null }, field_label: null })] });
   await withList({ service }, async (view) => {
-    const rows = view.rows().map((row) => row.textContent.replace(/\s+/g, " "));
-    t.assert(rows[0].includes("· Fair Oaks Park Field 2 ") && !rows[0].includes("to be confirmed"), rows[0]);
-    t.assert(rows[1].includes("· Place to be confirmed "), rows[1]);
-    t.assert(rows[2].includes("· Invented Park ") && !rows[2].includes("Invented Park,"), rows[2]);
+    const places = view.rows().map((row) => row.querySelector(".app-sessions-location > span"));
+    t.equal(places[0].textContent, "Fair Oaks Park Field 2");
+    t.equal(places[0].getAttribute("translate"), "no");
+    t.equal(places[1].textContent, "Place to be confirmed");
+    t.equal(places[1].hasAttribute("translate"), false, "the placeholder is translated separately from the fee");
+    t.equal(places[2].textContent, "Invented Park");
   });
   await withDetail({ service }, async (view) => {
     t.assert(view.text().includes("Fair Oaks Park Field 2") && !view.text().includes("to be confirmed"), "the session's page says the same");
@@ -1769,6 +1783,68 @@ testAsync("[session page] a waiter is told which line they stand in, and is offe
   const named = sessionTestService({ sessions: [fourTeams(11, 11, 11, 4)], players: [GUEST_ONE], signedIn: false });
   await withDetail({ service: named, ...WAITING }, async (view) => {
     t.equal(lineButtons(view, GUEST_ONE.id), "Add Guest One to Reds|Add Guest One to the waitlist for Visitors");
+  });
+});
+
+testAsync("[sessions list] filtering affects this page only and resets on the next page", async (t) => {
+  const sessions = Array.from({ length: 21 }, (_, i) => sessionTestSummary(i + 1, { game_type: i === 4 ? "training" : "pickup" }));
+  const service = sessionTestService({ sessions });
+  await withList({ service }, async (view) => {
+    const filter = view.main.querySelector("[data-sessions-filter]");
+    const button = (type) => filter.querySelector(`[data-sessions-type="${type}"]`);
+    t.assert(!filter.hidden && filter.textContent.includes("this page only"));
+    t.equal(button("friendly"), null);
+    button("training").click();
+    t.equal(view.rows().length, 1);
+    t.equal(view.rows()[0].dataset.sessionRow, sessions[4].id);
+    t.equal(button("training").getAttribute("aria-pressed"), "true");
+    t.equal(document.activeElement, button("training"));
+    t.equal(service.calls.list.length, 1);
+    view.action("sign_up").click(); await sessionTestSettle();
+    t.equal(service.calls.signUp[0][0], sessions[4].id);
+    t.equal(view.rows().length, 1, "same-page reload retains the filter");
+    button("").click();
+    t.equal(view.rows().length, 20);
+    button("training").click();
+    view.page("next").click(); await sessionTestSettle();
+    t.equal(view.rows()[0].dataset.sessionRow, sessions[20].id);
+    t.assert(filter.hidden && view.page("next").hidden && !view.page("previous").hidden);
+    view.page("previous").click(); await sessionTestSettle();
+    t.equal(button("").getAttribute("aria-pressed"), "true");
+    t.equal(view.rows().length, 20);
+  });
+});
+
+testAsync("[sessions list] the date tile and time cross a year in the venue zone, not UTC", async (t) => {
+  const sessions = [sessionTestSummary(1, { start_time: "2031-01-01T07:30:00Z" }),
+    sessionTestSummary(2, { start_time: "2031-01-01T08:00:00Z" })];
+  await withList({ service: sessionTestService({ sessions }) }, async (view) => {
+    t.equal([...view.main.querySelectorAll(".app-sessions-month")].map(words).join("|"), "Dec 2030|Jan 2031");
+    t.equal(view.rows().map((row) => words(row.querySelector(".app-sessions-tile b"))).join("|"), "31|1");
+    t.equal(view.rows().map((row) => words(row.querySelector(".app-sessions-top time")).slice(0, 5)).join("|"), "23:30|00:00");
+  });
+});
+
+testAsync("[sessions list] visitors see only actionable outside places, independently of total attendance", async (t) => {
+  const sessions = [fourTeams(9, 7, 11, 8), fourTeams(9, 7, 11, 11), fourTeams(9, 7, 11, 11, { waitlist_enabled: false }),
+    sessionTestSummary(4, { game_type: "friendly" }), sessionTestSummary(5, { sign_up_open: false })]
+    .map((session, i) => ({ ...session, id: sessionTestId(i + 1) }));
+  const service = sessionTestService({ sessions, signedIn: false, players: [] });
+  await withList({ service, ...WAITING }, async (view) => {
+    const [mixed, queue, full, club, closed] = view.rows();
+    t.equal(words(mixed.querySelector("[data-session-access]")), "Outside teams: no login needed");
+    t.assert(words(mixed).includes("35 of 44 places taken"));
+    t.equal(words(mixed.querySelector("[data-session-outside]")), "3 outside spots left");
+    t.equal(words(queue.querySelector("[data-session-outside]")), "Outside teams: waitlist only");
+    t.equal(words(full.querySelector("[data-session-outside]")), "Outside teams full");
+    t.equal(words(club.querySelector("[data-session-access]")), "Sign in required");
+    t.equal(club.querySelector("[data-session-outside]"), null);
+    t.equal(closed.querySelector("[data-session-access], [data-session-go]"), null);
+    t.equal([mixed, queue, full, club].map((row) => words(row.querySelector("[data-session-go]"))).join("|"),
+      "Choose a team|Join the waitlist|View details|View details");
+    t.equal(view.main.querySelector("[data-session-action]"), null);
+    view.main.style.width = "320px";
+    t.assert(view.main.scrollWidth <= 320);
   });
 });
 
