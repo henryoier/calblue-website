@@ -670,6 +670,13 @@ def build_site(target, key, sessions_on, passwords_on=False):
         held.setdefault("fixtures", []).append(fixture)
         schedule.write_text(json.dumps(held, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     if FEATURES["league"]:
+        # Public fixtures may now load a team crest before the League journey (shorter home page).
+        # Keep these local so the player-only server can still reject EVERY non-thumbnail request.
+        for feed in ("nccsf.json", "news.json"):
+            calendar = target / "data" / feed
+            if calendar.is_file():
+                calendar.write_text(re.sub(r'https://nccsf\.org/en/img/team/logo/\d+\.(?:png|jpe?g)',
+                                           'assets/calblue-logo-web.jpg', calendar.read_text(encoding="utf-8")), encoding="utf-8")
         # The league's lists the site would publish: here, the invented league.
         (target / "data").mkdir(exist_ok=True)
         (target / "data" / "nccsf-league.json").write_text(json.dumps(league_file(), separators=(",", ":")) + "\n", encoding="utf-8")
@@ -6738,8 +6745,22 @@ def site(c):
                 facts = screen.js("const one=s=>document.querySelector(s),bar=one('[data-match-strip]');return { links:[...document.querySelectorAll('.hero-actions a')].map(a=>a.getAttribute('href')), mode:bar.dataset.matchStrip, y: Math.round(bar.getBoundingClientRect().top), width: innerWidth, overflow: document.documentElement.scrollWidth-innerWidth, contact: !!one('#join a[href^=mailto]') }")
                 r.note('public homepage ' + str(facts))
                 r.check(facts['links'] == ['app/#/sessions','#join'] and facts['contact'], 'signup and contact are different actions')
-                r.check(facts['mode'] in ['next','result','pending'] and facts['overflow'] <= 0, 'schedule state and page width')
+                r.check(facts['mode'] in ['next','result','pending'] and facts['overflow'] <= 0 and facts['y'] < screen.js('return innerHeight'), 'match strip must be in view')
+                screen.wait("return document.querySelector('.hero-photo img').naturalWidth > 0", 20, 'a loaded photo or its local fallback')
+                # Preserve the real page and measured geometry. Blur the photo only in review images.
+                screen.js("const img=document.querySelector('.hero-photo img');img.style.filter='blur(16px)';img.style.transform='scale(1.09)'")
                 screen.shot(r.out / f"front-{facts['width']}-zh.png")
+                if FEATURES["site_menu"] and facts['width'] > 1000:
+                    screen.click('.nav-gallery > button')
+                    screen.wait("return !document.querySelector('#site-nav-gallery').hidden", 10, 'open desktop directory')
+                    screen.shot(r.out / 'menu-wide-zh.png')
+                elif FEATURES["site_menu"]:
+                    screen.click('[data-menu-toggle]')
+                    screen.wait("return document.querySelector('.site-nav').classList.contains('open')", 10, 'open Chinese menu')
+                    screen.js("document.querySelectorAll('.site-nav, .site-nav *').forEach(el=>el.getAnimations().forEach(a=>a.finish()))")
+                    screen.shot(r.out / 'menu-small-zh.png')
+                    screen.click('[data-menu-toggle]')
+                    screen.wait("return !document.querySelector('.site-nav').classList.contains('open')", 10,'close menu')
             z.click('.hero-register')
             z.wait("return Boolean(document.querySelector('#sessions-title'))",25,'guest sessions')
             r.check(z.url().endswith('#/sessions'), 'visitor should land in sessions')
