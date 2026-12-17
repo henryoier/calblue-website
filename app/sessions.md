@@ -90,8 +90,8 @@ expected, so a screen never shows half-understood data.
 
 ## Searching while typing
 
-The app has three search fields: "Find an account by name or email" on Admins, "Find a player by
-name" on a session's roster, and "Search by name" on Verify players. Each searches while the
+The app has three directory searches: "Find an account by name or email" on Admins, "Find a player by
+name" under **Add someone to the list** on a roster, and "Search by name" on Verify players. Each searches while the
 person types, with no button to press. The owner asked for this on 2026-12-04: the first admin
 typed a name and waited for an answer that only the Search button gave.
 
@@ -156,44 +156,37 @@ The code: `pickupPresetDetails` in `js/pickup.js` (a session's details as a pres
 in `views/pickup.js`. An app that is ahead of migration 0026 shows the button, and saving then
 says that the change could not be confirmed: apply the migration first.
 
-On Manage sessions the presets are **one line until they are opened**: "Presets" and how many
-there are (`details[data-presets-fold]` in `views/presets.js`). The block opens by itself when it
-has something to ask or to say: a name for a new preset, the question before deleting, the result
-of a change, a list that could not be loaded. Opened or closed by the admin, it stays so while
-the page is on show. Before 2026-12-08 the card stood open, half a screen tall, between "Create a
-session" and the sessions.
+On Manage sessions **Quick draft** shows actual saved preset names beside the schedule link.
+One tap opens the dated form, without saving or publishing. With no presets there is no empty
+quick panel. **Manage presets** (`details[data-presets-fold]`) keeps the full descriptions,
+editing and deletion. It opens for prompts, results and load errors. A schedule draft needs
+no preset and the schedule stays accessible even if the presets could not be read.
 
 ## The list and a session's page: what people come for is first
 
-Second step of the owner's request of 2026-12-08. On a phone the sign-up button and the list of
-who is coming were a screen down: the page began with a card of the session's details, and the
-list of sessions with a card that introduced it.
-
-- **The list** is its heading and the sessions. Each session is a card with its type, name, time,
-  place, how full it is, and one button. For an account with a player profile that is the one-tap
-  **Sign up** (or where they stand, with **Cancel my place**). For a visitor, and for an account's
-  first time, it is a **Sign up** link to the session's page, where the name is asked for. There
-  is no introduction and no hint above the list; Reload stands after it, with Earlier and Later.
-- **A session's page** is in the order people read it: (1) what it is, then what there is to
-  know; (2) how many have signed up; (3) who is coming, with the rule that the list is locked at
-  kick-off. The sign-up is not in the page's flow: it is a sheet that the page's one button opens
-  (see "One button, and the sign-up as a sheet" below). What an organiser typed (the place, the
-  address, the kit) is marked as never translated.
-- **What there is to know stands in a few rows** (`[data-session-facts]`, each row a `dl`), each
-  with a mark in front of it that the stylesheet draws: ⏰ **When**, with **Be there** and **Ends**
-  beside it; 🆚 **Opponent**; 📍 **Where**, with the **Address** under it in small type; 👕 **Kit**,
-  with the **Fee** beside it (💵 where there is no kit); 📝 the organiser's notes. A piece is there
-  only for what the session has. Each piece is still a name and its value: the name of a row's
-  first piece, which the mark says, and of the address are not drawn, and are read by a screen
-  reader. Until 2026-12-09 the facts ran together in two lines; the admins asked for a list, and
-  from then until 2026-12-15 each stood on a line of its own under its name. The owner then asked
-  for a shorter page with everything kept: on a phone the names of who is coming began more than
-  a screen down.
-- **How many have signed up** (`[data-session-count]`) stands right under those rows: the number
-  in large type, the limit ("12 / 16 signed up"), how many places are left while the sign-up is
-  open ("4 places left", or "Full"), how many wait, a bar, and with teams each team and how full
-  it is. All of that is for the eye; the sentence that says it (`[data-session-places]`, "12 of
-  16 places taken") is kept for a screen reader and is not drawn.
+- **Sessions** groups cards by month and year. The tile, weekday and 24-hour clock use the
+  session's time zone, not the device's or UTC. The first line shows time, type and, for a
+  visitor, whether signing up needs an account. Venue and any fee sit under the title.
+- **Places** are for the whole session. A separate outside-team count adds only the open
+  places a guest may take and never exceeds the session's remaining capacity. A guest can
+  see “Outside teams: waitlist only” even when CalBlue still has room. No queue is offered
+  when waiting is off and the outside teams are full. The title always opens the session.
+- **Filter by type** appears only when the loaded page has more than one type. It filters
+  those rows in place, without a request or a change to their order. On paginated lists the
+  control says it applies only to this page. Refresh and a sign-up keep the filter when
+  available; Earlier or Later resets it. Only available directions are drawn. Refresh is
+  beside the heading, including after an error.
+- **One player** can still sign up or join a session-wide waitlist directly from the list.
+  Teams or multiple identities lead to the session page. On the list, cancelling or leaving
+  a queue opens a separate confirmation with focus on **Keep my sign-up**. On the session
+  page the bar only opens the sheet for a player already on the list; it never cancels.
+- **A session's page** starts with the title, type and facts. Small line icons are decorative;
+  the `dl` rows keep real labels. Arrival is highlighted when set, otherwise kick-off. A pasted
+  address link or a saved venue map opens from **Map**; a plain street address without a map
+  offers a Google Maps search on tap. The typed address and links remain visible.
+- **How many have signed up** (`[data-session-count]`) shows the total, places left, waiters
+  and a meter, with a sentence for screen readers. Each team count is a button: it scrolls
+  to and focuses the team's heading without changing the route or choosing a team.
 - **Signing up is the filled button** (`.app-sessions-primary`); leaving and changing team are
   quiet ones.
 - **Adding another person's name** is folded away (`details[data-session-another]`, "Add another
@@ -211,7 +204,8 @@ teams the names began more than a screen down.
 - **The bar** (`[data-session-bar]`) is fixed to the bottom of the screen, wherever the page is
   scrolled to: **Share**, and the page's one button (`[data-session-sheet-open]`). The button says
   where the viewer stands, or what they can do (`data-session-bar-state`):
-  `open` "Sign up", "Join the waitlist", "Sign up Guest One" (the filled button);
+  `open` offers the next action, e.g. “Sign up”, “Choose a team”, “Choose a waitlist”,
+  “Sign in to join” or “Complete my profile”;
   `in` "You're in: Black." with "Change or cancel" under it ("Open to cancel" where the session
   has no teams), or "The list is locked." after kick-off;
   `waiting` "Waiting: number 2"; `none` why nothing can be done ("Sign-up is closed."). The viewer
@@ -224,48 +218,47 @@ teams the names began more than a screen down.
   With a team to choose, a second person to sign up, a form for a name or a profile to finish,
   the button opens the sheet. Taking a name off a list is always in the sheet.
 - **The sheet** (`[data-session-sheet]`, `role="dialog"`) rises from the bottom over a dimmed page.
-  It says first which session this is (title, when, where), then holds what the page's Sign-up
-  part held: the viewer's lines, the form for a name, the notices, who the list is for. It is
-  put away by **Close**, a tap beside it, or Escape; the keyboard goes to its heading when it
-  opens and back to the button when it closes. The page behind does not move, and its own parts
-  (what there is to know, the count, the names, the bar) are `inert` while the sheet is open.
-  The app's top row and footer are outside this page and are not.
+  Title, date, kick-off and place come first. A visitor sees eligibility and the sign-in
+  and registration links (when enabled) **before** the name field. The links return to this
+  session. A short device reminder stays with a guest choice. The sheet scrolls within the
+  visible viewport, including when the keyboard reduces it. Tab stays in the sheet; Close,
+  Escape or a tap on the backdrop returns focus to the opener. The underlying session body
+  is inert. The sticky bar remains on the page behind the sheet.
 - **A change that went through puts the sheet away**: what happened is read on the page (the
   count, the names, the bar's button) and in the message above the bar. **A refusal leaves the
   sheet open** with what is true now, and its message is shown at the top of the screen, where
   the sheet does not reach. The sheet stays open while the page is drawn again.
 - **A team is chosen, then confirmed** (`teamChoices` in `views/sessions.js`): a row for each team
   that has a place, with how full it is ("Black 9/11, 2 places left"), and a row for each line to
-  wait in ("Full: wait for a place"). A tap on a row signs nobody up. One button under the rows
-  (`[data-session-confirm]`) confirms: until a row is chosen it reads "Choose a team first" and
-  cannot be pressed; then it reads what the row is ("Join Black", "Wait for Visitors") and
-  carries the team. Where there is one row, it is chosen already. The form for a typed name
-  chooses its team the same way; Enter in its field before a choice moves to the first row. A
-  session without teams has no rows: one tap in the sheet signs up.
+  wait in. The same groups as the visible waitlist give the counts: one shared CalBlue
+  queue, one per outside team and a separate unassigned group. A row shows current occupancy
+  and either vacancies or the number waiting, including zero. Choosing a row never submits.
+  The button is disabled until a choice is made (a sole choice is preselected). The selected
+  row changes both the explanation and the button: **Confirm spot: Reds** or **Confirm
+  waitlist: Visitors**. A wait is not a place. The server's answer, not the selection,
+  determines the outcome and position. Enter in the name field before a choice focuses the
+  first row. With no teams there are no rows or extra team confirmation.
 - **Share** stands in the bar, and what it opens is a panel over the bar.
 - The page says by a class that it has the bar and that the sheet is open
   (`.app-sessions-has-bar`, `.app-sessions-sheet-open`): its end stays clear of the bar, and a
   message is placed clear of the bar or of the sheet. The footer under the page is kept clear of
   the bar with `:has()`, where the browser knows it.
 
-## Manage sessions: cards by date, one first button each
+## Manage sessions: status filters and one main action per card
 
-Third step of the owner's request of 2026-12-08. The page listed every session with five or six
-buttons under each other, its times as stored ("2026-12-12 19:40 (America/Los_Angeles)"), the
-newest created first: six sessions were 5000 pixels on a phone.
-
-- The page is its heading, **Create a session**, the link to the drafts from the schedule, the
-  presets, and the sessions. The form for one session opens **above** the list and takes no room
-  until it is opened (`[data-pickup-editor]` is hidden while empty). Reload stands after the
-  list, with the page buttons.
-- **Coming up** first, the soonest at the top; **Past sessions** folded away, the latest first.
-  The database still hands over a page of twenty, the newest created first
-  (`list_managed_sessions`): the order is made on the page, within that page.
-- **A session is a card**: its type and state, its name, and "Sat, Dec 12 · 1:30 PM PST · Fair
-  Oaks Park Field 3". Its first button is what is done most in its state: **Review publication**
-  for a draft, **Open the list** (the session's own page, with who is coming and Share) for one
-  members can see. Then **Edit details**. Close registration, Cancel game, Copy to a new date and
-  Save as a preset are under **More** (`details[data-pickup-more]`).
+- **Create a session**, saved presets and the schedule open above the cards. Admin tools
+  follow the list; the photographers' link still depends on the feature switch.
+- The filters apply to **this page** of `list_managed_sessions` (twenty, newest created first).
+  **Coming up** lists published and registration-closed sessions, soonest first. **Drafts**
+  includes expired drafts. **Past & cancelled** includes future cancellations and sessions
+  already started, completed or locked. Paging keeps the selected filter if possible, otherwise
+  selects the first nonempty one. A new draft returns to page one, in Drafts.
+- A draft offers **Review publication** (or **Edit details** if kick-off has passed). Admins
+  open the roster of a published or registration-closed session directly. A team organiser
+  need not be a captain, so other accounts open the session page, which checks roster access.
+  Read-only cards offer **View details**. **More** holds secondary actions, including sharing
+  via the session page, editing, copying, saving a preset, closing registration and cancelling.
+  The card shows the team totals when available; an ungrouped list reports only its limit.
 - Without the session screens (`sessions: false`) the page is the pickup page it was.
 
 ## Deleting a cancelled session
@@ -343,16 +336,21 @@ Nothing is removed. `finish_session`, `finish_session_preview` and `sessions_to_
 the database, the screens stay in `views/session-run.js`, and their tests run with the switch on.
 Setting the switch to true brings all of it back.
 
-## A session's roster: one line for each player
+## A session's roster: queue first, then the signed-up players
 
-On the roster a player was a card of three paragraphs: the name, the team, and a button "Take
-<name> off the list": about 175 pixels each on a phone, so a pickup with four teams of eleven was
-more than 7000 pixels. A player is now **one line**: the name and, in a session with teams, the
-team. Tapping the line opens what can be done with the player under it
-(`details[data-checkin-manage]`): another team, and before kick-off **Take off**, whose name for a
-screen reader is still "Take <name> off the list". A player nothing can be done with is the line
-alone. The page starts with its heading and the names; the rule about the list and Reload come
-after them.
+- Only a nonempty queue shows **View waitlist**. It stands above the roster and is highlighted
+  when full. Open it for all waiting players in registration order, with their original queue
+  labels and team choices. An individual team can be full even if the session has vacancies.
+- **Search this roster by name** filters the current signed-up players immediately, by display
+  name. Combine it with any team or **Outside teams**. Neither filter affects the waitlist,
+  totals or attendance, and neither contacts the player directory.
+- Tap a player to see available actions. Select a team and press **Confirm move**. Only an
+  admin can take an unmarked player off the list before kick-off. The separate admin-only
+  **Add someone to the list** opens the directory search and guest form.
+- Before a move, manual seat or addition, the affected team and session limits show their
+  current and prospective values. Moving into a full team can raise both limits even without
+  adding a player. Previews use the last roster read; the server decides using current data
+  and handles automatic promotion. The page rereads the roster after a change.
 
 ## The session form: five fields first
 
@@ -471,19 +469,15 @@ those in other clubs' teams. These are **estimates, not payments received**.
 The names are in sign-up order, grouped by team in a session with teams. Each team is a low card
 (`.app-sessions-team`): its name at one end of the heading, how full it is at the other ("9 of
 11"; the heading's text is still "Black (9 of 11)", with brackets that are not drawn), and
-"Another club's team" as a small label beside it. **On a phone the faces stand six to a row, so
-a team of eleven is two rows** (`.app-sessions-faces`: six where the list is 30rem wide or less,
-asked of the list's own width with a container query; wider, as many as fit; a browser without
-container queries has as many as fit everywhere, which is six or seven on a phone). Until
-2026-12-15 they stood three to a row with "1." "2." before the names;
-the owner found three too few, and the numbers went with the wide cells (the count is on the
-card). A shirt number is a small badge on the avatar's corner; a name is two lines at most.
+"Another club's team" as a small label beside it. Team cards have six faces to a row, so
+an eleven-player team takes two rows (6 + 5). On a wide screen an ungrouped list can fit more.
+A shirt number is a badge on the avatar. Tap a face or activate it with the keyboard to expand
+both the name and Chinese alias in place; activate again to collapse. No viewer identity is
+inferred from a matching name.
 
-Each name
-has a round avatar over it: two characters of the name on one of eight colours (`sessionAvatar` in
-`js/sessions.js`), so the same name looks the same everywhere. The stylesheet draws the characters
-from `data-initials`; they are not part of the page's text, are skipped by screen readers, and need
-no translation.
+A default avatar has white initials on one of eight colours assigned by `sessionAvatar` in
+`js/sessions.js`. The roster palette is slightly muted; colours do not represent teams. CSS
+draws `data-initials`; the name itself is the accessible text.
 
 Over the characters lies a picture when there is one: the player's own (My identity, migration
 0010), else the league's small photo of a linked player (migration 0007). A player's Chinese
@@ -515,13 +509,12 @@ those two kinds (`sessionPhoto`).
     sign-in page, the second its Register tab, and both lead back to the session. An account has
     no "Add another name" there.
   - **A session with another club's team** has the name field, and it offers that club's teams
-    only ("Join Visitors"). Under it: "No account needed for another club's team. …". A visitor
-    also reads "CalBlue's own teams are for registered players. Sign in or create an account to
-    join one."
-  - **Other clubs' teams with no place left**, while the club's own still have room: the name
-    field offers the line of each such team ("Wait for Visitors"), see
-    [Waiting for a team](#waiting-for-a-team). Where the session keeps no waitlist, or with
-    `TEAM_WAITING_ENABLED` off: no name field, and "The other clubs' teams are full."
+    only. A visitor sees “Outside teams: no login needed” and, when there are CalBlue teams
+    too, “CalBlue's own teams are for registered players. Sign in or create an account to
+    join one.”
+  - **Other clubs' teams with no place left**, while CalBlue still has room: offer their
+    queues ([Waiting for a team](#waiting-for-a-team)). Without a waitlist or with
+    `TEAM_WAITING_ENABLED` off there is no name field: “Outside teams full”.
   - **A name this phone remembers** is offered the same: no sign-up on a list of the club's own,
     another club's teams where there are any. A name that is on a list already stays, and can be
     taken off.
@@ -563,11 +556,11 @@ opened when every place of the session was taken.
 **A team that is full has its own waitlist** (`TEAM_WAITING_ENABLED` in `config.js`, on; the
 database's side is migration 0024, [its guide](../supabase/0024-team-waiting.md)):
 
-- **Another club's team that is full** is offered as a line: "Wait for Visitors", beside "Join
-  Reds" for the teams that still have a place. A place that opens in that team goes to the first
+- **Another club's team that is full** is offered as a line: "Confirm waitlist: Visitors", beside
+  "Confirm spot: Reds" for the teams that still have a place. A place that opens in that team goes to the first
   in its line, and to nobody who waits for another club's team.
 - **CalBlue's own teams share one line.** While either has a place, a member joins that one, and
-  no line is offered. With both full: "Wait for Black / White". A place that opens in either goes
+  no line is offered. With both full: "Confirm waitlist: Black / White". A place that opens in either goes
   to the first of that line. A member comes to play for the club; which of its teams is the
   organiser's to settle.
 - **A name without an account** is offered other clubs' teams and their lines only, as before.

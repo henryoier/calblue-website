@@ -3,24 +3,26 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="CalBlue match-day photos from the 2026 SWPL season, Kylin Cup, UPSL California Cup, NCCSF Tournament, and Beyond the Game league play." />
+    <meta name="description" content="Find CalBlue match photos by opponent, competition or date." />
     <meta name="theme-color" content="#071b3f" />
-    <meta property="og:title" content="2026 Match Galleries | CalBlue" />
-    <meta property="og:description" content="Nineteen match albums from CalBlue's 2026 tournament and league campaigns." />
+    <meta property="og:title" content="Match Galleries | CalBlue" />
+    <meta property="og:description" content="Browse the latest CalBlue match albums across league and cup play." />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://calbluefc.com/gallery.html" />
     <meta property="og:image" content="https://pub-b8191960f89b4ae5905ae36de27a508e.r2.dev/gallery/swpl-sf-glens/full/026.jpg" />
     <link rel="canonical" href="https://calbluefc.com/gallery.html" />
-    <title>2026 Match Galleries | CalBlue</title>
+    <title>Match Galleries | CalBlue</title>
     <link rel="icon" href="assets/favicon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="styles.css?v=20261211a" />
+    <link rel="stylesheet" href="styles.css?v=20261216c" />
     <link rel="stylesheet" href="i18n/lang.css?v=20261203b" />
-    <script src="i18n/zh.js?v=20261213a"></script>
+    <link rel="stylesheet" href="match-archive.css?v=20261216d" />
+    <script src="i18n/zh.js?v=20261216d"></script>
     <script src="i18n/lang.js?v=20261201a"></script>
     <script defer src="media-config.js?v=20260824k"></script>
-    <script defer src="gallery-albums.js?v=20261213a"></script>
+    <script defer src="gallery-albums.js?v=20261216d"></script>
+    <script defer src="match-archive.js?v=20261216d"></script>
     <script type="module" src="gallery-albums-start.js?v=20261211a"></script>
-    <script defer src="script.js?v=20261211a"></script>
+    <script defer src="script.js?v=20261216c"></script>
   </head>
   <body>
     <a class="skip-link" href="#main">Skip to content</a>
@@ -47,22 +49,30 @@
       </div>
     </header>
 
-    <main id="main">
-      <section class="subpage-hero photo-subpage-hero gallery-hero">
+    <main id="main" class="match-archive">
+      <section class="gallery-section section" aria-labelledby="gallery-title">
         <div class="shell">
-          <p class="eyebrow">2026 • Bay Area</p>
-          <h1>CalBlue Match<br />Galleries.</h1>
-          <p>Sixteen match days captured from the sideline, spanning SWPL, the Kylin Cup, UPSL California Cup, NCCSF Tournament, and Beyond the Game league play.</p>
-        </div>
-      </section>
-
-      <section class="gallery-section section">
-        <div class="shell">
-          <div class="gallery-heading">
-            <div><p class="section-tag">Match archive</p><h2>Nineteen complete<br />match albums.</h2></div>
-            <p>Explore all 1,951 photographs from SWPL, the Kylin Cup, UPSL, NCCSF, and Beyond the Game. Each album loads optimized images as you scroll, with original media linked from its source.</p>
+          <div class="archive-heading">
+            <h1 id="gallery-title">Match Galleries</h1>
+            <span class="archive-mark" translate="no">CALBLUE FC</span>
           </div>
-
+          <div class="archive-controls" data-archive-controls hidden>
+            <div class="archive-filters" role="group" aria-label="Gallery categories">
+              <button type="button" data-archive-filter="" aria-pressed="true">Newest</button>
+              <button type="button" data-archive-filter="swpl" aria-pressed="false" translate="no">SWPL</button>
+              <button type="button" data-archive-filter="nccsf" aria-pressed="false" translate="no">NCCSF</button>
+              <button type="button" data-archive-filter="kylin-cup" aria-pressed="false" translate="no">Kylin Cup</button>
+              <button type="button" data-archive-filter="other" aria-pressed="false">Other competitions</button>
+            </div>
+            <input type="search" aria-label="Search albums by opponent or date" placeholder="Opponent or date" autocomplete="off" maxlength="120" data-archive-search />
+          </div>
+          <p class="archive-count" role="status" data-archive-count hidden></p>
+          <div class="archive-empty" data-archive-empty hidden>
+            <p>No albums match. Try another opponent or date.</p>
+            <button type="button" data-archive-reset>Clear filters</button>
+          </div>
+          <details class="archive-directory">
+            <summary>Browse by competition</summary>
           <nav class="gallery-category-nav" aria-label="Gallery categories">
             <a href="#swpl-2026"><span>League</span><strong>2026 SWPL Pacific Premier League</strong></a>
             <a href="#nccsf-fall-2026"><span>League</span><strong>2026 NCCSF Fall League</strong></a>
@@ -71,7 +81,8 @@
             <a href="#nccsf-2026"><span>Tournament</span><strong>2026 NCCSF</strong></a>
             <a href="#btg-2026"><span>League</span><strong>2026 Beyond the Game</strong></a>
           </nav>
-
+          </details>
+          <div class="archive-groups" data-archive-groups>
           <section class="gallery-category" id="swpl-2026" aria-labelledby="swpl-2026-heading" data-gallery-competitions="2026 SWPL Pacific Premier League|Abronzino Cup*">
             <div class="gallery-category-heading">
               <div><p>League</p><h3 id="swpl-2026-heading">2026 SWPL Pacific Premier League</h3></div>
@@ -201,6 +212,8 @@
               </a>
             </div>
           </section>
+
+          </div>
 
           <div class="gallery-heading">
             <div><p class="section-tag">Selected moments</p><h2>The story<br />at a glance.</h2></div>

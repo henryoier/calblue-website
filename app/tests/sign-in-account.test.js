@@ -80,24 +80,32 @@ testAsync("[sign-in account] with passwords, new accounts and codes on, the page
       .filter((form) => form.offsetParent !== null && !form.closest("details:not([open])"));
     t.equal(onScreen().length, 1, "one form on the screen");
     t.assert(onScreen()[0].classList.contains("app-sign-in-password"));
-    t.equal(q("#app-sign-in-password-title").textContent, "Sign in with your password");
+    t.equal(main.querySelectorAll("h1, h2, .app-eyebrow").length, 1, "just one account heading");
+    t.equal(q(".app-sign-in-password").getAttribute("aria-labelledby"), q("h1").id);
+    t.equal(q(".app-sign-in-password-submit").textContent, "Sign in");
+    t.equal(q("[data-sign-in-guest]").closest('[role="tabpanel"]'), null, "both tabs share the guest route");
 
     tabs()[1].click();
     t.equal(shown(), "register");
     t.equal(tabs().map((tab) => tab.getAttribute("aria-selected")).join(" "), "false true");
-    t.equal(q("#app-sign-in-register-title").textContent, "Create a player account");
+    t.equal(q("h1").textContent, "Create a player account");
+    t.equal(q(".app-sign-in-register").getAttribute("aria-labelledby"), q("h1").id);
     t.equal(q(".app-sign-in-register-submit").textContent, "Create account");
     t.equal(q("#app-sign-in-register-password").getAttribute("autocomplete"), "new-password");
-    t.equal(q("#app-sign-in-register-help").textContent, "Use 8 characters or more.");
+    t.equal(q("#app-sign-in-register-help").textContent, "At least 8 characters");
+    t.equal(q("#app-sign-in-register-password").getAttribute("aria-describedby"), "app-sign-in-register-help");
+    t.equal(q(".app-sign-in-next").textContent, "Next: check your email to confirm your account.");
     t.equal(q("[data-sign-in-register-code]").hidden, true, "no code is asked for before an account is made");
     t.equal(onScreen().length, 1);
-    // Someone who needs no account is told so, with the way to the sessions.
     t.equal(q("[data-sign-in-guest]").textContent.replace(/\s+/g, " ").trim(),
-      "Playing for another team at pickup? You do not need an account: open the session and add your name. All sessions");
+      "Playing for an outside team at pickup? No account needed. Add your name on the session page. All sessions");
     t.equal(q("[data-sign-in-guest] a").getAttribute("href"), "#/sessions");
   });
   // The page can be opened on Register.
-  await withAccount({ firstTab: "register" }, async ({ shown }) => { t.equal(shown(), "register"); });
+  await withAccount({ firstTab: "register" }, async ({ shown, q }) => {
+    t.equal(shown(), "register");
+    t.equal(q("h1").textContent, "Create a player account");
+  });
   // Without new accounts, without the code or without passwords, the page is the one it was.
   for (const without of [{ createAccount: null }, { verifyCode: null }, { signInWithPassword: null }]) {
     await withAccount(without, async ({ main }) => {
@@ -108,8 +116,31 @@ testAsync("[sign-in account] with passwords, new accounts and codes on, the page
   }
 });
 
+testAsync("[sign-in account] guests can go straight back to a public session, never a private or malformed destination", async (t) => {
+  const here = "#/sessions/c0380000-0000-4000-8000-000000000001";
+  await withAccount({ firstTab: "register", returnTo: here }, async ({ q, tabs, calls }) => {
+    t.equal(q("[data-sign-in-back]").textContent, "Back to session");
+    t.equal(q("[data-sign-in-guest] a").textContent, "View session");
+    for (const tab of tabs()) {
+      tab.click();
+      for (const link of [q("[data-sign-in-back]"), q("[data-sign-in-guest] a")]) {
+        t.equal(link.getAttribute("href"), here);
+        t.assert(link.offsetParent !== null, "the link is visible on either tab");
+      }
+    }
+    t.equal(calls.length, 0);
+  });
+  for (const returnTo of [null, "#/identity", "#/sessions", "#/sessions/run", `${here}/check-in`, `${here}?tab=one`,
+    "#/sessions/../sign-out", "#/sessions/%2f%2fexample.com", "https://example.com", "#//example.com", "javascript:alert(1)"]) {
+    await withAccount({ returnTo }, async ({ q }) => {
+      t.equal(q("[data-sign-in-back]"), null);
+      t.equal(q("[data-sign-in-guest] a").getAttribute("href"), "#/sessions");
+    });
+  }
+});
+
 testAsync("[sign-in account] the arrow keys move between the two tabs", async (t) => {
-  await withAccount({}, async ({ tabs, shown }) => {
+  await withAccount({}, async ({ tabs, shown, q }) => {
     const press = (tab, key) => {
       const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
       tab.dispatchEvent(event);
@@ -119,9 +150,11 @@ testAsync("[sign-in account] the arrow keys move between the two tabs", async (t
     signIn.focus();
     t.equal(press(signIn, "ArrowRight"), true, "the page does not scroll sideways instead");
     t.equal(shown(), "register");
+    t.equal(q("h1").textContent, "Create a player account");
     t.equal(document.activeElement, register, "the keyboard follows the tab");
     press(register, "ArrowRight");
     t.equal(shown(), "signin", "after the last tab comes the first");
+    t.equal(q("h1").textContent, "Sign in");
     press(signIn, "End");
     t.equal(shown(), "register");
     press(register, "Home");
@@ -131,14 +164,53 @@ testAsync("[sign-in account] the arrow keys move between the two tabs", async (t
   });
 });
 
+testAsync("[sign-in account] Show and Hide act only on the current password, without submitting or copying it", async (t) => {
+  await withAccount({}, async ({ tabs, main, signIn, register, calls }) => {
+    const [loginTab, registerTab] = tabs();
+    for (const [tab, otherTab, field, autocomplete] of [[loginTab, registerTab, signIn, "current-password"],
+      [registerTab, loginTab, register, "new-password"]]) {
+      tab.click();
+      const toggle = field.form.querySelector(".app-sign-in-toggle");
+      const password = field.password;
+      t.equal(toggle.type, "button");
+      t.equal(toggle.getAttribute("aria-controls"), password.id);
+      t.equal(toggle.getAttribute("aria-label"), "Show password");
+      t.equal(password.type, "password");
+      password.value = "invented for the toggle";
+      toggle.focus();
+      toggle.click();
+      t.equal(document.activeElement, toggle);
+      t.equal(toggle.textContent, "Hide");
+      t.equal(toggle.getAttribute("aria-label"), "Hide password");
+      t.equal(password.type, "text");
+      t.equal(password.autocomplete, autocomplete);
+      t.assert(!main.textContent.includes(password.value) && !password.hasAttribute("value"));
+      toggle.click();
+      t.equal(toggle.textContent, "Show");
+      t.equal(password.type, "password");
+      toggle.click();
+      otherTab.click();
+      t.equal(password.type, "password", "leaving the tab masks its field");
+      t.equal(toggle.getAttribute("aria-label"), "Show password");
+      t.assert(password.value === "invented for the toggle", "the draft stays in the same field");
+    }
+    t.equal(calls.length, 0);
+  });
+});
+
 testAsync("[sign-in account] signing in sends the trimmed email and the password as typed, and clears the password", async (t) => {
   await withAccount({}, async ({ signIn, calls }) => {
     signIn.email.value = "  member@example.com ";
     signIn.password.value = " two words! ";
+    const toggle = signIn.form.querySelector(".app-sign-in-toggle");
+    toggle.click();
     submit(signIn.form);
+    t.equal(signIn.password.type, "password");
+    t.equal(toggle.disabled, true);
     t.equal(signIn.status.textContent, "Signing in...");
     t.equal(signIn.form.getAttribute("aria-busy"), "true");
     await settle();
+    t.equal(toggle.disabled, false);
     t.equal(JSON.stringify(calls), JSON.stringify([["signIn", "member@example.com", " two words! "]]));
     t.equal(signIn.status.textContent, "Signed in.");
     t.equal(signIn.password.value, "");
@@ -273,7 +345,9 @@ testAsync("[sign-in account] registering: the account is made, then the email's 
     const { confirm, calls, shown } = view;
     view.register.email.value = "  new@example.com ";
     view.register.password.value = "long enough";
+    view.q(".app-sign-in-register .app-sign-in-toggle").click();
     submit(view.register.form);
+    t.equal(view.register.password.type, "password");
     t.equal(view.register.status.textContent, "Creating your account...");
     await settle();
     t.equal(JSON.stringify(calls), JSON.stringify([["create", "new@example.com", "long enough"]]));
@@ -386,8 +460,19 @@ testAsync("[sign-in account] the notices above the tabs: signed out, and a link 
 });
 
 testAsync("[sign-in account] a 360px page fits its container with touch-sized controls", async (t) => {
-  await withAccount({}, async ({ main, q, tabs, byCode, signIn, register: form }) => {
+  await withAccount({ returnTo: "#/sessions/c0380000-0000-4000-8000-000000000001" }, async ({ main, q, tabs, byCode, signIn, register: form }) => {
     main.style.width = "360px";
+    function checkForm({ form, email }) {
+      const width = email.getBoundingClientRect().width;
+      const submit = form.querySelector('button[type="submit"]').getBoundingClientRect();
+      const toggle = form.querySelector(".app-sign-in-toggle").getBoundingClientRect();
+      t.assert(width > 0 && Math.abs(submit.width - width) <= 1, "the primary action fills the row");
+      t.assert(toggle.width >= 44 && toggle.height >= 44, "the password toggle is a full touch target");
+    }
+    checkForm(signIn);
+    for (const link of [q("[data-sign-in-back]"), q("[data-sign-in-guest] a")]) {
+      t.assert(link.getBoundingClientRect().height >= 44, "the session link is a full touch target");
+    }
     t.assert(main.scrollWidth <= 360, `the page overflowed: ${main.scrollWidth}px`);
     const list = q('[role="tablist"]').getBoundingClientRect();
     const first = tabs()[0].getBoundingClientRect();
@@ -409,6 +494,7 @@ testAsync("[sign-in account] a 360px page fits its container with touch-sized co
       t.assert(parseFloat(getComputedStyle(control).minHeight) >= 44, control.id || control.className);
     }
     tabs()[1].click();
+    checkForm(form);
     t.assert(main.scrollWidth <= 360, `Register: the page overflowed: ${main.scrollWidth}px`);
     for (const control of [form.email, form.password, q(".app-sign-in-register-submit")]) {
       t.assert(parseFloat(getComputedStyle(control).minHeight) >= 44, control.id || control.className);

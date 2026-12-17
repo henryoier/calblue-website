@@ -173,9 +173,11 @@ class RepositoryTest(unittest.TestCase):
         chinese = re.compile(r"[\u3400-\u9fff]")
         for english, expected in samples["text"] + samples["attributes"]:
             self.assertRegex(expected, chinese, english)
-        # A sample that must stay as written has no entry of its own.
+        # An unscoped sample may only have a scoped translation, never a default.
         for english in samples["unchanged"]:
-            self.assertNotIn(english, dictionary.text, english)
+            entry = dictionary.text.get(english, {})
+            self.assertIsInstance(entry, dict, english)
+            self.assertNotIn("", entry, english)
 
     def test_a_name_by_its_shape_is_covered_alone_and_inside_a_list(self):
         self.assertEqual(missing("<h3>CalBlue vs Legends SC</h3><p>CalBlue vs Hunters • 69 photos</p>",

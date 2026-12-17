@@ -23,9 +23,9 @@ const PROBLEMS = {
  * keep a session of the list under; `lock` switches the buttons that open the form off while
  * something else is open; `refresh` reads the list again and says `note` under it.
  */
-export function presetsBlock(root, { presets, onStart, onEdit = null, isCurrent = () => true, now = () => Date.now() } = {}) {
+export function presetsBlock(root, { presets, onStart, onEdit = null, schedule = null, isCurrent = () => true, now = () => Date.now() } = {}) {
   const available = ["list", "saveFrom", "remove"].every((name) => typeof presets?.[name] === "function");
-  if (!available) { mount(root, html``); return { saveFrom() {}, lock() {}, refresh() {}, dispose() {} }; }
+  if (!available) { mount(root, schedule); return { saveFrom() {}, lock() {}, refresh() {}, dispose() {} }; }
   const canEdit = typeof presets.update === "function" && typeof onEdit === "function";
   let state = "loading";   // loading | failed | denied | ready
   let list = [];
@@ -68,13 +68,18 @@ export function presetsBlock(root, { presets, onStart, onEdit = null, isCurrent 
   }
 
   function draw() {
-    // The block is one line until it is opened: its name and how many presets there are. It opens by
-    // itself when it has something to ask or to say. (The owner's request of 2026-12-08: the card
-    // stood, half a screen tall, between "Create a session" and the sessions.)
+    // Only a successful, nonempty read offers quick drafts. The schedule stays reachable
+    // even with no presets; the full management list still opens for questions and errors.
+    const quick = state === "ready" && list.length > 0;
     const shown = unfolded || Boolean(saving) || Boolean(asking) || Boolean(message) || state === "failed";
-    mount(root, html`<section class="app-state app-presets" aria-labelledby="presets-title" aria-busy="${busy || state === "loading" ? "true" : "false"}">
+    mount(root, html`<section class="app-presets" aria-labelledby="presets-title" aria-busy="${String(busy || state === "loading")}">
+      ${quick ? html`<h2 id="quick-title">Quick draft</h2>
+        <div class="app-presets-quick" data-presets-quick role="group" aria-labelledby="quick-title">
+          ${list.map((preset) => html`<button type="button" data-presets="quick" data-preset-id="${preset.id}" translate="no">${preset.name}</button>`)}
+          ${schedule}
+        </div>` : schedule}
       <details class="app-presets-fold" data-presets-fold${shown ? raw(" open") : null}>
-      <summary><h2 id="presets-title">Presets</h2>${state === "ready" ? html` <span class="app-muted" data-presets-count>${list.length}</span>` : null}</summary>
+      <summary><span id="presets-title">Manage presets</span>${state === "ready" ? html` <span class="app-muted" data-presets-count>${list.length}</span>` : null}</summary>
       <p class="app-muted">A preset keeps what you type again every week: the type, the place, the clock times, the limit, the kit, the notes and the teams. Start a draft from one, and only the date is left to check.</p>
       ${state === "loading" ? html`<p role="status">Loading the presets…</p>`
         : state === "denied" ? html`<p data-presets-none>Only admins can use presets.</p>`
@@ -98,7 +103,7 @@ export function presetsBlock(root, { presets, onStart, onEdit = null, isCurrent 
 
   function controls() {
     for (const button of root.querySelectorAll("button")) {
-      button.disabled = busy || (locked && ["start", "edit"].includes(button.dataset.presets));
+      button.disabled = busy || (locked && ["quick", "start", "edit"].includes(button.dataset.presets));
     }
     const input = root.querySelector("#preset-name");
     if (input) input.readOnly = busy;
@@ -209,7 +214,7 @@ export function presetsBlock(root, { presets, onStart, onEdit = null, isCurrent 
     if (!button || button.disabled || !root.contains(button) || !current()) return;
     const action = button.dataset.presets;
     if (action === "reload") void load();
-    else if (action === "start") start(button.dataset.presetId);
+    else if (action === "start" || action === "quick") start(button.dataset.presetId);
     else if (action === "edit") edit(button.dataset.presetId);
     else if (action === "ask") { asking = button.dataset.presetId; message = ""; problem = false; draw(); root.querySelector('[data-presets="keep"]')?.focus(); }
     else if (action === "keep") { asking = null; draw(); }

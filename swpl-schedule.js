@@ -2,9 +2,11 @@
   const schedule = document.querySelector('[data-swpl-schedule]');
   if (!schedule) return;
 
-  const sourceUrl = schedule.dataset.swplSource;
   const nccsfSourceUrl = schedule.dataset.nccsfSource;
   const status = schedule.querySelector('[data-swpl-status-text]');
+  const strip = document.querySelector('[data-match-strip]');
+  const heading = schedule.querySelector('[data-match-heading]');
+  const divider = schedule.querySelector('[data-match-divider]');
   const card = schedule.querySelector('[data-next-match]');
   const dateElement = schedule.querySelector('[data-match-date]');
   const venueElement = schedule.querySelector('[data-match-venue]');
@@ -91,10 +93,9 @@
     matchdayPoster.hidden = false;
   };
 
+  // The feed's date is already a Pacific calendar date, just as in the HTML builder.
   const formatDate = (fixture, options) => {
-    const instant = fixture.startsAt
-      ? new Date(fixture.startsAt)
-      : new Date(`${fixture.date}T12:00:00-08:00`);
+    const instant = new Date(`${fixture.date}T12:00:00-08:00`);
     return new Intl.DateTimeFormat('en-US', {
       timeZone: 'America/Los_Angeles',
       ...options,
@@ -179,19 +180,12 @@
     return `${side} vs ${opponent}`;
   };
 
-  const competitionDestination = (fixture) => {
-    const competition = fixture.competition.toLowerCase();
-    if (competition.includes('nccsf')) {
-      return { href: 'competition-nccsf.html', label: 'NCCSF' };
-    }
-    if (competition.includes('swpl') || fixture.sourceUrl?.includes('swplsoccer.com')) {
-      return { href: 'competition-swpl.html', label: 'SWPL' };
-    }
-    return { href: safeHttpsUrl(fixture.sourceUrl) || sourceUrl, label: 'competition' };
-  };
+  const competitionDestination = (fixture) => /nccsf/i.test(fixture.competition)
+    ? { href: 'competition-nccsf.html', label: 'NCCSF' }
+    : { href: 'competition-swpl.html', label: 'SWPL' };
 
   const fixtureKind = (fixture) => {
-    const competition = fixture.competition.toLowerCase();
+    const competition = String(fixture.competition || '').toLowerCase();
     if (competition.includes('abronzino')) return 'cup';
     if (competition.includes('nccsf')) return 'nccsf';
     return 'swpl';
@@ -240,16 +234,56 @@
     renderUpcoming(upcomingSchedule);
   });
 
-  const renderNextMatch = (fixture) => {
+  const scoreline = ({ score }) => `${score.home} – ${score.away}`;
+
+  // Both views use the very same match, in league (home/away) order. The
+  // strip's own hooks never shadow the card selectors or the poster's IDs.
+  const renderStrip = (match) => {
+    if (!strip) return;
+    const result = match?.status === 'completed';
+    const destination = match && competitionDestination(match);
+    const field = (name) => strip.querySelector(`[data-strip-${name}]`);
+    strip.dataset.matchStrip = result ? 'result' : match ? 'next' : 'pending';
+    strip.href = destination?.href || 'competitions.html';
+    field('label').textContent = result ? 'Latest result' : match ? 'Next match' : 'Schedule pending';
+    strip.querySelector('.match-strip-action').textContent = result ? 'View results' : 'View schedule';
+    strip.querySelector('.strip-teams').hidden = !match;
+    strip.querySelector('.strip-meta').hidden = !match;
+    field('league').hidden = !match;
+    // The two populated states share the same date, venue and team fields.
+    if (!match) {
+      field('date').removeAttribute('datetime');
+      for (const key of ['league', 'home', 'away', 'score', 'digits', 'month', 'day', 'time', 'venue']) {
+        field(key).textContent = '';
+      }
+      return;
+    }
+    field('league').textContent = destination.label;
+    field('home').textContent = match.home.name;
+    field('away').textContent = match.away.name;
+    field('score').textContent = result ? scoreline(match) : 'vs';
+    field('date').dateTime = match.startsAt || match.date;
+    field('digits').textContent = match.date.slice(5).replace('-', '.');
+    field('month').textContent = formatDate(match, { month: 'short', day: 'numeric' });
+    field('day').textContent = formatDate(match, { weekday: 'long' });
+    const time = match.timeLabel || 'TBA';
+    field('time').textContent = result ? 'Full time' : /tba/i.test(time) ? 'Time TBA' : time;
+    field('venue').textContent = match.venue.name;
+  };
+
+  const renderMatch = (fixture) => {
+    const result = fixture.status === 'completed';
     const days = dayDifference(fixture.date);
-    const countdown = days === 0 ? 'Match day' : days === 1 ? 'Tomorrow' : `In ${days} days`;
+    const countdown = result ? 'Full time' : days === 0 ? 'Match day' : days === 1 ? 'Tomorrow' : `In ${days} days`;
+    heading.textContent = result ? 'Latest result' : 'Next up.';
+    divider.textContent = result ? scoreline(fixture) : 'VS';
     const kind = fixtureKind(fixture);
 
     card.classList.remove('match-card-empty');
     card.classList.remove('is-swpl', 'is-nccsf', 'is-cup');
     card.classList.add(`is-${kind}`);
     countdownElement.textContent = countdown;
-    countdownElement.classList.toggle('is-match-day', days === 0);
+    countdownElement.classList.toggle('is-match-day', !result && days === 0);
     dateElement.dateTime = fixture.startsAt || fixture.date;
     dateElement.textContent = formatDate(fixture, {
       weekday: 'long',
@@ -257,8 +291,8 @@
       day: 'numeric',
     });
     venueElement.textContent = fixture.venue.name;
-    competitionElement.textContent = fixture.competition;
-    timeElement.textContent = fixture.timeLabel;
+    competitionElement.textContent = fixture.competition || 'CalBlue fixture';
+    timeElement.textContent = fixture.timeLabel || 'TBA';
     const destination = competitionDestination(fixture);
     detailsLink.href = destination.href;
     detailsLink.textContent = `View ${destination.label} schedule →`;
@@ -267,15 +301,21 @@
   };
 
   const renderEmpty = () => {
+    card.classList.remove('is-swpl', 'is-nccsf', 'is-cup');
     card.classList.add('match-card-empty');
+    heading.textContent = 'Schedule pending';
+    divider.textContent = 'VS';
+    setTeam(schedule.querySelector('[data-team-home]'), { name: 'CalBlue FC' });
+    setTeam(schedule.querySelector('[data-team-away]'), { name: 'Opponent TBA' });
+    countdownElement.classList.remove('is-match-day');
     countdownElement.textContent = 'Awaiting fixtures';
     dateElement.removeAttribute('datetime');
     dateElement.textContent = 'Schedule pending';
     venueElement.textContent = 'No upcoming CalBlue fixture is published yet';
     competitionElement.textContent = 'CalBlue fixtures';
     timeElement.textContent = 'TBA';
-    detailsLink.href = sourceUrl;
-    detailsLink.textContent = 'Check official schedule ↗';
+    detailsLink.href = 'competitions.html';
+    detailsLink.textContent = 'View schedule →';
     fixturePanel.hidden = true;
   };
 
@@ -288,7 +328,10 @@
       if (!response.ok) throw new Error(`${feed.name} schedule request failed (${response.status})`);
       return response.json();
     })
-    .then((data) => ({ ...feed, data }));
+    .then((data) => {
+      if (!Array.isArray(data?.fixtures)) throw new Error(`Invalid ${feed.name} schedule`);
+      return { ...feed, data };
+    });
 
   const loadPosters = () => fetch('data/matchday-posters.json', { cache: 'no-cache' })
     .then((response) => (response.ok ? response.json() : null));
@@ -301,23 +344,26 @@
       .filter((result) => result.status === 'fulfilled')
       .map((result) => result.value);
     const failed = feeds.filter((feed) => !loaded.some((item) => item.name === feed.name));
-    const fixtures = loaded.flatMap(({ data }) => (
-      Array.isArray(data.fixtures)
-        ? data.fixtures.filter((fixture) => (
-          /^\d{4}-\d{2}-\d{2}$/.test(fixture.date)
-          && !['completed', 'cancelled'].includes(fixture.status)
-          && fixture.home?.name
-          && fixture.away?.name
-          && fixture.venue?.name
-          && dayDifference(fixture.date) >= 0
-        ))
-        : []
-    ));
-    fixtures.sort((left, right) => (
-      (left.startsAt || `${left.date}T23:59:59`).localeCompare(
-        right.startsAt || `${right.date}T23:59:59`,
-      )
-    ));
+    const matches = (resultsOnly) => {
+      const rows = loaded.flatMap(({ data }) => {
+        const entries = resultsOnly ? data.results : data.fixtures;
+        return Array.isArray(entries) ? entries : [];
+      });
+      const order = (match) => match.startsAt || `${match.date}T23:59:59`;
+      return rows.filter((match) => {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(match?.date)) return false;
+        const day = Date.parse(`${match.date}T00:00:00Z`);
+        if (!Number.isFinite(day) || new Date(day).toISOString().slice(0, 10) !== match.date) return false;
+        if (!['home', 'away', 'venue'].every((key) => typeof match[key]?.name === 'string' && match[key].name.trim())) return false;
+        if (!isCalBlue(match.home.name) && !isCalBlue(match.away.name)) return false;
+        if (resultsOnly) {
+          return match.status === 'completed' && dayDifference(match.date) <= 0
+            && ['home', 'away'].every((side) => Number.isInteger(match.score?.[side]) && match.score[side] >= 0);
+        }
+        return !['completed', 'cancelled', 'played'].includes(match.status) && dayDifference(match.date) >= 0;
+      }).sort((a, b) => resultsOnly ? order(b).localeCompare(order(a)) : order(a).localeCompare(order(b)));
+    };
+    const fixtures = matches(false);
 
     const previewFixtures = loaded.reduce((total, { data }) => (
       total + Number(data.diagnostics?.editorialOverrides || 0)
@@ -334,7 +380,12 @@
       status.textContent = 'Official schedules temporarily unavailable';
     }
 
-    if (fixtures.length) renderNextMatch(fixtures[0]);
+    // A network outage is not an empty schedule. Keep the generated views
+    // together if neither feed could be refreshed.
+    if (!loaded.length) return;
+    const featured = fixtures[0] || matches(true)[0];
+    renderStrip(featured);
+    if (featured) renderMatch(featured);
     else renderEmpty();
     renderUpcoming(fixtures);
 
