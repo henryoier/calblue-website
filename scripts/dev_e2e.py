@@ -118,6 +118,9 @@ FEATURES = {
     "slim_top": _has("app/js/layout.js", "app-header-tools"),                    # one top row, the list is the first page, the account is at the foot
     "site_link": _has("app/js/layout.js", 'class="app-site-link"'),              # that row has a link to the public site's home page: the crest and "Main site"
     "sessions_first": _has("app/views/sessions.js", "data-session-another"),     # the list has no introduction; a session's page starts with its button and its list
+    "desk_groups": _has("app/views/pickup.js", "data-pickup-group="),              # one mounted status group per page
+    "desk_quick": _has("app/views/presets.js", 'data-presets="quick"'),           # dated drafts outside the preset manager
+    "desk_roster": _has("app/views/session-run.js", "data-checkin-queue"),        # queue, current roster and walk-ins are separate
     "manage_rows": _has("app/views/pickup.js", "data-pickup-more"),              # Manage sessions: cards by date, one first button each, the rest under More
     "manage_one": _has("app/views/pickup.js", "data-manage-links"),              # Manage opens on the sessions; Attendance, Fees and Admins are links there
     "attendance_due": _has("app/views/session-admin.js", "data-report-amount"),  # Attendance works out what each player owes
@@ -1864,6 +1867,12 @@ def press_nav(c, b, href):
                 b.js("location.hash = '#/manage'")
             b.wait("return Boolean(document.querySelector('.app-pickup-sessions'))", 20, "Manage sessions")
             if href in linked:
+                if FEATURES["desk_groups"]:
+                    # These links now follow the cards. Wait for their final position before tapping.
+                    desk_ready(b)
+                    b.wait("return document.querySelector('[data-manage-links]')?.getBoundingClientRect().top"
+                           " >= document.querySelector('.app-pickup-listing').getBoundingClientRect().bottom - 1",
+                           10, "the admin links below the session list")
                 b.click(f'[data-manage-links] a[href="{href}"]')
         else:
             c.report.note(f"{href} is linked from nowhere in this version; it was opened by its address")
@@ -2137,6 +2146,18 @@ return null;
 """
 
 
+def open_roster_fold(b, selector):
+    """No synthetic open attribute: the summary and the controls must work on the phone."""
+    if not FEATURES["desk_roster"]:
+        return
+    b.wait("return document.querySelector('[data-checkin-body]')?.getAttribute('aria-busy') === 'false'"
+           " && document.querySelector(arguments[0])?.querySelector('summary')?.getClientRects().length", 20,
+           f"the roster's {selector} summary", args=(selector,))
+    if not b.exists(selector + "[open]"):
+        b.click(selector + " > summary")
+    b.wait("return document.querySelector(arguments[0])?.open === true", 5, f"{selector} to open", args=(selector,))
+
+
 def open_player(b, player):
     """On a roster where a player is one line, tap the line: what can be done with the player opens under it."""
     summary = b.js("const d = document.querySelector(`[data-checkin-row=\"${arguments[0]}\"] details[data-checkin-manage]`);"
@@ -2165,13 +2186,80 @@ def scroll_settled(b, timeout=4):
     return last
 
 
-def row_button(b, title, action, key=None, timeout=15, label=""):
-    """A row's button on Manage sessions, ready to be pressed: what is not the first thing to do with
-    a session is under "More", and past sessions are folded away, so those are opened first, as a
-    person opens them."""
-    button = b.wait(ROW_BUTTON_JS, timeout, label or f"“{title}” with its {action} button", args=(title, action, key))
+def desk_ready(b):
+    """The list and the presets load separately; neither a loading stub nor an error is an empty list."""
+    b.wait("return document.querySelector('[data-pickup-list]')?.getAttribute('aria-busy') === 'false'"
+           " && !document.querySelector('.app-presets[aria-busy=true]')"
+           " && document.querySelector('[data-pickup-action=new]:enabled') !== null", 30, "Manage sessions ready for a tap")
+
+
+def desk_groups(b, wanted=None):
+    """Visit the nonempty groups through the UI, starting at page one. A tap replaces the cards.
+    Yield with the requested cards mounted, so a caller can stop here and press one of them."""
+    transitions = set()
+
+    def page(direction):
+        selector = f'[data-pickup-action="{direction}"]'
+        if not b.exists(selector + ':enabled'):
+            return False
+        before = b.text('[data-pickup-page]')
+        if (direction, before) in transitions:
+            raise AssertionError(f"Manage sessions cycled at {before} going {direction}")
+        transitions.add((direction, before))
+        b.click(selector)
+        b.wait("return document.querySelector('[data-pickup-list]')?.getAttribute('aria-busy') === 'false'"
+               " && document.querySelector('[data-pickup-page]').innerText.trim() !== arguments[0]", 25,
+               f"the {direction} management page", args=(before,))
+        desk_ready(b)
+        return True
+
+    desk_ready(b)
+    while page('previous'):
+        pass
+    while True:
+        groups = b.js("return [...document.querySelectorAll('[data-pickup-group]')].map(e => [e.dataset.pickupGroup,"
+                      " Number(e.lastElementChild.textContent), e.disabled])")
+        if [key for key, _, _ in groups] != ['upcoming', 'drafts', 'past']:
+            raise AssertionError(f"missing or unexpected session status filters: {groups}")
+        for key, size, disabled in groups:
+            if disabled != (size == 0):
+                raise AssertionError(f"{key}: {size} sessions, disabled={disabled}")
+            if not size or (wanted and wanted != key):
+                continue
+            selector = f'[data-pickup-group="{key}"]'
+            if not b.exists(selector + '[aria-pressed="true"]'):
+                b.click(selector)
+            b.wait("return document.querySelector(arguments[0])?.getAttribute('aria-pressed') === 'true'"
+                   " && document.querySelectorAll('[data-pickup-row]').length === arguments[1]", 10,
+                   f"{size} cards under {key}", args=(selector, size))
+            yield key
+        if not page('next'):
+            break
+
+
+def desk_find(b, group, script, label, *args):
+    for _ in desk_groups(b, group):
+        found = b.js(script, *args)
+        if found:
+            return found
+    raise AssertionError(f"{label} not found under {group} on any page")
+
+
+def row_button(b, title, action, key=None, timeout=15, label="", group=None):
+    """Find the card by status and id/title, then actually tap the folds containing its button."""
+    label = label or f"“{title}” with its {action} button"
+    if FEATURES["desk_groups"]:
+        group = group or {"publish": "drafts", "delete": "past", "copy": "past"}.get(action, "upcoming")
+        button = desk_find(b, group, ROW_BUTTON_JS, label, title, action, key)
+        under_more = b.js("return !!arguments[0].closest('[data-pickup-more]')", button)
+        if under_more != (action != "publish"):
+            raise AssertionError(f"{label}: unexpected position, under More={under_more}")
+    else:
+        button = b.wait(ROW_BUTTON_JS, timeout, label, args=(title, action, key))
     for summary in b.js(FOLDED_JS, button):
         b.click(summary)
+    if FEATURES["desk_groups"]:
+        b.wait("return arguments[0].getClientRects().length && !arguments[0].disabled", timeout, label, args=(button,))
     return button
 
 
@@ -2533,9 +2621,10 @@ def organiser(c):
             b.click("[data-drafts-review]")
         else:
             nav(c, b, "#/manage/pickup")
-        title = b.wait("const row = [...document.querySelectorAll('.app-pickup-row')].find((x) => x.querySelector('[data-pickup-type]')?.textContent.trim() === 'Game'"
-                       " && x.querySelector('[data-pickup-action=\"publish\"]')); return row ? row.querySelector('h3').textContent.trim() : '';",
-                       20, "a game draft on Manage sessions")
+        game_draft = ("const row = [...document.querySelectorAll('.app-pickup-row')].find((x) => x.querySelector('[data-pickup-type]')?.textContent.trim() === 'Game'"
+                      " && x.querySelector('[data-pickup-action=\"publish\"]')); return row ? row.querySelector('h3').textContent.trim() : '';")
+        title = (desk_find(b, "drafts", game_draft, "a game draft from the schedule") if FEATURES["desk_groups"]
+                 else b.wait(game_draft, 20, "a game draft on Manage sessions"))
         c.ids["game"] = title
         publish(c, b, title)
         r.note("published: " + title)
@@ -3063,13 +3152,28 @@ def run_session(c):
         white = b.js("return [...document.querySelector(`[data-checkin-team=\"${arguments[0]}\"]`).options].find((o) => o.textContent.trim().startsWith('White'))?.value", mason)
         open_player(b, mason)
         if b.exists("details[data-checkin-manage][open]"):
-            b.js("document.querySelector('#checkin-list-title').scrollIntoView({ block: 'start' })")
+            if FEATURES["desk_roster"]:
+                b.js("document.querySelector(arguments[0]).scrollIntoView({block:'center', behavior:'instant'})", f'[data-checkin-row="{mason}"]')
+            else:
+                b.js("document.querySelector('#checkin-list-title').scrollIntoView({ block: 'start' })")
             b.shot(c.report.out / "roster-open.png")              # a player's line, opened
-        act(c, b, lambda: b.select(f'[data-checkin-team="{mason}"]', white), "Mason Member is in White")
+        if FEATURES["desk_roster"]:
+            b.select(f'[data-checkin-team="{mason}"]', white)
+            button = f'[data-checkin-move="{mason}"]'
+            preview = b.text(f'[data-checkin-row="{mason}"] [data-checkin-impact]')
+            r.check(preview == "White limit: 2 → 3 · Session limit: 4 → 5", f"wrong move preview: {preview}")
+            r.check(b.text(button) == "Confirm move" and b.text(f'[data-checkin-row="{mason}"] [data-checkin-team-name]') == "Black",
+                    "choosing White should leave Mason in Black until confirmation")
+            b.shot(r.out / "roster-move-preview.png")
+            act(c, b, lambda: b.click(button), "Mason Member is in White")
+            r.check(b.text(f'[data-checkin-row="{mason}"] [data-checkin-team-name]') == "White", "Mason did not move after confirmation")
+        else:
+            act(c, b, lambda: b.select(f'[data-checkin-team="{mason}"]', white), "Mason Member is in White")
     r.step("Move Mason from Black to White, although White is full", b, move)
 
     if FEATURES["typed_search"]:
         def typed_walk_in():
+            open_roster_fold(b, "[data-walkin-fold]")
             b.type("#walkin-q", "mas")
             found = b.wait("const l = document.querySelector('[data-walkin-found] [data-walkin-results]'); return l ? l.innerText.replace(/\\s+/g, ' ').trim() : ''", 20,
                            "the players found, with no button pressed")
@@ -3085,7 +3189,14 @@ def run_session(c):
         r.step("The roster: with one letter left the results go, and nothing is complained about", b, one_letter, full=True)
 
     def walk_in():
+        open_roster_fold(b, "[data-walkin-fold]")
+        if FEATURES["desk_roster"]:
+            b.select("#walkin-team", b.js("return [...document.querySelector('#walkin-team').options].find(o => o.textContent.trim().startsWith('White'))?.value"))
+            r.check(b.text("#guest-impact") == "White limit: 3 → 4 · Session limit: 5 → 6",
+                    "adding to full White should preview both increases even though Black has space")
         b.select("#walkin-team", b.js("return [...document.querySelector('#walkin-team').options].find((o) => o.textContent.trim().startsWith('Black'))?.value"))
+        if FEATURES["desk_roster"]:
+            r.check(b.text("#guest-impact") == "", "switching to Black did not clear the warning")
         r.check(not b.exists("#walkin-present"), "the roster still offers to mark a person present: the club does not take roll")
         b.type("#walkin-guest", "Walker Zed")
         act(c, b, lambda: b.click('[data-walkin-guest] button[type="submit"]'), "Walker Zed is added")
@@ -3103,9 +3214,15 @@ def run_session(c):
         b.click('[data-checkin-action="reload"]')
         key = b.wait("const button = [...document.querySelectorAll('[data-checkin-seat]')].find((x) => x.textContent.includes('Guest Echo')); return button ? button.dataset.checkinSeat : '';",
                      20, "Guest Echo under Waiting on the roster")
+        open_roster_fold(b, "[data-checkin-queue]")
         black = b.js("return [...document.querySelector(`[data-waiting-team=\"${arguments[0]}\"]`).options].find((o) => o.textContent.trim().startsWith('Black'))?.value", key)
         b.select(f'[data-waiting-team="{key}"]', black)
+        if FEATURES["desk_roster"]:
+            preview = b.text(f'#seat-{key}')
+            r.check(preview == "Black limit: 2 → 3 · Session limit: 5 → 6", f"wrong seat preview for Guest Echo: {preview}")
         act(c, b, lambda: b.click(f'[data-checkin-seat="{key}"]'), "Guest Echo has a place")
+        if FEATURES["desk_roster"]:
+            r.check(not b.exists("[data-checkin-queue]"), "the queue remained when its last player got a place")
     r.step("Give the waiting player a place in Black, although Black is full", b, seat)
 
     def remove():
@@ -3548,9 +3665,19 @@ def weekly(c):
         b.click('[data-pickup-transition] button[type="submit"]')
         pickup_wait(c, b, "Game cancelled")
         # What can be done with a cancelled session: its card, with "More" opened.
-        more = b.js("const row = document.querySelector(`[data-pickup-row=\"${arguments[0]}\"]`); const d = row ? row.querySelector('[data-pickup-more]') : null;"
-                    " if (!d) return null; for (let x = d; x; x = x.parentElement ? x.parentElement.closest('details') : null) x.open = true;"
-                    " row.scrollIntoView({ block: 'center', behavior: 'instant' }); return [...d.querySelectorAll('button')].map((x) => x.textContent.trim())", c.ids["Tuesday training"])
+        if FEATURES["desk_groups"]:
+            # The transition should return to the changed card, not merely hide it in another filter.
+            desk_ready(b)
+            r.check(b.exists('[data-pickup-group="past"][aria-pressed="true"]'), "cancellation did not select Past & cancelled")
+            card = f'[data-pickup-row="{c.ids["Tuesday training"]}"]'
+            b.click(card + " [data-pickup-more] > summary")
+            more = b.wait("const d = document.querySelector(arguments[0] + ' [data-pickup-more][open]');"
+                          " return d && [...d.querySelectorAll('button')].map(x => x.textContent.trim())", 5,
+                          "More on the cancelled training", args=(card,))
+        else:
+            more = b.js("const row = document.querySelector(`[data-pickup-row=\"${arguments[0]}\"]`); const d = row ? row.querySelector('[data-pickup-more]') : null;"
+                        " if (!d) return null; for (let x = d; x; x = x.parentElement ? x.parentElement.closest('details') : null) x.open = true;"
+                        " row.scrollIntoView({ block: 'center', behavior: 'instant' }); return [...d.querySelectorAll('button')].map((x) => x.textContent.trim())", c.ids["Tuesday training"])
         scroll_settled(b)
         r.note("under More on the cancelled session's card: " + (" / ".join(more) if more else "the card has no More"))
         if FEATURES["delete_cancelled"]:
@@ -3674,8 +3801,15 @@ def weekly(c):
                 b.get(APP + "#/manage/pickup")
                 b.reload()
                 b.wait("return Boolean(document.querySelector('[data-pickup-list] .app-pickup-row'))", 30, "Manage sessions after a reload")
-                titles = b.js("return [...document.querySelectorAll('.app-pickup-row h3')].map((x) => x.textContent.trim())")
-                listed = b.js("return [...document.querySelectorAll('.app-pickup-row[data-pickup-row]')].map((x) => x.getAttribute('data-pickup-row'))")
+                titles, listed = [], []
+                # An absent card in the default filter proves nothing. Read every nonempty
+                # group on every page, keeping the old all-in-one list on older trees.
+                for _ in (desk_groups(b) if FEATURES["desk_groups"] else [None]):
+                    titles.extend(b.js("return [...document.querySelectorAll('.app-pickup-row h3')].map((x) => x.textContent.trim())"))
+                    listed.extend(b.js("return [...document.querySelectorAll('.app-pickup-row[data-pickup-row]')].map((x) => x.getAttribute('data-pickup-row'))"))
+                if FEATURES["desk_groups"]:
+                    r.check(len(set(listed)) == len(listed) and c.ids["Thursday pickup"] in listed and NEXT_PICKUP in titles,
+                            "the status filters lost or repeated a session across groups or pages")
                 r.note("Manage sessions after a reload: " + " / ".join(titles))
                 # By its id, not by its title. Late in the evening the app suggests next week's training (a weekly
                 # session is suggested from eight days before it starts), and the Organiser journey creates what is
@@ -4529,6 +4663,7 @@ def newcomer(c):
                 open_session(c, boss, NEXT_PICKUP)
                 boss.click("[data-session-check-in]")
                 boss.wait("return document.querySelectorAll('[data-checkin-row]').length", 25, "the roster")
+                open_roster_fold(boss, "[data-walkin-fold]")
                 boss.type("#walkin-q", "罗")
                 found = boss.wait("const l = document.querySelector('[data-walkin-found] [data-walkin-results]'); return l ? l.innerText.replace(/\\s+/g, ' ').trim() : ''", 20,
                                   "a player found by one Chinese character, with no button pressed")
@@ -5801,6 +5936,13 @@ def presets_journey(c):
     def empty():
         b.get(APP + "?preview=sessions&lang=en#/manage/pickup")
         b.wait("return document.querySelector('.app-presets')?.getAttribute('aria-busy') === 'false'", 30, "the presets block")
+        if FEATURES["desk_groups"]:
+            desk_ready(b)
+        if FEATURES["desk_quick"]:
+            r.check(not b.exists("[data-presets-quick], #quick-title"), "no preset should mean no quick panel")
+            r.check(b.text("#presets-title") == "Manage presets" and b.exists('a[data-pickup-drafts][href="#/manage/drafts"]'),
+                    "empty presets hid management or the schedule")
+            b.shot(r.out / "desk-no-presets.png")
         if b.exists("details[data-presets-fold]"):
             closed = b.js("return { open: document.querySelector('details[data-presets-fold]').open,"
                           " height: Math.round(document.querySelector('.app-presets').getBoundingClientRect().height) }")
@@ -5809,8 +5951,16 @@ def presets_journey(c):
             open_presets(b)
         r.note("the block says: " + re.sub(r"\s+", " ", b.text("[data-pickup-presets]") or ""))
         r.check(b.exists("[data-presets-none]"), "with no preset the block should say that there is none yet")
-        buttons = b.js("return document.querySelectorAll('[data-pickup-action=\"preset\"]').length")
-        rows = b.js("return document.querySelectorAll('.app-pickup-row').length")
+        buttons = rows = 0
+        for _ in (desk_groups(b) if FEATURES["desk_groups"] else [None]):
+            buttons += b.js("return document.querySelectorAll('[data-pickup-action=\"preset\"]').length")
+            rows += b.js("return document.querySelectorAll('.app-pickup-row').length")
+            if FEATURES["desk_groups"]:
+                r.check(b.js("return [...document.querySelectorAll('[data-pickup-row]')].every(row =>"
+                             " row.querySelectorAll(':scope > .app-pickup-actions > .app-button').length === 1"
+                             " && row.querySelector('[data-pickup-more] [data-pickup-action=preset]')"
+                             " && row.querySelector('[data-pickup-more] [data-pickup-action=copy]'))"),
+                        "every card should have one main action and both preset and copy under More")
         r.note(f"sessions on the list: {rows}; with a “Save as a preset” button: {buttons}")
         r.check(rows > 0 and buttons == rows, "every session of the list should have a “Save as a preset” button")
     r.step("An admin opens Manage sessions: the presets, none yet", b, empty, full=True)
@@ -5859,9 +6009,31 @@ def presets_journey(c):
 
     def start():
         holder["before"] = int(c.sql("select count(*) from public.games"))
-        open_presets(b)
-        b.click(f'[data-presets="start"][data-preset-id="{holder["preset"]}"]')
+        if FEATURES["desk_quick"]:
+            # Also exercise the original path, then discard and start from the shortcut on a fresh page.
+            open_presets(b)
+            b.click(f'[data-presets="start"][data-preset-id="{holder["preset"]}"]')
+            b.find("[data-pickup-preset-note]")
+            r.check(b.js("return document.querySelector('[data-pickup-form] [name=title]').value") == source,
+                    "the full preset manager did not open the original session details")
+            b.click('[data-pickup-form] [data-pickup-action="discard"]')
+            b.reload()
+            desk_ready(b)
+            quick = f'[data-presets="quick"][data-preset-id="{holder["preset"]}"]'
+            b.wait("return !!document.querySelector(arguments[0])?.getClientRects().length", 15, "the saved preset outside the fold", args=(quick,))
+            r.check(not b.exists('[data-presets-fold][open]') and b.text(quick) == "thursday PICKUP"
+                    and b.text('#quick-title') == "Quick draft" and b.exists("[data-presets-quick] [data-pickup-drafts]"),
+                    "quick choices must show the actual replacement name and the schedule, with management closed")
+            b.shot(r.out / "desk-quick-draft.png")
+            b.click(quick)
+        else:
+            open_presets(b)
+            b.click(f'[data-presets="start"][data-preset-id="{holder["preset"]}"]')
         b.find("[data-pickup-preset-note]")
+        if FEATURES["desk_quick"]:
+            r.check(b.exists('[data-presets="quick"]:disabled') and not b.exists('[data-presets-fold][open]')
+                    and int(c.sql("select count(*) from public.games")) == holder["before"],
+                    "one tap should only open the dated form, not create or publish a session")
         r.note("the form's heading: " + (b.text("[data-pickup-editor] h2") or "") + " · " + (b.text("[data-pickup-preset-note]") or ""))
         seen = b.js("const f = document.querySelector('[data-pickup-form]');"
                     " return { type: f.elements.namedItem('game_type').value, title: f.elements.namedItem('title').value,"
@@ -5892,6 +6064,11 @@ def presets_journey(c):
                      " || '|' || (select count(*) from public.games) from public.games g where g.title = 'Thursday pickup, from the preset'")
         r.note("in the database, the new session: " + made)
         r.check(made == f"draft|pickup|2|{holder['before'] + 1}", "one new draft with two teams was expected")
+        if FEATURES["desk_groups"]:
+            desk_ready(b)
+            r.check(b.exists('[data-pickup-group="drafts"][aria-pressed="true"]')
+                    and b.js(ROW_BUTTON_JS, "Thursday pickup, from the preset", "publish", None),
+                    "the new draft is not shown with Review publication after saving")
     r.step("Saving it makes one more draft, like any other", b, save_draft, full=True)
 
     if FEATURES["preset_edit"]:
@@ -6000,8 +6177,14 @@ def presets_journey(c):
 
     def in_chinese():
         b.get(APP + "?preview=sessions&lang=zh#/manage/pickup")
-        b.wait("return document.querySelector('#presets-title')?.textContent.trim() === '预设'", 30, "the presets block in Chinese")
+        heading = "管理预设" if FEATURES["desk_quick"] else "预设"
+        b.wait("return document.querySelector('#presets-title')?.textContent.trim() === arguments[0]", 30, "the presets block in Chinese", args=(heading,))
         b.wait("return document.querySelector('.app-presets')?.getAttribute('aria-busy') === 'false' && document.querySelectorAll('[data-preset]').length === 1", 30, "the preset")
+        if FEATURES["desk_quick"]:
+            desk_ready(b)
+            r.check(b.text("#quick-title") == "快速建草稿" and b.text('[data-presets="quick"]') == holder.get("name", "thursday PICKUP"),
+                    "the Chinese quick panel should keep the changed preset's name")
+            b.shot(r.out / "desk-quick-zh.png")
         open_presets(b)
         block = re.sub(r"\s+", " ", b.text("[data-pickup-presets]") or "")
         r.note("the block in Chinese: " + block)
@@ -6058,6 +6241,9 @@ def presets_journey(c):
         left = c.sql("select (select count(*) from public.session_presets) || '|' || (select count(*) from public.games where title = 'Thursday pickup, from the preset')")
         r.note("in the database: presets and the draft made from one: " + left)
         r.check(left == "0|1", "deleting the preset should leave no preset, and leave the draft that was made from it")
+        if FEATURES["desk_quick"]:
+            r.check(not b.exists('[data-presets-quick], [data-presets="quick"]') and b.exists('[data-pickup-drafts]'),
+                    "deleting the last preset should clear the shortcuts without hiding the schedule")
     r.step("Delete the preset: the draft made from it stays", b, confirm_delete, full=True)
 
     if FEATURES["outside_teams"]:
@@ -6076,12 +6262,17 @@ def presets_journey(c):
             create_session(c, b, "pickup", visiting, 12, teams=(("Blue", 2), ("Visitors", 2, True)),
                            opponent="Invented Rovers" if typed else None, address=map_link if typed else None,
                            notes=("Bring both shirts. Map: " + map_link) if typed else None)
-            line = b.js("const row = [...document.querySelectorAll('.app-pickup-row')].find((r) => r.querySelector('h3')?.textContent.trim() === arguments[0]);"
-                        " return row?.querySelector('[data-pickup-teams-line]')?.textContent.trim() || ''", visiting)
+            if FEATURES["desk_groups"]:
+                edit = row_button(b, visiting, "open", group="drafts")
+                line = b.js("return arguments[0].closest('[data-pickup-more][open]').querySelector('[data-pickup-teams-line]').innerText.trim()", edit)
+            else:
+                line = b.js("const row = [...document.querySelectorAll('.app-pickup-row')].find((r) => r.querySelector('h3')?.textContent.trim() === arguments[0]);"
+                            " return row?.querySelector('[data-pickup-teams-line]')?.textContent.trim() || ''", visiting)
+                edit = row_button(b, visiting, "open", label=f"“{visiting}” with an Open button")
             r.note("on Manage sessions the draft says: " + line)
             r.check(line == "Teams: Blue 0/2 · Visitors 0/2", "the draft does not list its two teams")
             # Opened again, the form shows the teams as they were saved.
-            b.click(row_button(b, visiting, "open", label=f"“{visiting}” with an Open button"))
+            b.click(edit)
             b.find("[data-pickup-team]")
             kept = b.js("return [...document.querySelectorAll('[data-pickup-team]')].map((row) => row.querySelector('[data-team-name]').value + ':' + row.querySelector('[data-team-outside]').checked).join()")
             r.note("opened again, the form's teams and their ticks: " + kept)
@@ -8814,11 +9005,13 @@ def intro_journey(c):
             # The draft's form in Chinese, for a picture of its teams. What goes wrong here is noted, and the journey goes on.
             b.get(APP + "?preview=sessions&lang=zh#/manage/pickup")
             b.wait("return document.querySelector('.app-presets')?.getAttribute('aria-busy') === 'false'", 30, "Manage sessions in Chinese")
-            b.click(row_button(b, title, "open", label="the draft with its button to open the details"))
+            b.click(row_button(b, title, "open", label="the draft with its button to open the details", group="drafts"))
             b.wait("return document.querySelectorAll('[data-pickup-team]').length === 4", 20, "the form with its four teams")
             picture(b, "25-form-teams", "[data-pickup-teams]", 10)
             b.click('[data-pickup-action="discard"]')
         except Exception as error:  # noqa: BLE001
+            if FEATURES["desk_groups"]:
+                raise  # On the redesigned tree this exercises Drafts → More → Edit, not just a picture.
             r.note("the picture of the form's teams in Chinese was not taken: " + f"{type(error).__name__}: {str(error)[:160]}")
         b.get(APP + "?preview=sessions&lang=en#/manage/pickup")
         b.wait("return document.querySelector('.app-presets')?.getAttribute('aria-busy') === 'false'", 30, "Manage sessions")
@@ -8992,9 +9185,27 @@ def intro_journey(c):
         r.step("Intro: with every place taken, a second phone's name goes on the waitlist", w, full_then_waiting, full=True)
 
     def roster():
-        b.get(APP + f"?lang=zh#/sessions/{kept['game']}/check-in")
+        if FEATURES["desk_groups"]:
+            b.get(APP + "?preview=sessions&lang=zh#/manage")
+            card = f'[data-pickup-row="{kept["game"]}"]'
+            link = desk_find(b, "upcoming", "return document.querySelector(arguments[0] + ' [data-pickup-roster]')",
+                             "the published pickup's roster", card)
+            r.check(b.js("return arguments[0].getAttribute('href') === arguments[1] && !arguments[0].closest('details')",
+                         link, f'#/sessions/{kept["game"]}/check-in'), "the main action should lead straight to this roster")
+            picture(b, "15a-pickup-card", card, 10)
+            b.click(link)
+        else:
+            b.get(APP + f"?lang=zh#/sessions/{kept['game']}/check-in")
         b.wait("return document.querySelectorAll('[data-checkin-row]').length > 40", 30, "the roster")
         picture(b, "15-roster")
+        if FEATURES["desk_roster"]:
+            r.check(b.js("const q = document.querySelector('[data-checkin-queue]');"
+                         " return !q.open && q.dataset.full === 'true' && q.getBoundingClientRect().bottom <= innerHeight"
+                         " && q.getBoundingClientRect().bottom <= document.querySelector('[data-checkin-row]').getBoundingClientRect().top"),
+                    "the full pickup's queue should be visible above the long roster before a tap")
+            r.check("44" in b.text("[data-checkin-queue] summary") and "45" in b.text("[data-checkin-queue] summary"),
+                    "the Chinese queue summary should show 44 becoming 45")
+            open_roster_fold(b, "[data-checkin-queue]")
         waiting = b.wait("const x = document.querySelector('[data-checkin-seat]'); return x ? x.dataset.checkinSeat : ''", 20, "the waiting player on the roster")
         picture(b, "16-roster-waiting", "[data-checkin-waiting]", 110)
         player = b.wait(CHECKIN_ID_JS, 10, "阿凯 on the roster", args=("阿凯",))
@@ -9008,6 +9219,11 @@ def intro_journey(c):
                 " + (li.querySelector('[data-waiting-team]')?.selectedOptions[0]?.textContent.trim() || 'nothing to choose'))")))
         else:
             b.select(f'[data-waiting-team="{waiting}"]', kept["teams"]["友队 A"])
+        if FEATURES["desk_roster"] and FEATURES["team_waiting"]:
+            queue = b.js("return [...document.querySelectorAll('[data-checkin-waiting] li')].map(li => li.querySelector('span').textContent.trim())")
+            r.check(queue == ["小冯", "小方"], "the Chinese queue is not in registration order: " + str(queue))
+            preview = b.text(f"#seat-{waiting}")
+            r.check(preview == "友队 B 人数上限：11 → 12 · 活动人数上限：44 → 45", "wrong Chinese seat preview: " + str(preview))
         picture(b, "18-roster-seat", "[data-checkin-waiting]", 110)
         fine, text = act(c, b, lambda: b.click(f'[data-checkin-seat="{waiting}"]'))
         r.check(fine, "the waiting player should be given a place: " + text)
@@ -9347,6 +9563,41 @@ def waiting_journey(c):
 
     def on_roster():
         roster()
+        if FEATURES["desk_roster"]:
+            r.check(b.exists('[data-checkin-queue][data-full="false"]:not([open])'),
+                    "a partial pickup with full teams should have a queue, not a full-session warning")
+            order_js = "return [...document.querySelectorAll('[data-checkin-seat]')].map(e => e.dataset.checkinSeat)"
+            visible_js = ("return [...document.querySelectorAll('[data-checkin-row]')].filter(e => e.getClientRects().length)"
+                          ".map(e => e.querySelector('.app-checkin-name [translate=no]').textContent.trim())")
+            before = b.js(order_js)
+            b.click('[data-roster-team="outside"]')
+            r.check(b.js(visible_js) == ["Invented Eli", "Invented Finn", "Invented Gus"], "Outside teams did not show just Visitors and Rovers")
+            b.type("#roster-q", "gUs")
+            typed_field(r, b, "#roster-q", "gUs")
+            r.check(b.js(visible_js) == ["Invented Gus"] and not b.exists('[data-walkin-fold][open]')
+                    and b.js("return document.querySelector('#walkin-q').value === '' && !document.querySelector('[data-walkin-results]')"),
+                    "searching the roster should narrow it live, not search for someone to add")
+            picture(b, "05a-filter", "#roster-q", 70)
+            b.click(f'[data-roster-team="{kept["teams"]["Visitors"]}"]')
+            r.check(b.js(visible_js) == [] and b.text('[data-roster-result]') == 'No matches on this roster.',
+                    "the team and name should filter together")
+            b.click('[data-roster-team="all"]')
+            field = b.find("#roster-q")
+            b.click(field)
+            b._call("POST", f"/element/{field[b.ELEMENT]}/value", {"text": "\ue010" + "\ue003" * 3})  # End, Backspace × 3: real input events
+            b.wait("return document.querySelector('#roster-q').value === '' && document.querySelectorAll('[data-checkin-row]:not([hidden])').length === 7",
+                   5, "all seven signed-up players after clearing the search")
+            r.check(b.js(order_js) == before, "filtering the roster reordered the waitlist")
+            open_roster_fold(b, "[data-checkin-queue]")
+            first_team = f'[data-waiting-team="{before[0]}"]'
+            warning = f'#seat-{before[0]}'
+            r.check(b.text(warning) == "Visitors limit: 2 → 3 · Session limit: 8 → 9",
+                    "the full team grows even while Rovers has room")
+            b.select(first_team, kept["teams"]["Rovers"])
+            r.check(b.text(warning) == "", "a team with room should not show a limit increase")
+            b.select(first_team, kept["teams"]["Visitors"])
+            r.check(b.js(order_js) == before and counts() == "Blue 2/2, White 2/2, Visitors 2/2, Rovers 1/2",
+                    "previewing a seat must not move anybody or change capacity")
         listed = b.js("return [...document.querySelectorAll('[data-checkin-waiting] li')].map((li) => li.querySelector('span').textContent.trim() + ' — '"
                       " + (li.querySelector('[data-checkin-waiting-for]')?.textContent.trim() || 'no team') + ' — seat in: '"
                       " + (li.querySelector('[data-waiting-team]')?.selectedOptions[0]?.textContent.trim() || 'nothing to choose'))")
