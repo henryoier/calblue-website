@@ -17,15 +17,16 @@ const frames = [];
 const squash = (value) => String(value).replace(/\s+/g, " ").trim();
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-async function open(address) {
+async function open(address, { markup, width = 420 } = {}) {
   const frame = document.createElement("iframe");
   frame.title = "test page";
-  frame.style.cssText = "position:absolute;left:-9999px;top:0;width:420px;height:400px;border:0";
+  frame.style.cssText = `position:absolute;left:-9999px;top:0;width:${width}px;height:400px;border:0`;
   const loaded = new Promise((resolve, reject) => {
     frame.addEventListener("load", resolve, { once: true });
     frame.addEventListener("error", () => reject(new Error(`could not load ${address}`)), { once: true });
   });
-  frame.src = address;
+  if (markup) frame.srcdoc = markup;
+  else frame.src = address;
   document.body.append(frame);
   frames.push(frame);
   await loaded;
@@ -326,6 +327,49 @@ testAsync("[language] the members app's text is in Chinese: sign-up, waitlist, t
   t.equal(sentence.querySelector("a").getAttribute("href"), "#/identity");
   t.equal(list.textContent, "下午 7:00 PDT · Fair Oaks Park Field 2", "a time and a field");
   t.equal(doc.querySelectorAll("[data-lang-switch]").length, 1, "the page offers the way back to English");
+}));
+
+// Exercise the actual header and its scripts together. No photos, fonts or live feeds.
+testAsync("[language] the public menu separates sign-up and contact, with one disclosure open at a time", (t) => withPages(async () => {
+  const source = await (await fetch("../../index.html")).text();
+  const header = source.match(/<header\b[\s\S]*?<\/header>/)[0].replace(/<img\b[^>]*>/g, "");
+  const markup = `<!doctype html><html lang="en"><head><meta charset="utf-8">
+    <script src="../zh.js"></script><script src="../lang.js"></script>
+    <script defer src="../../script.js"></script></head><body>${header}<main></main></body></html>`;
+  localStorage.setItem(KEY, "zh");
+  const { doc, win } = await open("phone menu", { markup, width: 390 });
+  const toggle = doc.querySelector("[data-menu-toggle]");
+  const nav = doc.querySelector("[data-nav]");
+  const escape = () => doc.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape" }));
+  t.assert(nav.inert, "the closed menu is not tabbable");
+  toggle.click();
+  await settle();
+  t.equal(toggle.getAttribute("aria-label"), "关闭导航菜单");
+  t.assert(!nav.inert && doc.querySelector("main").inert);
+  t.equal(nav.querySelector('a[href="app/#/sessions"]').textContent, "活动报名");
+  t.equal(nav.querySelector('a[href="#join"]').textContent, "联系入队");
+  t.equal(nav.querySelector('a[href="app/#/sign-in"]').textContent, "登录或注册");
+  const buttons = [...nav.querySelectorAll("button[aria-controls]")];
+  t.equal(buttons.length, 3);
+  const panel = button => doc.getElementById(button.getAttribute("aria-controls"));
+  t.assert(buttons.every(button => panel(button).hidden));
+  buttons[0].click();
+  t.assert(!panel(buttons[0]).hidden);
+  buttons[1].click();
+  t.assert(panel(buttons[0]).hidden && !panel(buttons[1]).hidden);
+  t.equal(panel(buttons[1]).querySelector('a[href="gallery.html#nccsf-fall-2026"]').textContent, "NCCSF 秋季联赛");
+  escape();
+  t.assert(panel(buttons[1]).hidden && doc.activeElement === buttons[1]);
+  escape();
+  t.assert(nav.inert && !doc.querySelector("main").inert && doc.activeElement === toggle);
+
+  const desktop = await open("desktop menu", { markup, width: 1280 });
+  const wide = desktop.doc.querySelector("[data-nav]");
+  t.assert(!wide.inert);
+  t.equal(wide.querySelector(".lang-switch-menu").textContent, "English");
+  t.equal(wide.querySelector('a[href="app/#/sign-in"]').textContent, "登录");
+  t.equal(wide.lastElementChild.getAttribute("href"), "app/#/sessions");
+  t.equal(wide.querySelectorAll('a[href="players.html"]').length, 1);
 }));
 
 // The home page as committed, with the match center and poster the deploy workflow last drew into
