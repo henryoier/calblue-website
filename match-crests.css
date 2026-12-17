@@ -1,0 +1,74 @@
+/* Homepage only. Keep the score centred and both badges fixed, even if one
+   name wraps or the image fails. The full names stay in the link text. */
+.match-strip .strip-teams:not([hidden]) {
+  --badge: clamp(46px, 4.4vw, 60px);
+  --gap: clamp(8px, 1vw, 16px);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: var(--gap);
+  min-width: 0;
+  padding-inline: clamp(12px, 1.8vw, 32px);
+  font: 700 clamp(20px, 1.9vw, 28px)/1.06 var(--display);
+}
+.match-strip .strip-team {
+  display: flex;
+  align-items: center;
+  gap: var(--gap);
+  min-width: 0;
+}
+.match-strip .strip-team:first-child { flex-direction: row-reverse; text-align: right; }
+.match-strip :is([data-strip-home], [data-strip-away]) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  min-width: 0;
+  text-wrap: balance;
+}
+.match-strip [data-strip-score] {
+  color: #075dcc;
+  font: 700 .78em/1 var(--body);
+  font-variant-numeric: tabular-nums;
+}
+.match-strip .strip-crest {
+  display: grid;
+  grid-template: 100% / 100%;
+  flex: none;
+  width: var(--badge);
+  height: var(--badge);
+}
+.match-strip .strip-crest::before {
+  content: attr(data-initial);
+  grid-area: 1 / 1;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #edf4ff;
+  color: #075dcc;
+  font: 700 calc(var(--badge) * .45)/1 var(--body);
+}
+.match-strip .strip-crest img:not([hidden]) {
+  grid-area: 1 / 1;
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: white;
+  object-fit: contain;
+}
+
+@media (min-width: 901px) {
+  .match-strip:not([data-match-strip="pending"]) .strip-grid {
+    grid-template-columns: 15% minmax(0, 1fr) 7ch max(126px, 14%) auto;
+    min-height: 116px;
+    padding-block: 18px;
+  }
+}
+@media (max-width: 900px) {
+  .match-strip .strip-teams:not([hidden]) {
+    --badge: 2.15em; /* Reserve two lines even for a one-line pairing. */
+    --gap: clamp(5px, 1.6vw, 10px);
+    padding: 0;
+    margin-block: 7px;
+    font-size: clamp(16px, 5vw, 21px);
+  }
+}

@@ -33,12 +33,13 @@ def is_calblue(name: str) -> bool:
 
 
 def https_url(value) -> str | None:
-    if not isinstance(value, str) or any(ord(c) < 32 for c in value):
+    if (not isinstance(value, str) or not re.match(r"https://[^/?#@]+(?:[/?#]|$)", value, re.I)
+            or re.search(r"[\s\x00-\x1f\x7f\\]", value)):
         return None
     try:
         parsed = urlsplit(value)
-        return value if (parsed.scheme == "https" and parsed.netloc
-                         and parsed.username is None and parsed.password is None) else None
+        # Reading .port also rejects malformed and out-of-range ports.
+        return value if parsed.hostname and parsed.port != 0 else None
     except ValueError:
         return None
 
@@ -149,6 +150,18 @@ def scoreline(fixture: dict) -> str:
     return f'{score["home"]} – {score["away"]}'
 
 
+def strip_team(fixture: dict | None, side: str) -> str:
+    team = fixture[side] if fixture else {}
+    name = team.get("name", "")
+    logo = CLUB_CREST if is_calblue(name) else https_url(team.get("logo"))
+    initial = "?" if re.search(r"tba|unknown|undecided", name, re.I) else name.lstrip()[:1].upper()
+    source = f' src="{text(logo)}"' if logo else " hidden"
+    badge = (f'<span class="strip-crest" data-strip-crest="{side}" data-initial="{text(initial)}" aria-hidden="true">'
+             f'<img{source} alt="" width="60" height="60" /></span>')
+    label = f'<span data-strip-{side}>{text(name)}</span>'
+    return f'<span class="strip-team">{badge}{label}</span>'
+
+
 def render_strip(fixture: dict | None) -> str:
     """Keep the hooks in the pending state too: the browser can refresh in either direction."""
     result = fixture and fixture.get("status") == "completed"
@@ -167,10 +180,9 @@ def render_strip(fixture: dict | None) -> str:
         <span class="shell strip-grid">
           <span class="strip-heading"><strong data-strip-label>{label}</strong><b data-strip-league{hidden}>{league}</b></span>
           <span class="strip-teams"{hidden}>
-            <img src="{CLUB_CREST}" alt="" width="60" height="60" />
-            <span data-strip-home>{text(fixture["home"]["name"]) if fixture else ""}</span>
+            {strip_team(fixture, "home")}
             <b data-strip-score>{scoreline(fixture) if result else "vs" if fixture else ""}</b>
-            <span data-strip-away>{text(fixture["away"]["name"]) if fixture else ""}</span>
+            {strip_team(fixture, "away")}
           </span>
           <span class="strip-meta"{hidden}>
             <time data-strip-date{when}><b data-strip-digits>{format_date(fixture, "%m.%d") if fixture else ""}</b><span data-strip-month>{format_date(fixture, "%b %-d") if fixture else ""}</span> <span data-strip-day>{format_date(fixture, "%A") if fixture else ""}</span></time>

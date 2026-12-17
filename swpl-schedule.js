@@ -103,9 +103,11 @@
   };
 
   const safeHttpsUrl = (value) => {
+    if (typeof value !== 'string' || !/^https:\/\/[^/?#@]+(?:[/?#]|$)/i.test(value)
+        || /[\s\x00-\x1f\x7f\\]/.test(value)) return null;
     try {
       const url = new URL(value);
-      return url.protocol === 'https:' ? url.href : null;
+      return url.protocol === 'https:' && url.port !== '0' ? url.href : null;
     } catch {
       return null;
     }
@@ -115,12 +117,14 @@
     name.toLowerCase().replace(/[^a-z0-9]/g, ''),
   );
 
+  const teamLogo = (team) => isCalBlue(team.name) ? 'assets/calblue-logo-web.jpg' : safeHttpsUrl(team.logo);
+
   const setTeam = (side, team) => {
     const name = side.querySelector('[data-team-name]');
     const role = side.querySelector('[data-team-role]');
     const image = side.querySelector('[data-team-crest]');
     const placeholder = side.querySelector('[data-team-placeholder]');
-    const logo = isCalBlue(team.name) ? 'assets/calblue-logo-web.jpg' : safeHttpsUrl(team.logo);
+    const logo = teamLogo(team);
 
     name.textContent = team.name;
     role.textContent = side.dataset.side === 'home' ? 'Home' : 'Away';
@@ -236,6 +240,34 @@
 
   const scoreline = ({ score }) => `${score.home} – ${score.away}`;
 
+  // The generated images can finish before this deferred script, and the feeds
+  // may never load. Wire up both slots now, independently of the refresh.
+  const stripCrest = (side) => strip?.querySelector(`[data-strip-crest="${side}"]`);
+  for (const side of ['home', 'away']) {
+    const image = stripCrest(side)?.querySelector('img');
+    if (!image) continue;
+    image.onerror = () => { image.hidden = true; };
+    if (image.complete && !image.naturalWidth) image.hidden = true;
+  }
+
+  const setStripTeam = (side, team) => {
+    const name = team?.name || '';
+    strip.querySelector(`[data-strip-${side}]`).textContent = name;
+    const crest = stripCrest(side);
+    if (!crest) return;
+    crest.dataset.initial = /tba|unknown|undecided/i.test(name) ? '?' : (Array.from(name.trim())[0] || '').toUpperCase();
+    const image = crest.querySelector('img');
+    const logo = team && teamLogo(team);
+    if (!logo) {
+      image.hidden = true;
+      image.removeAttribute('src');
+    } else if (image.getAttribute('src') !== logo) {
+      // Don't restart a request (or reveal a failed image) for the same team.
+      image.src = logo;
+      image.hidden = false;
+    }
+  };
+
   // Both views use the very same match, in league (home/away) order. The
   // strip's own hooks never shadow the card selectors or the poster's IDs.
   const renderStrip = (match) => {
@@ -250,17 +282,17 @@
     strip.querySelector('.strip-teams').hidden = !match;
     strip.querySelector('.strip-meta').hidden = !match;
     field('league').hidden = !match;
+    setStripTeam('home', match?.home);
+    setStripTeam('away', match?.away);
     // The two populated states share the same date, venue and team fields.
     if (!match) {
       field('date').removeAttribute('datetime');
-      for (const key of ['league', 'home', 'away', 'score', 'digits', 'month', 'day', 'time', 'venue']) {
+      for (const key of ['league', 'score', 'digits', 'month', 'day', 'time', 'venue']) {
         field(key).textContent = '';
       }
       return;
     }
     field('league').textContent = destination.label;
-    field('home').textContent = match.home.name;
-    field('away').textContent = match.away.name;
     field('score').textContent = result ? scoreline(match) : 'vs';
     field('date').dateTime = match.startsAt || match.date;
     field('digits').textContent = match.date.slice(5).replace('-', '.');
