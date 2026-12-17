@@ -6797,7 +6797,7 @@ def site(c):
             for screen, lang in ((wide,'en'), (tiny,'zh'), (small,'en'), (z,'zh')):
                 screen.get(SITE + 'index.html?lang=' + lang)
                 screen.wait("return !document.querySelector('.hero-controls').hidden && document.querySelector('.hero-photo img').naturalWidth && document.fonts.status==='loaded'", 18, 'opening photo and controls')
-                screen.js("document.documentElement.style.scrollBehavior='auto';window.scrollTo(0,0);const style=document.createElement('style');style.textContent='.hero-photo{overflow:hidden}.hero-photo img{filter:blur(20px);transform:scale(1.10)}';document.head.append(style)")
+                screen.js("document.documentElement.style.scrollBehavior='auto';window.scrollTo(0,0);const style=document.createElement('style');style.textContent='.hero-photo img{filter:blur(20px)}';document.head.append(style)")
                 size = screen.js('return innerWidth')
                 def wait_for(n):
                     screen.wait("return document.querySelector('.hero-position').textContent.startsWith('0'+arguments[0]) && document.querySelectorAll('.hero-photo img:not([hidden])').length===1 && document.querySelector('.hero-photo img:not([hidden])').naturalWidth>0", 17, f'photo {n}', args=(n,))
@@ -6805,7 +6805,8 @@ def site(c):
                     return screen.js("""const rect=s=>document.querySelector(s).getBoundingClientRect();
                     const buttons=[...document.querySelectorAll('.hero-controls button,.hero-actions a')];
                     return {targets:buttons.every(el=>{const b=el.getBoundingClientRect();return b.width>=44 && b.height>=44 && el.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2))}),
-                    overflow:document.documentElement.scrollWidth-innerWidth,wordmark:rect('.hero h1').y,signup:rect('.hero-register').y,strip:rect('[data-match-strip]').y};""")
+                    overflow:document.documentElement.scrollWidth-innerWidth,wordmark:rect('.hero h1').y,signup:rect('.hero-register').y,strip:rect('[data-match-strip]').y,
+                    controls:rect('.hero-controls').top,credit:rect('.hero-credit').top,photoScroll:document.querySelector('[data-hero-photos]').scrollTop};""")
                 first = layout()
                 r.note(f'hero {size} actual controls and geometry: ' + str(first))
                 r.check(first['targets'] and first['overflow']<=0, 'usable buttons on photo and two live calls to action')
