@@ -441,29 +441,28 @@ counts everyone alike. Those rules come with the migrations that follow.
 refuses a team that carries a key it does not know, so no session with teams could be saved
 ([the migration's guide](../supabase/0011-outside-teams.md)).
 
-## Attendance: what each player owes
+## Attendance: estimating the quarter's dues
 
-The owner's request of 2026-12-08 names the third thing the app is for: the season's attendance,
-to work out what everyone pays. The club decided on 2026-12-01 that money is settled at the end
-of a quarter, at a price for one session, and not session by session.
+`#/admin/attendance` (`attendanceView` in `views/session-admin.js`) opens on the club's current
+quarter. Open **Date range**, change the dates and choose **Show**. The summary shows the loaded
+range's estimated amount for CalBlue, the appearances counted towards it, all appearances and
+those in other clubs' teams. These are **estimates, not payments received**.
 
-`#/admin/attendance` (`attendanceView` in `views/session-admin.js`) shows, for two dates, how often
-each player played each type of session, and beside the name the **amount due**: the sessions
-played times the price of one session of that type (`sessionAmountDue` in `js/sessions.js`; cents
-are added as whole numbers). Under the table is the total. The amount is the second column, so
-that on a phone it is on the screen without scrolling the table sideways; the counts follow it.
-
-- **The prices** are three fields above the table: Pickup, Training, Game. They start from the
-  fee list (`#/admin/fees`): the fee in force on the last day shown. A price can be typed over,
-  to see what another price comes to; **nothing typed there is saved**, and a typed price is kept
-  when other dates are shown. Setting a price for good is done on the Fees page.
-- **A price that is missing** makes the amount of whoever played that type unknown, shown as a
-  dash, and the total too: an empty field is not read as "free". A fee of 0 on the Fees page is
-  a price: that type is free.
-- **The download** of the players' table ends with the amount due, as a plain number.
-- The sessions of those dates are a second table, folded away ("By session (n)").
-- Nothing is written to the database and no charge is made: this page reads the attendance
-  (`attendance_report`) and the fee list, and multiplies.
+- The estimate adds the players' amounts in cents (`sessionAmountDue` in `js/sessions.js`).
+  Each player's pickup, training and game counts use their respective prices. The summary shows
+  a single multiplier only when all the types played for CalBlue have the same known price.
+- Open **Prices** to try other prices. The initial prices come from Fees (`#/admin/fees`), as
+  of the last day shown. A change updates the summary, player rows and download immediately.
+  **Nothing typed here is saved.** Typed prices stay on this page across date changes; untouched
+  prices follow the new end date. To change a price permanently, use Fees.
+- A missing or invalid price makes the amount unknown for anyone who played that type for
+  CalBlue, and the total unknown too. This shows as a dash (an empty amount in the CSV).
+  Zero is a valid price. A price for a type nobody played for CalBlue does not affect the total.
+- Choose **By player** or **By session**. A wide screen shows the full table. On a phone,
+  tap a row to expand its counts, including late cancellations and other clubs' appearances.
+  **Export CSV** downloads the selected breakdown for the loaded dates. The players' file ends
+  with the amount due as a plain number. The sessions file does not include prices or amounts.
+- This admin page reads `attendance_report` and the fee list. It writes nothing and makes no charge.
 
 ## The list of who is coming
 
@@ -597,8 +596,8 @@ Attendance page (`views/session-admin.js`) follows it:
   lists. **Other clubs' teams** counts the rest. **Total played** is all four.
 - **Amount due** is worked out from the first three alone (`sessionAmountDue`), so a session in
   another club's team adds nothing, and somebody who only played there owes $0.00.
-- The column, and the sentence that explains it, are on the page only when somebody has such a
-  session. Both downloads always have the column.
+- The summary, expanded cards and both downloads include the outside count even when it is
+  zero. The wide tables show the column only when somebody played in another club's team.
 - The report follows where a player is now: an admin who moves a player into one of the club's own
   teams makes that session the club's to charge for.
 

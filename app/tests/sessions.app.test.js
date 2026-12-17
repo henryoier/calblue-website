@@ -384,8 +384,8 @@ testAsync("[sessions app] as shipped, sessions are not finished one by one: no p
   const report = sessionAppFixture({ ...shipped, hash: "#/admin/attendance", factory: () => reportTestService() });
   try {
     await report.app.start(); await sessionTestSettle(); await sessionTestSettle();
-    t.assert(/: 3 sessions\.$/.test(report.main.querySelector("[data-report-summary]").textContent),
-      report.main.querySelector("[data-report-summary]").textContent);
+    t.equal(report.main.querySelector("[data-report-session-count]").textContent, "3 sessions");
+    t.assert(!report.main.querySelector("[data-report-body]").textContent.includes("finished"));
   } finally { report.dispose(); }
   // Switched on, all of it is back.
   const on = sessionAppFixture({ session: admin(), sessionFinish: true, hash: roster,
@@ -474,7 +474,7 @@ testAsync("[sessions app] Fees and Attendance are admin screens, reached from Ma
     feeFactory: () => feeTestService() });
   try {
     await reportScreen.app.start(); await sessionTestSettle(); await sessionTestSettle();
-    t.equal(reportScreen.main.querySelector("h1").textContent, "Attendance");
+    t.equal(reportScreen.main.querySelector("h1").textContent, "Attendance & dues");
     t.equal(reports[0].service.calls.report.length, 1);
     t.equal(reportScreen.main.querySelector('[data-report-price="pickup"]').value, "5.00", "the app gives the page the fee list for its prices");
     t.equal(reportScreen.root.querySelector('#app-nav a[href="#/admin/attendance"]'), null, "the page is reached from Manage, not from the menu");
