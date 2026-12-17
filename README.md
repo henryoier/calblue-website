@@ -82,7 +82,7 @@ Manifest keys are `YYYY-MM-DD-<opponent-slug>`, so a fixture whose date or oppon
 
 ## Official schedule sync
 
-The home page links directly to `app/#/sessions` (no sign-in required to browse). `#join` is for contacting the club by email, not registering for a session.
+The public header and home page link directly to `app/#/sessions` (no sign-in required to browse). `#join` is for contacting the club by email, not registering for a session. Keep the competition directory in `script.js` aligned with the gallery's section IDs: the gallery menu uses every entry and the schedule menu uses entries with a league page. `scripts/check_site.py` checks the gallery anchors.
 
 The homepage match strip and match center merge CalBlue's official SWPL profile with its 2026 NCCSF Fall League schedule:
 

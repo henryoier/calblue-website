@@ -62,11 +62,18 @@ window.CALBLUE_ZH = {
     "CalBlue Soccer Club": "CalBlue 足球俱乐部",
     "Made for the Bay Area football community.": "献给湾区的足球社区。",
 
-    // Home page actions.
+    // Menu disclosures and actions added by script.js.
     "Find a session": "活动报名",
     "Ask to join": "联系入队",
-
-    // The menus script.js adds under Gallery and Competitions.
+    "What would you like to do?": "今天想做什么？",
+    "Fixtures & results": "赛程与战绩",
+    "Match galleries": "比赛相册",
+    "By date or competition": "按日期或赛事浏览",
+    "Teams, history and values": "球队介绍、历史与价值观",
+    "Friendlies and support": "约赛、合作与支持",
+    "Already a player?": "已经是球员？",
+    "Sign in to use your profile for sign-ups.": "登录后可用自己的资料报名。",
+    "Sign in or register": "登录或注册",
     "Latest gallery competitions": "最新相册，按赛事",
     "Current competitions": "当前赛事",
     "League · 2026": "联赛 · 2026",
