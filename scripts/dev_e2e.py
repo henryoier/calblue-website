@@ -85,6 +85,8 @@ IMPORT_WAITS = _import_waits()
 # What the tree this harness runs on carries. The same harness serves each pull request's own tree:
 # a journey, or a check inside one, runs only where its feature is.
 FEATURES = {
+    "account_heading": _has("app/views/sign-in.js", "class=\"app-sign-in-toggle\""),
+    "dues_cards": _has("app/views/session-admin.js", "data-report-estimate"),
     "first_name": _has("app/views/sessions.js", "data-session-first-time"),      # a first sign-up asks for the name once
     "avatars": _has("app/js/sessions.js", "export function sessionAvatar"),      # round avatars on the lists
     "league": _has("app/views/league-picker.js") and sync_league is not None,    # finding yourself in the league
@@ -3195,18 +3197,20 @@ def run_session(c):
                    + c.sql(f"select string_agg(name || case when outside then ' (another club''s)' else ' (the club''s own)' end, ', ' order by slot) "
                            f"from public.session_teams where game_id = '{pickup}'"))
         nav(c, b, "#/admin/attendance")
+        if FEATURES["dues_cards"]:
+            b.wait("return document.querySelector('[data-report-body]')?.getAttribute('aria-busy') === 'false'", 25, "the quarter")
+            b.click("[data-report-dates] > summary")
         b.click('[data-report-form] button[type="submit"]')
-        b.wait("return [...document.querySelectorAll('.app-sessions h2')].some((h) => h.textContent.trim() === 'By player')", 25, "the attendance tables")
+        b.wait("return Boolean(document.querySelector('[data-report-players] tbody tr')) && document.querySelector('[data-report-body]').getAttribute('aria-busy') === 'false'", 25, "the attendance tables")
         text = b.js("return document.querySelector('.app-sessions').innerText")
         r.check("Mason Member" in text and "Walker Zed" in text, "the report does not list the people who played")
-        r.note("by player: " + " / ".join(b.js("const h = [...document.querySelectorAll('.app-sessions h2')].find((x) => x.textContent.trim() === 'By player');"
-                                               " return [...h.parentElement.querySelectorAll('tbody tr')].map((tr) => [...tr.children].map((td) => td.textContent.trim()).join(' | '))")))
+        r.note("by player: " + " / ".join(b.js("return [...document.querySelectorAll('[data-report-players] tbody tr')].map((tr) => [...tr.children].map((td) => td.textContent.trim()).join(' | '))")))
         if FEATURES["attendance_due"]:
             read = ("return { prices: Object.fromEntries([...document.querySelectorAll('[data-report-price]')].map((i) => [i.dataset.reportPrice, i.value])),"
                     " total: (document.querySelector('[data-report-amount-total]')?.textContent || '').trim(),"
                     " rows: [...document.querySelectorAll('[data-report-players] tbody tr')].map((tr) => tr.querySelector('th').textContent.trim() + ' ' + tr.querySelector('[data-report-amount]').textContent.trim()),"
                     " second: document.querySelector('[data-report-players] tbody tr')?.children[1]?.hasAttribute('data-report-amount') === true,"
-                    " fits: (() => { const cell = document.querySelector('[data-report-amount]'); return cell ? cell.getBoundingClientRect().right <= window.innerWidth : false; })() }")
+                    " fits: (() => { const cell = document.querySelector('[data-report-card-amount]') || document.querySelector('[data-report-amount]'); return cell && cell.offsetWidth > 0 && cell.getBoundingClientRect().right <= window.innerWidth; })() }")
             seen = b.js(read)
             r.note("the prices the page starts from: " + json.dumps(seen["prices"]) + " · amount due in total: " + seen["total"] + " · " + " / ".join(seen["rows"]))
             r.check(seen["prices"].get("pickup") == "8.00" and seen["prices"].get("training") == "5.00", "the prices do not start from the fee list (pickup 8.00, training 5.00)")
@@ -3240,11 +3244,22 @@ def run_session(c):
                 if away_total:
                     note = b.text("[data-report-outside-note]") or ""
                     r.note("the page says: " + note)
-                    r.check("in no amount due" in note, "the page does not say that sessions in another club's team are in no amount due")
+                    r.check((f"{away_total} outside, collected by other clubs" if FEATURES["dues_cards"] else "in no amount due") in note, "the page does not say that sessions in another club's team are in no amount due")
                     for who, (own, away) in owed.items():
                         row = next((item for item in shown if item[0].startswith(who)), None)
                         r.check(row is not None and row[1] == str(away), f"{who}'s sessions in another club's team should read {away}: {row}")
                     b.shot(r.out / "report-outside.png", True)
+            if FEATURES["dues_cards"]:
+                r.check(b.text("[data-report-estimate]") == seen["total"], "the estimate must agree with the full table")
+                b.shot(r.out / "dues-players.png")
+                b.click("[data-report-player] > summary")
+                b.shot(r.out / "dues-player-open.png")
+                b.click('[data-report-view="sessions"]')
+                b.click("[data-report-session] > summary")
+                b.shot(r.out / "dues-session-open.png")
+                r.check(b.exists('[data-report-download="sessions"]'), "session CSV did not follow the view")
+                b.click('[data-report-view="players"]')
+                b.click("[data-report-pricing] > summary")
             b.type('[data-report-price="pickup"]', "10")
             after = b.js(read)
             r.note("with pickup at 10: amount due in total: " + after["total"] + " · " + " / ".join(after["rows"]))
@@ -3301,6 +3316,9 @@ def run_session(c):
             r.check(facts == f"locked | charges 0 | present {len(marks)}",
                     "finishing a session with no fee should lock it, write no charge and record everyone on its list as present")
         nav(c, b, "#/admin/attendance")
+        if FEATURES["dues_cards"]:
+            b.wait("return document.querySelector('[data-report-body]')?.getAttribute('aria-busy') === 'false'", 25, "the quarter")
+            b.click("[data-report-dates] > summary")
         b.click('[data-report-form] button[type="submit"]')
         b.wait("return Boolean(document.querySelector('[data-report-sessions] tbody tr'))", 25, "the attendance tables")
         heads = b.js("return [...document.querySelectorAll('[data-report-players] thead th')].map((x) => x.textContent.trim())")
@@ -3316,6 +3334,9 @@ def run_session(c):
                   from (select id, (start_time - now()) + interval '50 minutes' as shift from public.games where id = '{game}') d where g.id = d.id""")
         r.note("time was moved in SQL: the game's kick-off is now 50 minutes ago; nobody finishes it")
         nav(c, b, "#/admin/attendance")
+        if FEATURES["dues_cards"]:
+            b.wait("return document.querySelector('[data-report-body]')?.getAttribute('aria-busy') === 'false'", 25, "the quarter")
+            b.click("[data-report-dates] > summary")
         b.click('[data-report-form] button[type="submit"]')
         b.wait("return Boolean(document.querySelector('[data-report-sessions] tbody tr')) && document.querySelector('[data-report-body]').getAttribute('aria-busy') === 'false'",
                25, "the attendance tables")
@@ -5362,8 +5383,8 @@ def password(c):
             t.click('[data-sign-in-tab="register"]')
             r.check(t.js(shown_js) == "register" and t.js(forms_js) == 1, "pressing Register did not show its form alone")
             said = re.sub(r"\s+", " ", t.text("[data-sign-in-guest]") or "")
-            r.note("the Register tab: " + (t.text("#app-sign-in-register-title") or "") + " · for people who need no account: " + said)
-            r.check("You do not need an account" in said, "the Register tab does not say who needs no account")
+            r.note("the Register tab: " + (t.text("#app-sign-in-title" if FEATURES["account_heading"] else "#app-sign-in-register-title") or "") + " · for people who need no account: " + said)
+            r.check(("No account needed" if FEATURES["account_heading"] else "You do not need an account") in said, "the Register tab does not say who needs no account")
             r.note(f"the page is {t.js(height_js)} px high")
         r.step("The Register tab", t, register_tab, full=True)
 
@@ -5500,7 +5521,10 @@ def password(c):
         a.find("#app-sign-in-password")
         heads = a.js("return [...document.querySelectorAll('.app-sign-in h2')].map((h) => h.textContent.trim())")
         r.note("the sign-in page's parts: " + " / ".join(heads))
-        if FEATURES["tabs"]:
+        if FEATURES["account_heading"]:
+            r.check(a.text("#app-sign-in-title") == "Sign in" and a.js("return document.querySelector('.app-sign-in-password').getBoundingClientRect().height > 0"),
+                    "the sign-in heading or its password form is absent")
+        elif FEATURES["tabs"]:
             r.check(heads[0] == "Sign in with your password", "the password form is not first on the sign-in page")
         else:
             r.check(heads[:2] == ["Sign in with your password", "Or sign in with an email link"], "the password form is not first on the sign-in page")
@@ -5713,14 +5737,18 @@ def password(c):
     def zh():
         z = c.phone("password zh")
         z.get(APP + "?preview=sessions&lang=zh#/sign-in")
-        z.wait("return document.querySelector('#app-sign-in-password-title')?.textContent.trim() === '用密码登录'", 30, "the password form in Chinese")
+        if FEATURES["account_heading"]:
+            z.wait("return document.querySelector('#app-sign-in-title')?.textContent.trim() === '登录'", 30, "the sign-in heading in Chinese")
+            z.shot(r.out / "account-signin-zh.png")
+        else:
+            z.wait("return document.querySelector('#app-sign-in-password-title')?.textContent.trim() === '用密码登录'", 30, "the password form in Chinese")
         if FEATURES["two_tabs"]:
             z.click('[data-sign-in-tab="register"]')
             form, title = ".app-sign-in-register", "创建球员账号"
         else:
             z.click(".app-sign-in-password-mode")
             form, title = ".app-sign-in-password", "创建账号"
-        words = z.js("const f = document.querySelector(arguments[0]); return [f.querySelector('h2').textContent.trim(),"
+        words = z.js("const f = document.querySelector(arguments[0]); return [(f.querySelector('h2') || document.querySelector('#app-sign-in-title')).textContent.trim(),"
                      " ...[...f.querySelectorAll('label, button')].map((x) => x.textContent.trim()), f.querySelector('.app-sign-in-help').textContent.trim()]", form)
         r.note("creating an account, in Chinese: " + " / ".join(words))
         r.check(words[0] == title and "密码" in words, "the form for a new account is not in Chinese")
@@ -8657,7 +8685,7 @@ def photographers_journey(c):
         phone.wait("return Boolean(document.querySelector('[data-sessions-list]'))", 30, "the app, opened again as the tree ships it")
 
 
-RUN_INTRO = False    # the pictures of the captains' introduction: on for the run that takes them, off again afterwards
+RUN_INTRO = True     # the pictures of the captains' introduction: on for the run that takes them, off again afterwards
 
 
 def intro_journey(c):
@@ -8942,18 +8970,30 @@ def intro_journey(c):
         picture(v, "20-locked")
         b.get(APP + "?lang=zh#/admin/attendance")
         b.find("[data-report-form]")
+        if FEATURES["dues_cards"]:
+            b.wait("return document.querySelector('[data-report-body]')?.getAttribute('aria-busy') === 'false'", 25, "initial range")
+            b.click("[data-report-dates] > summary")
         b.set_value("#report-from", day)
         b.set_value("#report-to", day)
         b.click('[data-report-form] button[type="submit"]')
-        b.wait("return document.querySelectorAll('[data-report-players] tbody tr').length > 40", 30, "the attendance table")
+        b.wait("return document.querySelectorAll('[data-report-players] tbody tr').length > 40 && document.querySelector('[data-report-body]').getAttribute('aria-busy') === 'false'", 30, "the attendance table")
         clear_bar(c, b)
         picture(b, "21-report")
-        picture(b, "22-report-players", "[data-report-players]", 150)
+        if FEATURES["dues_cards"]:
+            r.note("the day's estimate: " + b.text("[data-report-summary]"))
+            r.check(b.text("[data-report-estimate]") == b.js("return document.querySelector('[data-report-amount-total]').textContent"), "estimate differs from desktop total")
+            b.click("[data-report-player] > summary")
+        picture(b, "22-report-players", "[data-report-player]" if FEATURES["dues_cards"] else "[data-report-players]", 150)
         whole(b, "23-report-page", "[data-report-players]")
         rows = b.js("return [...document.querySelectorAll('[data-report-players] tbody tr')].slice(0, 6).map((tr) => [...tr.children].map((x) => x.textContent.replace(/\\s+/g, ' ').trim()).join(' | '))")
         r.note("the report's columns: " + " | ".join(b.js("return [...document.querySelectorAll('[data-report-players] thead th')].map((x) => x.textContent.trim())"))
                + " · its first rows: " + " / ".join(rows) + " · it says: " + re.sub(r"\s+", " ", b.text("[data-report-outside-note]") or ""))
-        if b.exists("[data-report-by-session] > summary"):
+        if FEATURES["dues_cards"]:
+            b.click('[data-report-view="sessions"]')
+            b.click('[data-report-session] > summary')
+            picture(b, "24-report-sessions", "[data-report-by-session]", 20)
+            b.click('[data-report-view="players"]')
+        elif b.exists("[data-report-by-session] > summary"):
             b.click("[data-report-by-session] > summary")
             picture(b, "24-report-sessions", "[data-report-by-session]", 20)
             b.click("[data-report-by-session] > summary")
