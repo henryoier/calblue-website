@@ -2,6 +2,7 @@
 
 from contextlib import redirect_stdout
 from datetime import date, datetime, timezone
+from html.parser import HTMLParser
 import io
 import json
 from pathlib import Path
@@ -39,6 +40,24 @@ def fixture(day, name="Legends SC", *, home=True, **extra):
         "home": CALBLUE if home else other, "away": other if home else CALBLUE,
         "venue": {"name": "Fair Oaks Park Field 3"}, **extra,
     }
+
+
+class StripBadges(HTMLParser):
+    """Inspect the actual image attributes, not just URL substrings in the page."""
+
+    def __init__(self, html):
+        super().__init__()
+        self.slots = []
+        self.images = []
+        self.feed(html.split("<!-- homepage-strip:start -->")[-1].split("<!-- homepage-strip:end -->")[0])
+        self.close()
+
+    def handle_starttag(self, tag, attrs):
+        fields = dict(attrs)
+        if "data-strip-crest" in fields:
+            self.slots.append((fields["data-strip-crest"], fields["data-initial"], fields["aria-hidden"]))
+        if tag == "img":
+            self.images.append(fields)
 
 
 class BuildHomepageScheduleTests(unittest.TestCase):
@@ -150,6 +169,59 @@ class BuildHomepageScheduleTests(unittest.TestCase):
         self.assertIn('data-upcoming-fixtures hidden', html)
         self.assertNotIn('days to kickoff', html)
         self.assertNotIn('days</em>', html)
+
+    def test_both_strip_crests_follow_the_teams_for_next_match_and_result(self):
+        remote = "https://example.test/in-motion.png?a=1&b=2"
+        local = "assets/calblue-logo-web.jpg"
+        for home in (True, False):
+            for completed in (True, False):
+                with self.subTest(home=home, completed=completed):
+                    game = fixture("2026-11-09", "In Motion FC", home=home)
+                    game["home" if home else "away"] = {"name": "CalBlue", "logo": "https://example.test/ignore.png"}
+                    homepage.opponent(game)["logo"] = remote
+                    if completed:
+                        game.update(status="completed", score={"home": 1, "away": 0})
+                    self.write("swpl.json", {"fixtures": [] if completed else [game],
+                                             "results": [game] if completed else []})
+                    self.write("nccsf.json", {"fixtures": []})
+                    html = self.build()
+                    badges = StripBadges(html)
+                    initials = "CI" if home else "IC"
+                    self.assertEqual(badges.slots, [("home", initials[0], "true"), ("away", initials[1], "true")])
+                    self.assertEqual([img["src"] for img in badges.images], [local, remote] if home else [remote, local])
+                    for img in badges.images:
+                        self.assertNotIn("hidden", img)
+                        self.assertEqual((img["alt"], img["width"], img["height"]), ("", "60", "60"))
+                    self.assertLess(html.index('data-strip-crest="home"'), html.index('data-strip-score>'))
+                    self.assertLess(html.index('data-strip-score>'), html.index('data-strip-crest="away"'))
+                    self.assertIn('data-strip-score>' + ('1 – 0' if completed else 'vs'), html)
+                    self.assertNotIn('ignore.png', html)
+
+    def test_strip_untrusted_or_missing_logos_keep_an_initial_without_requesting_a_url(self):
+        for logo in (None, 42, "", "javascript:alert(1)", "data:image/png;base64,AA", "//bad.test/a",
+                     "http://bad.test/a", "https://name:pass@bad.test/a", "https:///host/a",
+                     "https://bad.test/\na", "https://bad.test\\@other.test/a", "https://bad.test:99999/a"):
+            with self.subTest(logo=logo):
+                match = fixture("2026-11-09", "  visitors & friends", home=False)
+                match["home"]["logo"] = logo
+                badges = StripBadges(homepage.render_strip(match))
+                self.assertEqual(badges.slots[0], ("home", "V", "true"))
+                self.assertIn("hidden", badges.images[0])
+                self.assertNotIn("src", badges.images[0])
+                self.assertEqual(badges.images[1]["src"], homepage.CLUB_CREST)
+
+    def test_strip_unknown_opponent_and_pending_slots_are_ready_for_a_refresh(self):
+        match = fixture("2026-11-09", eventOnly=True)
+        match["away"] = {"name": "Opponent TBA"}
+        badges = StripBadges(homepage.render_strip(match))
+        self.assertEqual(badges.slots[1], ("away", "?", "true"))
+        self.assertNotIn("src", badges.images[1])
+        pending = StripBadges(homepage.render_strip(None))
+        self.assertEqual(pending.slots, [("home", "", "true"), ("away", "", "true")])
+        self.assertEqual(len(pending.images), 2)
+        for img in pending.images:
+            self.assertIn("hidden", img)
+            self.assertNotIn("src", img)
 
     def test_no_future_games_hides_poster_and_preserves_browser_hooks(self):
         html = self.build("2027-01-01")

@@ -35,6 +35,7 @@ class Element {
   append(...children) { this.children.push(...children); }
   replaceChildren(...children) { this.children = children; }
   querySelector(selector) { return this.nodes[selector] || (this.nodes[selector] = new Element()); }
+  getAttribute(name) { return this[name] ?? this.attributes[name] ?? null; }
   setAttribute(name, value) { this.attributes[name] = value; }
   removeAttribute(name) { delete this.attributes[name]; delete this[name]; }
   addEventListener() {}
@@ -82,10 +83,37 @@ class Resolved {
   then(callback) { return new Resolved(callback(this.value)); }
 }
 var fetch = url => new Resolved({ ok: true, json: () => feeds[url] });
+let offline = false;
 const Promise = {
-  allSettled: values => new Resolved(values.map(value => ({ status: 'fulfilled', value: value.value }))),
+  allSettled: values => new Resolved(values.map(value => offline
+    ? { status: 'rejected' } : { status: 'fulfilled', value: value.value })),
 };
+const badge = side => strip.querySelector(`[data-strip-crest="${side}"]`);
+const image = side => badge(side).querySelector('img');
+const local = 'assets/calblue-logo-web.jpg';
+const checkBadge = (side, src, initial) => {
+  assert(image(side).getAttribute('src') === src, `${side} gets ${src || 'no request'}`);
+  assert(Boolean(image(side).hidden) === !src, `${side} shows only a usable crest`);
+  assert(badge(side).dataset.initial === initial, `${side} reserves ${initial} for failure`);
+};
+
+// The parser started both requests. One has already failed by the time the
+// deferred script runs, the other fails afterwards. Neither feed is available.
+offline = true;
+Object.assign(image('home'), { src: local, complete: true, naturalWidth: 0 });
+Object.assign(image('away'), { src: opponent.logo, complete: false });
+badge('home').dataset.initial = 'C';
+badge('away').dataset.initial = 'B';
 eval(read('swpl-schedule.js'));
+assert(image('home').hidden && !image('away').hidden, 'Catch a cached error without hiding an in-flight crest');
+image('away').onerror();
+assert(image('away').hidden && badge('away').dataset.initial === 'B', 'Generated fallback works without a feed');
+assert(badge('home').dataset.initial === 'C', 'Generated club initial survives a failed request');
+offline = false;
+image('home').complete = false;
+eval(read('swpl-schedule.js'));
+checkBadge('home', opponent.logo, 'B');
+checkBadge('away', local, 'C');
 
 assert(schedule.querySelector('[data-match-date]').dateTime === '2099-01-01', 'Select the earliest upcoming fixture across unordered feeds and ignore elapsed, completed and cancelled dates');
 assert(schedule.querySelector('[data-next-match]').className.includes('is-cup'), 'Next named Cup fixture retains Cup styling');
@@ -120,6 +148,14 @@ eval(read('swpl-schedule.js'));
 assert(strip.href === 'competition-nccsf.html' && line('time') === 'Time TBA', 'TBA and league are explicit');
 assert(line('digits') === '03.01' && line('venue') === 'Fair Oaks Park Field 3', 'Shows date and field');
 
+checkBadge('home', local, 'C');
+checkBadge('away', opponent.logo, 'B');
+image('away').onerror();
+assert(image('away').hidden && badge('away').dataset.initial === 'B', 'Runtime failure falls back to the opponent initial');
+assert(!image('home').hidden, 'An opponent failure cannot hide the local crest');
+eval(read('swpl-schedule.js'));
+assert(image('away').hidden, 'A same-source refresh cannot uncover a failed image');
+
 const result = (date, home, away) => fixture('result', date, { status: 'completed', score: { home, away } });
 feeds['data/nccsf.json'].fixtures = [];
 feeds['data/nccsf.json'].results = [result('2020-02-01', 0, 2), result('2020-01-01', 3, 4)]
@@ -130,10 +166,38 @@ assert(strip.dataset.matchStrip === 'result' && line('label') === 'Latest result
 assert(line('score') === '0 – 2' && line('score') === schedule.querySelector('[data-match-divider]').textContent, 'Latest valid score in both views');
 assert(strip.href === 'competition-nccsf.html' && line('time') === 'Full time', 'Results use their own competition');
 
+const motion = { name: 'In Motion FC', logo: 'https://nisa.sportzstudio.com/team_images/1725643596_thumb_a.png' };
+const club = { name: 'CalBlue', logo: 'https://example.test/unused.png' };
+Object.assign(feeds['data/nccsf.json'].results[0], { home: motion, away: club });
+eval(read('swpl-schedule.js'));
+assert(line('home') === motion.name && line('away') === club.name && line('score') === '0 – 2', 'Result is not reversed for a CalBlue away game');
+checkBadge('home', motion.logo, 'I');
+checkBadge('away', local, 'C');
+assert(strip.querySelector('.match-strip-action').textContent === 'View results', 'Result action is preserved');
+
 feeds['data/nccsf.json'].results = [];
 feeds['data/swpl.json'].results = [];
 eval(read('swpl-schedule.js'));
 assert(strip.dataset.matchStrip === 'pending' && strip.href === 'competitions.html', 'Empty strip still links to schedules');
 assert(strip.querySelector('.strip-teams').hidden && !line('home') && !line('score') && !line('venue'), 'No stale opponent, result or venue');
 assert(schedule.querySelector('[data-team-away]').querySelector('[data-team-name]').textContent === 'Opponent TBA', 'Card clears stale opponent too');
-console.log('Homepage strip, Cup fixture and result rendering checks passed');
+checkBadge('home', null, '');
+checkBadge('away', null, '');
+
+feeds['data/swpl.json'].fixtures = [fixture('motion', '2099-01-01', { home: club, away: motion })];
+eval(read('swpl-schedule.js'));
+assert(!strip.querySelector('.strip-teams').hidden && line('score') === 'vs', 'Pending to next reuses both slots');
+assert(strip.querySelector('.match-strip-action').textContent === 'View schedule', 'Schedule action returns');
+checkBadge('home', local, 'C');
+checkBadge('away', motion.logo, 'I');
+for (const logo of [undefined, 42, '', 'javascript:alert(1)', 'data:image/png;base64,AA', 'http://bad.test/a',
+  'https://name:pass@bad.test/a', '//bad.test/a', 'https:///host/a', 'https://bad.test/\na', 'https://bad.test\\@other.test/a']) {
+  feeds['data/swpl.json'].fixtures[0].away = { name: '  visitors & friends', logo };
+  eval(read('swpl-schedule.js'));
+  checkBadge('away', null, 'V');
+  checkBadge('home', local, 'C');
+}
+feeds['data/swpl.json'].fixtures[0].away = { name: 'Opponent TBA' };
+eval(read('swpl-schedule.js'));
+checkBadge('away', null, '?');
+console.log('Homepage strip, crest failure, Cup fixture and result rendering checks passed');
