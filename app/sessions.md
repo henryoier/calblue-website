@@ -181,26 +181,13 @@ session" and the sessions.
   Teams or multiple identities lead to the session page. On the list, cancelling or leaving
   a queue opens a separate confirmation with focus on **Keep my sign-up**. On the session
   page the bar only opens the sheet for a player already on the list; it never cancels.
-- **A session's page** is in the order people read it: (1) what it is, then what there is to
-  know; (2) how many have signed up; (3) who is coming, with the rule that the list is locked at
-  kick-off. The sign-up is not in the page's flow: it is a sheet that the page's one button opens
-  (see "One button, and the sign-up as a sheet" below). What an organiser typed (the place, the
-  address, the kit) is marked as never translated.
-- **What there is to know stands in a few rows** (`[data-session-facts]`, each row a `dl`), each
-  with a mark in front of it that the stylesheet draws: ⏰ **When**, with **Be there** and **Ends**
-  beside it; 🆚 **Opponent**; 📍 **Where**, with the **Address** under it in small type; 👕 **Kit**,
-  with the **Fee** beside it (💵 where there is no kit); 📝 the organiser's notes. A piece is there
-  only for what the session has. Each piece is still a name and its value: the name of a row's
-  first piece, which the mark says, and of the address are not drawn, and are read by a screen
-  reader. Until 2026-12-09 the facts ran together in two lines; the admins asked for a list, and
-  from then until 2026-12-15 each stood on a line of its own under its name. The owner then asked
-  for a shorter page with everything kept: on a phone the names of who is coming began more than
-  a screen down.
-- **How many have signed up** (`[data-session-count]`) stands right under those rows: the number
-  in large type, the limit ("12 / 16 signed up"), how many places are left while the sign-up is
-  open ("4 places left", or "Full"), how many wait, a bar, and with teams each team and how full
-  it is. All of that is for the eye; the sentence that says it (`[data-session-places]`, "12 of
-  16 places taken") is kept for a screen reader and is not drawn.
+- **A session's page** starts with the title, type and facts. Small line icons are decorative;
+  the `dl` rows keep real labels. Arrival is highlighted when set, otherwise kick-off. A pasted
+  address link or a saved venue map opens from **Map**; a plain street address without a map
+  offers a Google Maps search on tap. The typed address and links remain visible.
+- **How many have signed up** (`[data-session-count]`) shows the total, places left, waiters
+  and a meter, with a sentence for screen readers. Each team count is a button: it scrolls
+  to and focuses the team's heading without changing the route or choosing a team.
 - **Signing up is the filled button** (`.app-sessions-primary`); leaving and changing team are
   quiet ones.
 - **Adding another person's name** is folded away (`details[data-session-another]`, "Add another
@@ -218,7 +205,8 @@ teams the names began more than a screen down.
 - **The bar** (`[data-session-bar]`) is fixed to the bottom of the screen, wherever the page is
   scrolled to: **Share**, and the page's one button (`[data-session-sheet-open]`). The button says
   where the viewer stands, or what they can do (`data-session-bar-state`):
-  `open` "Sign up", "Join the waitlist", "Sign up Guest One" (the filled button);
+  `open` offers the next action, e.g. “Sign up”, “Choose a team”, “Choose a waitlist”,
+  “Sign in to join” or “Complete my profile”;
   `in` "You're in: Black." with "Change or cancel" under it ("Open to cancel" where the session
   has no teams), or "The list is locked." after kick-off;
   `waiting` "Waiting: number 2"; `none` why nothing can be done ("Sign-up is closed."). The viewer
@@ -479,19 +467,15 @@ that on a phone it is on the screen without scrolling the table sideways; the co
 The names are in sign-up order, grouped by team in a session with teams. Each team is a low card
 (`.app-sessions-team`): its name at one end of the heading, how full it is at the other ("9 of
 11"; the heading's text is still "Black (9 of 11)", with brackets that are not drawn), and
-"Another club's team" as a small label beside it. **On a phone the faces stand six to a row, so
-a team of eleven is two rows** (`.app-sessions-faces`: six where the list is 30rem wide or less,
-asked of the list's own width with a container query; wider, as many as fit; a browser without
-container queries has as many as fit everywhere, which is six or seven on a phone). Until
-2026-12-15 they stood three to a row with "1." "2." before the names;
-the owner found three too few, and the numbers went with the wide cells (the count is on the
-card). A shirt number is a small badge on the avatar's corner; a name is two lines at most.
+"Another club's team" as a small label beside it. Team cards have six faces to a row, so
+an eleven-player team takes two rows (6 + 5). On a wide screen an ungrouped list can fit more.
+A shirt number is a badge on the avatar. Tap a face or activate it with the keyboard to expand
+both the name and Chinese alias in place; activate again to collapse. No viewer identity is
+inferred from a matching name.
 
-Each name
-has a round avatar over it: two characters of the name on one of eight colours (`sessionAvatar` in
-`js/sessions.js`), so the same name looks the same everywhere. The stylesheet draws the characters
-from `data-initials`; they are not part of the page's text, are skipped by screen readers, and need
-no translation.
+A default avatar has white initials on one of eight colours assigned by `sessionAvatar` in
+`js/sessions.js`. The roster palette is slightly muted; colours do not represent teams. CSS
+draws `data-initials`; the name itself is the accessible text.
 
 Over the characters lies a picture when there is one: the player's own (My identity, migration
 0010), else the league's small photo of a linked player (migration 0007). A player's Chinese
