@@ -6748,7 +6748,7 @@ def site(c):
                 r.check(facts['mode'] in ['next','result','pending'] and facts['overflow'] <= 0 and facts['y'] < screen.js('return innerHeight'), 'match strip must be in view')
                 screen.wait("return document.querySelector('.hero-photo img').naturalWidth > 0", 20, 'a loaded photo or its local fallback')
                 # Preserve the real page and measured geometry. Blur the photo only in review images.
-                screen.js("const img=document.querySelector('.hero-photo img');img.style.filter='blur(16px)';img.style.transform='scale(1.09)'")
+                screen.js("const img=document.querySelector('.hero-photo img');img.parentElement.style.overflow='hidden';img.style.filter='blur(14px)';img.style.transform='scale(1.055)'")
                 screen.shot(r.out / f"front-{facts['width']}-zh.png")
                 if FEATURES["site_menu"] and facts['width'] > 1000:
                     screen.click('.nav-gallery > button')
@@ -6761,6 +6761,13 @@ def site(c):
                     screen.shot(r.out / 'menu-small-zh.png')
                     screen.click('[data-menu-toggle]')
                     screen.wait("return !document.querySelector('.site-nav').classList.contains('open')", 10,'close menu')
+            # Use a fresh, stable viewport without the review-only photo mask or an in-flight
+            # menu transition. Require a real hit on the link, not a scripted navigation.
+            z.get(SITE + 'index.html?lang=zh')
+            z.wait("return document.querySelector('.hero-register')?.textContent.includes('活动报名') && document.querySelector('.hero-photo img').naturalWidth > 0 && document.fonts.status==='loaded'", 20, 'stable home page')
+            z.js("document.documentElement.style.scrollBehavior='auto'; window.scrollTo(0,0)")
+            settle(z)
+            z.wait("const a=document.querySelector('.hero-register'),b=a.getBoundingClientRect();return a.contains(document.elementFromPoint(b.left+b.width/2,b.top+b.height/2))", 10, 'unobstructed primary target')
             z.click('.hero-register')
             z.wait("return Boolean(document.querySelector('#sessions-title'))",25,'guest sessions')
             r.check(z.url().endswith('#/sessions'), 'visitor should land in sessions')
