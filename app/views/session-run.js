@@ -3,7 +3,7 @@
 // All wording here is new copy.
 import { html, mount, raw } from "../js/dom.js";
 import { createNotice } from "../js/notice.js";
-import { sessionId, sessionAttendanceLabel, sessionClockText, sessionCountsText, sessionDayText, sessionFeeText, sessionWaitLabel,
+import { sessionId, sessionAvatar, sessionAttendanceLabel, sessionClockText, sessionCountsText, sessionDayText, sessionFeeText, sessionWaitLabel,
   sessionGuestName, sessionNamePattern, sessionNotPlayedText, sessionPlayedText, sessionPreviewGroups, sessionProblemText,
   sessionTypeLabel } from "../js/sessions.js";
 import { typedSearch } from "./typed-search.js";
@@ -96,7 +96,7 @@ export function sessionCheckInView(mainEl, { service, people = null, context = {
   mount(mainEl, html`
     <section class="app-sessions app-sessions-checkin" aria-labelledby="checkin-title">
       <p class="app-sessions-back">${withFinish ? html`<a href="#/sessions/run">Sessions to finish</a>` : html`<a href="#/manage">Manage sessions</a>`}${
-        key ? html` · <a href="#/sessions/${key}">Session page</a>` : null}</p>
+        key ? html` <a href="#/sessions/${key}">Session page</a>` : null}</p>
       <div data-checkin-body aria-busy="true"><h1 id="checkin-title">Roster</h1></div>
       <p data-sessions-status role="status" aria-live="polite" tabindex="-1"></p>
       <div data-sessions-error class="app-error" role="alert" tabindex="-1" hidden></div>
@@ -114,6 +114,8 @@ export function sessionCheckInView(mainEl, { service, people = null, context = {
   let preview = null;      // shown after "Finish session", or for a finished session
   let found = null;        // search results for a walk-in
   let wanted = "";         // the name those results are for: the search field keeps it when the page is drawn again
+  let rosterQuery = "";   // local, never submitted to the people service
+  let rosterTeam = "all";
   let generation = 0;
   let busy = false;
 
@@ -135,6 +137,36 @@ export function sessionCheckInView(mainEl, { service, people = null, context = {
   // The list is the attendance: once a session has started, whoever is on it and not marked played.
   const counted = () => data.session.started && data.session.status !== "cancelled";
 
+  // Preview the same limits as add_session_player / move_session_player and session_sync_limits
+  // (0006). A transfer doesn't add a player, but the old team's limit never shrinks. Automatic
+  // placement prefers the most free seats, then fewer players, then the original team order.
+  function impact(teamId, moving = false) {
+    const { capacity, places_taken: taken } = data.session;
+    const available = (team) => team.capacity - team.taken;
+    const target = teamId ? teams().find((team) => team.id === teamId)
+      : [...teams()].sort((a, b) => available(b) - available(a) || a.taken - b.taken)[0];
+    const growth = target ? Math.max(0, 1 - available(target)) : 0;
+    const seats = taken + (moving ? 0 : 1);
+    const next = target ? Math.max(seats, teams().reduce((sum, team) => sum + team.capacity, growth)) : seats;
+    const changes = [];
+    if (growth) changes.push(`${target.name} limit: ${target.capacity} → ${target.capacity + growth}`);
+    if (capacity != null && next > capacity) changes.push(`Session limit: ${capacity} → ${next}`);
+    return changes.join(" · ");
+  }
+
+  function updateChoice(select) {
+    const moving = select.hasAttribute("data-checkin-team");
+    const row = select.closest("li");
+    const changed = !moving || (select.value && select.value !== select.dataset.current);
+    if (moving) row.querySelector("[data-checkin-move]").hidden = !changed;
+    row.querySelector("[data-checkin-impact]").textContent = changed ? impact(select.value, moving) : "";
+  }
+
+  function updateWalkInImpact() {
+    const note = impact(body.querySelector("#walkin-team")?.value);
+    for (const place of body.querySelectorAll("[data-walkin-impact]")) place.textContent = note;
+  }
+
   function controls() {
     for (const control of body.querySelectorAll("button, input, select")) control.disabled = busy;
     body.setAttribute("aria-busy", busy ? "true" : "false");
@@ -149,8 +181,8 @@ export function sessionCheckInView(mainEl, { service, people = null, context = {
   function playerRow(row) {
     const move = teams().length > 0 && open() && canMove;
     const remove = open() && !data.session.started && data.viewer.isAdmin && canRemove && row.attendance === "unknown";
-    const line = html`<span class="app-checkin-name">${
-      row.jersey_number === null ? null : html`<span class="app-sessions-number">#${row.jersey_number}</span> `}${runName(row)}${
+    const line = html`<span class="app-checkin-initials" aria-hidden="true" data-initials="${sessionAvatar(runName(row)).text}"></span><span class="app-checkin-name">${
+      row.jersey_number === null ? null : html`<span class="app-sessions-number">#${row.jersey_number}</span> `}<span translate="no">${runName(row)}</span>${
       row.positions.length ? html` <span class="app-muted">${row.positions.join(", ")}</span>` : null}${
       // No screen marks anyone; a mark made in the database is still shown.
       ["absent", "excused"].includes(row.attendance)
@@ -166,7 +198,9 @@ export function sessionCheckInView(mainEl, { service, people = null, context = {
           <summary data-checkin-line>${line}</summary>
           <div class="app-checkin-controls">
             ${move ? html`<label>Team
-              <select data-checkin-team="${row.player_id}">${teamOptions(row.team_id, row.team_id ? null : "No team yet")}</select></label>` : null}
+              <select data-checkin-team="${row.player_id}" data-current="${row.team_id || ""}">${teamOptions(row.team_id, row.team_id ? null : "No team yet")}</select></label>
+              <span id="move-${row.player_id}" class="app-checkin-impact" data-checkin-impact role="status"></span>
+              <button type="button" class="app-button" data-checkin-move="${row.player_id}" aria-describedby="move-${row.player_id}" hidden>Confirm move</button>` : null}
             ${remove ? html`<button type="button" class="app-button" data-checkin-remove="${row.player_id}"
               aria-label="Take ${runName(row)} off the list">Take off</button>` : null}
           </div>
@@ -174,29 +208,88 @@ export function sessionCheckInView(mainEl, { service, people = null, context = {
       </li>`;
   }
 
+  function waitingSection() {
+    // The server supplies registration order. Neither team selection nor a roster search
+    // changes it. A club's own teams may share a line; outside teams do not.
+    const waiting = data.roster.filter((row) => row.status === "waitlisted");
+    if (!waiting.length) return null;
+    const { capacity, places_taken: taken } = data.session;
+    const full = capacity != null && taken >= capacity;
+    const seat = open() && (teams().length ? canMove : data.viewer.isAdmin);
+    const first = waiting[0];
+    const line = sessionWaitLabel(data.session, first.waiting_team_id);
+    const next = waiting[1];
+    const secondLine = next && sessionWaitLabel(data.session, next.waiting_team_id);
+    return html`<details class="app-checkin-queue" data-checkin-queue data-full="${String(full)}">
+      <summary>
+        <strong>${waiting.length} waiting</strong>
+        <span class="app-checkin-queue-action"><span>View waitlist</span><span>Hide waitlist</span></span>
+        <span class="app-checkin-first" translate="no">${line ? `${line} · ` : ""}${runName(first)}${next
+          ? `, ${secondLine && secondLine !== line ? `${secondLine} · ` : ""}${runName(next)}` : ""}</span>
+        ${seat && full ? html`<span class="app-checkin-impact">Full. Adding a player raises the limit from ${capacity} to ${taken + 1}.</span>` : null}
+      </summary>
+      <ol data-checkin-waiting>${waiting.map((row) => {
+        const label = sessionWaitLabel(data.session, row.waiting_team_id);
+        return html`<li><span translate="no">${runName(row)}</span>${label
+          ? html` <span class="app-muted" data-checkin-waiting-for="${row.player_id}">waiting for ${label}</span>` : null}${seat
+          ? html`<div class="app-checkin-controls">
+            ${teams().length ? html`<select data-waiting-team="${row.player_id}" aria-label="Team for ${runName(row)}">${teamOptions(row.waiting_team_id || null, null)}</select>` : null}
+            <span id="seat-${row.player_id}" class="app-checkin-impact" data-checkin-impact role="status">${impact(row.waiting_team_id || teams()[0]?.id)}</span>
+            <button type="button" class="app-button" data-checkin-seat="${row.player_id}" aria-describedby="seat-${row.player_id}">Give ${runName(row)} a place</button>
+          </div>` : null}</li>`;
+      })}</ol>
+    </details>`;
+  }
+
+  // Keep all player rows in their original order. Filtering in place retains keyboard focus,
+  // expanded controls and pending team choices, and never touches the queue or the directory.
+  function filterRoster() {
+    const query = rosterQuery.trim().toLowerCase();
+    const outside = new Set(teams().filter((team) => team.outside).map((team) => team.id));
+    const rows = playing();
+    let shown = 0;
+    body.querySelectorAll("[data-checkin-row]").forEach((element, index) => {
+      const row = rows[index];
+      const match = rosterTeam === "all" || rosterTeam === row.team_id || (rosterTeam === "outside" && outside.has(row.team_id));
+      element.hidden = !match || !runName(row).toLowerCase().includes(query);
+      if (!element.hidden) shown += 1;
+    });
+    for (const button of body.querySelectorAll("[data-roster-team]")) {
+      button.setAttribute("aria-pressed", String(button.dataset.rosterTeam === rosterTeam));
+    }
+    const result = body.querySelector("[data-roster-result]");
+    result.textContent = !rows.length ? "Nobody is signed up." : !shown ? "No matches on this roster." : `${shown} shown`;
+    result.classList.toggle("app-visually-hidden", shown === rows.length && !query && rosterTeam === "all" && shown > 0);
+  }
+
   function rosterSection() {
     const rows = playing();
-    const waiting = data.roster.filter((row) => row.status === "waitlisted");
+    const outside = teams().filter((team) => team.outside);
+    const filters = [{ id: "all", name: "All", count: rows.length },
+      ...teams().map((team) => ({ id: team.id, name: team.name, count: team.taken, named: true }))];
+    if (outside.length) filters.push({ id: "outside", name: "Outside teams", count: outside.reduce((sum, team) => sum + team.taken, 0) });
+    if (!filters.some((filter) => filter.id === rosterTeam)) rosterTeam = "all";
     return html`
-      <section class="app-state" aria-labelledby="checkin-list-title">
-        <h2 id="checkin-list-title">Signed up (${rows.length})</h2>
-        ${rows.length ? html`<ul class="app-sessions-rows app-checkin-rows">${rows.map(playerRow)}</ul>` : html`<p>Nobody is signed up.</p>`}
-        ${waiting.length ? html`<h3>Waiting (${waiting.length})</h3>
-          <ol class="app-sessions-found" data-checkin-waiting>${waiting.map((row) => html`<li><span>${runName(row)}</span>${
-            // Since migration 0024 a waiter may wait for a team: the list says for which, and the team to seat them in starts there.
-            sessionWaitLabel(data.session, row.waiting_team_id || null)
-              ? html`<span class="app-muted" data-checkin-waiting-for="${row.player_id}">waiting for ${sessionWaitLabel(data.session, row.waiting_team_id)}</span>` : null}${
-            !open() || !(teams().length ? canMove : data.viewer.isAdmin) ? null : html`${
-              teams().length ? html`<select data-waiting-team="${row.player_id}" aria-label="Team for ${runName(row)}">${teamOptions(row.waiting_team_id || null, null)}</select>` : null
-            }<button type="button" class="app-button" data-checkin-seat="${row.player_id}">Give ${runName(row)} a place</button>`}</li>`)}</ol>
-          ${open() ? html`<p class="app-muted">Giving a waiting player a place in a full session raises its limit by one.</p>` : null}` : null}
+      <section class="app-checkin-roster" aria-labelledby="checkin-list-title">
+        <h2 id="checkin-list-title" class="app-visually-hidden">Signed up (${rows.length})</h2>
+        <label class="app-visually-hidden" for="roster-q">Search this roster by name</label>
+        <input id="roster-q" type="search" placeholder="Search this roster by name" autocomplete="off" value="${rosterQuery}" aria-controls="checkin-players">
+        ${teams().length ? html`<div class="app-checkin-filters" role="group" aria-label="Filter by team">
+          ${filters.map((filter) => html`<button type="button" data-roster-team="${filter.id}" aria-controls="checkin-players">
+            <span translate="${filter.named ? "no" : "yes"}">${filter.name}</span> <span>${filter.count}</span></button>`)}
+        </div>` : null}
+        <p role="status" data-roster-result></p>
+        <ul id="checkin-players" class="app-sessions-rows app-checkin-rows">${rows.map(playerRow)}</ul>
+      </section>`;
+  }
+
+  function rosterFooter() {
+    return html`<div class="app-checkin-footer">
         ${data.session.status === "cancelled" ? null : html`<p class="app-muted" data-checkin-rule>${counted()
           ? "The list was locked at kick-off: nobody can be taken off it now, and everyone on it counts as having played."
           : "The list is the attendance. It is locked at kick-off: after that nobody can be taken off, and everyone on it counts as having played."}</p>`}
-        <div class="app-sessions-actions">
-          <button type="button" class="app-button" data-checkin-action="reload">Reload</button>
-        </div>
-      </section>`;
+        <button type="button" class="app-button" data-checkin-action="reload">Reload</button>
+      </div>`;
   }
 
   // What a search found, drawn on its own: a search run by typing puts it on the page without
@@ -208,14 +301,15 @@ export function sessionCheckInView(mainEl, { service, people = null, context = {
     return html`<ul class="app-sessions-found" data-walkin-results>${found.map((person) => html`<li>${runName(person)}${
       person.chinese_name ? html` <span class="app-admins-alias" lang="zh-Hans" translate="no" data-walkin-alias>${person.chinese_name}</span>` : null}
       ${taken.has(person.id) ? html`<span class="app-muted">already signed up</span>`
-        : html`<button type="button" class="app-button" data-walkin-add="${person.id}">Add ${runName(person)}</button>`}</li>`)}</ul>`;
+        : html`<span class="app-checkin-impact" data-walkin-impact id="add-${person.id}"></span>
+          <button type="button" class="app-button" data-walkin-add="${person.id}" aria-describedby="add-${person.id}">Add ${runName(person)}</button>`}</li>`)}</ul>`;
   }
 
   function walkInSection() {
     if (!data.viewer.isAdmin || !canFind || !open()) return null;
     return html`
-      <section class="app-state" aria-labelledby="walkin-title">
-        <h2 id="walkin-title">Add someone to the list</h2>
+      <details class="app-checkin-add" data-walkin-fold aria-labelledby="walkin-title">
+        <summary id="walkin-title">Add someone to the list</summary>
         <p>They get a place. If the session is full, its limit goes up by one, so nobody loses a place.${
           data.session.started ? " Someone added after kick-off counts as having played." : ""}</p>
         ${teams().length ? html`<p><label>Team <select id="walkin-team">${teamOptions(null, "The team with the most room")}</select></label></p>` : null}
@@ -230,10 +324,11 @@ export function sessionCheckInView(mainEl, { service, people = null, context = {
         <form data-walkin-guest class="app-sessions-fields">
           <div class="app-sessions-field"><label for="walkin-guest">Or add a guest who has no account</label>
             <input id="walkin-guest" name="name" type="text" autocomplete="off" maxlength="120"></div>
-          <button type="submit" class="app-button">Add guest</button>
+          <span class="app-checkin-impact" data-walkin-impact id="guest-impact" role="status"></span>
+          <button type="submit" class="app-button" aria-describedby="guest-impact">Add guest</button>
         </form>
         <p class="app-muted">A guest's fee is recorded under their name but reaches nobody's bill. Collect it in person.</p>
-      </section>`;
+      </details>`;
   }
 
   function finishSection() {
@@ -280,15 +375,18 @@ export function sessionCheckInView(mainEl, { service, people = null, context = {
   function render() {
     if (!data) { mount(body, html`<h1 id="checkin-title">Roster</h1>`); return; }
     const { session } = data;
+    const queueOpen = body.querySelector("[data-checkin-queue]")?.open;
+    const addOpen = body.querySelector("[data-walkin-fold]")?.open;
     mount(body, html`
       <header class="app-sessions-head">
-        <p class="app-sessions-type">${sessionTypeLabel(session.game_type)}</p>
         <h1 id="checkin-title">Roster: ${runTitle(session)}</h1>
-        <p>${sessionDayText(session)}, kick-off ${sessionClockText(session.start_time, session.timezone, true)}</p>
         <p class="app-muted" data-checkin-counts>${sessionCountsText(counts(), counted())}</p>
+        <p class="app-muted"><span>${sessionTypeLabel(session.game_type)}</span> · <span>${sessionDayText(session)}, kick-off ${sessionClockText(session.start_time, session.timezone, true)}</span></p>
       </header>
-      ${rosterSection()}${walkInSection()}${withFinish ? finishSection() : null}`);
-    controls();
+      ${waitingSection()}${rosterSection()}${walkInSection()}${rosterFooter()}${withFinish ? finishSection() : null}`);
+    if (queueOpen) body.querySelector("[data-checkin-queue]")?.setAttribute("open", "");
+    if (addOpen) body.querySelector("[data-walkin-fold]")?.setAttribute("open", "");
+    filterRoster(); updateWalkInImpact(); controls();
   }
 
   // Reads the roster again; for a finished session also what was charged.
@@ -389,7 +487,7 @@ export function sessionCheckInView(mainEl, { service, people = null, context = {
   }
   function showFound() {
     const place = section.querySelector("[data-walkin-found]");
-    if (place) mount(place, walkInResults());
+    if (place) { mount(place, walkInResults()); updateWalkInImpact(); }
   }
   function searchTyped(text, field) {
     if (busy || !data || !view.current() || !canFind) return;
@@ -417,9 +515,27 @@ export function sessionCheckInView(mainEl, { service, people = null, context = {
   }
   const typing = typedSearch(section, "#walkin-q", searchTyped, searchDelay === undefined ? {} : { delay: searchDelay });
 
+  section.addEventListener("input", (event) => {
+    if (event.target.id !== "roster-q" || busy || !data || !view.current()) return;
+    rosterQuery = event.target.value;
+    filterRoster();
+  });
+
   section.addEventListener("click", (event) => {
     const button = event.target.closest("button");
     if (!button || button.disabled || button.type === "submit" || !section.contains(button) || !view.current() || !data) return;
+    if (button.dataset.rosterTeam) {
+      rosterTeam = button.dataset.rosterTeam;
+      filterRoster(); return;
+    }
+    if (button.dataset.checkinMove) {
+      const moved = sessionId(button.dataset.checkinMove);
+      const team = sessionId(button.closest("li").querySelector("[data-checkin-team]").value);
+      const row = playing().find((candidate) => candidate.player_id === moved);
+      if (!canMove || !open() || !team || !row || row.team_id === team) return;
+      void act(() => service.move(key, moved, team, { signal: signal() }), () => `${runName(row)} is in ${teamName(team)}.`);
+      return;
+    }
     const player = sessionId(button.dataset.playerId || button.dataset.walkinAdd);
     if (button.dataset.walkinAdd && player) {
       const person = found?.find((candidate) => candidate.id === player);
@@ -454,13 +570,9 @@ export function sessionCheckInView(mainEl, { service, people = null, context = {
   }
 
   section.addEventListener("change", (event) => {
-    const select = event.target.closest("select[data-checkin-team]");
-    if (!select || busy || !data || !view.current()) return;
-    const moved = sessionId(select.dataset.checkinTeam);
-    const team = sessionId(select.value);
-    const row = data.roster.find((candidate) => candidate.player_id === moved);
-    if (!moved || !team || !row || row.team_id === team) return;
-    void act(() => service.move(key, moved, team, { signal: signal() }), () => `${runName(row)} is in ${teamName(team)}.`);
+    if (busy || !data || !view.current()) return;
+    if (event.target.matches("[data-checkin-team], [data-waiting-team]")) updateChoice(event.target);
+    else if (event.target.id === "walkin-team") updateWalkInImpact();
   });
 
   section.addEventListener("submit", (event) => {
@@ -476,7 +588,9 @@ export function sessionCheckInView(mainEl, { service, people = null, context = {
       view.say("Searching…");
       people.find(text, { signal: signal() }).then((results) => {
         if (!view.current()) return;
-        found = results; busy = false; render();
+        // Only update the directory results. Redrawing the roster here would silently
+        // reset the destination team (and its capacity warning) just before Add.
+        found = results; busy = false; showFound(); controls();
         view.say(results.length ? `${results.length} found.` : "No player has that name.", false, true);
       }, (error) => {
         if (!view.current()) return;

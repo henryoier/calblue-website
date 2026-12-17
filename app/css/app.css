@@ -822,12 +822,51 @@ body {
 .app-sessions-count-teams b { flex: none; margin-left: auto; font-weight: 700; white-space: nowrap; }
 .app-sessions-count-teams .is-full b { color: #9a450a; }
 @media (max-width: 22rem) { .app-sessions-count-teams { grid-template-columns: minmax(0, 1fr); } }
-/* A session's roster: a player is one line, the name and the team. What can be done with the
-   player opens under the line when it is tapped. */
-.app-checkin-rows { gap: 0.3rem; }
-.app-sessions-row.app-checkin-row { padding: 0; }
-.app-checkin-line, .app-checkin-manage > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.1rem 0.75rem;
-  margin: 0; padding: 0.6rem 0.75rem; min-height: 44px; box-sizing: border-box; }
+/* The roster and the waitlist are independent. Never scroll a short list inside a long one. */
+.app-sessions-checkin .app-sessions-back, .app-sessions-checkin .app-sessions-head { display: flex; flex-wrap: wrap;
+  justify-content: space-between; align-items: baseline; gap: 0.25rem 0.75rem; }
+.app-sessions-checkin .app-sessions-back a { font-weight: 700; display: inline-flex; align-items: center; min-height: 44px; }
+.app-sessions-checkin .app-sessions-back a:first-child::before { content: "\2039\00a0"; }
+.app-sessions-checkin [data-checkin-body] { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.85rem; }
+.app-sessions-checkin [data-checkin-counts] { font-weight: 700; }
+.app-sessions-checkin .app-sessions-head p:last-child { flex-basis: 100%; font-size: 0.93rem; }
+.app-checkin-queue, .app-checkin-add { padding: 0.75rem; border-radius: 0.75rem; background: #fff; border: 1px solid #d6dfeb; }
+.app-checkin-queue > summary { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto); gap: 0.2rem 0.6rem;
+  align-items: center; cursor: pointer; overflow-wrap: anywhere; list-style: none; }
+.app-checkin-queue > summary::-webkit-details-marker, .app-checkin-add > summary::-webkit-details-marker { display: none; }
+.app-checkin-queue-action { grid-column: 2; grid-row: 1 / 3; background: #e6efff; color: #104dc8; font-weight: 700;
+  padding: 0.5rem 0.8rem; min-height: 44px; box-sizing: border-box; border-radius: 0.6rem; display: flex; align-items: center; }
+.app-checkin-queue[data-full="true"] { color: #864000; background: #fff2ce; border-color: #ffe4a1; }
+.app-checkin-queue[data-full="true"] .app-checkin-queue-action { color: #fff; background: var(--navy, #071b3f); }
+.app-checkin-queue[open] .app-checkin-queue-action span:first-child,
+.app-checkin-queue:not([open]) .app-checkin-queue-action span:last-child { display: none; }
+.app-checkin-queue > summary strong { font-size: 1.08rem; }
+.app-checkin-first { color: var(--navy, #071b3f); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.app-checkin-queue ol { padding-left: 1.5rem; margin-bottom: 0; color: var(--navy, #071b3f); }
+.app-checkin-queue li { padding-block: 0.65rem; border-top: 1px solid #071b3f33; }
+.app-checkin-queue .app-checkin-controls { padding: 0.5rem 0 0; }
+.app-checkin-impact { grid-column: 1 / -1; flex-basis: 100%; padding: 0.35rem 0.5rem; background: #fff2ce;
+  color: #873800; font-weight: 600; font-size: 0.9rem; border-radius: 0.4rem; overflow-wrap: anywhere; }
+.app-checkin-impact:empty { display: none; }
+.app-checkin-roster { min-width: 0; }
+.app-sessions-checkin #roster-q { box-sizing: border-box; width: 100%; min-height: 46px; margin-bottom: 0.75rem; font-size: 1rem; }
+.app-checkin-add:not([open]) > summary::before { content: "+ "; }
+.app-checkin-filters { display: flex; flex-wrap: wrap; gap: 0.2rem; padding: 0.2rem; margin-bottom: 0.75rem;
+  background: #e2e8f0; border-radius: 0.75rem; }
+.app-checkin-filters button { flex: 1 1 auto; min-width: 0; max-width: 100%; min-height: 44px; background: transparent;
+  color: #334b6c; border: none; border-radius: 0.6rem; padding: 0.3rem; cursor: pointer; font: inherit; font-size: 0.91rem;
+  font-weight: 600; overflow-wrap: anywhere; }
+.app-checkin-filters button[aria-pressed="true"] {
+  background: white; color: #124dc6; box-shadow: 0 1px 3px #071b3f1a; font-weight: 800; }
+.app-checkin-rows { gap: 0; border-radius: 0.75rem; background: white; }
+.app-checkin-rows:has([data-checkin-row]:not([hidden])) { border: 1px solid #d6dfeb; }
+.app-sessions-row.app-checkin-row { padding: 0; border: 0; background: transparent; }
+.app-checkin-row:not([hidden]) ~ .app-checkin-row { border-top: 1px solid #d6dfeb; border-radius: 0; }
+.app-checkin-initials { flex: none; display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: 50%;
+  background: #e6efff; color: #104dc8; font-size: 0.8rem; font-weight: 700; }
+.app-checkin-initials::before { content: attr(data-initials); }
+.app-checkin-row .app-checkin-line, .app-checkin-manage > summary { display: flex; flex-wrap: wrap; align-items: center;
+  gap: 0.2rem 0.6rem; margin: 0; padding: 0.55rem 0.75rem; min-height: 44px; box-sizing: border-box; }
 .app-checkin-manage > summary { cursor: pointer; list-style: none; }
 .app-checkin-manage > summary::-webkit-details-marker { display: none; }
 /* A small mark at the end of a line that opens. */
@@ -836,7 +875,24 @@ body {
 .app-checkin-manage[open] > summary::after { transform: rotate(45deg); }
 .app-checkin-name { font-weight: 600; min-width: 0; margin-right: auto; }
 .app-checkin-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; padding: 0 0.75rem 0.7rem; }
-.app-checkin-controls label { display: inline-flex; align-items: center; gap: 0.35rem; margin: 0; font-weight: 400; color: var(--app-muted); }
+.app-checkin-controls label { display: inline-flex; align-items: center; gap: 0.35rem; margin: 0; min-width: 0; max-width: 100%; font-weight: 400; color: var(--app-muted); }
+.app-sessions-checkin .app-button, .app-sessions-checkin select, .app-sessions-checkin input { min-height: 44px; max-width: 100%;
+  box-sizing: border-box; overflow-wrap: anywhere; }
+.app-checkin-add > summary { cursor: pointer; font-weight: 700; text-align: center; padding-block: 0.65rem; min-height: 44px;
+  box-sizing: border-box; list-style: none; }
+.app-checkin-add:not([open]) { padding-block: 0.15rem; }
+.app-checkin-add[open] > summary::before { content: "− "; }
+.app-checkin-add .app-sessions-field { flex: 1 1 15rem; }
+.app-checkin-add .app-sessions-field p, .app-checkin-footer p { margin: 0; font-size: 0.93rem; }
+.app-checkin-footer { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.app-checkin-footer p { flex: 1 1 20rem; }
+@media (min-width: 800px) {
+  .app-sessions-checkin { max-width: 52rem; margin-inline: auto; }
+  .app-checkin-roster { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); column-gap: 0.75rem; }
+  .app-checkin-roster #roster-q { grid-column: 1 / -1; }
+  .app-checkin-roster #roster-q:has(+ .app-checkin-filters) { grid-column: 1; align-self: start; }
+  .app-checkin-rows, .app-checkin-roster [data-roster-result] { grid-column: 1 / -1; }
+}
 /* Signing up is the filled button; the same look for a link that leads to it. */
 .app-sessions-primary { background: var(--navy, #071b3f); color: #fff; border-color: var(--navy, #071b3f); }
 .app-main a.app-button { display: inline-flex; align-items: center; box-sizing: border-box; text-decoration: none; }

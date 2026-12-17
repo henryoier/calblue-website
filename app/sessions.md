@@ -90,8 +90,8 @@ expected, so a screen never shows half-understood data.
 
 ## Searching while typing
 
-The app has three search fields: "Find an account by name or email" on Admins, "Find a player by
-name" on a session's roster, and "Search by name" on Verify players. Each searches while the
+The app has three directory searches: "Find an account by name or email" on Admins, "Find a player by
+name" under **Add someone to the list** on a roster, and "Search by name" on Verify players. Each searches while the
 person types, with no button to press. The owner asked for this on 2026-12-04: the first admin
 typed a name and waited for an answer that only the Search button gave.
 
@@ -336,16 +336,21 @@ Nothing is removed. `finish_session`, `finish_session_preview` and `sessions_to_
 the database, the screens stay in `views/session-run.js`, and their tests run with the switch on.
 Setting the switch to true brings all of it back.
 
-## A session's roster: one line for each player
+## A session's roster: queue first, then the signed-up players
 
-On the roster a player was a card of three paragraphs: the name, the team, and a button "Take
-<name> off the list": about 175 pixels each on a phone, so a pickup with four teams of eleven was
-more than 7000 pixels. A player is now **one line**: the name and, in a session with teams, the
-team. Tapping the line opens what can be done with the player under it
-(`details[data-checkin-manage]`): another team, and before kick-off **Take off**, whose name for a
-screen reader is still "Take <name> off the list". A player nothing can be done with is the line
-alone. The page starts with its heading and the names; the rule about the list and Reload come
-after them.
+- Only a nonempty queue shows **View waitlist**. It stands above the roster and is highlighted
+  when full. Open it for all waiting players in registration order, with their original queue
+  labels and team choices. An individual team can be full even if the session has vacancies.
+- **Search this roster by name** filters the current signed-up players immediately, by display
+  name. Combine it with any team or **Outside teams**. Neither filter affects the waitlist,
+  totals or attendance, and neither contacts the player directory.
+- Tap a player to see available actions. Select a team and press **Confirm move**. Only an
+  admin can take an unmarked player off the list before kick-off. The separate admin-only
+  **Add someone to the list** opens the directory search and guest form.
+- Before a move, manual seat or addition, the affected team and session limits show their
+  current and prospective values. Moving into a full team can raise both limits even without
+  adding a player. Previews use the last roster read; the server decides using current data
+  and handles automatic promotion. The page rereads the roster after a change.
 
 ## The session form: five fields first
 

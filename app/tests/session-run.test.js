@@ -110,6 +110,10 @@ async function withRun(render, setup, run) {
   const service = setup.service === undefined ? sessionRunTestService() : setup.service;
   const cleanup = render(main, { session: sessionTestId(1), ...setup, service });
   const view = { main, service, cleanup,
+    openFold: (selector) => {
+      const fold = main.querySelector(selector);
+      if (!fold.open) fold.querySelector("summary").click();
+    },
     row: (player) => main.querySelector(`[data-checkin-row="${player}"]`),
     mark: (player, attendance) => main.querySelector(`[data-checkin-mark-as="${attendance}"][data-player-id="${player}"]`),
     action: (action) => main.querySelector(`[data-checkin-action="${action}"]`),
@@ -257,13 +261,14 @@ testAsync("[check-in] an account that may not check in sees no roster", async (t
 testAsync("[check-in] an admin finds a player by name and adds them, and the full session grows by one", async (t) => {
   const people = sessionRunTestPeople();
   await withCheckIn({ service: sessionRunTestService({ admin: true }), people }, async (view) => {
+    view.openFold("[data-walkin-fold]");
     const search = view.main.querySelector("[data-walkin-search]");
     search.elements.namedItem("q").value = "Example";
     submit(search);
     await sessionTestSettle();
     t.equal(people.calls.find[0][0], "Example");
     const results = [...view.main.querySelector("[data-walkin-results]").children].map((item) => item.textContent.replace(/\s+/g, " ").trim());
-    t.equal(results.join("|"), "Sam Example already signed up|Pat Example Add Pat Example");
+    t.equal(results.join("|"), "Sam Example already signed up|Pat Example Session limit: 3 → 4 Add Pat Example");
     t.equal(view.status().textContent, "2 found.");
     view.main.querySelector(`[data-walkin-add="${RUN_PAT}"]`).click();
     await sessionTestSettle();
@@ -332,6 +337,7 @@ testAsync("[check-in] typing a name finds players with no button pressed, and th
   const people = sessionRunTestPeople({ find: async (text) => both.filter((person) => person.display_name.toLowerCase().includes(text.trim().toLowerCase())) });
   await withCheckIn({ service: sessionRunTestService({ admin: true }), people, searchDelay: 0 }, async (view) => {
     const field = () => view.main.querySelector("#walkin-q");
+    view.openFold("[data-walkin-fold]");
     const type = async (text) => {
       const input = field();
       input.focus();
@@ -352,7 +358,7 @@ testAsync("[check-in] typing a name finds players with no button pressed, and th
     const found = view.main.querySelector("[data-walkin-found]");
     t.equal(found.getAttribute("aria-live"), "polite", "a screen reader hears the results");
     t.equal([...found.querySelector("[data-walkin-results]").children].map((item) => item.textContent.replace(/\s+/g, " ").trim()).join("|"),
-      "Sam Example already signed up|Pat Example Add Pat Example");
+      "Sam Example already signed up|Pat Example Session limit: 3 → 4 Add Pat Example");
     t.equal(view.status().textContent, "", "no message covers the screen's bottom edge while typing");
     // One letter is too little to search for: nothing is asked, nothing is complained about, and the old answer goes.
     await type("E");
@@ -376,6 +382,7 @@ testAsync("[check-in] a player is found by the Chinese name, from one character,
   const people = sessionRunTestPeople({ find: async (text) => everyone.filter((person) =>
     `${person.display_name} ${person.chinese_name || ""}`.toLowerCase().includes(text.trim().toLowerCase())) });
   await withCheckIn({ service: sessionRunTestService({ admin: true }), people, searchDelay: 0 }, async (view) => {
+    view.openFold("[data-walkin-fold]");
     const type = async (text) => {
       const input = view.main.querySelector("#walkin-q");
       input.focus();
@@ -387,7 +394,7 @@ testAsync("[check-in] a player is found by the Chinese name, from one character,
     t.equal(people.calls.find.length, 1, "one Chinese character is searched for");
     t.equal(people.calls.find[0][0], "帕");
     const row = view.main.querySelector("[data-walkin-results] li");
-    t.equal(row.textContent.replace(/\s+/g, " ").trim(), "Pat Example 帕特 Add Pat Example");
+    t.equal(row.textContent.replace(/\s+/g, " ").trim(), "Pat Example 帕特 Session limit: 3 → 4 Add Pat Example");
     const alias = row.querySelector("[data-walkin-alias]");
     t.equal(alias.textContent, "帕特");
     t.equal(`${alias.getAttribute("lang")} ${alias.getAttribute("translate")}`, "zh-Hans no", "a name is in its own language and is never translated");
@@ -405,6 +412,7 @@ testAsync("[check-in] a player is found by the Chinese name, from one character,
 testAsync("[check-in] after Enter the field keeps the name; an answer that arrives after the page was drawn again is dropped", async (t) => {
   const people = sessionRunTestPeople();
   await withCheckIn({ service: sessionRunTestService({ admin: true }), people, searchDelay: 60000 }, async (view) => {
+    view.openFold("[data-walkin-fold]");
     const search = view.main.querySelector("[data-walkin-search]");
     const input = search.elements.namedItem("q");
     input.value = "Example";
@@ -588,6 +596,7 @@ testAsync("[check-in] a session marked as played keeps its marks and can still b
 testAsync("[check-in] refusals are explained, and the roster is read again", async (t) => {
   const service = sessionRunTestService({ admin: true }, { addPlayer: async () => { throw sessionTestError("conflict"); } });
   await withCheckIn({ service, people: sessionRunTestPeople() }, async (view) => {
+    view.openFold("[data-walkin-fold]");
     const search = view.main.querySelector("[data-walkin-search]");
     search.elements.namedItem("q").value = "Example";
     submit(search);
@@ -695,6 +704,102 @@ const runTeamRoster = () => [
   { player_id: RUN_PAT, display_name: "Pat Example", jersey_number: null, positions: [], participation: "player", status: "waitlisted",
     attendance: "unknown", late_cancel: false, registered_at: "2030-06-10T18:03:00+00:00", billable: true, team_id: null }];
 
+testAsync("[check-in] the queue stays first and in order while local name and team filters combine", async (t) => {
+  const teams = runTeams(); teams[1].outside = true;
+  const roster = runTeamRoster();
+  roster[2].display_name = "小林";
+  roster[3].waiting_team_id = RUN_WHITE;
+  roster.push(runRow(sessionTestId(915), "New Example", { status: "waitlisted", waiting_team_id: RUN_BLACK }));
+  const service = sessionRunTestService({ admin: true, roster, session: { capacity: 4, teams, waiting: 2 } });
+  const people = sessionRunTestPeople();
+  await withCheckIn({ service, people, searchDelay: 0 }, async (view) => {
+    view.main.style.width = "360px";
+    const queue = view.main.querySelector("[data-checkin-queue]");
+    t.assert(Boolean(queue.compareDocumentPosition(view.row(RUN_SAM)) & Node.DOCUMENT_POSITION_FOLLOWING));
+    t.equal(queue.open, false);
+    t.equal(queue.dataset.full, "false");
+    t.assert(queue.querySelector("summary").textContent.includes("White · Pat Example"));
+    view.openFold("[data-checkin-queue]");
+    const input = view.main.querySelector("#roster-q");
+    const type = (name) => {
+      input.focus(); input.value = name; input.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    const filter = (team) => view.main.querySelector(`[data-roster-team="${team}"]`).click();
+    const visible = () => [...view.main.querySelectorAll("[data-checkin-row]:not([hidden])")].map((row) => row.dataset.checkinRow).join();
+    type(" sAM ");
+    t.equal(visible(), RUN_SAM);
+    t.equal(document.activeElement, input);
+    filter("outside");
+    t.equal(visible(), "");
+    t.equal(view.main.querySelector("[data-roster-result]").textContent, "No matches on this roster.");
+    type("林"); t.equal(visible(), RUN_KIM);
+    type(""); t.equal(visible(), RUN_KIM);
+    filter(RUN_BLACK); t.equal(visible(), `${RUN_SAM},${RUN_LEE}`);
+    filter("all"); t.equal(visible(), `${RUN_SAM},${RUN_LEE},${RUN_KIM}`);
+    await sessionTestSettle();
+    t.equal(view.main.querySelector("#roster-q"), input);
+    t.equal(view.main.querySelector("[data-walkin-fold]").open, false);
+    t.equal(people.calls.find.length + people.calls.addGuest.length + service.calls.addPlayer.length + service.calls.move.length, 0);
+    t.equal([...queue.querySelectorAll("[data-checkin-seat]")].map((button) => button.dataset.checkinSeat).join(), `${RUN_PAT},${sessionTestId(915)}`);
+    t.assert(view.main.scrollWidth <= 360, `roster overflowed: ${view.main.scrollWidth}`);
+  });
+});
+
+testAsync("[check-in] a full destination raises the limits even with room elsewhere; preview before every manual action", async (t) => {
+  const service = sessionRunTestService({ admin: true, roster: runTeamRoster(), session: { capacity: 4, teams: runTeams() } });
+  const people = sessionRunTestPeople();
+  await withCheckIn({ service, people }, async (view) => {
+    const select = (field, team) => { field.value = team; field.dispatchEvent(new Event("change", { bubbles: true })); };
+    const warning = "Black limit: 2 → 3 · Session limit: 4 → 5";
+    const kim = view.row(RUN_KIM);
+    kim.querySelector("summary").click();
+    select(kim.querySelector("select"), RUN_BLACK);
+    t.equal(kim.querySelector("[data-checkin-impact]").textContent, warning);
+    t.equal(kim.querySelector("[data-checkin-move]").hidden, false);
+    select(kim.querySelector("select"), RUN_WHITE);
+    t.equal(kim.querySelector("[data-checkin-move]").hidden, true);
+    t.equal(kim.querySelector("[data-checkin-impact]").textContent, "");
+    view.openFold("[data-checkin-queue]");
+    const waiting = view.main.querySelector("[data-checkin-waiting]");
+    t.equal(waiting.querySelector("[data-checkin-impact]").textContent, warning);
+    select(waiting.querySelector("select"), RUN_WHITE);
+    t.equal(waiting.querySelector("[data-checkin-impact]").textContent, "");
+    view.openFold("[data-walkin-fold]");
+    const team = view.main.querySelector("#walkin-team");
+    t.equal(view.main.querySelector("#guest-impact").textContent, "", "automatic placement finds a free spot");
+    select(team, RUN_BLACK);
+    view.main.querySelector("#walkin-q").value = "Pat";
+    submit(view.main.querySelector("[data-walkin-search]")); await sessionTestSettle();
+    t.equal(view.main.querySelector("#walkin-team").value, RUN_BLACK, "Enter retains the destination");
+    t.equal(view.main.querySelector("#guest-impact").textContent, warning);
+    t.equal(view.main.querySelector("[data-walkin-results] [data-walkin-impact]").textContent, warning);
+    select(team, RUN_WHITE);
+    t.assert([...view.main.querySelectorAll("[data-walkin-impact]")].every((note) => !note.textContent));
+    t.equal(service.calls.move.length + service.calls.addPlayer.length + people.calls.addGuest.length, 0);
+  });
+});
+
+testAsync("[check-in] a full plain list highlights the queue; no queue panel or warnings on an unlimited empty list", async (t) => {
+  const people = sessionRunTestPeople();
+  await withCheckIn({ service: sessionRunTestService({ admin: true }), people }, async (view) => {
+    const queue = view.main.querySelector("[data-checkin-queue]");
+    t.equal(queue.dataset.full, "true");
+    t.equal(queue.querySelector("summary .app-checkin-impact").textContent, "Full. Adding a player raises the limit from 3 to 4.");
+    view.openFold("[data-checkin-queue]");
+    t.equal(queue.querySelector("[data-checkin-impact]").textContent, "Session limit: 3 → 4");
+    t.equal(view.main.querySelector("#guest-impact").textContent, "Session limit: 3 → 4");
+    t.equal(view.service.calls.addPlayer.length, 0);
+    queue.querySelector("[data-checkin-seat]").click(); await sessionTestSettle();
+    t.equal(view.service.calls.addPlayer[0][1], RUN_PAT);
+    t.equal(view.main.querySelector("[data-checkin-queue]"), null);
+  });
+  const service = sessionRunTestService({ admin: true, session: { capacity: null, places_taken: 0, waiting: 0 }, roster: [] });
+  await withCheckIn({ service, people }, async (view) => {
+    t.equal(view.main.querySelector("[data-checkin-queue]"), null);
+    t.equal(view.main.querySelector("#guest-impact").textContent, "");
+  });
+});
+
 testAsync("[check-in] before kick-off an organiser moves players between teams and seats a waiting player", async (t) => {
   const service = sessionRunTestService({ admin: true, roster: runTeamRoster(),
     session: { started: false, capacity: 4, teams: runTeams() } });
@@ -702,13 +807,20 @@ testAsync("[check-in] before kick-off an organiser moves players between teams a
     const select = view.main.querySelector(`[data-checkin-team="${RUN_SAM}"]`);
     t.equal(select.value, RUN_BLACK);
     t.equal([...select.options].map((option) => option.textContent).join("|"), "Black (2 of 2)|White (1 of 2)");
+    view.openFold("[data-checkin-manage]");
     select.value = RUN_WHITE;
     select.dispatchEvent(new Event("change", { bubbles: true }));
+    t.equal(service.calls.move.length, 0, "selection alone never moves a player");
+    t.equal(view.row(RUN_SAM).querySelector("[data-checkin-impact]").textContent, "", "White has space");
+    view.row(RUN_SAM).querySelector("[data-checkin-move]").click();
     await sessionTestSettle();
     t.equal(JSON.stringify(service.calls.move[0].slice(0, 3)), JSON.stringify([sessionTestId(1), RUN_SAM, RUN_WHITE]));
     t.equal(view.status().textContent, "Sam Example is in White.");
     t.assert(view.row(RUN_KIM).textContent.includes("no account"), view.row(RUN_KIM).textContent);
-    view.main.querySelector(`[data-waiting-team="${RUN_PAT}"]`).value = RUN_BLACK;
+    view.openFold("[data-checkin-queue]");
+    const target = view.main.querySelector(`[data-waiting-team="${RUN_PAT}"]`);
+    target.value = RUN_BLACK;
+    target.dispatchEvent(new Event("change", { bubbles: true }));
     view.main.querySelector(`[data-checkin-seat="${RUN_PAT}"]`).click();
     await sessionTestSettle();
     t.equal(JSON.stringify(service.calls.move[1].slice(0, 3)), JSON.stringify([sessionTestId(1), RUN_PAT, RUN_BLACK]));
@@ -750,6 +862,7 @@ testAsync("[check-in] before kick-off an admin adds a name to a team without mar
     t.equal(view.main.querySelector("#walkin-title").textContent, "Add someone to the list");
     t.equal(view.main.querySelector("#walkin-present"), null);
     view.main.querySelector("#walkin-team").value = RUN_WHITE;
+    view.openFold("[data-walkin-fold]");
     const search = view.main.querySelector("[data-walkin-search]");
     search.elements.namedItem("q").value = "New";
     search.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
