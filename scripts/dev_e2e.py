@@ -85,6 +85,8 @@ IMPORT_WAITS = _import_waits()
 # What the tree this harness runs on carries. The same harness serves each pull request's own tree:
 # a journey, or a check inside one, runs only where its feature is.
 FEATURES = {
+    "front_door": _has("index.html", "data-match-strip"),
+    "archive_search": _has("gallery.html", "data-archive-search"),
     "account_heading": _has("app/views/sign-in.js", "class=\"app-sign-in-toggle\""),
     "dues_cards": _has("app/views/session-admin.js", "data-report-estimate"),
     "first_name": _has("app/views/sessions.js", "data-session-first-time"),      # a first sign-up asks for the name once
@@ -6136,7 +6138,7 @@ const box = (e) => e.getBoundingClientRect();
 return { width: window.innerWidth, labels: shown.map((e) => e.textContent.trim()),
   brandRight: Math.round(box(brand).right), navLeft: Math.round(box(nav).left),
   rightmost: Math.round(Math.max(...shown.map((e) => box(e).right))), innerRight: Math.round(box(inner).right),
-  broken: shown.map((e) => (e.tagName === 'A' ? e : e.querySelector(':scope > a'))).filter((label) => {
+  broken: shown.map((e) => (e.tagName === 'A' ? e : e.querySelector(':scope > a, :scope > button'))).filter((label) => {
     if (!label) return false;
     const range = document.createRange(); range.selectNodeContents(label);
     return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size > 1;   // its text stands on more than one line
@@ -6224,6 +6226,8 @@ def b_has(browser, css):
 
 def menu_end(chinese=False):
     """The last three things in the public menu, as a visitor reads them."""
+    if FEATURES["front_door"]:
+        return ["English", "登录", "活动报名"] if chinese else ["中文", "Sign in", "Find a session"]
     if FEATURES["nav_button"]:   # the pages, Join CalBlue, the language, and Sign in as the button
         return ["加入 CalBlue", "English", "登录"] if chinese else ["Join CalBlue", "中文", "Sign in"]
     return ["登录", "English", "加入 CalBlue"] if chinese else ["Sign in", "中文", "Join CalBlue"]
@@ -6240,7 +6244,8 @@ def site(c):
             r.check(seen["labels"][-3:] == menu_end(), "the menu does not end as expected: " + " · ".join(seen["labels"]))
             if FEATURES["nav_button"]:
                 last = wide.js("const a = document.querySelector('.site-nav').lastElementChild; return [a.textContent.trim(), a.classList.contains('button'), a.getAttribute('href')]")
-                r.check(last == ["Sign in", True, "app/#/sign-in"], "the menu's button is not Sign in: " + json.dumps(last))
+                wanted = ["Find a session", True, "app/#/sessions"] if FEATURES["front_door"] else ["Sign in", True, "app/#/sign-in"]
+                r.check(last == wanted, "the menu's main action is wrong: " + json.dumps(last))
             foot = wide.js("return [...document.querySelectorAll('footer a')].filter((a) => a.getAttribute('href') === 'app/#/sign-in').map((a) => a.textContent.trim())")
             r.check(foot == ["Sign in"], "the footer has no Sign in link: " + json.dumps(foot))
     r.step("The homepage on a wide screen (1280 px): the menu", wide, on_wide)
@@ -6264,13 +6269,26 @@ def site(c):
         time.sleep(0.6)   # the menu slides in
         labels = p.js("return [...document.querySelectorAll('.site-nav > a')].filter((a) => getComputedStyle(a).display !== 'none').map((a) => a.textContent.trim())")
         r.note("the folded menu: " + " · ".join(labels))
-        if linked and FEATURES["nav_button"]:
+        if FEATURES["front_door"]:
+            items = p.js("return [...document.querySelectorAll('.nav-actions a, .nav-member a')].map(a=>a.getAttribute('href'))")
+            r.check(items == ['app/#/sessions', '#join', 'app/#/sign-in'], 'menu targets: ' + str(items))
+            r.check(not p.exists('.nav-group [aria-expanded=true]'), 'the groups should start folded')
+        elif linked and FEATURES["nav_button"]:
             r.check(labels[-2:] == ["Join CalBlue", "Sign in"], "the folded menu does not end with Join CalBlue and the Sign in button: " + " · ".join(labels))
         elif linked:
             r.check("Sign in" in labels and labels[-1] == "Join CalBlue", "the folded menu has no Sign in above its button")
     r.step("On a phone: the folded menu, opened", p, folded)
 
     def folded_end():
+        if FEATURES["front_door"]:
+            p.click('.nav-club > button')
+            p.click('.nav-gallery > button')
+            r.check(p.js("return document.querySelectorAll('.nav-group [aria-expanded=true]').length === 1 && !document.querySelector('#site-nav-gallery').hidden && document.querySelector('#site-nav-club').hidden"), 'one group at a time')
+            r.check(p.exists('#site-nav-gallery a[href="gallery.html#nccsf-fall-2026"]'), 'the fall league shortcut')
+            p.shot(r.out / 'phone-gallery-menu.png')
+            p.click('.nav-gallery > button')
+            r.check(p.js("const a = document.querySelector('.nav-member a'); a.scrollIntoView({block:'center',behavior:'instant'});const b=a.getBoundingClientRect();return b.height>=40 && b.bottom<=innerHeight && b.top>=0"), 'the last sign-in target must be reachable')
+            return
         # The menu is longer than the screen: scroll it to its end, where its last link and its button are.
         p.js("const nav = document.querySelector('.site-nav'); nav.scrollTop = nav.scrollHeight;")
         time.sleep(0.4)
@@ -6319,6 +6337,41 @@ def site(c):
     upright = c.screen("tablet upright", 768, 1024)
     r.step("A tablet held upright (768 px): the top bar", upright, lambda: phone_header(c, upright, "index.html", pill))
 
+    if FEATURES["front_door"]:
+        def doors():
+            for screen in (z, wide):
+                screen.get(SITE + "index.html?lang=zh")
+                screen.wait("return document.querySelector('.hero-register')?.textContent.includes('活动报名') && document.fonts.status === 'loaded'", 25, 'the two actions')
+                facts = screen.js("const one=s=>document.querySelector(s),bar=one('[data-match-strip]');return { links:[...document.querySelectorAll('.hero-actions a')].map(a=>a.getAttribute('href')), mode:bar.dataset.matchStrip, y: Math.round(bar.getBoundingClientRect().top), width: innerWidth, overflow: document.documentElement.scrollWidth-innerWidth, contact: !!one('#join a[href^=mailto]') }")
+                r.note('public homepage ' + str(facts))
+                r.check(facts['links'] == ['app/#/sessions','#join'] and facts['contact'], 'signup and contact are different actions')
+                r.check(facts['mode'] in ['next','result','pending'] and facts['overflow'] <= 0, 'schedule state and page width')
+                screen.shot(r.out / f"front-{facts['width']}-zh.png")
+            z.click('.hero-register')
+            z.wait("return Boolean(document.querySelector('#sessions-title'))",25,'guest sessions')
+            r.check(z.url().endswith('#/sessions'), 'visitor should land in sessions')
+        r.step('Home: find a session without an account, contact the club separately', z, doors)
+    if FEATURES["archive_search"]:
+        def gallery_filters():
+            for screen in (p, tablet):
+                screen.get(SITE + 'gallery.html?lang=zh')
+                screen.wait("return Boolean(document.querySelector('.archive-ready')) && document.fonts.status === 'loaded'", 30,'the album search')
+                facts = screen.js("const box=document.querySelector('.album-card:not([hidden]) img').getBoundingClientRect(); return {width:innerWidth, overflow:document.documentElement.scrollWidth-innerWidth, y:Math.round(box.y), h:Math.round(box.height)}")
+                r.note('archive screen ' + str(facts))
+                r.check(facts['overflow']<=0 and facts['y']<500, 'a phone should see a cover before scrolling')
+                screen.shot(r.out / f"archive-{facts['width']}-zh.png")
+            p.type('[data-archive-search]', 'Dallas')
+            p.wait("return document.querySelectorAll('.album-card:not([hidden])').length===2",10,'two rounds')
+            p.shot(r.out / 'archive-search-zh.png')
+            p.click('[data-archive-filter="swpl"]')
+            r.check(p.js("return !document.querySelector('[data-archive-empty]').hidden"),'empty intersection')
+            p.click('[data-archive-reset]')
+            r.check(p.js("return document.querySelectorAll('.album-card:not([hidden])').length>=19"),'restore all the cards')
+            p.get(SITE + 'gallery.html?lang=en#nccsf-fall-2026')
+            p.wait("return document.querySelector('.archive-single') && !document.querySelector('#nccsf-fall-2026').hidden",15,'deep link to fall league')
+            p.shot(r.out / 'archive-fall.png')
+            tablet.get(SITE + 'gallery.html?lang=en')
+        r.step('Gallery: competition, opponent, reset and a bookmarked category', p, gallery_filters)
     # The site's other three designs (the "Design" button). "switcher=off" shows a design without remembering it;
     # "lang=en" because the wide screen was just read in Chinese, and Chinese labels are shorter.
     rules = FEATURES["design_rules"]
@@ -6344,7 +6397,14 @@ def site(c):
     if FEATURES["nav_button"]:
         def button():
             header(c, wide, "index.html?lang=en", link=True)
-            wide.click(".site-nav a.button")
+            if FEATURES["front_door"]:
+                wide.click(".site-nav a.nav-sessions")
+                wide.wait("return Boolean(document.querySelector('#sessions-title'))", 25, 'the sessions list')
+                r.check(wide.url().endswith('#/sessions') and not wide.exists('[data-preview-banner]'), 'sessions must open without signing in or entering preview')
+                header(c, wide, 'index.html?lang=en', link=True)
+                wide.click('.site-nav a.nav-account')
+            else:
+                wide.click(".site-nav a.button")
             wide.wait("return Boolean(document.querySelector('.app-sign-in h1'))", 30, "the app's sign-in page")
             r.note("arrived at " + wide.url().replace(SITE, "/"))
             r.check(wide.url().split("?")[0].split("#")[0] == APP and wide.url().endswith("#/sign-in"), "the menu's button did not lead to the app's sign-in page: " + wide.url())
