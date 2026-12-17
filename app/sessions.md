@@ -219,24 +219,26 @@ teams the names began more than a screen down.
   With a team to choose, a second person to sign up, a form for a name or a profile to finish,
   the button opens the sheet. Taking a name off a list is always in the sheet.
 - **The sheet** (`[data-session-sheet]`, `role="dialog"`) rises from the bottom over a dimmed page.
-  It says first which session this is (title, when, where), then holds what the page's Sign-up
-  part held: the viewer's lines, the form for a name, the notices, who the list is for. It is
-  put away by **Close**, a tap beside it, or Escape; the keyboard goes to its heading when it
-  opens and back to the button when it closes. The page behind does not move, and its own parts
-  (what there is to know, the count, the names, the bar) are `inert` while the sheet is open.
-  The app's top row and footer are outside this page and are not.
+  Title, date, kick-off and place come first. A visitor sees eligibility and the sign-in
+  and registration links (when enabled) **before** the name field. The links return to this
+  session. A short device reminder stays with a guest choice. The sheet scrolls within the
+  visible viewport, including when the keyboard reduces it. Tab stays in the sheet; Close,
+  Escape or a tap on the backdrop returns focus to the opener. The underlying session body
+  is inert. The sticky bar remains on the page behind the sheet.
 - **A change that went through puts the sheet away**: what happened is read on the page (the
   count, the names, the bar's button) and in the message above the bar. **A refusal leaves the
   sheet open** with what is true now, and its message is shown at the top of the screen, where
   the sheet does not reach. The sheet stays open while the page is drawn again.
 - **A team is chosen, then confirmed** (`teamChoices` in `views/sessions.js`): a row for each team
   that has a place, with how full it is ("Black 9/11, 2 places left"), and a row for each line to
-  wait in ("Full: wait for a place"). A tap on a row signs nobody up. One button under the rows
-  (`[data-session-confirm]`) confirms: until a row is chosen it reads "Choose a team first" and
-  cannot be pressed; then it reads what the row is ("Join Black", "Wait for Visitors") and
-  carries the team. Where there is one row, it is chosen already. The form for a typed name
-  chooses its team the same way; Enter in its field before a choice moves to the first row. A
-  session without teams has no rows: one tap in the sheet signs up.
+  wait in. The same groups as the visible waitlist give the counts: one shared CalBlue
+  queue, one per outside team and a separate unassigned group. A row shows current occupancy
+  and either vacancies or the number waiting, including zero. Choosing a row never submits.
+  The button is disabled until a choice is made (a sole choice is preselected). The selected
+  row changes both the explanation and the button: **Confirm spot: Reds** or **Confirm
+  waitlist: Visitors**. A wait is not a place. The server's answer, not the selection,
+  determines the outcome and position. Enter in the name field before a choice focuses the
+  first row. With no teams there are no rows or extra team confirmation.
 - **Share** stands in the bar, and what it opens is a panel over the bar.
 - The page says by a class that it has the bar and that the sheet is open
   (`.app-sessions-has-bar`, `.app-sessions-sheet-open`): its end stays clear of the bar, and a
@@ -507,13 +509,12 @@ those two kinds (`sessionPhoto`).
     sign-in page, the second its Register tab, and both lead back to the session. An account has
     no "Add another name" there.
   - **A session with another club's team** has the name field, and it offers that club's teams
-    only ("Join Visitors"). Under it: "No account needed for another club's team. …". A visitor
-    also reads "CalBlue's own teams are for registered players. Sign in or create an account to
-    join one."
-  - **Other clubs' teams with no place left**, while the club's own still have room: the name
-    field offers the line of each such team ("Wait for Visitors"), see
-    [Waiting for a team](#waiting-for-a-team). Where the session keeps no waitlist, or with
-    `TEAM_WAITING_ENABLED` off: no name field, and "The other clubs' teams are full."
+    only. A visitor sees “Outside teams: no login needed” and, when there are CalBlue teams
+    too, “CalBlue's own teams are for registered players. Sign in or create an account to
+    join one.”
+  - **Other clubs' teams with no place left**, while CalBlue still has room: offer their
+    queues ([Waiting for a team](#waiting-for-a-team)). Without a waitlist or with
+    `TEAM_WAITING_ENABLED` off there is no name field: “Outside teams full”.
   - **A name this phone remembers** is offered the same: no sign-up on a list of the club's own,
     another club's teams where there are any. A name that is on a list already stays, and can be
     taken off.
@@ -555,11 +556,11 @@ opened when every place of the session was taken.
 **A team that is full has its own waitlist** (`TEAM_WAITING_ENABLED` in `config.js`, on; the
 database's side is migration 0024, [its guide](../supabase/0024-team-waiting.md)):
 
-- **Another club's team that is full** is offered as a line: "Wait for Visitors", beside "Join
-  Reds" for the teams that still have a place. A place that opens in that team goes to the first
+- **Another club's team that is full** is offered as a line: "Confirm waitlist: Visitors", beside
+  "Confirm spot: Reds" for the teams that still have a place. A place that opens in that team goes to the first
   in its line, and to nobody who waits for another club's team.
 - **CalBlue's own teams share one line.** While either has a place, a member joins that one, and
-  no line is offered. With both full: "Wait for Black / White". A place that opens in either goes
+  no line is offered. With both full: "Confirm waitlist: Black / White". A place that opens in either goes
   to the first of that line. A member comes to play for the club; which of its teams is the
   organiser's to settle.
 - **A name without an account** is offered other clubs' teams and their lines only, as before.
