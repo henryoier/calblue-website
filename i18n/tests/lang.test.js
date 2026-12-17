@@ -11,21 +11,22 @@ const REAL_PAGES = ["index.html", "404.html", "competitions.html", "competition-
   "gallery.html", "players.html", "news.html", "gallery-swpl-sf-glens.html", "gallery-kylin-dallas-third.html",
   "gallery-upsl-athletico.html"];
 // What the deploy workflow regenerates on the home page is not text of the page.
-const GENERATED = /<!-- homepage-(poster|schedule):start -->[\s\S]*?<!-- homepage-\1:end -->/g;
+const GENERATED = /<!-- homepage-(poster|schedule|strip):start -->[\s\S]*?<!-- homepage-\1:end -->/g;
 
 const frames = [];
 const squash = (value) => String(value).replace(/\s+/g, " ").trim();
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-async function open(address) {
+async function open(address, { markup, width = 420 } = {}) {
   const frame = document.createElement("iframe");
   frame.title = "test page";
-  frame.style.cssText = "position:absolute;left:-9999px;top:0;width:420px;height:400px;border:0";
+  frame.style.cssText = `position:absolute;left:-9999px;top:0;width:${width}px;height:400px;border:0`;
   const loaded = new Promise((resolve, reject) => {
     frame.addEventListener("load", resolve, { once: true });
     frame.addEventListener("error", () => reject(new Error(`could not load ${address}`)), { once: true });
   });
-  frame.src = address;
+  if (markup) frame.srcdoc = markup;
+  else frame.src = address;
   document.body.append(frame);
   frames.push(frame);
   await loaded;
@@ -288,12 +289,17 @@ testAsync("[language] what the site's scripts draw is in Chinese: dates, times, 
   const samples = await (await fetch("samples.json")).json();
   const { doc } = await open("fixture-real.html?lang=zh");
   const line = (english) => { const p = doc.createElement("p"); p.textContent = english; doc.body.append(p); return p; };
+  const stripVenue = doc.createElement("span");
+  stripVenue.setAttribute("data-strip-venue", "");
+  stripVenue.textContent = "Fair Oaks Park Field 3";
+  doc.body.append(stripVenue);
   const texts = samples.text.map(([english, chinese]) => [english, chinese, line(english)]);
   const unchanged = samples.unchanged.map((english) => [english, line(english)]);
   const attributes = samples.attributes.map(([english, chinese]) => {
     const p = line(""); p.setAttribute("aria-label", english); return [english, chinese, p];
   });
   await settle();
+  t.equal(stripVenue.textContent, "Fair Oaks Park 3 号场");
   for (const [english, chinese, p] of texts) t.equal(p.textContent, chinese, english);
   for (const [english, p] of unchanged) t.equal(p.textContent, english, `stays as written: ${english}`);
   for (const [english, chinese, p] of attributes) t.equal(p.getAttribute("aria-label"), chinese, english);
@@ -323,6 +329,49 @@ testAsync("[language] the members app's text is in Chinese: sign-up, waitlist, t
   t.equal(doc.querySelectorAll("[data-lang-switch]").length, 1, "the page offers the way back to English");
 }));
 
+// Exercise the actual header and its scripts together. No photos, fonts or live feeds.
+testAsync("[language] the public menu separates sign-up and contact, with one disclosure open at a time", (t) => withPages(async () => {
+  const source = await (await fetch("../../index.html")).text();
+  const header = source.match(/<header\b[\s\S]*?<\/header>/)[0].replace(/<img\b[^>]*>/g, "");
+  const markup = `<!doctype html><html lang="en"><head><meta charset="utf-8">
+    <script src="../zh.js"></script><script src="../lang.js"></script>
+    <script defer src="../../script.js"></script></head><body>${header}<main></main></body></html>`;
+  localStorage.setItem(KEY, "zh");
+  const { doc, win } = await open("phone menu", { markup, width: 390 });
+  const toggle = doc.querySelector("[data-menu-toggle]");
+  const nav = doc.querySelector("[data-nav]");
+  const escape = () => doc.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape" }));
+  t.assert(nav.inert, "the closed menu is not tabbable");
+  toggle.click();
+  await settle();
+  t.equal(toggle.getAttribute("aria-label"), "关闭导航菜单");
+  t.assert(!nav.inert && doc.querySelector("main").inert);
+  t.equal(nav.querySelector('a[href="app/#/sessions"]').textContent, "活动报名");
+  t.equal(nav.querySelector('a[href="#join"]').textContent, "联系入队");
+  t.equal(nav.querySelector('a[href="app/#/sign-in"]').textContent, "登录或注册");
+  const buttons = [...nav.querySelectorAll("button[aria-controls]")];
+  t.equal(buttons.length, 3);
+  const panel = button => doc.getElementById(button.getAttribute("aria-controls"));
+  t.assert(buttons.every(button => panel(button).hidden));
+  buttons[0].click();
+  t.assert(!panel(buttons[0]).hidden);
+  buttons[1].click();
+  t.assert(panel(buttons[0]).hidden && !panel(buttons[1]).hidden);
+  t.equal(panel(buttons[1]).querySelector('a[href="gallery.html#nccsf-fall-2026"]').textContent, "NCCSF 秋季联赛");
+  escape();
+  t.assert(panel(buttons[1]).hidden && doc.activeElement === buttons[1]);
+  escape();
+  t.assert(nav.inert && !doc.querySelector("main").inert && doc.activeElement === toggle);
+
+  const desktop = await open("desktop menu", { markup, width: 1280 });
+  const wide = desktop.doc.querySelector("[data-nav]");
+  t.assert(!wide.inert);
+  t.equal(wide.querySelector(".lang-switch-menu").textContent, "English");
+  t.equal(wide.querySelector('a[href="app/#/sign-in"]').textContent, "登录");
+  t.equal(wide.lastElementChild.getAttribute("href"), "app/#/sessions");
+  t.equal(wide.querySelectorAll('a[href="players.html"]').length, 1);
+}));
+
 // The home page as committed, with the match center and poster the deploy workflow last drew into
 // it. Names of clubs and fields stay; the words around them must not.
 testAsync("[language] the home page's match center and poster, as last drawn by the deploy, read in Chinese", (t) => withPages(async () => {
@@ -331,8 +380,14 @@ testAsync("[language] the home page's match center and poster, as last drawn by 
   parsed.querySelectorAll("script, style, link").forEach((node) => node.remove());
   parsed.querySelectorAll("img, source").forEach((node) => { node.removeAttribute("src"); node.removeAttribute("srcset"); });
   const page = await open("fixture-real.html?lang=zh");
-  for (const selector of ["#matchday", "#schedule"]) page.doc.body.append(page.doc.importNode(parsed.querySelector(selector), true));
+  for (const selector of ["[data-match-strip]", "#matchday", "#schedule"]) page.doc.body.append(page.doc.importNode(parsed.querySelector(selector), true));
+  // Also exercise an upcoming row when the committed snapshot is between seasons.
+  const list = page.doc.querySelector("[data-fixture-list]");
+  if (!list.children.length) list.innerHTML = '<li><time>Nov 15</time><a><strong>Away vs Deep Shoreline</strong></a></li>';
   await settle();
+  const strip = page.doc.querySelector("[data-match-strip]");
+  const labels = { next: "下场比赛", result: "最近赛果", pending: "赛程待定" };
+  t.equal(strip.querySelector("[data-strip-label]").textContent, labels[strip.dataset.matchStrip]);
   const words = /\b(home|away|view|schedule|days?|league|upcoming|deck|kickoff|venue|date|poster|match|crest|open|tomorrow|official|checked)\b/i;
   t.equal(leftEnglish(page.doc, page.win).filter((text) => words.test(text)).join(" | "), "");
   t.equal(page.doc.querySelector("#matchday h2").innerHTML, "比赛日<br>海报。");
@@ -355,9 +410,15 @@ testAsync("[language] the home page in Chinese: menu, sentences with links and h
   const { doc } = await realPage("index.html");
   const menu = [...doc.querySelectorAll(".site-nav > a")].map((link) => link.textContent).join("|");
   t.equal(menu, "新闻|俱乐部|球队|球员|相册|赛事|联系我们|加入 CalBlue|登录");
-  t.equal(squash(doc.querySelector(".hero-pitch").textContent), "首支代表美国华人征战美国足协（USSF）半职业联赛 ↗的社区足球俱乐部。");
-  t.equal(doc.querySelector(".hero-pitch a").getAttribute("href"), "https://pacific.swplsoccer.com/teams");
-  t.equal(doc.querySelector("#news h2").innerHTML, "来自球队的<br>最新消息。");
+  t.equal(doc.querySelector(".hero-pitch").textContent, "扎根湾区的华人足球俱乐部");
+  t.equal(doc.querySelector(".hero-copy").textContent, "从每周训练、野球，到联赛和杯赛。");
+  const find = doc.querySelector('.hero-actions a[href="app/#/sessions"]');
+  t.equal(find.firstChild.textContent.trim(), "活动报名");
+  t.equal(find.querySelector('[aria-hidden="true"]').textContent, "→");
+  t.equal(doc.querySelector('.hero-actions a[href="#join"]').textContent, "联系入队");
+  t.equal(squash(doc.querySelector("#club .club-claim").textContent), "CalBlue FC 是首支代表美国华人征战美国足协（USSF）半职业联赛 ↗的社区足球俱乐部。");
+  t.equal(doc.querySelector(".club-claim a").getAttribute("href"), "https://pacific.swplsoccer.com/teams");
+  t.equal(doc.querySelector("#news h2").textContent, "最新动态");
   t.equal(doc.querySelector("#values h3").textContent, "拼搏");
   t.equal([...doc.querySelectorAll(".footer-links > div > span")].map((label) => label.textContent).join("|"), "导航|联系|关注我们");
   t.equal(squash(doc.querySelector(".schedule-source").textContent).startsWith("赛程数据来自 CalBlue 的 SWPL 官方主页 ↗ 和 2026 NCCSF 秋季联赛官方赛程 ↗。"), true,

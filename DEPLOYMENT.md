@@ -64,9 +64,12 @@ Each proposed change should use a branch and pull request. GitHub Actions produc
 
 Scheduled deployments refresh the official SWPL and NCCSF JSON, rebuild the news
 feed, and run `scripts/build_homepage_schedule.py` before validating and uploading
-the site. This writes the initial match center and poster from the current
-snapshots into `index.html`. The browser still refreshes and expands those
-sections, while HTML readers receive the current fixture immediately.
+the site. This writes the match strip, match center and poster from the current
+snapshots into `index.html`. The strip and card use the same earliest fixture
+across both leagues, or the most recent published score when no fixture is
+scheduled. If neither is available, both point readers to the schedule without
+claiming a match. Only upcoming dates can supply a poster. The browser refreshes
+both views together; if neither feed loads, the generated snapshot stays visible.
 
 For a local preview, refresh the public snapshots and run:
 
@@ -96,7 +99,7 @@ fails the run. It never substitutes an older run's artifact, never rebuilds
 between the two attempts and never tries more than twice.
 
 After publication, `scripts/verify_public_homepage.py` checks the public HTTPS
-page against the generated match card and poster, allowing a bounded wait for
+page against the generated match strip, match card and poster, allowing a bounded wait for
 edge propagation. A mismatched public page makes the workflow fail with a clear
 verification error. After merging a deployment fix, also review the browser
 display; an uploaded artifact alone does not establish that visitors see the

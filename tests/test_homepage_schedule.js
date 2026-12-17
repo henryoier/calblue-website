@@ -39,6 +39,7 @@ class Element {
   removeAttribute(name) { delete this.attributes[name]; delete this[name]; }
   addEventListener() {}
 }
+const strip = new Element();
 const schedule = new Element();
 schedule.dataset = {
   swplSource: 'https://pacific.swplsoccer.com/teams/calblue-fc',
@@ -47,7 +48,7 @@ schedule.dataset = {
 schedule.querySelector('[data-team-home]').dataset.side = 'home';
 schedule.querySelector('[data-team-away]').dataset.side = 'away';
 var document = {
-  querySelector: selector => selector === '[data-swpl-schedule]' ? schedule : null,
+  querySelector: selector => selector === '[data-swpl-schedule]' ? schedule : selector === '[data-match-strip]' ? strip : null,
   createElement: () => new Element(),
   createTextNode: text => Object.assign(new Element(), { textContent: text }),
 };
@@ -107,4 +108,32 @@ for (const row of rows.slice(0, 2)) {
 assert(rows[2].className.includes('is-nccsf'), 'Mixed upcoming list preserves NCCSF styling');
 assert(copy(rows[3]).children[0].textContent === 'Abronzino Cup · Semifinal', 'Event-only Cup dates keep the generic stage label');
 assert(rows[3].children[1].children[0].textContent === '?', 'Undecided Cup opponent keeps a question-mark crest');
-console.log('Homepage Cup fixture rendering checks passed');
+const line = key => strip.querySelector(`[data-strip-${key}]`).textContent;
+assert(strip.dataset.matchStrip === 'next' && strip.href === 'competition-swpl.html', 'Strip opens the same competition');
+assert(line('home') === opponent.name && line('away') === calblue.name, 'Strip respects home/away');
+assert(strip.querySelector('[data-strip-date]').dateTime === '2099-01-01', 'Strip uses the card date');
+
+feeds['data/swpl.json'].fixtures = [fixture('unrelated', '2099-01-01', { home: opponent, away: opponent }),
+  fixture('invalid', '2099-02-30'), fixture('played', '2099-01-02', { status: 'played' })];
+feeds['data/nccsf.json'].fixtures = [fixture('tba', '2099-03-01', { competition: 'NCCSF Fall League', timeLabel: 'TBA PT' })];
+eval(read('swpl-schedule.js'));
+assert(strip.href === 'competition-nccsf.html' && line('time') === 'Time TBA', 'TBA and league are explicit');
+assert(line('digits') === '03.01' && line('venue') === 'Fair Oaks Park Field 3', 'Shows date and field');
+
+const result = (date, home, away) => fixture('result', date, { status: 'completed', score: { home, away } });
+feeds['data/nccsf.json'].fixtures = [];
+feeds['data/nccsf.json'].results = [result('2020-02-01', 0, 2), result('2020-01-01', 3, 4)]
+  .map(match => ({ ...match, competition: 'NCCSF Fall League' }));
+feeds['data/swpl.json'].results = [result('2099-04-01', 2, 1), result('2020-03-01', -1, 2), result('2020-01-20', 2, 2)];
+eval(read('swpl-schedule.js'));
+assert(strip.dataset.matchStrip === 'result' && line('label') === 'Latest result', 'Show a result, not a negative countdown');
+assert(line('score') === '0 – 2' && line('score') === schedule.querySelector('[data-match-divider]').textContent, 'Latest valid score in both views');
+assert(strip.href === 'competition-nccsf.html' && line('time') === 'Full time', 'Results use their own competition');
+
+feeds['data/nccsf.json'].results = [];
+feeds['data/swpl.json'].results = [];
+eval(read('swpl-schedule.js'));
+assert(strip.dataset.matchStrip === 'pending' && strip.href === 'competitions.html', 'Empty strip still links to schedules');
+assert(strip.querySelector('.strip-teams').hidden && !line('home') && !line('score') && !line('venue'), 'No stale opponent, result or venue');
+assert(schedule.querySelector('[data-team-away]').querySelector('[data-team-name]').textContent === 'Opponent TBA', 'Card clears stale opponent too');
+console.log('Homepage strip, Cup fixture and result rendering checks passed');

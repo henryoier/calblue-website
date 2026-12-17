@@ -16,6 +16,10 @@ TEMPLATE = '''<!doctype html><title>CalBlue</title>
 <p>Keep the rest of the website unchanged.</p>
 <b data-swpl-status-text>Checking official schedules</b>
 <span data-swpl-checked>Updates are checked automatically.</span>
+<!-- homepage-strip:start -->
+<p>Old next match</p>
+<!-- homepage-strip:end -->
+<h2 data-match-heading>Next up.</h2>
 <!-- homepage-poster:start -->
 <p>Next match: Bay Area United, September 19</p>
 <!-- homepage-poster:end -->
@@ -113,8 +117,46 @@ class BuildHomepageScheduleTests(unittest.TestCase):
         self.assertIn('data-poster-date>Saturday, November 14', html)
         self.assertNotIn("Next match:", html)
 
+    def test_strip_and_match_center_share_the_earliest_game_even_when_kickoff_is_tba(self):
+        game = fixture("2026-11-10", "Visitors & Friends", home=False, competition="NCCSF Fall League",
+                       startsAt=None, timeLabel="TBA PT")
+        self.nccsf.append(game)
+        self.write_feeds()
+        html = self.build()
+        self.assertIn('data-match-strip="next" href="competition-nccsf.html"', html)
+        self.assertIn('data-strip-home>Visitors &amp; Friends</span>', html)
+        self.assertIn('data-strip-away>CalBlue FC</span>', html)
+        self.assertIn('data-strip-time>Time TBA', html)
+        self.assertIn('data-strip-date datetime="2026-11-10"', html)
+        self.assertIn('data-strip-day>Tuesday', html)
+        self.assertIn('data-match-date datetime="2026-11-10"', html)
+        self.assertIn('data-strip-venue>Fair Oaks Park Field 3', html)
+        self.assertIn('data-poster-date>Saturday, November 14', html)
+
+    def test_strip_and_card_show_only_the_latest_published_result_when_the_season_ends(self):
+        def played(day, name, **extra):
+            return fixture(day, name, home=False, status="completed", score={"home": 0, "away": 2}, **extra)
+
+        self.write("swpl.json", {"fixtures": [], "results": [played("2026-11-22", "Older"),
+                  played("2027-02-01", "Future"), dict(played("2026-12-28", "Invalid"), score={"home": True, "away": 1})]})
+        self.write("nccsf.json", {"fixtures": [], "results": [played("2026-12-05", "Last", competition="NCCSF Fall League"),
+                  played("2026-11-10", "First"), dict(played("2026-12-22", "Cancelled"), status="cancelled")]})
+        html = self.build("2027-01-01")
+        self.assertIn('data-match-strip="result" href="competition-nccsf.html"', html)
+        self.assertIn('data-strip-home>Last</span>', html)
+        self.assertIn('data-strip-score>0 – 2', html)
+        self.assertIn('data-match-divider>0 – 2', html)
+        self.assertIn('data-match-heading>Latest result', html)
+        self.assertIn('data-upcoming-fixtures hidden', html)
+        self.assertNotIn('days to kickoff', html)
+        self.assertNotIn('days</em>', html)
+
     def test_no_future_games_hides_poster_and_preserves_browser_hooks(self):
         html = self.build("2027-01-01")
+        self.assertIn('data-match-strip="pending" href="competitions.html"', html)
+        self.assertIn('data-strip-label>Schedule pending', html)
+        self.assertIn('class="strip-teams" hidden', html)
+        self.assertIn('data-strip-home></span>', html)
         self.assertIn('data-match-date>Schedule pending', html)
         self.assertIn('data-matchday-poster data-poster-style="" aria-labelledby="matchday-poster-title" hidden', html)
         self.assertIn("data-poster-image", html)
@@ -177,7 +219,8 @@ class BuildHomepageScheduleTests(unittest.TestCase):
             self.assertTrue(logo not in self.build(), "Credential-bearing crest URLs must not be embedded")
 
     def test_missing_or_duplicate_markers_stop_before_writing(self):
-        for source in (TEMPLATE.replace("<!-- homepage-poster:start -->", ""),
+        for source in (TEMPLATE.replace("<!-- homepage-strip:start -->", ""),
+                       TEMPLATE.replace("<!-- homepage-poster:start -->", ""),
                        TEMPLATE + "<!-- homepage-schedule:end -->"):
             (self.root / "index.html").write_text(source, encoding="utf-8")
             with redirect_stdout(io.StringIO()), mock.patch("sys.stderr", new=io.StringIO()):

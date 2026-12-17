@@ -115,6 +115,21 @@ class VerifyPublicHomepageTests(unittest.TestCase):
         self.assertEqual(self.delays, [5])
         self.assertIn("homepage_mismatch", self.logs[0])
 
+    def test_wrong_strip_only_is_a_deployment_mismatch(self):
+        body = (Path(__file__).resolve().parents[1] / 'index.html').read_bytes()
+        self.index.write_bytes(body)
+        for field, change in {
+            'label': body.replace(b'data-strip-label>', b'data-strip-label>Stale '),
+            'score': body.replace(b'data-strip-score>', b'data-strip-score>Stale '),
+            'missing': body.replace(b'data-match-strip=', b'data-missing-strip='),
+            'wrong date': body.replace(b'data-strip-date', b'data-strip-date datetime="1999-01-01"'),
+        }.items():
+            with self.subTest(field=field):
+                self.assertNotEqual(body, change)
+                opener = Opener(Response(change), Response(body))
+                self.assertEqual(self.run_check(opener), 0)
+                self.assertEqual(len(opener.requests), 2)
+
     def test_card_and_featured_poster_are_compared_independently(self):
         body = homepage(day="2026-11-10", date_text="Tuesday, November 10",
                         poster_day="2026-11-14", poster_date="Saturday, November 14")
