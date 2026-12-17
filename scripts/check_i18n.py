@@ -45,7 +45,7 @@ LIST_SEPARATORS = (" · ", " • ", " | ")
 VOID_TAGS = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source",
              "track", "wbr"}
 # The deploy workflow rewrites what stands between these comments on the home page.
-GENERATED = re.compile(r"^\s*homepage-(?:poster|schedule):(start|end)\s*$")
+GENERATED = re.compile(r"^\s*homepage-(?:poster|schedule|strip):(start|end)\s*$")
 LETTERS = re.compile(r"[A-Za-z]")
 
 
