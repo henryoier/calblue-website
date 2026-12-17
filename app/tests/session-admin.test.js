@@ -161,20 +161,31 @@ testAsync("[fees] an unconfirmed save reloads the list, and a refusal says who m
 testAsync("[attendance] the report opens on the club's current quarter with both tables", async (t) => {
   const service = reportTestService();
   await withAdmin(attendanceView, { service }, async (view) => {
-    t.equal(view.main.querySelector("h1").textContent, "Attendance");
+    t.equal(view.main.querySelector("h1").textContent, "Attendance & dues");
     t.equal(JSON.stringify(service.calls.report[0].slice(0, 2)), JSON.stringify(["2026-10-01", "2026-12-31"]));
-    t.equal(view.main.querySelector("[data-report-summary]").textContent,
-      "Oct 1, 2026 to Dec 31, 2026: 3 sessions, 2 not finished yet.");
-    t.assert(view.main.querySelector("header").textContent.includes("The club does not take roll"));
+    const dates = view.main.querySelector("[data-report-dates]");
+    t.equal(dates.open, false);
+    t.equal(dates.querySelector("[data-report-range]").textContent, "10/01/26 to 12/31/26");
+    t.assert(dates.textContent.includes("The club does not take roll"));
+    const summary = view.main.querySelector("[data-report-body]").firstElementChild;
+    t.assert(summary.hasAttribute("data-report-summary"));
+    t.equal(summary.querySelector("[data-report-session-count]").textContent, "3 sessions · 2 not finished yet");
+    t.equal(summary.querySelector("[data-report-counted]").textContent, "33 counted");
+    t.equal(summary.querySelector("[data-report-estimate]").textContent, "—");
+    t.equal(summary.querySelector("[data-report-missing]").hidden, false);
+    t.equal(view.main.querySelector("[data-report-disclaimer]").textContent, "These are estimates, not payments received.");
     const heads = (table) => [...view.main.querySelectorAll(`[data-report-${table}] thead th`)].map((cell) => cell.textContent).join(",");
     t.equal(view.main.querySelector("header").classList.contains("app-state"), false, "the heading is not a card");
     t.equal(heads("players"), "Player,Amount due,Total played,Pickup,Training,Games,Absent,Excused,Late cancels");
     t.equal(heads("sessions"), "Date,Session,Signed up,Played,Absent,Excused");
-    // The sessions of these dates are a second table, folded away until it is asked for.
     const bySession = view.main.querySelector("[data-report-by-session]");
-    t.equal(bySession.open, false);
-    t.equal(bySession.querySelector("summary").textContent, "By session (3)");
-    t.assert(bySession.contains(view.main.querySelector("[data-report-sessions]")) && bySession.contains(view.main.querySelector('[data-report-download="sessions"]')));
+    const byPlayer = view.main.querySelector("[data-report-by-player]");
+    const sessionsButton = view.main.querySelector('[data-report-view="sessions"]');
+    t.equal(bySession.hidden, true);
+    t.equal(byPlayer.hidden, false);
+    t.equal(sessionsButton.getAttribute("aria-controls"), bySession.id);
+    t.equal(sessionsButton.getAttribute("aria-pressed"), "false");
+    t.assert(bySession.contains(view.main.querySelector("[data-report-sessions]")));
     const players = [...view.main.querySelectorAll("[data-report-players] tbody tr")].map((row) => (
       [...row.children].map((cell) => cell.textContent.trim()).join(",")));
     // No fee list was given to the screen: the price fields are empty, so what is owed is not known yet.
@@ -222,16 +233,116 @@ testAsync("[attendance] sessions played in another club's team have a column of 
     // Sam: two of the club's own at $8, and one in another club's team that adds nothing. The guest owes nothing.
     t.equal(rows("players"), "Sam Example,$16.00,3,2,0,0,1,0|Guest One (no account),$0.00,2,0,0,0,2,0");
     t.equal([...view.main.querySelectorAll("[data-report-sum] > *")].map((cell) => cell.textContent.trim()).join(","), "Total,$16.00,5,2,0,0,3,0");
-    t.equal(view.main.querySelector("[data-report-outside-note]").textContent,
-      "Sessions played in another club's team are counted under “Other clubs' teams” and are in no amount due: that club collects for them.");
+    t.equal(view.main.querySelector("[data-report-outside-note]").textContent, "3 outside, collected by other clubs");
+    t.equal(view.main.querySelector("[data-report-played]").textContent, "5 appearances");
+    t.equal(view.main.querySelector("[data-report-counted]").textContent, "2 counted × $8");
+    t.equal(view.main.querySelector("[data-report-estimate]").textContent, "$16.00");
+    t.assert(view.main.querySelector("[data-report-prices]").textContent.includes("that club collects for them"));
+    const cards = view.main.querySelectorAll("[data-report-player]");
+    t.assert(cards[0].querySelector("summary").textContent.includes("2 counted · 1 outside"));
+    t.assert(cards[1].querySelector("summary").textContent.includes("2 outside · Other club collects"));
+    t.equal(cards[1].querySelector("[data-report-card-amount]").textContent, "$0.00");
     t.equal(heads("sessions"), "Date,Session,Signed up,Played,Other clubs' teams");
     t.equal(rows("sessions"), "Dec 5, 2026,Invented pickup (pickup),5,5,3");
   });
-  // With nobody in another club's team, the page has neither the column nor the sentence.
+  // A zero is still visible up front; the table omits the unused column.
   await withAdmin(attendanceView, { service: reportTestService() }, async (view) => {
     t.equal(view.main.querySelector("[data-report-outside-head]"), null);
-    t.equal(view.main.querySelector("[data-report-outside-note]"), null);
+    t.equal(view.main.querySelector("[data-report-outside-note]").textContent, "0 outside");
     t.equal(view.main.querySelector("[data-report-outside]"), null);
+  });
+});
+
+testAsync("[attendance] a pickup with 45 appearances counts only CalBlue's 22, at the price on this page", async (t) => {
+  const fees = feeTestService([feeRow("pickup", 8, "2026-01-01"), feeRow("training", 5, "2026-01-01")]);
+  const service = reportTestService({ report: async (from, to) => ({ from, to,
+    sessions: [{ id: sessionTestId(1), title: "Thursday pickup", game_type: "pickup", game_date: "2026-12-10", status: "published",
+      started: true, signed_up: 45, played: 45, present: 0, absent: 0, excused: 0, unmarked: 45, late_cancels: 0, outside: 23 }],
+    players: Array.from({ length: 45 }, (_, i) => ({ player_id: sessionTestId(900 + i), display_name: `Invented Player ${i + 1}`,
+      has_account: i < 22, pickup: i < 22 ? 1 : 0, training: 0, games: 0, outside: i < 22 ? 0 : 1, absent: 0, excused: 0, late_cancels: 0 })) }) });
+  const saved = [];
+  await withAdmin(attendanceView, { service, fees, finishing: false, save: (_, text) => saved.push(text) }, async ({ main }) => {
+    const q = (selector) => main.querySelector(selector);
+    const check = (rate, estimate) => {
+      t.equal(q("[data-report-counted]").textContent, `22 counted × $${rate}`);
+      t.equal(q("[data-report-estimate]").textContent, estimate);
+      t.equal(q("[data-report-amount-total]").textContent, estimate);
+      t.equal(q("[data-report-card-amount]").textContent, `$${rate}.00`);
+      t.equal(q("[data-report-amount]").textContent, `$${rate}.00`);
+      q('[data-report-download="players"]').click();
+      const amounts = saved.pop().trim().split("\r\n").slice(1).map((row) => row.split(",").pop());
+      t.equal(amounts.join("|"), Array(22).fill(`${rate}.00`).concat(Array(23).fill("0.00")).join("|"));
+    };
+    t.equal(q("[data-report-played]").textContent, "45 appearances");
+    t.equal(q("[data-report-outside-note]").textContent, "23 outside, collected by other clubs");
+    t.equal(q("[data-report-session-count]").textContent, "1 session");
+    check(8, "$176.00");
+    q("[data-report-pricing] summary").click();
+    const edit = (type, value) => {
+      const input = q(`[data-report-price="${type}"]`);
+      input.value = value; input.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    edit("training", "bad"); // No training was played, so it does not invalidate the pickup total.
+    check(8, "$176.00");
+    edit("pickup", "0");
+    check(0, "$0.00");
+    edit("pickup", "");
+    t.equal(q("[data-report-estimate]").textContent, "—");
+    t.equal(q("[data-report-counted]").textContent, "22 counted");
+    t.equal(main.querySelectorAll("[data-report-card-amount]")[22].textContent, "$0.00");
+    t.equal(fees.calls.set.length, 0);
+    t.equal(service.calls.report.length, 1);
+  });
+});
+
+testAsync("[attendance] phone rows expand in place in both views; desktop shows full tables instead", async (t) => {
+  const service = reportTestService();
+  await withAdmin(attendanceView, { service }, async ({ main }) => {
+    const q = (selector) => main.querySelector(selector);
+    const visible = (selector) => q(selector).getClientRects().length > 0;
+    const values = (row) => [...row.querySelectorAll("dl div")].map((pair) =>
+      `${pair.querySelector("dt").textContent}=${pair.querySelector("dd").textContent}`).join(",");
+    main.style.width = "360px";
+    t.assert(visible("[data-report-player]") && !visible("[data-report-players]"));
+    const player = main.querySelectorAll("[data-report-player]")[1];
+    t.equal(player.open, false);
+    const name = player.querySelector("summary");
+    t.assert(name.textContent.includes("Lee Example") && name.textContent.includes("15 counted"));
+    t.assert(name.getBoundingClientRect().height >= 44);
+    name.click();
+    t.assert(player.open);
+    t.equal(values(player), "Total played=15,Pickup=4,Training=11,Games=0,Other clubs' teams=0,Absent=0,Excused=2,Late cancels=2,Account=No");
+    q("[data-report-dates] summary").click();
+    q("[data-report-pricing] summary").click();
+    for (const width of [320, 360, 390]) {
+      main.style.width = `${width}px`;
+      t.assert(main.scrollWidth <= width, `Players: ${main.scrollWidth} at ${width}`);
+    }
+    const sessions = q('[data-report-view="sessions"]');
+    sessions.click();
+    t.equal(sessions.getAttribute("aria-pressed"), "true");
+    t.assert(q("[data-report-by-player]").hidden && !q("[data-report-by-session]").hidden);
+    t.assert(visible("[data-report-session]") && !visible("[data-report-sessions]"));
+    const session = q("[data-report-session]");
+    session.querySelector("summary").click();
+    t.assert(session.open);
+    t.equal(session.querySelector("time").dateTime, "2026-12-05");
+    t.assert(session.querySelector("summary").textContent.includes("Played 14"));
+    t.equal(values(session), "Pickup=Finished,Signed up=16,CalBlue=14,Other clubs' teams=0,Absent=1,Excused=1,Late cancels=2");
+    for (const width of [320, 360, 390]) {
+      main.style.width = `${width}px`;
+      t.assert(main.scrollWidth <= width, `Sessions: ${main.scrollWidth} at ${width}`);
+    }
+    main.style.width = "1100px";
+    t.assert(visible("[data-report-sessions]") && !visible("[data-report-session]"));
+    q('[data-report-view="players"]').click();
+    t.assert(visible("[data-report-players]") && !visible("[data-report-player]"));
+    t.equal(sessions.getAttribute("aria-pressed"), "false");
+    main.style.width = "360px";
+    t.assert(player.open, "changing breakdowns kept the open row");
+    name.click();
+    t.equal(player.open, false);
+    t.equal(service.calls.report.length, 1);
   });
 });
 
@@ -239,13 +350,23 @@ testAsync("[attendance] other dates are read on Show, and both tables download a
   const service = reportTestService();
   const saved = [];
   await withAdmin(attendanceView, { service, save: (name, text) => saved.push([name, text]) }, async (view) => {
-    const form = view.main.querySelector("[data-report-form]");
+    const dates = view.main.querySelector("[data-report-dates]");
+    dates.querySelector("summary").click();
+    t.assert(dates.open);
+    const form = dates.querySelector("[data-report-form]");
     form.elements.namedItem("from").value = "2026-07-01";
     form.elements.namedItem("to").value = "2026-09-30";
     submit(form);
     await sessionTestSettle();
     t.equal(JSON.stringify(service.calls.report[1].slice(0, 2)), JSON.stringify(["2026-07-01", "2026-09-30"]));
-    view.main.querySelector('[data-report-download="players"]').click();
+    t.equal(dates.open, false);
+    t.equal(dates.querySelector("[data-report-range]").textContent, "07/01/26 to 09/30/26");
+    t.equal(document.activeElement, dates.querySelector("summary"));
+    const download = view.main.querySelector('[data-report-download="players"]');
+    t.equal(download.getAttribute("aria-label"), "Export CSV by player");
+    download.click();
+    view.main.querySelector('[data-report-view="sessions"]').click();
+    t.equal(download.getAttribute("aria-label"), "Export CSV by session");
     view.main.querySelector('[data-report-download="sessions"]').click();
     t.equal(saved.length, 2);
     t.equal(saved[0][0], "calblue-attendance-players-2026-07-01-to-2026-09-30.csv");
@@ -263,8 +384,22 @@ testAsync("[attendance] what each player owes: the prices start from the fee lis
   await withAdmin(attendanceView, { service: reportTestService(), fees, save: (name, text) => saved.push([name, text]) }, async (view) => {
     const price = (type) => view.main.querySelector(`[data-report-price="${type}"]`);
     const type = (field, value) => { field.value = value; field.dispatchEvent(new Event("input", { bubbles: true })); };
-    const amounts = () => [...view.main.querySelectorAll("[data-report-amount]")].map((cell) => cell.textContent).join("|");
-    const total = () => view.main.querySelector("[data-report-amount-total]").textContent;
+    const amounts = () => {
+      const cells = (selector) => [...view.main.querySelectorAll(selector)].map((cell) => cell.textContent).join("|");
+      t.equal(cells("[data-report-card-amount]"), cells("[data-report-amount]"));
+      return cells("[data-report-amount]");
+    };
+    const total = () => {
+      const sum = view.main.querySelector("[data-report-amount-total]").textContent;
+      t.equal(view.main.querySelector("[data-report-estimate]").textContent, sum);
+      return sum;
+    };
+    const pricing = view.main.querySelector("[data-report-pricing]");
+    t.equal(pricing.open, false);
+    pricing.querySelector("summary").click();
+    t.assert(pricing.open);
+    t.assert(pricing.querySelector("[data-report-prices-note]").textContent.includes("only to this page and its CSV"));
+    t.equal(pricing.querySelector("[data-report-override]").hidden, true);
     t.equal(view.main.querySelector("[data-report-prices] legend").textContent, "Price for one session");
     // The fee in force on the last day shown. A fee that starts later is not used, and games have none.
     t.equal(["pickup", "training", "friendly"].map((name) => (
@@ -274,13 +409,18 @@ testAsync("[attendance] what each player owes: the prices start from the fee lis
     // Lee played 4 pickups and 11 trainings: 4 x 8 + 11 x 5.
     t.equal(amounts(), "—|$87.00");
     t.equal([...view.main.querySelectorAll("[data-report-sum] > *")].map((cell) => cell.textContent.trim()).join(","), "Total,—,33,13,17,3,1,2,2");
-    // What is owed stands beside the name: on a phone it is on the screen without scrolling the table sideways.
+    // The table and the collapsed phone row both show the player's amount.
     t.equal(view.main.querySelector("[data-report-players] tbody tr").children[1], view.main.querySelector("[data-report-amount]"));
+    t.assert(view.main.querySelector("[data-report-player] summary [data-report-card-amount]"));
     // A price for games: Sam owes 9 x 8 + 6 x 5 + 3 x 10. The field being typed in is not drawn again.
     const game = price("friendly");
     game.focus(); type(game, "10");
     t.equal(amounts(), "$132.00|$87.00");
     t.equal(total(), "$219.00");
+    t.equal(view.main.querySelector("[data-report-counted]").textContent, "33 counted", "mixed rates have no single multiplier");
+    t.equal(view.main.querySelector("[data-report-missing]").hidden, true);
+    t.equal(pricing.querySelector("[data-report-override]").hidden, false);
+    t.equal(pricing.querySelector('[data-report-rate="friendly"]').textContent, "Game $10");
     t.equal(price("friendly"), game);
     t.equal(document.activeElement, game);
     t.equal(game.getAttribute("aria-invalid"), "false");
@@ -289,9 +429,14 @@ testAsync("[attendance] what each player owes: the prices start from the fee lis
     t.equal(game.getAttribute("aria-invalid"), "true");
     t.equal(amounts(), "—|$87.00");
     t.equal(total(), "—");
+    t.equal(view.main.querySelector("[data-report-missing]").hidden, false);
+    t.equal(pricing.querySelector('[data-report-invalid="friendly"]').hidden, false);
+    view.main.querySelector('[data-report-download="players"]').click();
+    t.assert(saved.pop()[1].endsWith("Sam Example,yes,18,9,6,3,1,0,0,0,\r\nLee Example,no,15,4,11,0,0,2,2,0,87.00\r\n"));
     type(game, "$10.5");
     t.equal(game.getAttribute("aria-invalid"), "false");
     t.equal(amounts(), "$133.50|$87.00");
+    t.equal(total(), "$220.50");
     // Pressing Enter in a price field does not leave the page.
     const sent = new Event("submit", { bubbles: true, cancelable: true });
     view.main.querySelector("[data-report-prices]").dispatchEvent(sent);
@@ -302,6 +447,7 @@ testAsync("[attendance] what each player owes: the prices start from the fee lis
     t.assert(saved[0][1].includes("Sam Example,yes,18,9,6,3,1,0,0,0,133.50\r\nLee Example,no,15,4,11,0,0,2,2,0,87.00\r\n"), saved[0][1]);
     // Other dates: a price that was typed is kept, the others start from the fee list again, which is read once.
     type(price("pickup"), "12");
+    view.main.querySelector("[data-report-dates] summary").click();
     const dates = view.main.querySelector("[data-report-form]");
     dates.elements.namedItem("from").value = "2027-01-01"; dates.elements.namedItem("to").value = "2027-03-31";
     submit(dates); await sessionTestSettle();
@@ -316,6 +462,7 @@ testAsync("[attendance] other dates take the fee in force on their last day; a f
   await withAdmin(attendanceView, { service: reportTestService(), fees }, async (view) => {
     const values = () => ["pickup", "training", "friendly"].map((name) => view.main.querySelector(`[data-report-price="${name}"]`).value).join("|");
     t.equal(values(), "8.00|0.00|", "a fee of nothing is a price: training is free");
+    view.main.querySelector("[data-report-dates] summary").click();
     const dates = view.main.querySelector("[data-report-form]");
     dates.elements.namedItem("from").value = "2027-01-01"; dates.elements.namedItem("to").value = "2027-03-31";
     submit(dates); await sessionTestSettle();
@@ -333,7 +480,12 @@ testAsync("[attendance] other dates take the fee in force on their last day; a f
 testAsync("[attendance] where sessions are not finished one by one, the page says nothing of finishing", async (t) => {
   const saved = [];
   await withAdmin(attendanceView, { service: reportTestService(), finishing: false, save: (name, text) => saved.push([name, text]) }, async (view) => {
-    t.equal(view.main.querySelector("[data-report-summary]").textContent, "Oct 1, 2026 to Dec 31, 2026: 3 sessions.");
+    t.equal(view.main.querySelector("[data-report-session-count]").textContent, "3 sessions");
+    view.main.querySelector('[data-report-view="sessions"]').click();
+    const cards = view.main.querySelectorAll("[data-report-session]");
+    t.equal(cards[0].querySelector("dd").textContent, "Played");
+    t.equal(cards[1].querySelector("dd").textContent, "Played");
+    t.equal(cards[2].querySelector("dd").textContent, "Not started");
     const sessions = [...view.main.querySelectorAll("[data-report-sessions] tbody tr")].map((row) => (
       [...row.children].map((cell) => cell.textContent.replace(/\s+/g, " ").trim()).join(",")));
     // A session that has kicked off has been played; only one still to come is marked.
@@ -350,8 +502,12 @@ testAsync("[attendance] where sessions are not finished one by one, the page say
 testAsync("[attendance] empty dates, a bad range and a refusal are each explained", async (t) => {
   const empty = reportTestService({ report: async (from, to) => ({ from, to, sessions: [], players: [] }) });
   await withAdmin(attendanceView, { service: empty }, async (view) => {
-    t.equal(view.main.querySelector("[data-report-summary]").textContent, "Oct 1, 2026 to Dec 31, 2026: 0 sessions.");
+    t.equal(view.main.querySelector("[data-report-session-count]").textContent, "0 sessions");
+    t.equal(view.main.querySelector("[data-report-estimate]").textContent, "$0.00");
+    t.equal(view.main.querySelector("[data-report-counted]").textContent, "0 counted");
+    t.assert(view.main.querySelector("[data-report-download]").hidden);
     t.assert(view.text().includes("Nobody attended or missed a session in these dates.") && view.text().includes("No sessions in these dates."), view.text());
+    view.main.querySelector("[data-report-dates] summary").click();
     const form = view.main.querySelector("[data-report-form]");
     form.elements.namedItem("to").value = "";
     submit(form);

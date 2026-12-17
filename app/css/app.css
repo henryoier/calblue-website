@@ -976,13 +976,64 @@ body:has([data-session-bar]) .app-footer { padding-bottom: calc(5.5rem + env(saf
 .app-sessions-admin [data-report-body] h2 { margin-top: 1.25rem; }
 .app-sessions-table thead th { font-size: 0.85rem; }
 .app-sessions-table tfoot th, .app-sessions-table tfoot td { font-weight: 700; border-bottom: 0; border-top: 2px solid #94a3b8; }
-/* Attendance: the price of one session of each type, which the amounts due are worked out with. */
-.app-report-prices { display: grid; gap: 0.4rem; min-width: 0; }
+/* Attendance: estimates and prices belong to the loaded date range, above either breakdown. */
+.app-report { gap: 0.875rem; color: var(--navy, #071b3f); font-variant-numeric: tabular-nums; }
+.app-report .app-sessions-head { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.app-report [data-report-download], .app-report-switch button {
+  min-height: 44px; border: 0; background: transparent; color: #124fc4; font: inherit; font-weight: 700; cursor: pointer; }
+.app-report [data-report-download] { padding: 0.35rem 0.15rem; font-size: 0.95rem; }
+.app-report [data-report-body] { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.75rem; container: attendance / inline-size; }
+.app-report-fold, .app-report-cards { padding-inline: 0.875rem; border: 1px solid #cbd5e1; border-radius: 0.75rem; background: #fff; }
+.app-report summary { display: flex; align-items: center; gap: 0.625rem; min-height: 48px; padding-block: 0.625rem;
+  list-style: none; cursor: pointer; line-height: 1.35; }
+.app-report summary::-webkit-details-marker { display: none; }
+.app-report summary::after { content: ""; flex: none; width: 0.45rem; height: 0.45rem; margin-right: 0.25rem;
+  border-right: 2px solid #465f82; border-bottom: 2px solid #465f82; transform: rotate(-45deg); }
+.app-report-fold > summary::after, .app-report-cards details[open] > summary::after { transform: rotate(45deg); }
+.app-report-fold[open] > summary::after { transform: rotate(225deg); }
+.app-report-fold > summary > span { margin-left: auto; text-align: right; color: var(--app-muted); font-size: 0.875rem; }
+.app-report [data-report-dates] > summary > span { color: #124fc4; }
+.app-report [data-report-form] .app-sessions-field { flex: 1 1 9.5rem; max-width: 15rem; }
+.app-report input { min-height: 44px; width: 100%; background: #fff; color: inherit; font-size: 1rem; }
+.app-report .app-muted { font-size: 0.875rem; }
+.app-report-summary { display: grid; gap: 0.625rem; padding: 1rem; border-radius: 0.875rem; background: var(--navy, #071b3f); color: #fff; }
+.app-report-summary > div { display: flex; align-items: center; flex-wrap: wrap; gap: 0.25rem 0.5rem; justify-content: space-between; }
+.app-report-summary > div:first-child { font-size: 0.9rem; color: #c5d5ed; }
+.app-report-summary [data-report-estimate] { font-size: clamp(2rem, 10cqi, 2.75rem); line-height: 1.15; letter-spacing: -0.025em; }
+.app-report-summary [data-report-counted] { color: var(--yellow, #ffc51b); font-size: 1.075rem; }
+.app-report-summary [data-report-missing] { flex-basis: 100%; font-size: 0.875rem; }
+.app-report-summary > div:last-child { display: block; padding-top: 0.625rem; border-top: 1px solid #405b81; font-size: 0.875rem; }
+.app-report-rates { display: flex; flex-wrap: wrap; gap: 0.2rem 0.5rem; justify-content: end; }
+.app-report-rates span:not([hidden]) ~ span::before { content: "/"; margin-right: 0.5rem; }
+.app-report [data-report-override]:not([hidden]) { display: block; font-size: 0.8rem; color: #124fc4; }
+.app-report-prices { display: grid; gap: 0.5rem; min-width: 0; }
 .app-report-prices fieldset { border: 0; min-width: 0; padding: 0; margin: 0; }
 .app-report-prices legend { font-weight: 700; padding: 0 0 0.4rem; }
-.app-report-prices input { width: 6.5rem; }
+.app-report-prices .app-sessions-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 6rem), 1fr));
+  gap: 0.5rem; align-items: start; max-width: 26rem; }
 .app-report-prices [aria-invalid="true"] { border: 2px solid #991b1b; }
+.app-report-prices [data-report-invalid] { color: #991b1b; font-size: 0.8rem; }
 .app-report-prices > p { margin: 0; }
+.app-report-switch { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 0.2rem;
+  border-radius: 0.75rem; background: #e2e8f0; }
+.app-report-switch button { border-radius: 0.6rem; color: #455c7b; }
+.app-report-switch button[aria-pressed="true"] { background: #fff; color: #124fc4; }
+.app-report-cards details + details { border-top: 1px solid #d5dfec; }
+.app-report-cards summary { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr) fit-content(40%) auto; min-height: 52px; }
+.app-report-cards summary > span, .app-report-cards time { color: var(--app-muted); font-size: 0.875rem; }
+.app-report-cards summary > strong:last-child { text-align: right; }
+.app-report-cards dl { display: flex; flex-wrap: wrap; gap: 0.35rem 1rem; margin: 0 0 0.625rem; padding: 0.65rem;
+  background: #f1f5f9; color: var(--app-muted); border-radius: 0.4rem; font-size: 0.875rem; }
+.app-report-cards dl > div { display: flex; gap: 0.3rem; }
+.app-report-cards dd { margin: 0; font-weight: 600; }
+.app-report [data-report-disclaimer] { margin: 0.375rem 0; text-align: center; }
+/* Use the space the report actually has. Only one layout is in the accessibility tree. */
+.app-report .app-sessions-table { display: none; }
+@container attendance (min-width: 54rem) {
+  .app-report-cards { display: none; }
+  .app-report .app-sessions-table { display: table; background: #fff; }
+  .app-report .app-sessions-table :is(th, td) { white-space: normal; overflow-wrap: anywhere; }
+}
 
 .app-pickup-teams { margin-block: 1rem; padding: 0.75rem 1rem; border: 1px solid #cbd5e1; border-radius: 0.5rem; }
 .app-pickup-team { display: flex; flex-wrap: wrap; gap: 0.5rem 0.75rem; align-items: end; margin-block: 0.5rem; }
