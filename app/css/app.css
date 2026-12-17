@@ -783,34 +783,51 @@ body:has([data-session-bar]) .app-footer { padding-bottom: calc(5.5rem + env(saf
    open a message is shown at the top of the screen, clear of it. */
 .app-sessions-sheet-backdrop { position: fixed; inset: 0; z-index: 24; background: rgba(7, 27, 63, 0.5); touch-action: none; }
 .app-sessions-sheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 25; max-width: 40rem; margin-inline: auto;
-  max-height: 88vh; max-height: 88dvh; overflow: auto; overscroll-behavior: contain;
-  padding: 0.9rem 1rem calc(1rem + env(safe-area-inset-bottom, 0px)); border-radius: 1rem 1rem 0 0; background: #fff;
-  box-shadow: 0 -8px 24px rgba(7, 27, 63, 0.25); }
-.app-sessions-sheet > :first-child { margin-top: 0; }
+  max-height: 88vh; max-height: min(88dvh, var(--sheet-height, 100dvh)); overflow-y: auto; overscroll-behavior: contain;
+  scroll-padding-block: 1rem 4rem; padding: 1rem 1.15rem calc(1rem + env(safe-area-inset-bottom, 0px));
+  border-radius: 1.25rem 1.25rem 0 0; background: #fff; box-shadow: 0 -8px 24px rgba(7, 27, 63, 0.25); }
+.app-sessions-sheet::before { content: ""; display: block; width: 3rem; height: 0.25rem; background: #d4dce9; border-radius: 1rem; margin: -0.4rem auto 0.85rem; }
 .app-sessions-sheet > :last-child { margin-bottom: 0; }
-.app-sessions-sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin-bottom: 0.5rem; }
-.app-main .app-sessions-sheet-head > h2 { margin: 0; font-size: 1.15rem; }
-.app-sessions-sheet-head > h2:focus { outline: none; }
-.app-sessions-sheet-what { display: grid; gap: 0.1rem; margin: 0 0 0.6rem; padding: 0.55rem 0.7rem; border-radius: 0.5rem; background: #f8fafc;
-  font-size: 0.9rem; line-height: 1.45; }
-.app-sessions-sheet-what > [data-session-sheet-when]::before { content: "\23F0\00a0"; }
-.app-sessions-sheet-what > [data-session-sheet-where]::before { content: "\1F4CD\00a0"; }
+.app-sessions-sheet-head { display: flex; align-items: start; justify-content: space-between; gap: 0.6rem; margin-bottom: 0.85rem; }
+.app-sessions-sheet-head > div { min-width: 0; }
+.app-main .app-sessions-sheet-head h2 { margin: 0; font-size: 1.25rem; }
+.app-sessions-sheet-head h2:focus { outline: none; }
+.app-sessions-sheet-what { color: var(--app-muted); font-size: 0.85rem; margin: 0.25rem 0 0; }
+.app-sessions-sheet-what [data-session-sheet-where]::before { content: "· "; }
+.app-sessions-sheet-head [data-session-sheet-close] { flex: none; padding: 0; width: 44px; height: 44px; border-radius: 50%; background: #eff3f8; border: 0; }
+.app-sessions-sheet-head [data-session-sheet-close]::before { content: "×"; font-size: 1.65rem; line-height: 1; }
+.app-sessions-eligibility { margin: 0 0 1rem; padding: 0.55rem 0.7rem; border-radius: 0.55rem; background: #e8f1ff; font-size: 0.9rem; }
+.app-sessions-eligibility p { margin: 0.22rem 0 0; }
+.app-sessions-eligibility [data-session-outside] { display: inline-block; font-weight: 700; color: #06644c; }
+.app-main .app-sessions-eligibility a { display: inline-block; font-weight: 700; color: #154fb7; padding: 0.25rem 0; }
 .app-sessions-detail.app-sessions-sheet-open [data-sessions-status],
 .app-sessions-detail.app-sessions-sheet-open [data-sessions-error]:not([hidden]) {
   bottom: auto; top: calc(0.75rem + env(safe-area-inset-top, 0px)); }
 .app-sessions-sheet .app-sessions-fields > .app-sessions-field { flex: 1 1 100%; }
-.app-sessions-sheet .app-sessions-field input[type="text"] { width: 100%; box-sizing: border-box; }
-/* In the sheet a team is chosen from rows, each with how full it is, and one button under them confirms the choice. */
-.app-sessions-choices { flex: 1 1 100%; display: grid; gap: 0.4rem; min-width: 0; margin: 0; padding: 0; border: 0; }
-.app-sessions-choices > legend { padding: 0; margin-bottom: 0.35rem; font-weight: 700; }
-.app-sessions-detail label.app-sessions-choice { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0.6rem;
-  min-height: 50px; margin: 0; padding: 0.35rem 0.7rem; border: 1px solid #cbd5e1; border-radius: 0.5rem; font-weight: 400; cursor: pointer; }
-.app-sessions-choice > input { width: 1.15rem; height: 1.15rem; margin: 0; accent-color: var(--navy, #071b3f); }
-.app-sessions-choice-name { min-width: 0; font-weight: 600; }
-.app-sessions-choice-about { display: grid; justify-items: end; font-size: 0.78rem; line-height: 1.3; color: var(--app-muted); text-align: right; }
-.app-sessions-choice.is-full .app-sessions-choice-about { color: #b45309; }
-.app-sessions-detail label.app-sessions-choice:has(input:checked) { border-color: var(--navy, #071b3f); box-shadow: inset 0 0 0 1px var(--navy, #071b3f); background: #f1f5ff; }
-.app-sessions-player > [data-session-confirm], .app-sessions-fields > [data-session-confirm] { flex: 1 1 100%; min-height: 48px; }
+.app-sessions-sheet .app-sessions-field input[type="text"] { width: 100%; box-sizing: border-box; font-size: max(1rem, 16px); min-height: 48px; }
+.app-sessions-sheet :is(.app-sessions-player, .app-sessions-fields) { min-width: 0; gap: 0.7rem; }
+.app-sessions-sheet :is(.app-sessions-player, .app-sessions-fields) > * { min-width: 0; max-width: 100%; }
+.app-sessions-sheet .app-button { overflow-wrap: anywhere; }
+.app-sessions-choices { flex: 1 1 100%; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.45rem; min-width: 0; margin: 0; padding: 0; border: 0; }
+.app-sessions-choices > legend { max-width: 100%; padding: 0; margin-bottom: 0.4rem; font-weight: 700; }
+.app-sessions-detail label.app-sessions-choice { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0.65rem;
+  min-height: 64px; margin: 0; padding: 0.55rem 0.75rem; border: 1px solid #cbd5e1; border-radius: 0.65rem; font-weight: 400; cursor: pointer; }
+.app-sessions-choice > input { width: 1.25rem; height: 1.25rem; margin: 0; accent-color: #154fb7; }
+.app-sessions-choice-info { display: grid; gap: 0.1rem; }
+.app-sessions-choice-name { font-weight: 700; overflow-wrap: anywhere; }
+.app-sessions-choice-count { color: var(--app-muted); font-size: 0.85rem; }
+.app-sessions-choice-count [data-session-queue-count]::before { content: "· "; }
+.app-sessions-choice-about { max-width: 7.5em; text-align: center; font-size: 0.8rem; line-height: 1.35; font-weight: 700;
+  color: #06644c; border-radius: 0.5rem; padding: 0.3rem 0.45rem; background: #e6f6f0; }
+.app-sessions-choice.is-full .app-sessions-choice-about { color: #8d4108; background: #fff0ca; }
+.app-sessions-detail label.app-sessions-choice:has(input:checked) { border-color: #154fb7; box-shadow: inset 0 0 0 1px #154fb7; background: #f1f5ff; }
+.app-sessions-sheet .app-sessions-choice-note { flex: 1 1 100%; margin: 0; font-size: 0.88rem; color: #06644c; font-weight: 700; }
+.app-sessions-choice-note:empty { display: none; }
+.app-sessions-choice-note.is-waiting { color: #91420a; }
+.app-sessions-sheet [data-session-names-note], .app-sessions-sheet [data-session-wait-note] { margin: 0; font-size: 0.8rem; }
+.app-sessions-sheet [data-session-wait-note] { margin-top: 0.65rem; }
+.app-sessions-player > [data-session-confirm], .app-sessions-fields > [data-session-confirm] {
+  flex: 1 1 100%; min-height: 52px; border-radius: 0.65rem; line-height: 1.35; overflow-wrap: anywhere; }
 /* Who is coming: under a small heading, each team a low card with its name at one end and how full it is at the other. */
 .app-sessions-roster { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.55rem; min-width: 0; container-type: inline-size; }
 .app-main .app-sessions-roster > h2 { margin: 0; font-size: 1rem; letter-spacing: 0; color: var(--app-muted); }

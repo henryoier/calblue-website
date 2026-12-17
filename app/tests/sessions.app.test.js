@@ -850,12 +850,12 @@ testAsync("[sessions app] as shipped, a team that is full is a line to wait in; 
   const shipped = sessionAppFixture({ factory, hash: here, teamWaiting: "shipped" });
   try {
     await shipped.app.start(); await sessionTestSettle();
-    t.equal(offers(shipped), "Join Visitors|Wait for Black");
+    t.equal(offers(shipped), "Confirm spot: Visitors|Confirm waitlist: Black");
   } finally { shipped.dispose(); }
   const off = sessionAppFixture({ factory, hash: here, teamWaiting: false });
   try {
     await off.app.start(); await sessionTestSettle();
-    t.equal(offers(off), "Join Visitors");
+    t.equal(offers(off), "Confirm spot: Visitors");
   } finally { off.dispose(); }
 });
 
