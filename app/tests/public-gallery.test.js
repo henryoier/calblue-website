@@ -459,6 +459,79 @@ testAsync("[public gallery] in Chinese, what the script draws is in Chinese; wha
   t.equal(gone.doc.querySelector("h1").textContent, "没有找到这本相册");
 }));
 
+// The archive keeps one link per album, even after the photographer feed changes.
+const visibleAlbums = (doc) => [...doc.querySelectorAll('.archive-groups .album-card:not([hidden])')]
+  .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top
+    || a.getBoundingClientRect().left - b.getBoundingClientRect().left);
+function searchAlbums(page, text) {
+  const search = page.doc.querySelector('[data-archive-search]');
+  search.value = text;
+  search.dispatchEvent(new page.win.Event('input', { bubbles: true }));
+}
+
+testAsync("[public gallery] newest across competitions, with a searchable static fallback and no extra reads", (t) => withPages(async () => {
+  const page = await open('gallery.html?lang=en', { list_gallery_albums: 'offline' });
+  const { doc } = page;
+  const count = doc.querySelector('[data-archive-count]');
+  const total = doc.querySelectorAll('.gallery-category .album-card').length;
+  t.equal(words(count), `${total} albums`);
+  t.assert(total >= 19 && !doc.querySelector('[data-archive-controls]').hidden);
+  t.assert(visibleAlbums(doc)[0].getBoundingClientRect().top < 500, 'a cover reaches the first screen');
+  t.assert(doc.documentElement.scrollWidth <= doc.documentElement.clientWidth, 'no horizontal page scroll');
+  await page.start();
+  searchAlbums(page, '  DaLLas   dragon ');
+  t.equal(visibleAlbums(doc).map((card) => card.getAttribute('href')).join('|'),
+    'gallery-kylin-dallas-third.html|gallery-kylin-dallas-group.html', 'the later round first');
+  doc.querySelector('[data-archive-filter="swpl"]').click();
+  t.equal(visibleAlbums(doc).length, 0);
+  t.assert(!doc.querySelector('[data-archive-empty]').hidden);
+  doc.querySelector('[data-archive-reset]').click();
+  t.equal(visibleAlbums(doc).length, total);
+  t.equal(doc.activeElement, doc.querySelector('[data-archive-search]'));
+  searchAlbums(page, '2026-11-08');
+  t.equal(visibleAlbums(doc).length, 2, 'different competitions on the same day');
+  doc.querySelector('[data-archive-filter="nccsf"]').click();
+  t.equal(visibleAlbums(doc)[0].getAttribute('href'), 'gallery-nccsf-hunters.html');
+  t.equal(words(count), '1 album');
+  t.equal(page.calls.length, 1, 'the public feed is the only request');
+}));
+
+testAsync("[public gallery] a live refresh preserves the query and a withdrawn album disappears, also in Chinese", (t) => withPages(async () => {
+  let feed = [LEAGUE, FALL, CUP, SECOND, ...LEAGUE_BEFORE];
+  const page = await open('gallery.html?lang=zh', { list_gallery_albums: () => feed });
+  const { doc } = page;
+  await page.start(); await tick();
+  const first = visibleAlbums(doc);
+  t.equal(first[0].dataset.albumSlug, LEAGUE.slug);
+  t.equal(first.slice(1, 3).map((card) => card.dataset.albumSlug).sort().join('|'), [FALL.slug, SECOND.slug].sort().join('|'),
+    'both albums played on December 5 follow the one played on December 6, irrespective of which group comes first');
+  t.equal(words(doc.querySelector('[data-archive-filter=""]')), '最新');
+  t.equal(doc.querySelector('[data-archive-search]').placeholder, '搜索对手或日期');
+  searchAlbums(page, '12月5日'); await tick();
+  t.equal(visibleAlbums(doc).length, 2);
+  doc.querySelector('[data-archive-filter="nccsf"]').click(); await tick();
+  t.equal(visibleAlbums(doc).length, 1);
+  t.equal(words(doc.querySelector('[data-archive-count]')), '1 本相册');
+  feed = [LEAGUE, SECOND, ...LEAGUE_BEFORE];
+  await page.start(); await tick();
+  t.equal(visibleAlbums(doc).length, 0);
+  t.equal(doc.querySelector('[data-archive-search]').value, '12月5日');
+  t.equal(doc.querySelector('[data-archive-filter="nccsf"]').getAttribute('aria-pressed'), 'true');
+  t.equal(doc.querySelector(`[data-album-slug="${FALL.slug}"]`), null);
+}));
+
+testAsync("[public gallery] old category bookmarks open just that competition and Newest restores all", (t) => withPages(async () => {
+  const page = await open('gallery.html?lang=en#nccsf-fall-2026', { list_gallery_albums: [FALL, ...LEAGUE_BEFORE] });
+  await page.start();
+  const { doc } = page;
+  t.equal(visibleAlbums(doc).length, 2);
+  t.assert(visibleAlbums(doc).every((card) => card.closest('#nccsf-fall-2026')));
+  t.assert(doc.querySelector('#nccsf-fall-2026 .gallery-category-meta a').getClientRects().length > 0);
+  doc.querySelector('[data-archive-filter=""]').click();
+  t.equal(page.win.location.hash, '');
+  t.assert(visibleAlbums(doc).length > 2);
+}));
+
 testAsync("[public gallery] on this test page's address the pages ask nothing by themselves", (t) => withPages(async () => {
   // gallery-albums-start.js asks the database from the club's site and from "localhost"; this page is at 127.0.0.1.
   t.equal(location.hostname, "127.0.0.1");
