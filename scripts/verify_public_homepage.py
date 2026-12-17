@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""After deployment, compare the public match card/poster with generated index.html.
+"""After deployment, compare the public strip, match card and poster with generated index.html.
 
 Python 3.9 standard library only. No browser, credentials, asset downloads or
 database requests. The workflow supplies the separate three-minute step limit.
@@ -59,6 +59,7 @@ class Poster:
 class Homepage:
     card: MatchCard
     poster: Optional[Poster]
+    strip: Optional[tuple]
 
 
 class MatchParser(HTMLParser):
@@ -70,6 +71,7 @@ class MatchParser(HTMLParser):
         self.roots = {}
         self.values = {}
         self.date_value = None
+        self.strip_date = None
         self.poster_source = None
         self.poster_images = 0
 
@@ -77,7 +79,8 @@ class MatchParser(HTMLParser):
         attrs = dict(pairs)
         inherited = self.stack[-1] if self.stack else (None, None, None, None)
         _, scope, side, capture = inherited
-        root = "card" if "data-next-match" in attrs else "poster" if "data-matchday-poster" in attrs else None
+        root = next((key for key, hook in (("card", "data-next-match"), ("poster", "data-matchday-poster"),
+                                           ("strip", "data-match-strip")) if hook in attrs), None)
         if root:
             if scope or root in self.roots or tag in VOID_TAGS:
                 raise InvalidHomepage()
@@ -86,7 +89,18 @@ class MatchParser(HTMLParser):
         if scope:
             if len(attrs) != len(pairs) or tag in {"script", "style", "template"}:
                 raise InvalidHomepage()
-            if scope == "card":
+            if scope == "strip":
+                # Compare all visible copy, the destination and the machine-readable
+                # date, without depending on the layout of the compact fields.
+                if root:
+                    if tag != "a" or "hidden" in attrs or not attrs.get("href"):
+                        raise InvalidHomepage()
+                    capture = "strip.copy"
+                    self.values[capture] = []
+                if "data-strip-date" in attrs:
+                    self.strip_date = attrs.get("datetime")
+                fields = {}
+            elif scope == "card":
                 if "data-team-home" in attrs:
                     side = "home"
                 if "data-team-away" in attrs:
@@ -170,7 +184,14 @@ class MatchParser(HTMLParser):
                 raise InvalidHomepage()
             poster = Poster(hidden, self.poster_source, field("poster.matchup"), field("poster.date"),
                             field("poster.kickoff"), field("poster.venue"))
-        return Homepage(card, poster)
+        strip = None
+        if "strip" in self.roots:
+            attrs = self.roots["strip"]
+            state = attrs["data-match-strip"]
+            if state not in ("next", "result", "pending") or self.strip_date != card.datetime or (state == "pending") != pending:
+                raise InvalidHomepage()
+            strip = (state, attrs["href"], field("strip.copy"))
+        return Homepage(card, poster, strip)
 
 
 def parse_homepage(body):

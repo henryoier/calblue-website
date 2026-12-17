@@ -44,6 +44,7 @@ class PageParser(HTMLParser):
     def __init__(self) -> None:
         super().__init__()
         self.ids: set[str] = set()
+        self.gallery_sections: list[str] = []
         self.references: list[str] = []
         self.has_title = False
 
@@ -53,6 +54,11 @@ class PageParser(HTMLParser):
             self.has_title = True
         if values.get("id"):
             self.ids.add(values["id"] or "")
+        # A deploy may add temporary categories and a Latest albums section.
+        # Only the permanent competition sections belong in the global menu.
+        if (tag == "section" and "gallery-category" in (values.get("class") or "").split()
+                and "data-gallery-added" not in values and "data-gallery-latest" not in values):
+            self.gallery_sections.append(values.get("id") or "")
         for key in ("href", "src"):
             value = values.get(key)
             if value:
@@ -214,17 +220,15 @@ def main() -> int:
             errors.append(f"album.js: {album} should contain {expected_count} photos")
 
     site_script = (ROOT / "script.js").read_text(encoding="utf-8")
-    latest_gallery_categories = (
-        "gallery.html#kylin-cup-2026",
-        "gallery.html#btg-2026",
-        "gallery.html#nccsf-2026",
-        "gallery.html#upsl-california-cup-2026",
-    )
-    if "Latest gallery competitions" not in site_script or "View all galleries" not in site_script:
-        errors.append("script.js: missing the latest-gallery navigation menu")
-    for gallery_category in latest_gallery_categories:
-        if gallery_category not in site_script:
-            errors.append(f"script.js: latest-gallery navigation is missing {gallery_category}")
+    # Keep the menu in lockstep with the gallery's own competition links, not
+    # an independent, truncated list of the competitions we expected to see.
+    gallery = PageParser()
+    gallery.feed((ROOT / "gallery.html").read_text(encoding="utf-8"))
+    sections = gallery.gallery_sections
+    shortcuts = re.findall(r'gallery\.html#([\w-]+)', site_script)
+    if not sections or sorted(sections) != sorted(shortcuts) or "View all galleries" not in site_script:
+        errors.append("script.js: gallery shortcuts must match gallery.html sections exactly once: "
+                      + ", ".join(sorted(sections)))
 
     if (ROOT / "assets" / "gallery").exists():
         errors.append("assets/gallery: local gallery copies should not be committed")
