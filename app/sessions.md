@@ -156,12 +156,11 @@ The code: `pickupPresetDetails` in `js/pickup.js` (a session's details as a pres
 in `views/pickup.js`. An app that is ahead of migration 0026 shows the button, and saving then
 says that the change could not be confirmed: apply the migration first.
 
-On Manage sessions the presets are **one line until they are opened**: "Presets" and how many
-there are (`details[data-presets-fold]` in `views/presets.js`). The block opens by itself when it
-has something to ask or to say: a name for a new preset, the question before deleting, the result
-of a change, a list that could not be loaded. Opened or closed by the admin, it stays so while
-the page is on show. Before 2026-12-08 the card stood open, half a screen tall, between "Create a
-session" and the sessions.
+On Manage sessions **Quick draft** shows actual saved preset names beside the schedule link.
+One tap opens the dated form, without saving or publishing. With no presets there is no empty
+quick panel. **Manage presets** (`details[data-presets-fold]`) keeps the full descriptions,
+editing and deletion. It opens for prompts, results and load errors. A schedule draft needs
+no preset and the schedule stays accessible even if the presets could not be read.
 
 ## The list and a session's page: what people come for is first
 
@@ -245,24 +244,21 @@ teams the names began more than a screen down.
   message is placed clear of the bar or of the sheet. The footer under the page is kept clear of
   the bar with `:has()`, where the browser knows it.
 
-## Manage sessions: cards by date, one first button each
+## Manage sessions: status filters and one main action per card
 
-Third step of the owner's request of 2026-12-08. The page listed every session with five or six
-buttons under each other, its times as stored ("2026-12-12 19:40 (America/Los_Angeles)"), the
-newest created first: six sessions were 5000 pixels on a phone.
-
-- The page is its heading, **Create a session**, the link to the drafts from the schedule, the
-  presets, and the sessions. The form for one session opens **above** the list and takes no room
-  until it is opened (`[data-pickup-editor]` is hidden while empty). Reload stands after the
-  list, with the page buttons.
-- **Coming up** first, the soonest at the top; **Past sessions** folded away, the latest first.
-  The database still hands over a page of twenty, the newest created first
-  (`list_managed_sessions`): the order is made on the page, within that page.
-- **A session is a card**: its type and state, its name, and "Sat, Dec 12 · 1:30 PM PST · Fair
-  Oaks Park Field 3". Its first button is what is done most in its state: **Review publication**
-  for a draft, **Open the list** (the session's own page, with who is coming and Share) for one
-  members can see. Then **Edit details**. Close registration, Cancel game, Copy to a new date and
-  Save as a preset are under **More** (`details[data-pickup-more]`).
+- **Create a session**, saved presets and the schedule open above the cards. Admin tools
+  follow the list; the photographers' link still depends on the feature switch.
+- The filters apply to **this page** of `list_managed_sessions` (twenty, newest created first).
+  **Coming up** lists published and registration-closed sessions, soonest first. **Drafts**
+  includes expired drafts. **Past & cancelled** includes future cancellations and sessions
+  already started, completed or locked. Paging keeps the selected filter if possible, otherwise
+  selects the first nonempty one. A new draft returns to page one, in Drafts.
+- A draft offers **Review publication** (or **Edit details** if kick-off has passed). Admins
+  open the roster of a published or registration-closed session directly. A team organiser
+  need not be a captain, so other accounts open the session page, which checks roster access.
+  Read-only cards offer **View details**. **More** holds secondary actions, including sharing
+  via the session page, editing, copying, saving a preset, closing registration and cancelling.
+  The card shows the team totals when available; an ungrouped list reports only its limit.
 - Without the session screens (`sessions: false`) the page is the pickup page it was.
 
 ## Deleting a cancelled session

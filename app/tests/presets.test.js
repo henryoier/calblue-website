@@ -78,11 +78,16 @@ testAsync("[presets view] each preset shows its name and what it holds: type, we
     weekday: 2, start_clock: "09:00", field_label: null, teams: [], capacity: 30 }),
   presetTestRow(3, { name: "Saturday game", game_type: "friendly", weekday: 6, start_clock: "12:30", teams: [], capacity: null })] });
   await withBlock({ presets }, async (view) => {
-    t.equal(view.root.querySelector("h2").textContent, "Presets");
-    // The block is one line until it is opened: its name and how many presets there are.
+    t.equal(view.root.querySelector("h2").textContent, "Quick draft");
     const fold = () => view.root.querySelector("[data-presets-fold]");
     t.equal(fold().open, false);
-    t.assert(fold().querySelector("summary").contains(view.root.querySelector("h2")));
+    t.equal(fold().querySelector("#presets-title").textContent, "Manage presets");
+    const shortcuts = [...view.root.querySelectorAll('[data-presets="quick"]')];
+    t.equal(shortcuts.map((button) => button.textContent).join("|"), "Thursday pickup|Tuesday training|Saturday game");
+    t.assert(shortcuts.every((button) => !fold().contains(button) && button.getAttribute("translate") === "no"));
+    shortcuts[1].click();
+    t.equal(view.started[0].preset.id, id(2));
+    t.equal(view.started[0].draft.game_type, "training");
     t.equal(view.root.querySelector("[data-presets-count]").textContent, String(view.root.querySelectorAll("[data-preset]").length));
     // Opened by the admin, it stays open when it is drawn again; closed, it stays closed.
     fold().querySelector("summary").click();
@@ -382,7 +387,7 @@ testAsync("[manage sessions] with the preset service the screen lists the preset
   const presets = presetTestService();
   await withManage({ service: pickupTestService([typed(1, "pickup"), typed(2, "training")]), sessions: true, presets }, async (view) => {
     const block = view.main.querySelector("[data-pickup-presets]");
-    t.equal(block.querySelector("h2").textContent, "Presets");
+    t.equal(block.querySelector("#presets-title").textContent, "Manage presets");
     t.assert(block.compareDocumentPosition(view.main.querySelector("[data-pickup-list]")) & Node.DOCUMENT_POSITION_FOLLOWING, "the presets come before the list");
     t.equal(view.main.querySelectorAll('[data-pickup-action="preset"]').length, 2);
     t.equal(view.button("preset", pickupTestRow(2).id).textContent, "Save as a preset");
@@ -401,6 +406,15 @@ testAsync("[manage sessions] with the preset service the screen lists the preset
   }
 });
 
+testAsync("[manage sessions] no saved presets means no empty quick panel, not a missing schedule", async (t) => {
+  await withManage({ service: pickupTestService([]), sessions: true, presets: presetTestService({ presets: [] }) }, async (view) => {
+    t.equal(view.main.querySelector("[data-presets-quick]"), null);
+    t.equal(view.main.querySelector("#quick-title"), null);
+    t.equal(view.main.querySelector("[data-pickup-drafts]").getAttribute("href"), "#/manage/drafts");
+    t.assert(!view.main.querySelector("[data-pickup-drafts]").closest("details"));
+  });
+});
+
 testAsync("[manage sessions] a draft from a preset opens the form filled in, and is saved like any new draft", async (t) => {
   const saves = [];
   const service = pickupTestService([], { save: async (details, request) => {
@@ -409,7 +423,12 @@ testAsync("[manage sessions] a draft from a preset opens the form filled in, and
   } });
   // The preset's kick-off is far ahead whatever the day the test runs on: the draft is for a Thursday at 19:05.
   await withManage({ service, sessions: true, presets: presetTestService() }, async (view) => {
-    view.preset("start", id(1)).click();
+    t.equal(view.main.querySelector("[data-presets-fold]").open, false);
+    const shortcut = view.preset("quick", id(1));
+    t.assert(shortcut.getBoundingClientRect().height >= 44, "a touch target even when the preset manager is closed");
+    shortcut.click();
+    t.equal(saves.length + service.calls.transition.length, 0, "choosing a preset neither saves nor publishes");
+    t.assert(view.preset("quick", id(1)).disabled, "cannot start over an open draft");
     t.equal(view.main.querySelector("[data-pickup-editor] h2").textContent, "New draft from a preset");
     const note = view.main.querySelector("[data-pickup-preset-note]").textContent;
     t.assert(/^The details come from the preset "Thursday pickup"\. Kick-off is set for \d{4}-\d{2}-\d{2} 19:05 \(America\/Los_Angeles\): check the date before saving\.$/.test(note), note);
