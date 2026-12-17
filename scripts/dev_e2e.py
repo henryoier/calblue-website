@@ -6765,12 +6765,34 @@ def site(c):
             z.wait("return Boolean(document.querySelector('#sessions-title'))",25,'guest sessions')
             r.check(z.url().endswith('#/sessions'), 'visitor should land in sessions')
         r.step('Home: find a session without an account, contact the club separately', z, doors)
+    if _has('index.html', 'id="captain-wechat"'):
+        def captain():
+            for screen, lang in ((p, 'zh'), (wide, 'en')):
+                screen.get(SITE + 'index.html?lang=' + lang + '#join')
+                screen.wait("return document.querySelector('.captain-card summary')?.textContent.trim() === arguments[0] && document.fonts.status === 'loaded'", 15, 'captain summary', args=('现任队长的微信' if lang == 'zh' else 'Current captain’s WeChat',))
+                screen.js("document.documentElement.style.scrollBehavior='auto';document.querySelector('#join').scrollIntoView({block:'start',behavior:'instant'})")
+                r.check(screen.js("return !document.querySelector('.captain-card').open && !!document.querySelector('#join a[href^=mailto]') && !!document.querySelector('#contact a[href^=mailto]')"), 'closed by default with email in both sections')
+                screen.shot(r.out / f'contact-{lang}-closed.png')
+                if lang == 'zh':
+                    screen.click('.captain-card summary')
+                else:
+                    screen.click('#contact a[href="#captain-wechat"]')
+                screen.wait("return document.querySelector('.captain-card').open && document.querySelector('#captain-wechat img').naturalWidth===744", 15, 'expanded card and loaded local image')
+                facts = screen.js("const e=document.querySelector('#captain-wechat img'),b=e.getBoundingClientRect();return [e.closest('a').href===e.currentSrc,b.width,b.height,document.documentElement.scrollWidth-innerWidth]")
+                r.note('contact card dimensions and full-size link ' + str(facts))
+                r.check(facts[0] and facts[1]==facts[2] and facts[1]>=224 and facts[3]<=0, 'square image, full-size source and no overflow')
+                screen.js("const i=document.querySelector('#captain-wechat img'); i.style.visibility='hidden';const a=i.closest('a');a.style.position='relative';const label=document.createElement('b');label.textContent='QR hidden for review';label.style.cssText='position:absolute;top:0;left:0;width:100%;aspect-ratio:1;display:grid;place-items:center;background:#e7edf5;color:#536581';a.append(label);document.querySelector('.captain-card').scrollIntoView({behavior:'instant',block:'center'})")
+                screen.shot(r.out / f'contact-{lang}-open.png')
+                screen.click('.captain-card summary')
+                r.check(screen.js("return !document.querySelector('.captain-card').open"),'card can be closed')
+                screen.get(SITE + 'index.html?lang=en')
+        r.step('Open the captain card from Join and Contact; keep email and the original image link', p, captain)
     if FEATURES["archive_search"]:
         def gallery_filters():
             for screen in (p, tablet):
                 screen.get(SITE + 'gallery.html?lang=zh')
                 screen.wait("return Boolean(document.querySelector('.archive-ready')) && document.fonts.status === 'loaded'", 30,'the album search')
-                facts = screen.js("const box=document.querySelector('.album-card:not([hidden]) img').getBoundingClientRect(); return {width:innerWidth, overflow:document.documentElement.scrollWidth-innerWidth, y:Math.round(box.y), h:Math.round(box.height)}")
+                facts = screen.js("const box=[...document.querySelectorAll('.album-card:not([hidden]) img')].map(i=>i.getBoundingClientRect()).filter(b=>b.height>0).sort((a,b)=>a.y-b.y)[0]; return {width:innerWidth, overflow:document.documentElement.scrollWidth-innerWidth, y:Math.round(box.y), h:Math.round(box.height)}")
                 r.note('archive screen ' + str(facts))
                 r.check(facts['overflow']<=0 and facts['y']<500, 'a phone should see a cover before scrolling')
                 screen.shot(r.out / f"archive-{facts['width']}-zh.png")
