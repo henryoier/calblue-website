@@ -384,8 +384,8 @@ testAsync("[sessions app] as shipped, sessions are not finished one by one: no p
   const report = sessionAppFixture({ ...shipped, hash: "#/admin/attendance", factory: () => reportTestService() });
   try {
     await report.app.start(); await sessionTestSettle(); await sessionTestSettle();
-    t.assert(/: 3 sessions\.$/.test(report.main.querySelector("[data-report-summary]").textContent),
-      report.main.querySelector("[data-report-summary]").textContent);
+    t.equal(report.main.querySelector("[data-report-session-count]").textContent, "3 sessions");
+    t.assert(!report.main.querySelector("[data-report-body]").textContent.includes("finished"));
   } finally { report.dispose(); }
   // Switched on, all of it is back.
   const on = sessionAppFixture({ session: admin(), sessionFinish: true, hash: roster,
@@ -474,7 +474,7 @@ testAsync("[sessions app] Fees and Attendance are admin screens, reached from Ma
     feeFactory: () => feeTestService() });
   try {
     await reportScreen.app.start(); await sessionTestSettle(); await sessionTestSettle();
-    t.equal(reportScreen.main.querySelector("h1").textContent, "Attendance");
+    t.equal(reportScreen.main.querySelector("h1").textContent, "Attendance & dues");
     t.equal(reports[0].service.calls.report.length, 1);
     t.equal(reportScreen.main.querySelector('[data-report-price="pickup"]').value, "5.00", "the app gives the page the fee list for its prices");
     t.equal(reportScreen.root.querySelector('#app-nav a[href="#/admin/attendance"]'), null, "the page is reached from Manage, not from the menu");
@@ -850,12 +850,12 @@ testAsync("[sessions app] as shipped, a team that is full is a line to wait in; 
   const shipped = sessionAppFixture({ factory, hash: here, teamWaiting: "shipped" });
   try {
     await shipped.app.start(); await sessionTestSettle();
-    t.equal(offers(shipped), "Join Visitors|Wait for Black");
+    t.equal(offers(shipped), "Confirm spot: Visitors|Confirm waitlist: Black");
   } finally { shipped.dispose(); }
   const off = sessionAppFixture({ factory, hash: here, teamWaiting: false });
   try {
     await off.app.start(); await sessionTestSettle();
-    t.equal(offers(off), "Join Visitors");
+    t.equal(offers(off), "Confirm spot: Visitors");
   } finally { off.dispose(); }
 });
 
@@ -1044,7 +1044,8 @@ testAsync("[sessions app] Manage sessions has the presets for an admin when they
       presetFactory: (scope) => { const service = presetTestService(); made.push({ scope, service }); return service; } });
     try {
       await view.app.start(); await sessionTestSettle(); await sessionTestSettle();
-      t.equal(view.main.querySelector("#presets-title")?.textContent || null, shown ? "Presets" : null, label);
+      t.equal(view.main.querySelector("#presets-title")?.textContent || null, shown ? "Manage presets" : null, label);
+      t.equal(Boolean(view.main.querySelector('[data-presets="quick"]')), shown, label);
       t.equal(made.length, shown ? 1 : 0, `${label}: a preset service is made only when it is used`);
       if (shown) {
         t.equal(made[0].scope.client, client, "with the client the app loaded");
