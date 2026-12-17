@@ -209,6 +209,23 @@ window.CALBLUE_ZH = {
 
     // ---- Sessions: the list and a session's page (app/views/sessions.js, app/js/sessions.js) -----
     "Loading sessions…": "正在载入活动…",
+    "All": "全部",
+    "Filters apply to this page only.": "仅筛选本页活动。",
+    "Outside teams: no login needed": "外队可免登录",
+    "No login needed": "可免登录报名",
+    "Outside teams: waitlist only": "外队仅可候补",
+    "Outside teams full": "外队已满",
+    "Sign in to join": "登录后报名",
+    "Choose an outside team": "选择外队",
+    "Choose a waitlist": "选择候补队列",
+    "Keep my sign-up": "保留报名",
+    "Confirm leaving the waitlist": "确认退出候补",
+    "Waitlist only. You do not have a spot yet. If one opens, the next player in line moves in automatically.": "这是候补，不占正选名额。有空位时按顺序自动补上。",
+    "A spot is available. Confirm to join the team.": "当前有空位，确认后报名该队。",
+    "Use this browser on this device to manage the name. Organisers can also remove it.": "请在本机同一浏览器管理报名。组织者也可以取消报名。",
+    "Kick-off": "开球",
+    "Map": "地图",
+    "(keeper)": "（门将）",
     "Loading session…": "正在载入活动…",
     "Reload": "重新载入",
     "Reloading…": "正在重新载入…",
@@ -1098,6 +1115,7 @@ window.CALBLUE_ZH = {
     { "en": ["To sign up with your account, first add your player profile in", "My identity", ". Or open a session and add your name."], "zh": ["要用账号报名，请先到", "我的资料", "添加球员资料。也可以打开一场活动，直接填上名字。"] },
     // Who a list is for, with the ways to an account (the admins' rules of 2026-12-09).
     { "en": ["This list is for registered players.", "Sign in", "or", "create an account", "to sign up."], "zh": ["这个名单只对注册球员开放。请先", "登录", "或", "创建账号", "再报名。"] },
+    { "en": ["Sign in", "or", "create an account"], "zh": ["登录", "或", "创建账号"] },
     { "en": ["This list is for registered players.", "Sign in", "to sign up."], "zh": ["这个名单只对注册球员开放。请先", "登录", "再报名。"] },
     { "en": ["CalBlue's own teams are for registered players.", "Sign in", "or", "create an account", "to join one."], "zh": ["CalBlue 自己的队只对注册球员开放。请先", "登录", "或", "创建账号", "再加入。"] },
     { "en": ["CalBlue's own teams are for registered players.", "Sign in", "to join one."], "zh": ["CalBlue 自己的队只对注册球员开放。请先", "登录", "再加入。"] },
@@ -1115,6 +1133,13 @@ window.CALBLUE_ZH = {
     { "match": "^\\. Roles: (.+)\\.$", "zh": "。角色：{t:$1}。" },
     { "match": "^(admin|player|coach|treasurer|developer|photographer), (.+)$", "zh": "{t:$1}、{t:$2}" },
     // A session's day and times
+    { "match": "^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)$", "zh": "{weekday:$1}" },
+    { "match": "^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\\d{4})$", "zh": "$2 年 {month:$1} 月" },
+    { "match": "^(\\d+) outside spots? left$", "zh": "外队剩 $1 席" },
+    { "match": "^Confirm spot: (.+)$", "zh": "确认报名 · $1" },
+    { "match": "^Confirm waitlist: (.+)$", "zh": "确认候补 · $1" },
+    { "match": "^Confirm spot for (.+): (.+)$", "zh": "确认给 $1 报名 · $2" },
+    { "match": "^Confirm waitlist for (.+): (.+)$", "zh": "确认给 $1 候补 · $2" },
     { "match": "^Sign-up opens ((?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \\d{1,2}(?:, \\d{4})?) at (\\d{1,2}:\\d{2} (?:AM|PM)(?: P[SD]T)?)\\.$", "zh": "报名于 {t:$1} {t:$2} 开始。" },
     // A typed name that is on the list already
     { "match": "^(.+) is already on this list\\. Add another person with the same name\\?$", "zh": "$1 已经在这份名单上了。要再添加一个同名的人吗？" },
@@ -1124,6 +1149,7 @@ window.CALBLUE_ZH = {
     { "match": "^(\\d+) signed up$", "zh": "$1 人已报名" },
     { "match": "^(\\d+) signed up, (\\d+) waiting$", "zh": "$1 人已报名，$2 人候补" },
     { "match": "^Full, (\\d+) waiting$", "zh": "已满，$1 人候补" },
+    { "match": "^(\\d+) spots? left in total$", "zh": "共剩 $1 席" },
     // The same on a session's page, in pieces: a large number, then "/ 16 signed up", "4 places left", "2 waiting"
     { "match": "^/ (\\d+) signed up$", "zh": "/ $1 人已报名" },
     { "match": "^(\\d+) places? left$", "zh": "还剩 $1 个名额" },
