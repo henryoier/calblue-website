@@ -10,7 +10,10 @@ document.addEventListener('DOMContentLoaded', () => {
   if (heroImage) {
     // The front page can still show club photography if the gallery CDN is down.
     const fallback = () => {
-      heroImage.closest('.hero-photo').querySelector('.hero-credit').hidden = true;
+      delete heroImage.dataset.credit;
+      if (!heroImage.hidden && heroImage.getAttribute('aria-hidden') !== 'true') {
+        heroImage.closest('.hero-photo').querySelector('.hero-credit').hidden = true;
+      }
       heroImage.alt = '';
       heroImage.src = 'assets/hero/match-ballwork.jpg';
     };

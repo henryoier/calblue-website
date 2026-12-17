@@ -24,12 +24,14 @@
     <link rel="stylesheet" href="i18n/lang.css?v=20261203b" />
     <link rel="stylesheet" href="match-crests.css?v=20261217b" />
     <link rel="stylesheet" href="captain-contact.css?v=20261216l" />
-    <script src="i18n/zh.js?v=20261216l"></script>
+    <script src="i18n/zh.js?v=20261217a"></script>
     <script src="i18n/lang.js?v=20261201a"></script>
+    <link rel="stylesheet" href="hero-photos.css?v=20261217a" />
+    <script defer src="hero-photos.js?v=20261217a"></script>
     <script defer src="home-gallery.js?v=20260826e"></script>
     <script defer src="swpl-schedule.js?v=20261217b"></script>
     <script defer src="news.js?v=20260917a"></script>
-    <script defer src="script.js?v=20261216c"></script>
+    <script defer src="script.js?v=20261217a"></script>
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
@@ -81,9 +83,20 @@
 
     <main id="main">
       <section class="hero" id="top" aria-labelledby="club-name">
-        <div class="hero-photo">
-          <img src="https://pub-b8191960f89b4ae5905ae36de27a508e.r2.dev/gallery/2026-12-05-calblue-vs-athletic-capybara/thumb/049.jpg" alt="CalBlue in action against Athletic Capybara" width="1200" height="800" fetchpriority="high" />
-          <span class="hero-credit" translate="no">NCCSF &nbsp; / &nbsp; 05 DEC 2026 &nbsp; • &nbsp; PHOTO HA</span>
+        <div class="hero-photo" role="group" aria-label="Club photos" data-hero-photos>
+          <img src="https://pub-b8191960f89b4ae5905ae36de27a508e.r2.dev/gallery/2026-12-05-calblue-vs-athletic-capybara/thumb/049.jpg" alt="CalBlue in action against Athletic Capybara" width="1200" height="800" fetchpriority="high" data-credit="NCCSF / 05 DEC 2026 • PHOTO HA" />
+          <img data-src="https://pub-b8191960f89b4ae5905ae36de27a508e.r2.dev/gallery/tiger/thumb/075.jpg" alt="CalBlue players gathered in a pre-match huddle" width="1200" height="900" data-credit="NCCSF CUP / 24 MAY 2026" hidden />
+          <img data-src="https://pub-b8191960f89b4ae5905ae36de27a508e.r2.dev/gallery/swpl-sf-glens/thumb/026.jpg" alt="CalBlue team before the SWPL season opener against SF Glens" width="1200" height="800" data-credit="SWPL / 13 SEP 2026" hidden />
+          <img data-src="https://pub-b8191960f89b4ae5905ae36de27a508e.r2.dev/gallery/tiger/thumb/089.jpg" alt="The full CalBlue squad with the 2026 NCCSF Cup trophy" width="1200" height="900" data-credit="NCCSF CUP / CHAMPIONS" hidden />
+          <img data-src="https://pub-b8191960f89b4ae5905ae36de27a508e.r2.dev/gallery/upsl-athletico/thumb/030.jpg" alt="CalBlue team before the UPSL California Cup match against Athletico San Jose" width="1200" height="900" data-credit="UPSL CUP / 18 JAN 2026" hidden />
+          <img data-src="https://pub-b8191960f89b4ae5905ae36de27a508e.r2.dev/gallery/kylin-dallas-third/thumb/005.jpg" alt="CalBlue team after the Kylin Cup third-place match against Dallas Dragon" width="1200" height="900" data-credit="KYLIN CUP / 06 SEP 2026" hidden />
+          <span class="hero-credit" translate="no">NCCSF / 05 DEC 2026 • PHOTO HA</span>
+          <div class="hero-controls" hidden>
+            <button type="button" data-rotate aria-label="Pause slideshow"></button>
+            <button type="button" data-previous aria-label="Previous image"></button>
+            <span class="hero-position" aria-atomic="true" aria-live="off" translate="no">01 / 06</span>
+            <button type="button" data-next aria-label="Next image"></button>
+          </div>
         </div>
         <div class="shell hero-content">
           <p class="hero-kicker" translate="no"><span><span>San Francisco </span>Bay Area &nbsp; / &nbsp; Est. 1996</span></p>
