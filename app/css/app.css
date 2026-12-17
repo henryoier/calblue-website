@@ -346,15 +346,105 @@ body {
 .app-sign-in-code-send-status { margin: 0; }
 .app-sign-in-code-send-status:empty { display: none; }
 #app-sign-in-link-title { margin: 1.5rem 0 0; }
-/* The page with two tabs, Sign in and Register. The way in without a password is folded under the
-   password form; a new account's code field appears under the form that made the account. */
-.app-sign-in-by-code { margin-block: 0 1.5rem; }
-.app-sign-in-by-code > summary { cursor: pointer; font-weight: 700; color: var(--app-link); padding-block: 0.65rem;
-  min-height: 44px; box-sizing: border-box; }
-.app-sign-in-by-code .app-sign-in-form { margin-block: 0.5rem 0; }
-.app-sign-in-by-code .app-sign-in-form > p, .app-sign-in-register > p { margin: 0; }
-.app-sign-in-register h2 { margin: 0; }
-.app-sign-in-register-code { margin-top: -0.5rem; }
+/* The two-tab account page. The heading, tabs and guest route stay outside the active form card. */
+.app-sign-in-account {
+  --entry-blue: #0953d3;
+  --entry-muted: #4a6080;
+  max-width: 30rem;
+  margin-inline: auto;
+  color: var(--navy, #071b3f);
+}
+.app-main .app-sign-in-account a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--entry-blue);
+  font-weight: 700;
+  text-decoration: none;
+}
+.app-main .app-sign-in-account a:hover { text-decoration: underline; }
+.app-sign-in-back { gap: 0.55rem; margin-bottom: 0.625rem; padding-inline: 0.25rem; }
+.app-sign-in-back::before {
+  content: "";
+  width: 0.45rem;
+  height: 0.45rem;
+  border: solid currentColor;
+  border-width: 0 0 2px 2px;
+  transform: rotate(45deg);
+}
+.app-sign-in-account h1 { margin: 0; font-size: clamp(1.625rem, 4vw, 2rem); }
+.app-sign-in-intro { margin: 0.625rem 0 0; color: var(--entry-muted); font-size: 0.9375rem; }
+.app-sign-in-account .app-sign-in-tabs { margin-top: 1rem; border: 0; border-radius: 0.7rem; background: #e4eaf2; }
+.app-sign-in-account .app-sign-in-tab {
+  flex: 1 1 0;
+  margin: 0;
+  border: 3px solid transparent;
+  border-radius: 0.7rem;
+  color: var(--entry-muted);
+}
+.app-sign-in-account .app-sign-in-tab[aria-selected="true"] { color: var(--entry-blue); background: white padding-box; }
+.app-sign-in-account .app-sign-in-panel {
+  margin-top: 1.125rem;
+  padding: 1.375rem 1.0625rem;
+  border: 1px solid #d4ddeb;
+  border-radius: 0.875rem;
+  background: #fff;
+}
+.app-sign-in-account .app-sign-in-form { grid-template-columns: minmax(0, 1fr); margin: 0; }
+.app-sign-in-account .app-sign-in-form > p { margin: 0; }
+.app-sign-in-account .app-sign-in-form > input, .app-sign-in-secret {
+  min-height: 50px;
+  border: 1px solid #798fae;
+  border-radius: 0.55rem;
+}
+.app-sign-in-account input::placeholder { color: var(--entry-muted); opacity: 1; }
+.app-sign-in-account .app-sign-in-form > input + label, .app-sign-in-label { margin-top: 0.625rem; }
+.app-sign-in-label { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; column-gap: 0.5rem; }
+.app-sign-in-form .app-sign-in-label .app-sign-in-help { color: var(--entry-muted); font-size: 0.8125rem; }
+/* A separate column leaves room for the reveal button and any password manager in the input. */
+.app-sign-in-secret { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+.app-sign-in-form .app-sign-in-secret input { border: 0; border-radius: inherit; }
+.app-sign-in-toggle {
+  min-height: 44px;
+  min-width: 4rem;
+  padding: 0 0.75rem;
+  border: 0;
+  border-radius: inherit;
+  background: none;
+  color: var(--entry-blue);
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.app-sign-in-secret :focus-visible { outline-offset: -3px; }
+.app-sign-in-account .app-sign-in-actions { margin-top: 0.875rem; }
+.app-sign-in-account .app-sign-in-actions button { width: 100%; min-height: 50px; border-radius: 0.55rem; font-weight: 700; }
+.app-sign-in-register .app-sign-in-next { padding-top: 0.625rem; color: var(--entry-muted); text-align: center; font-size: 0.8125rem; }
+.app-sign-in-by-code { margin-top: 0.875rem; }
+.app-sign-in-by-code > summary { cursor: pointer; font-weight: 700; color: var(--entry-blue); padding-block: 0.65rem; min-height: 44px; }
+.app-sign-in-by-code .app-sign-in-form, .app-sign-in-account .app-sign-in-register-code { margin-top: 1rem; }
+/* When the code form opens, finishing with it takes priority over starting again. */
+.app-sign-in-register:has(.app-sign-in-register-error:not([hidden])) .app-sign-in-next,
+.app-sign-in-register:has(+ .app-sign-in-register-code:not([hidden])) .app-sign-in-next { display: none; }
+.app-sign-in-register:has(+ .app-sign-in-register-code:not([hidden])) .app-sign-in-register-submit:enabled,
+.app-sign-in-password:has(+ .app-sign-in-by-code[open]) .app-sign-in-password-submit:enabled {
+  background: #fff;
+  color: var(--navy, #071b3f);
+}
+.app-sign-in-guest {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.625rem;
+  margin-top: 1.25rem;
+  padding: 1.125rem;
+  border-radius: 0.75rem;
+  background: #e6f0ff;
+}
+.app-sign-in-guest > div { flex: 1 1 10rem; }
+.app-sign-in-guest p { margin: 0.625rem 0 0; color: var(--entry-muted); font-size: 0.8125rem; }
+.app-sign-in-guest a { padding: 0.5rem 1.5rem; border-radius: 0.55rem; background: #fff; font-size: 0.875rem; }
 .app-sign-in-register-status:empty, .app-sign-in-register-code-status:empty, .app-sign-in-code-status:empty { display: none; }
 .app-sign-in-register-submit, .app-sign-in-register-code-submit {
   background: var(--navy, #071b3f); color: #fff; border-color: var(--navy, #071b3f); }
@@ -624,10 +714,7 @@ body {
 .app-sessions-found li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.75rem; padding-block: 0.35rem; border-bottom: 1px solid #e2e8f0; }
 .app-sessions p, .app-sessions h1, .app-sessions h2, .app-sessions h3, .app-sessions li { overflow-wrap: anywhere; }
 .app-sessions-actions { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; }
-/* A day of the list: a small label over that day's sessions, with room above it after the day before. */
-.app-main .app-sessions-day { margin: 0; font-size: 1rem; letter-spacing: 0; color: var(--app-muted); }
-.app-sessions [data-sessions-list] { display: grid; gap: 0.5rem; }
-.app-sessions-rows + .app-sessions-day { margin-top: 0.75rem; }
+.app-sessions [data-sessions-list] { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.65rem; }
 .app-sessions-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.6rem; }
 /* Each session on the list is a card of its own, with its button. */
 .app-sessions-row { min-width: 0; padding: 0.9rem 1rem; border: 1px solid #e5e7eb; border-radius: 0.5rem; background: #fff; }
@@ -640,25 +727,66 @@ body {
 /* Text that is said and not drawn: the name of a piece whose mark says it to the eye, a sentence a picture stands for. */
 .app-visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden;
   clip-path: inset(50%); white-space: nowrap; }
-/* A session's page is short above its names: a small way back, the kind as a pill, the title, and a few rows. */
+/* Member calendar. No change to the shared rows used for running a session. */
+.app-sessions-index, .app-sessions-detail { color: var(--navy, #071b3f); gap: 0.75rem; }
+.app-sessions-heading { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.app-sessions-heading h1 { margin: 0; }
+.app-sessions-heading button, .app-sessions-index [data-sessions-type] { min-height: 44px; border: 0; background: transparent;
+  color: #154fb7; font: inherit; font-size: 0.9rem; font-weight: 700; cursor: pointer; }
+.app-sessions-index [data-sessions-filter] [role="group"] { display: flex; padding: 3px; border-radius: 0.75rem; background: #e4e9f1; }
+.app-sessions-index [data-sessions-type] { flex: 1 1 0; min-width: 0; padding: 0.35rem 0.15rem; border-radius: 0.6rem; color: var(--app-muted); }
+.app-sessions-index [data-sessions-type][aria-pressed="true"] { background: white; color: #154fb7; box-shadow: 0 1px 2px #071b3f12; }
+.app-sessions-index [data-sessions-filter] p { margin: 0.3rem 0 0; font-size: 0.82rem; }
+.app-main .app-sessions-index .app-sessions-month { margin: 0; font-size: 0.95rem; color: var(--app-muted); letter-spacing: 0; }
+.app-sessions-index .app-sessions-rows { grid-template-columns: minmax(0, 1fr); gap: 0.75rem; }
+.app-sessions-index .app-sessions-row { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.85rem;
+  padding: 0.8rem 0.7rem 0.5rem; border-radius: 0.85rem; border-color: #d6deea; }
+.app-sessions-tile { align-self: start; display: grid; justify-items: center; width: 3.05rem; padding: 0.42rem 0;
+  font-size: 0.76rem; font-weight: 700; line-height: 1.25; background: #eff3f8; color: var(--app-muted); border-radius: 0.6rem; }
+.app-sessions-tile b { font-size: 1.4rem; color: var(--navy, #071b3f); }
+.app-sessions-rows:first-of-type > li:first-child .app-sessions-tile { background: var(--navy, #071b3f); color: #ffc727; }
+.app-sessions-rows:first-of-type > li:first-child .app-sessions-tile b { color: white; }
+.app-sessions-top, .app-sessions-row-bottom { display: flex; align-items: center; gap: 0.35rem 0.55rem; flex-wrap: wrap; }
+.app-sessions-top time { font-weight: 800; font-size: 1rem; font-variant-numeric: tabular-nums; }
+.app-sessions-info .app-sessions-type { color: #154fb7; letter-spacing: 0; text-transform: none; }
+.app-sessions-badge { margin-left: auto; border-radius: 0.45rem; padding: 0.18rem 0.5rem; font-size: 0.75rem; font-weight: 700;
+  background: #e6f6f0; color: #06644c; }
+.app-sessions-badge.is-limited { background: #e6efff; color: #154fb7; }
+.app-main .app-sessions-info h3 { margin: 0.45rem 0 0; font-size: 1.1rem; line-height: 1.3; }
+.app-main .app-sessions-info h3 a, .app-main .app-sessions-detail .app-sessions-back a { color: inherit; text-decoration: none; }
+.app-main .app-sessions-info h3 a:hover { text-decoration: underline; }
+.app-sessions-info .app-sessions-location { margin: 0.2rem 0 0.45rem; font-size: 0.87rem; color: var(--app-muted); }
+.app-sessions-row-bottom { padding-top: 0.4rem; border-top: 1px solid #e8edf3; justify-content: space-between; }
+.app-sessions-row-bottom .app-sessions-player { margin: 0; gap: 0.4rem; font-size: 0.9rem; min-width: 0; }
+.app-sessions-row-bottom .app-button { max-width: 100%; padding: 0.45rem 0.7rem; border-radius: 0.6rem; font-size: 0.87rem;
+  line-height: 1.3; justify-content: center; overflow-wrap: anywhere; }
+.app-sessions-index [data-session-go]:not(.app-sessions-primary) { background: #e6efff; color: #154fb7; border-color: transparent; }
+.app-sessions-availability { display: flex; flex-wrap: wrap; gap: 0.1rem 0.55rem; font-weight: 700; font-size: 0.87rem; }
+.app-sessions-outside { font-weight: 700; font-size: 0.83rem; color: #06644c; }
+.app-sessions-index nav button { flex: 1; border-radius: 0.6rem; color: #154fb7; border-color: #cbd5e1; }
+@media (max-width: 23rem) {
+  .app-sessions-index .app-sessions-row { padding-inline: 0.55rem; gap: 0.55rem; }
+  .app-sessions-tile { width: 2.6rem; }
+}
 .app-sessions-back { margin: 0; }
-.app-sessions-detail .app-sessions-back { font-size: 0.9rem; }
-.app-sessions-detail .app-sessions-back a::before { content: "\2039\00a0"; }
+.app-sessions-detail .app-sessions-back { display: flex; justify-content: space-between; font-size: 0.9rem; color: #154fb7; font-weight: 600; }
+.app-sessions-detail .app-sessions-back a:first-child::before { content: "\2039\00a0"; }
 .app-sessions-detail [data-session-body] { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.75rem; min-width: 0; }
-.app-sessions-detail .app-sessions-head { gap: 0.3rem; }
-.app-sessions-detail .app-sessions-type { justify-self: start; padding: 0.1rem 0.6rem; border-radius: 999px; background: var(--navy, #071b3f);
-  color: #fff; font-size: 0.72rem; letter-spacing: 0.04em; }
-.app-main .app-sessions-detail .app-sessions-head h1 { font-size: 1.35rem; }
-/* What there is to know, in a few rows: a mark in front of each row says what its first piece is (the clock: when; the pin:
-   where), and a piece beside it carries its name ("Be there 7:45 PM"). The address stands under its place, in small type. */
-.app-sessions-facts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.2rem; margin: 0.1rem 0; font-size: 0.95rem; line-height: 1.35; }
-.app-sessions-fact-row { position: relative; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.7rem; margin: 0; padding-left: 1.6rem; min-width: 0; }
-.app-sessions-fact-row::before, .app-sessions-head .app-sessions-notes::before { position: absolute; left: 0; top: 0; width: 1.4rem; text-align: center; }
-.app-sessions-fact-row[data-session-fact-row="when"]::before { content: "\23F0"; }
-.app-sessions-fact-row[data-session-fact-row="opponent"]::before { content: "\1F19A"; }
-.app-sessions-fact-row[data-session-fact-row="where"]::before { content: "\1F4CD"; }
-.app-sessions-fact-row[data-session-fact-row="kit"]::before { content: "\1F455"; }
-.app-sessions-fact-row[data-session-fact-row="fee"]::before { content: "\1F4B5"; }
+.app-sessions-detail .app-sessions-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0.4rem 0.65rem; }
+.app-sessions-detail .app-sessions-type { color: var(--app-muted); font-size: 0.85rem; letter-spacing: 0; text-transform: none; }
+.app-main .app-sessions-detail .app-sessions-head h1 { order: -1; font-size: 1.45rem; }
+.app-sessions-detail .app-sessions-head > :not(h1):not(.app-sessions-type) { flex-basis: 100%; min-width: 0; }
+/* Compact facts. The arrival time leads when set; the kick-off always carries its zone. */
+.app-sessions-facts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.55rem; margin: 0.35rem 0 0.1rem; font-size: 0.92rem; line-height: 1.4; }
+.app-sessions-fact-row { position: relative; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.15rem 0.75rem; margin: 0; padding-left: 1.6rem; min-width: 0; }
+.app-sessions-detail .app-sessions-icon { position: absolute; left: 0; top: 0.08rem; color: #154fb7; }
+.app-sessions-fact-row:has([data-session-map]) { padding-right: 4.65rem; min-height: 44px; align-content: center; }
+.app-sessions-detail a[data-session-map] { position: absolute; top: 50%; right: 0; transform: translateY(-50%); justify-content: center;
+  width: 4.25rem; padding: 0.4rem; color: #154fb7; border-color: #cbd5e1; border-radius: 0.6rem; }
+.app-sessions-facts [data-session-place] { font-weight: 700; }
+.app-sessions-fact-row [data-session-fact="gather"], .app-sessions-fact-row:not(:has([data-session-gather])) [data-session-fact="start"] {
+  color: #154fb7; font-weight: 700; }
+.app-sessions-fact-row [data-session-fact="gather"] dt { color: inherit; }
 .app-sessions-fact { display: flex; align-items: baseline; gap: 0.3rem; min-width: 0; }
 .app-sessions-fact dt { color: var(--app-muted); font-size: 0.85rem; white-space: nowrap; }
 .app-sessions-fact dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
@@ -667,16 +795,15 @@ body {
 .app-sessions-fact[data-session-fact="address"] { flex: 1 1 100%; font-size: 0.82rem; color: var(--app-muted); }
 .app-sessions-facts [data-session-when] { font-weight: 600; }
 .app-sessions-head .app-sessions-notes { position: relative; padding-left: 1.6rem; font-size: 0.95rem; line-height: 1.35; }
-.app-sessions-head .app-sessions-notes::before { content: "\1F4DD"; }
 /* How many have signed up, right under those rows: a large number, the places left, a bar, and each team with how full it is. */
 .app-sessions-count { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.4rem; padding: 0.6rem 0.75rem;
   border: 1px solid #e5e7eb; border-radius: 0.6rem; background: #fff; min-width: 0; }
 .app-sessions-count p, .app-sessions-count ul { margin: 0; }
 .app-sessions-count-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.15rem 0.4rem; }
-.app-sessions-count-number { font-size: 1.7rem; line-height: 1; font-weight: 800; color: var(--navy, #071b3f); }
+.app-sessions-count-number { font-size: 2rem; line-height: 1; font-weight: 800; color: var(--navy, #071b3f); }
 .app-sessions-count-of { font-weight: 600; }
 .app-sessions-count-left, .app-sessions-count-waiting { font-size: 0.82rem; font-weight: 600; white-space: nowrap; }
-.app-sessions-count-left { margin-left: auto; color: #15803d; }
+.app-sessions-count-left { margin-left: auto; color: #126736; }
 .app-sessions-count-left.is-full { color: #b45309; }
 .app-sessions-count-waiting { color: var(--app-muted); }
 .app-sessions-count-of + .app-sessions-count-waiting { margin-left: auto; }
@@ -686,11 +813,15 @@ body {
 .app-sessions-meter::-webkit-progress-bar { background: #e2e8f0; border-radius: 999px; }
 .app-sessions-meter::-webkit-progress-value { background: var(--blue, #1268e8); border-radius: 999px; }
 .app-sessions-meter::-moz-progress-bar { background: var(--blue, #1268e8); border-radius: 999px; }
-.app-sessions-count-teams { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.2rem 1rem; font-size: 0.8rem; }
-.app-sessions-count-teams li { display: flex; justify-content: space-between; align-items: baseline; gap: 0.4rem; min-width: 0; }
-.app-sessions-count-team { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--app-muted); }
-.app-sessions-count-teams b { flex: none; font-weight: 700; white-space: nowrap; }
-.app-sessions-count-teams .is-full b { color: #b45309; }
+.app-sessions-count-teams { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.35rem; }
+.app-sessions-count-teams button { display: flex; align-items: center; gap: 0.35rem; text-align: left; padding: 0.4rem 0.55rem;
+  width: 100%; min-height: 44px; height: 100%; border: 0; border-radius: 0.5rem; background: #eff3f8; color: inherit; font: inherit; font-size: 0.8rem; cursor: pointer; }
+.app-sessions-count-teams button::after { content: ""; flex: none; width: 0.4rem; height: 0.4rem; border: solid #154fb7;
+  border-width: 0 2px 2px 0; transform: translateY(-0.1rem) rotate(45deg); }
+.app-sessions-count-team { min-width: 0; overflow-wrap: anywhere; }
+.app-sessions-count-teams b { flex: none; margin-left: auto; font-weight: 700; white-space: nowrap; }
+.app-sessions-count-teams .is-full b { color: #9a450a; }
+@media (max-width: 22rem) { .app-sessions-count-teams { grid-template-columns: minmax(0, 1fr); } }
 /* A session's roster: a player is one line, the name and the team. What can be done with the
    player opens under the line when it is tapped. */
 .app-checkin-rows { gap: 0.3rem; }
@@ -735,8 +866,13 @@ body {
 .app-sessions-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; display: flex; align-items: stretch; gap: 0.6rem;
   padding: 0.6rem max(1rem, calc((100vw - 40rem) / 2)) calc(0.6rem + env(safe-area-inset-bottom, 0px));
   background: rgba(255, 255, 255, 0.97); border-top: 1px solid #e2e8f0; box-shadow: 0 -4px 16px rgba(7, 27, 63, 0.08); }
-.app-sessions-bar .app-button { min-height: 48px; }
-.app-sessions-bar-main { flex: 1 1 auto; min-width: 0; display: grid; justify-items: center; align-content: center; gap: 0;
+.app-sessions-bar .app-button { min-height: 48px; border-radius: 0.65rem; }
+.app-sessions-bar [data-share-action="toggle"] { display: grid; justify-items: center; align-content: center; border: 0; color: inherit;
+  min-width: 3.5rem; font-size: 0.78rem; padding: 0.25rem 0.5rem; line-height: 1.3; gap: 0.2rem; }
+.app-sessions-bar [data-share-action="toggle"]::before { content: ""; width: 1.25rem; height: 1.25rem;
+  background: center/contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23071b3f' stroke='%23071b3f' stroke-width='1.6'%3E%3Cpath d='M18 5 5 12l13 7' fill='none'/%3E%3Ccircle cx='18' cy='5' r='2.5'/%3E%3Ccircle cx='5' cy='12' r='2.5'/%3E%3Ccircle cx='18' cy='19' r='2.5'/%3E%3C/svg%3E"); }
+.app-sessions-bar-says { max-width: 100%; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.app-sessions-bar-main { flex: 1 1 auto; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; align-content: center; gap: 0;
   padding-block: 0.25rem; line-height: 1.25; font-size: 1.05rem; }
 .app-sessions-bar-main[data-session-bar-state="in"] { border-color: #15803d; color: #15803d; font-size: 0.95rem; }
 .app-sessions-bar-main[data-session-bar-state="in"] .app-sessions-bar-says::before { content: "\2713\00a0"; }
@@ -760,34 +896,51 @@ body:has([data-session-bar]) .app-footer { padding-bottom: calc(5.5rem + env(saf
    open a message is shown at the top of the screen, clear of it. */
 .app-sessions-sheet-backdrop { position: fixed; inset: 0; z-index: 24; background: rgba(7, 27, 63, 0.5); touch-action: none; }
 .app-sessions-sheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 25; max-width: 40rem; margin-inline: auto;
-  max-height: 88vh; max-height: 88dvh; overflow: auto; overscroll-behavior: contain;
-  padding: 0.9rem 1rem calc(1rem + env(safe-area-inset-bottom, 0px)); border-radius: 1rem 1rem 0 0; background: #fff;
-  box-shadow: 0 -8px 24px rgba(7, 27, 63, 0.25); }
-.app-sessions-sheet > :first-child { margin-top: 0; }
+  max-height: 88vh; max-height: min(88dvh, var(--sheet-height, 100dvh)); overflow-y: auto; overscroll-behavior: contain;
+  scroll-padding-block: 1rem 4rem; padding: 1rem 1.15rem calc(1rem + env(safe-area-inset-bottom, 0px));
+  border-radius: 1.25rem 1.25rem 0 0; background: #fff; box-shadow: 0 -8px 24px rgba(7, 27, 63, 0.25); }
+.app-sessions-sheet::before { content: ""; display: block; width: 3rem; height: 0.25rem; background: #d4dce9; border-radius: 1rem; margin: -0.4rem auto 0.85rem; }
 .app-sessions-sheet > :last-child { margin-bottom: 0; }
-.app-sessions-sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin-bottom: 0.5rem; }
-.app-main .app-sessions-sheet-head > h2 { margin: 0; font-size: 1.15rem; }
-.app-sessions-sheet-head > h2:focus { outline: none; }
-.app-sessions-sheet-what { display: grid; gap: 0.1rem; margin: 0 0 0.6rem; padding: 0.55rem 0.7rem; border-radius: 0.5rem; background: #f8fafc;
-  font-size: 0.9rem; line-height: 1.45; }
-.app-sessions-sheet-what > [data-session-sheet-when]::before { content: "\23F0\00a0"; }
-.app-sessions-sheet-what > [data-session-sheet-where]::before { content: "\1F4CD\00a0"; }
+.app-sessions-sheet-head { display: flex; align-items: start; justify-content: space-between; gap: 0.6rem; margin-bottom: 0.85rem; }
+.app-sessions-sheet-head > div { min-width: 0; }
+.app-main .app-sessions-sheet-head h2 { margin: 0; font-size: 1.25rem; }
+.app-sessions-sheet-head h2:focus { outline: none; }
+.app-sessions-sheet-what { color: var(--app-muted); font-size: 0.85rem; margin: 0.25rem 0 0; }
+.app-sessions-sheet-what [data-session-sheet-where]::before { content: "· "; }
+.app-sessions-sheet-head [data-session-sheet-close] { flex: none; padding: 0; width: 44px; height: 44px; border-radius: 50%; background: #eff3f8; border: 0; }
+.app-sessions-sheet-head [data-session-sheet-close]::before { content: "×"; font-size: 1.65rem; line-height: 1; }
+.app-sessions-eligibility { margin: 0 0 1rem; padding: 0.55rem 0.7rem; border-radius: 0.55rem; background: #e8f1ff; font-size: 0.9rem; }
+.app-sessions-eligibility p { margin: 0.22rem 0 0; }
+.app-sessions-eligibility [data-session-outside] { display: inline-block; font-weight: 700; color: #06644c; }
+.app-main .app-sessions-eligibility a { display: inline-block; font-weight: 700; color: #154fb7; padding: 0.25rem 0; }
 .app-sessions-detail.app-sessions-sheet-open [data-sessions-status],
 .app-sessions-detail.app-sessions-sheet-open [data-sessions-error]:not([hidden]) {
   bottom: auto; top: calc(0.75rem + env(safe-area-inset-top, 0px)); }
 .app-sessions-sheet .app-sessions-fields > .app-sessions-field { flex: 1 1 100%; }
-.app-sessions-sheet .app-sessions-field input[type="text"] { width: 100%; box-sizing: border-box; }
-/* In the sheet a team is chosen from rows, each with how full it is, and one button under them confirms the choice. */
-.app-sessions-choices { flex: 1 1 100%; display: grid; gap: 0.4rem; min-width: 0; margin: 0; padding: 0; border: 0; }
-.app-sessions-choices > legend { padding: 0; margin-bottom: 0.35rem; font-weight: 700; }
-.app-sessions-detail label.app-sessions-choice { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0.6rem;
-  min-height: 50px; margin: 0; padding: 0.35rem 0.7rem; border: 1px solid #cbd5e1; border-radius: 0.5rem; font-weight: 400; cursor: pointer; }
-.app-sessions-choice > input { width: 1.15rem; height: 1.15rem; margin: 0; accent-color: var(--navy, #071b3f); }
-.app-sessions-choice-name { min-width: 0; font-weight: 600; }
-.app-sessions-choice-about { display: grid; justify-items: end; font-size: 0.78rem; line-height: 1.3; color: var(--app-muted); text-align: right; }
-.app-sessions-choice.is-full .app-sessions-choice-about { color: #b45309; }
-.app-sessions-detail label.app-sessions-choice:has(input:checked) { border-color: var(--navy, #071b3f); box-shadow: inset 0 0 0 1px var(--navy, #071b3f); background: #f1f5ff; }
-.app-sessions-player > [data-session-confirm], .app-sessions-fields > [data-session-confirm] { flex: 1 1 100%; min-height: 48px; }
+.app-sessions-sheet .app-sessions-field input[type="text"] { width: 100%; box-sizing: border-box; font-size: max(1rem, 16px); min-height: 48px; }
+.app-sessions-sheet :is(.app-sessions-player, .app-sessions-fields) { min-width: 0; gap: 0.7rem; }
+.app-sessions-sheet :is(.app-sessions-player, .app-sessions-fields) > * { min-width: 0; max-width: 100%; }
+.app-sessions-sheet .app-button { overflow-wrap: anywhere; }
+.app-sessions-choices { flex: 1 1 100%; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.45rem; min-width: 0; margin: 0; padding: 0; border: 0; }
+.app-sessions-choices > legend { max-width: 100%; padding: 0; margin-bottom: 0.4rem; font-weight: 700; }
+.app-sessions-detail label.app-sessions-choice { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 0.65rem;
+  min-height: 64px; margin: 0; padding: 0.55rem 0.75rem; border: 1px solid #cbd5e1; border-radius: 0.65rem; font-weight: 400; cursor: pointer; }
+.app-sessions-choice > input { width: 1.25rem; height: 1.25rem; margin: 0; accent-color: #154fb7; }
+.app-sessions-choice-info { display: grid; gap: 0.1rem; }
+.app-sessions-choice-name { font-weight: 700; overflow-wrap: anywhere; }
+.app-sessions-choice-count { color: var(--app-muted); font-size: 0.85rem; }
+.app-sessions-choice-count [data-session-queue-count]::before { content: "· "; }
+.app-sessions-choice-about { max-width: 7.5em; text-align: center; font-size: 0.8rem; line-height: 1.35; font-weight: 700;
+  color: #06644c; border-radius: 0.5rem; padding: 0.3rem 0.45rem; background: #e6f6f0; }
+.app-sessions-choice.is-full .app-sessions-choice-about { color: #8d4108; background: #fff0ca; }
+.app-sessions-detail label.app-sessions-choice:has(input:checked) { border-color: #154fb7; box-shadow: inset 0 0 0 1px #154fb7; background: #f1f5ff; }
+.app-sessions-sheet .app-sessions-choice-note { flex: 1 1 100%; margin: 0; font-size: 0.88rem; color: #06644c; font-weight: 700; }
+.app-sessions-choice-note:empty { display: none; }
+.app-sessions-choice-note.is-waiting { color: #91420a; }
+.app-sessions-sheet [data-session-names-note], .app-sessions-sheet [data-session-wait-note] { margin: 0; font-size: 0.8rem; }
+.app-sessions-sheet [data-session-wait-note] { margin-top: 0.65rem; }
+.app-sessions-player > [data-session-confirm], .app-sessions-fields > [data-session-confirm] {
+  flex: 1 1 100%; min-height: 52px; border-radius: 0.65rem; line-height: 1.35; overflow-wrap: anywhere; }
 /* Who is coming: under a small heading, each team a low card with its name at one end and how full it is at the other. */
 .app-sessions-roster { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.55rem; min-width: 0; container-type: inline-size; }
 .app-main .app-sessions-roster > h2 { margin: 0; font-size: 1rem; letter-spacing: 0; color: var(--app-muted); }
@@ -796,6 +949,10 @@ body:has([data-session-bar]) .app-footer { padding-bottom: calc(5.5rem + env(saf
   padding: 0.55rem 0.45rem 0.65rem; border: 1px solid #e5e7eb; border-radius: 0.6rem; background: #fff; min-width: 0; }
 .app-main .app-sessions-team > h3 { display: flex; align-items: baseline; gap: 0.4rem; min-width: 0; margin: 0 0 0 0.3rem; font-size: 0.95rem; letter-spacing: 0; }
 .app-sessions-team-name { min-width: 0; }
+.app-sessions-team [data-session-team] { scroll-margin-top: 1.5rem; flex-wrap: wrap; }
+.app-sessions-team [data-session-team]:focus { outline: 2px solid #154fb7; outline-offset: 3px; }
+.app-sessions-team:focus-within { border-color: #819bc4; }
+.app-sessions-team .app-sessions-team-name { border-left: 4px solid #154fb7; padding-left: 0.5rem; }
 .app-sessions-team-count { margin-left: auto; font-size: 0.85rem; font-weight: 600; color: var(--app-muted); white-space: nowrap; }
 .app-sessions-team-count.is-full { color: #b45309; }
 /* The brackets of "Black (9 of 11)" are in the heading's text and are not drawn. */
@@ -805,20 +962,31 @@ body:has([data-session-bar]) .app-footer { padding-bottom: calc(5.5rem + env(saf
   color: var(--app-muted); font-size: 0.68rem; font-weight: 600; white-space: nowrap; }
 .app-sessions-team > :not(h3):not(.app-sessions-team-note) { grid-column: 1 / -1; margin: 0; }
 .app-sessions-team > p:not(.app-sessions-team-note) { padding-inline: 0.3rem; }
-/* A round avatar over each name, in sign-up order. On a phone they stand six to a row, so a team of eleven is two rows:
-   where the list is 30rem wide or less (the list's own width is asked, not the screen's). Wider, as many as fit. A
-   browser that cannot ask for the list's width has as many as fit everywhere, which is six or seven on a phone.
-   A shirt number is a small badge on the avatar's corner. */
-.app-sessions-faces { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(3rem, 1fr));
-  gap: 0.5rem 0.15rem; line-height: 1.25; }
-@container (max-width: 30rem) { .app-sessions-faces { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
-.app-sessions-faces li { position: relative; display: grid; justify-items: center; align-content: start; gap: 0.15rem;
-  min-width: 0; text-align: center; font-size: 0.72rem; }
-.app-sessions-faces .app-avatar { width: 2.5rem; height: 2.5rem; font-size: 0.85rem; }
+/* Six on a phone and on each team card. A wide, ungrouped list can use more columns. */
+.app-sessions-faces { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 0.55rem 0.15rem; line-height: 1.25; }
+@container (min-width: 31rem) { [data-session-list] .app-sessions-faces { grid-template-columns: repeat(auto-fill, minmax(3.5rem, 1fr)); } }
+.app-sessions-faces li { min-width: 0; text-align: center; font-size: 0.75rem; }
+.app-sessions-faces [data-session-face] { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; align-content: start;
+  width: 100%; min-height: 44px; gap: 0.25rem; border: 0; background: transparent; color: inherit; font: inherit; padding: 0; cursor: pointer;
+  border-radius: 0.4rem; scroll-margin-bottom: 6rem; }
+.app-sessions-faces .app-avatar { width: min(2.4rem, 100%); height: auto; aspect-ratio: 1; font-size: 0.85rem; }
+/* Keep all eight name colours. Only the fallback circle is toned down, never the photo. */
+.app-sessions-faces .app-avatar-0 { background: #263e60; }
+.app-sessions-faces .app-avatar-1 { background: #365bb9; }
+.app-sessions-faces .app-avatar-2 { background: #21746f; }
+.app-sessions-faces .app-avatar-3 { background: #8a4631; }
+.app-sessions-faces .app-avatar-4 { background: #7144b4; }
+.app-sessions-faces .app-avatar-5 { background: #a75517; }
+.app-sessions-faces .app-avatar-6 { background: #b12d50; }
+.app-sessions-faces .app-avatar-7 { background: #277641; }
+.app-sessions-faces [aria-expanded="true"] { background: #e8f1ff; }
+.app-sessions-faces [aria-expanded="true"] :is(.app-sessions-face-name, .app-sessions-face-alias) {
+  max-height: none; white-space: normal; overflow-wrap: anywhere; }
 /* A name is two lines at most. */
 .app-sessions-face-name { display: block; max-width: 100%; max-height: 2.5em; overflow: hidden; overflow-wrap: anywhere; }
-.app-sessions-faces .app-sessions-number { position: absolute; top: 1.6rem; left: calc(50% + 0.3rem); min-width: 1.15rem; padding: 0 0.2rem;
-  border: 1px solid #cbd5e1; border-radius: 999px; background: #fff; color: var(--navy, #071b3f); font-size: 0.6rem; line-height: 0.95rem; white-space: nowrap; }
+.app-sessions-faces .app-sessions-number { position: absolute; top: 1.6rem; left: min(calc(50% + 0.3rem), calc(100% - 1.55rem)); min-width: 1.15rem; padding: 0 0.2rem;
+  border: 1px solid white; border-radius: 999px; background: var(--navy, #071b3f); color: white; font-size: 0.6rem; line-height: 0.95rem; white-space: nowrap; }
 /* A player's Chinese name, under the name. */
 .app-sessions-face-alias { display: block; max-width: 100%; margin-top: -0.1rem; color: var(--app-muted); font-size: 0.66rem;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

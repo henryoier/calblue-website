@@ -8,8 +8,8 @@ import { avatarTemplate, avatarFallback } from "./avatar.js";
 import { leaguePicker } from "./league-picker.js";
 import { sessionShare } from "./session-share.js";
 import { shareHost, shareText, shareTitle } from "../js/share.js";
-import { SESSION_LIMITS, sessionId, sessionActionLabel, sessionChoice, sessionClockText, sessionDayText,
-  sessionFeeText, sessionListName, sessionNameOnList, sessionNamesAllowed, sessionPlacesText, sessionProblemText, sessionResultText,
+import { SESSION_LIMITS, sessionId, sessionActionLabel, sessionCalendar, sessionChoice, sessionClockText, sessionDayText,
+  sessionFeeText, sessionListName, sessionNameOnList, sessionNamesAllowed, sessionPlacesText, sessionProblemText, sessionResultText, sessionSafeUrl,
   sessionWaitLabel, sessionWaitLines, sessionWaitTeams, sessionWaitText,
   sessionStateText, sessionTeamsFor, sessionTextParts, sessionTypeLabel } from "../js/sessions.js";
 
@@ -23,23 +23,73 @@ const teamsOf = (session) => session.teams || [];
 const teamOf = (session, id) => teamsOf(session).find((team) => team.id === id) || null;
 const roomIn = (team) => team.taken < team.capacity;
 
-// The teams of a session as a choice, on the session's own page: a row for each team that has a
-// place, with how full it is, and a row for each line to wait in (a full team's, or the one line
-// of the club's own teams). A tap on a row signs nobody up: one button under the rows confirms the
-// choice, and cannot be pressed before a row is chosen. A row carries what that button then says
-// ("Join Black", "Wait for Visitors"). Waiting for a team is asked for as joining it is: the
-// database seats the player, or puts them in the team's line.
-// (The owner's ask of 2026-12-15: one button, and the team chosen in a window, with its details.)
+// One small line icon per fact. These are decorative; every fact has a real dt.
+const marks = {
+  when: "M12 3a9 9 0 1 1 0 18 9 9 0 1 1 0-18M12 7v5l4 2",
+  opponent: "M3 5l4 14 4-14m10 1c-7-4-10 4-4 6s3 10-4 6",
+  where: "M12 22S4 14 4 10a8 8 0 1 1 16 0c0 4-8 12-8 12ZM12 7a3 3 0 1 0 0 6 3 3 0 1 0 0-6",
+  kit: "M8 3a4 4 0 0 0 8 0l6 3-2 5-3-1v11H7V10l-3 1-2-5Z",
+  fee: "M12 2v20m5-16c-10-4-13 5-5 6s5 10-5 6",
+  notes: "M5 3h14v18H5zM9 8h6m-6 4h6m-6 4h3",
+};
+const mark = (key) => html`<svg class="app-sessions-icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" focusable="false"
+  fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${marks[key]}"/></svg>`;
+
+const clock = (session, value = session.start_time, zone = true) => sessionClockText(value, session.timezone, zone, true);
+const guest = { by_name: true, can_sign_up: true, is_self: true };
+
+// Describe the form we can actually offer. A free CalBlue place does not help a guest.
+// Before per-team queues a full *session* could still offer its one shared waitlist.
+function guestOffer(session, accountLists, teamWaiting) {
+  const allowed = sessionNamesAllowed(session, { accountLists });
+  const teams = sessionTeamsFor(session, guest, { accountLists });
+  const action = sessionChoice(session, guest, []).action;
+  const free = teams.filter(roomIn);
+  const canWait = action === "join_waitlist" || (teamWaiting && sessionWaitLines(session, teams).length > 0);
+  const seats = free.reduce((sum, team) => sum + team.capacity - team.taken, 0);
+  const left = session.capacity === null ? seats : Math.min(seats, Math.max(0, session.capacity - session.places_taken));
+  const outside = accountLists && allowed;
+  const label = !allowed ? "Sign in required" : outside ? "Outside teams: no login needed" : "No login needed";
+  const places = !outside ? "" : left === 1 ? "1 outside spot left" : left ? `${left} outside spots left`
+    : canWait ? "Outside teams: waitlist only" : "Outside teams full";
+  const available = Boolean(allowed && action && (!teams.length || left || canWait));
+  const cta = !available ? "View details" : canWait && !left ? "Join the waitlist" : teams.length ? "Choose a team" : "Sign up";
+  return { allowed, available, label, places, cta };
+}
+
+// The same grouping feeds both the public roster and the choice rows. Use ids, not labels:
+// two outside teams can have the same name, and own-team waiters can refer to either team.
+function waiting(session, waitlist) {
+  const groups = new Map();
+  for (const entry of waitlist) {
+    const line = sessionWaitTeams(session, entry.team_id || null);
+    const key = !line.length ? "" : line[0].outside ? line[0].id : "own";
+    if (!groups.has(key)) groups.set(key, { key, label: line.map((team) => team.name.trim() || "Team").join(" / "), entries: [] });
+    groups.get(key).entries.push(entry);
+  }
+  const order = ["own", ...teamsOf(session).filter((team) => team.outside).map((team) => team.id), ""];
+  return order.filter((key) => groups.has(key)).map((key) => groups.get(key));
+}
+
 const placesLeft = (team) => (team.capacity - team.taken === 1 ? "1 place left" : `${team.capacity - team.taken} places left`);
-function teamChoices(group, legend, free, lines, joinSays, waitSays) {
-  const option = (teamId, label, kind, says, about) => html`<label class="app-sessions-choice${kind === "wait" ? " is-full" : ""}">
-    <input type="radio" name="session-team-${group}" value="${teamId}" data-session-choice="${kind}" data-session-choice-says="${says}">
-    <span class="app-sessions-choice-name" translate="no">${label}</span> <span class="app-sessions-choice-about">${about}</span></label>`;
+function teamChoices(session, queues, group, legend, free, lines, joinSays, waitSays) {
+  const option = (id, label, kind, says, count, badge, queued = null) => html`<label class="app-sessions-choice${kind === "wait" ? " is-full" : ""}">
+    <input type="radio" name="session-team-${group}" value="${id}" data-session-choice="${kind}" data-session-choice-says="${says}">
+    <span class="app-sessions-choice-info"><span class="app-sessions-choice-name" translate="no">${label}</span> <span class="app-sessions-choice-count">${count}${
+      queued === null ? null : html` <span data-session-queue-count>${queued} waiting</span>`}</span></span> <span class="app-sessions-choice-about">${badge}</span></label>`;
   return html`<fieldset class="app-sessions-choices" data-session-choices="${group}">
     <legend>${legend}</legend>
-    ${free.map((open) => option(open.id, open.name, "join", joinSays(open), html`<span>${open.taken}/${open.capacity}</span> <span>${placesLeft(open)}</span>`))}
-    ${lines.map((waited) => option(waited.team_id, waited.label, "wait", waitSays(waited), html`<span>Full: wait for a place</span>`))}
-  </fieldset>`;
+    ${free.map((open) => option(open.id, open.name, "join", joinSays(open), `${open.taken}/${open.capacity}`, placesLeft(open)))}
+    ${lines.map((line) => {
+      const teams = sessionWaitTeams(session, line.team_id);
+      const key = teams[0].outside ? line.team_id : "own";
+      const queued = queues.find((queue) => queue.key === key)?.entries.length || 0;
+      const taken = teams.reduce((n, team) => n + team.taken, 0);
+      const capacity = teams.reduce((n, team) => n + team.capacity, 0);
+      return option(line.team_id, line.label, "wait", waitSays(line), `${taken}/${capacity}`, "Full: wait for a place", queued);
+    })}
+  </fieldset>
+  <p class="app-sessions-choice-note" data-session-choice-note role="status" aria-live="polite"></p>`;
 }
 
 // One line per identity the viewer acts for (their account's players and the names added from
@@ -51,7 +101,7 @@ function teamChoices(group, legend, free, lines, joinSays, waitSays) {
 // then offered another club's teams only, and no sign-up where a session has none.
 // `teamWaiting`: a full team has its own waitlist (migration 0024). A team with no place is then
 // offered as a line to wait in, and a waiter is told which line they stand in.
-function playerLines(session, players, signUps, { buttons, teams = false, blocked = false, accountLists = false, teamWaiting = false }) {
+function playerLines(session, players, signUps, { buttons, teams = false, blocked = false, accountLists = false, teamWaiting = false, queues = [] }) {
   return players.map((player) => {
     // The teams this player may join, and whether a name without an account has any here.
     const joinable = sessionTeamsFor(session, player, { accountLists });
@@ -92,9 +142,9 @@ function playerLines(session, players, signUps, { buttons, teams = false, blocke
       data-team-id="${teamId}">${label}</button>`;
     const join = (open, main = true) => button("join_team", player.is_self ? `Join ${open.name}` : `Add ${name} to ${open.name}`, open.id, main);
     // On a session's page the teams are a choice, and one button confirms it (teamChoices).
-    const choices = () => html`${teamChoices(player.id, player.is_self ? "Choose a team" : `Choose a team for ${name}`, free, lines,
-        (open) => (player.is_self ? `Join ${open.name}` : `Add ${name} to ${open.name}`),
-        (waited) => (player.is_self ? `Wait for ${waited.label}` : `Add ${name} to the waitlist for ${waited.label}`))}
+    const choices = () => html`${teamChoices(session, queues, player.id, player.is_self ? "Choose a team" : `Choose a team for ${name}`, free, lines,
+        (open) => (player.is_self ? `Confirm spot: ${open.name}` : `Confirm spot for ${name}: ${open.name}`),
+        (waited) => (player.is_self ? `Confirm waitlist: ${waited.label}` : `Confirm waitlist for ${name}: ${waited.label}`))}
       <button type="button" class="app-button app-sessions-primary" data-session-action="join_team" data-session-confirm data-session-needs-choice
         data-session-id="${session.id}" data-player-id="${player.id}" data-team-id="">Choose a team first</button>`;
     return html`<div class="app-sessions-player" data-player-line="${player.id}">
@@ -195,19 +245,20 @@ async function change(service, button, players, reload, view, controllers, sessi
 export function sessionsView(mainEl, { service, context = {}, signInHref = "#/sign-in", createProfile = null, profile = null,
   accountLists = false, teamWaiting = false, finishing = false } = {}) {
   mount(mainEl, html`
-    <section class="app-sessions" aria-labelledby="sessions-title">
+    <section class="app-sessions app-sessions-index" aria-labelledby="sessions-title">
       <header class="app-sessions-head">
-        <h1 id="sessions-title">Sessions</h1>
+        <div class="app-sessions-heading"><h1 id="sessions-title">Sessions</h1>
+          <button type="button" data-sessions-action="reload">Refresh</button></div>
         <div data-sessions-hint></div>
         <div data-sessions-due></div>
       </header>
       <p data-sessions-status role="status" aria-live="polite" tabindex="-1"></p>
       <div data-sessions-error class="app-error" role="alert" tabindex="-1" hidden></div>
+      <div data-sessions-filter hidden></div>
       <div data-sessions-list aria-busy="true"></div>
-      <nav class="app-sessions-actions" aria-label="Session pages">
-        <button type="button" class="app-button" data-sessions-action="previous">Earlier sessions</button>
-        <button type="button" class="app-button" data-sessions-action="next">Later sessions</button>
-        <button type="button" class="app-button" data-sessions-action="reload">Reload</button>
+      <nav class="app-sessions-actions" aria-label="Session pages" hidden>
+        <button type="button" class="app-button" data-sessions-action="previous" hidden>Earlier sessions</button>
+        <button type="button" class="app-button" data-sessions-action="next" hidden>Later sessions</button>
       </nav>
     </section>
   `);
@@ -224,13 +275,54 @@ export function sessionsView(mainEl, { service, context = {}, signInHref = "#/si
   let generation = 0;
   let busy = false;
 
+  const filter = section.querySelector("[data-sessions-filter]");
+  const previous = section.querySelector('[data-sessions-action="previous"]');
+  const next = section.querySelector('[data-sessions-action="next"]');
+  let type = "";
+
   function controls() {
     const blocked = busy || !available;
-    section.querySelector('[data-sessions-action="reload"]').disabled = blocked;
-    section.querySelector('[data-sessions-action="previous"]').disabled = blocked || !data || offset === 0;
-    section.querySelector('[data-sessions-action="next"]').disabled = blocked || !data || !data.hasMore;
-    for (const button of list.querySelectorAll("button")) button.disabled = blocked;
+    previous.hidden = offset === 0;
+    next.hidden = !data?.hasMore;
+    previous.parentElement.hidden = previous.hidden && next.hidden;
+    for (const button of section.querySelectorAll("button")) button.disabled = blocked || button.hidden;
     list.setAttribute("aria-busy", busy ? "true" : "false");
+  }
+
+  function card(session, date) {
+    const single = data.players.length === 1;
+    const cancelled = session.status === "cancelled";
+    const visitor = !data.signedIn;
+    const offer = visitor && session.sign_up_open && !cancelled ? guestOffer(session, accountLists, teamWaiting) : null;
+    const signed = data.players.filter((player) => session.my_sign_ups.some((entry) => entry.player_id === player.id));
+    const prompt = offer?.cta || (teamsOf(session).length ? "Choose a team" : "Sign up");
+    const details = offer && !offer.available;
+    const first = !data.players.length || (visitor && !signed.length && details);
+    const place = sessionPlace(session);
+    return html`<li class="app-sessions-row" data-session-row="${session.id}">
+      <time class="app-sessions-tile" datetime="${session.start_time}">
+        <span class="app-visually-hidden app-sessions-day">${sessionDayText(session)}</span>
+        <b aria-hidden="true">${date.day}</b><span aria-hidden="true">${date.weekday}</span>
+      </time>
+      <div class="app-sessions-info">
+        <div class="app-sessions-top"><time datetime="${session.start_time}" translate="no">${clock(session)}</time>
+          <span class="app-sessions-type">${sessionTypeLabel(session.game_type)}</span>
+          ${offer ? html`<span class="app-sessions-badge${details ? " is-limited" : ""}" data-session-access>${offer.label}</span>` : null}</div>
+        <h3><a href="${sessionHref(session)}" translate="no">${sessionTitle(session)}</a></h3>
+        <p class="app-sessions-location">${place === "Place to be confirmed" ? html`<span>${place}</span>` : html`<span translate="no">${place}</span>`}${
+          !cancelled && session.fee > 0 ? html` · <span>${sessionFeeText(session.fee)}</span>` : null}</p>
+        <div class="app-sessions-row-bottom">
+          ${cancelled ? html`<p class="app-error" data-session-cancelled>Cancelled${session.cancellation_reason ? `: ${session.cancellation_reason}` : ""}</p>`
+            : html`<div class="app-sessions-availability"><span>${sessionPlacesText(session)}</span>${offer?.places
+              ? html` <span class="app-sessions-outside" data-session-outside>${offer.places}</span>` : null}</div>`}
+          ${playerLines(session, single ? data.players : signed, session.my_sign_ups,
+            { buttons: single, blocked: Boolean(needs), accountLists, teamWaiting })}
+          ${!cancelled && first && session.sign_up_open && !needs
+            ? html`<a class="app-button${details ? "" : " app-sessions-primary"}" href="${sessionHref(session)}" data-session-go>${prompt}</a>`
+            : data.players.length > 1 && !cancelled ? html`<a class="app-button" href="${sessionHref(session)}">Choose who to sign up</a>` : null}
+        </div>
+      </div>
+    </li>`;
   }
 
   function render() {
@@ -240,39 +332,27 @@ export function sessionsView(mainEl, { service, context = {}, signInHref = "#/si
       : data && data.players.length === 0 && data.signedIn && typeof createProfile !== "function"
         ? html`<p>To sign up with your account, first add your player profile in <a href="#/identity">My identity</a>. Or open a session and add your name.</p>`
         : null);
+    // This is deliberately a filter over the one page the service returned, never over unseen rows.
+    const types = ["pickup", "training", "friendly"].filter((kind) => data?.sessions.some((row) => row.game_type === kind));
+    filter.hidden = types.length < 2;
+    if (filter.hidden || !types.includes(type)) type = "";
+    mount(filter, filter.hidden ? null : html`<div role="group" aria-label="Session type">
+      ${["", ...types].map((kind) => html`<button type="button" data-sessions-type="${kind}" aria-pressed="${type === kind}">${kind ? sessionTypeLabel(kind) : "All"}</button>`)}
+    </div>${offset || data.hasMore ? html`<p class="app-muted">Filters apply to this page only.</p>` : null}`);
     if (!data) { mount(list, null); return; }
     if (data.sessions.length === 0) {
       mount(list, html`<p>${offset === 0 ? "No sessions are open for sign-up right now." : "No more sessions."}</p>`);
       return;
     }
-    const days = [];
+    const months = [];
     for (const session of data.sessions) {
-      const day = sessionDayText(session);
-      if (!days.length || days[days.length - 1].day !== day) days.push({ day, sessions: [] });
-      days[days.length - 1].sessions.push(session);
+      if (type && type !== session.game_type) continue;
+      const date = sessionCalendar(session);
+      if (!months.length || months[months.length - 1].month !== date.month) months.push({ month: date.month, rows: [] });
+      months[months.length - 1].rows.push(card(session, date));
     }
-    // One identity: act straight from the list. Several: say where each stands, choose on the session's page.
-    const single = data.players.length === 1;
-    mount(list, days.map((group) => html`
-      <h2 class="app-sessions-day">${group.day}</h2>
-      <ul class="app-sessions-rows">${group.sessions.map((session) => html`
-        <li class="app-sessions-row" data-session-row="${session.id}">
-          <p class="app-sessions-type">${sessionTypeLabel(session.game_type)}</p>
-          <h3><a href="${sessionHref(session)}">${sessionTitle(session)}</a></h3>
-          <p>${sessionClockText(session.start_time, session.timezone, true)} · ${sessionPlace(session)}</p>
-          ${session.status === "cancelled"
-            ? html`<p class="app-error" data-session-cancelled>Cancelled${session.cancellation_reason ? `: ${session.cancellation_reason}` : ""}</p>`
-            : html`<p>${sessionPlacesText(session)}${session.fee > 0 ? ` · ${sessionFeeText(session.fee)}` : ""}</p>`}
-          ${playerLines(session, single ? data.players
-            : data.players.filter((player) => session.my_sign_ups.some((signUp) => signUp.player_id === player.id)),
-            session.my_sign_ups, { buttons: single, blocked: Boolean(needs), accountLists, teamWaiting })}
-          ${data.players.length > 1 && session.status !== "cancelled"
-            ? html`<p><a class="app-button" href="${sessionHref(session)}">Choose who to sign up</a></p>`
-            // Nobody to sign up with one tap yet (a visitor, or an account's first time): the
-            // session's page asks for the name.
-            : data.players.length === 0 && session.sign_up_open && !needs
-              ? html`<p><a class="app-button app-sessions-primary" href="${sessionHref(session)}" data-session-go>Sign up</a></p>` : null}
-        </li>`)}</ul>`));
+    mount(list, months.map((group) => html`<h2 class="app-sessions-month">${group.month}</h2>
+      <ul class="app-sessions-rows">${group.rows}</ul>`));
   }
 
   // For the people who run sessions: how many are waiting to be finished. Everyone else gets
@@ -305,6 +385,7 @@ export function sessionsView(mainEl, { service, context = {}, signInHref = "#/si
       // Read before the list is drawn, so that a button that would be refused is never shown.
       const lacking = loaded.signedIn ? await profileNeeds(profile, controller.signal) : null;
       if (ticket !== generation || !view.current()) return;
+      if (offset !== nextOffset) type = "";
       data = loaded; offset = nextOffset; needs = lacking;
       render();
       view.say("");
@@ -320,8 +401,33 @@ export function sessionsView(mainEl, { service, context = {}, signInHref = "#/si
   }
 
   section.addEventListener("click", (event) => {
-    const button = event.target.closest("button");
-    if (!button || button.disabled || !section.contains(button) || !view.current()) return;
+    let button = event.target.closest("button");
+    if (!button || busy || button.disabled || button.hidden || !section.contains(button) || !view.current()) return;
+    if (button.hasAttribute("data-sessions-type")) {
+      type = button.dataset.sessionsType;
+      render();
+      filter.querySelector('[aria-pressed="true"]').focus({ preventScroll: true });
+      return;
+    }
+    // A second tap in the same spot after a one-tap join must never undo it. Leave only
+    // through the distinct confirmation; filtering, paging or refreshing drops the prompt.
+    if (button.hasAttribute("data-session-keep") || button.hasAttribute("data-session-leave")) {
+      const prompt = button.parentElement;
+      const original = prompt.previousElementSibling;
+      prompt.remove();
+      original.hidden = false;
+      if (button.hasAttribute("data-session-keep")) { original.focus(); return; }
+      button = original;
+    } else if (["cancel", "leave_waitlist"].includes(button.dataset.sessionAction)) {
+      const prompt = mainEl.ownerDocument.createElement("div");
+      prompt.className = "app-sessions-actions";
+      mount(prompt, html`<button type="button" class="app-button" data-session-keep>Keep my sign-up</button>
+        <button type="button" class="app-button" data-session-leave>${button.dataset.sessionAction === "cancel" ? "Confirm cancellation" : "Confirm leaving the waitlist"}</button>`);
+      button.hidden = true;
+      button.after(prompt);
+      prompt.querySelector("button").focus();
+      return;
+    }
     const page = button.dataset.sessionsAction;
     if (page === "reload") void load(offset);
     else if (page === "previous") void load(Math.max(0, offset - SESSION_LIMITS.page));
@@ -373,7 +479,7 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
   teamWaiting = false } = {}) {
   mount(mainEl, html`
     <section class="app-sessions app-sessions-detail" aria-labelledby="session-title">
-      <p class="app-sessions-back"><a href="#/sessions">All sessions</a></p>
+      <p class="app-sessions-back"><a href="#/sessions">All sessions</a><a href="#/identity" data-session-identity hidden>My identity</a></p>
       <div data-session-body aria-busy="true"><h1 id="session-title">Session</h1></div>
       <p data-sessions-status role="status" aria-live="polite" tabindex="-1"></p>
       <div data-sessions-error class="app-error" role="alert" tabindex="-1" hidden></div>
@@ -454,9 +560,27 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
     body.setAttribute("aria-busy", busy ? "true" : "false");
   }
 
-  // Puts the sheet where `sheetOpen` says: shown over a dimmed page, or away. With `focus`, the
-  // keyboard goes to the sheet's heading when it opens, and back to the button when it closes; the
-  // page itself does not move.
+  // Phones can shrink and pan the *visual* viewport without resizing the layout viewport
+  // when the keyboard appears. Keep the whole sheet scrollable above that lower edge.
+  const win = mainEl.ownerDocument.defaultView;
+  const viewport = win?.visualViewport;
+  function fitSheet() {
+    if (!sheetOpen || !viewport) return;
+    const sheet = body.querySelector("[data-session-sheet]");
+    if (!sheet) return;
+    const bottom = Math.max(0, win.innerHeight - viewport.height - viewport.offsetTop);
+    sheet.style.bottom = `${bottom}px`;
+    sheet.style.setProperty("--sheet-height", `${viewport.height}px`);
+    const active = mainEl.ownerDocument.activeElement;
+    if (!sheet.contains(active)) return;
+    const bounds = sheet.getBoundingClientRect();
+    const field = active.getBoundingClientRect();
+    if (field.bottom > bounds.bottom || field.top < bounds.top) active.scrollIntoView({ block: "nearest", behavior: "instant" });
+  }
+  viewport?.addEventListener("resize", fitSheet);
+  viewport?.addEventListener("scroll", fitSheet);
+
+  // Opening moves focus to the heading, closing restores it to the opener without scrolling.
   function placeSheet(focus = false) {
     const sheet = body.querySelector("[data-session-sheet]");
     const opener = body.querySelector("[data-session-sheet-open]");
@@ -473,6 +597,10 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
       if (part !== sheet && part !== backdrop) part.inert = sheetOpen;
     }
     if (opener) opener.setAttribute("aria-expanded", sheetOpen ? "true" : "false");
+    if (sheetOpen) {
+      fitSheet();
+      sheet.scrollTop = 0;
+    }
     if (focus) (sheetOpen ? sheet.querySelector("#session-sign-up-title") : opener)?.focus({ preventScroll: true });
   }
   function openSheet() {
@@ -523,6 +651,10 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
       confirm.dataset.teamId = input.value;
       if (waits) confirm.dataset.sessionWait = input.value; else delete confirm.dataset.sessionWait;
     }
+    const note = confirm.parentElement.querySelector("[data-session-choice-note]");
+    note.classList.toggle("is-waiting", waits);
+    note.textContent = waits ? "Waitlist only. You do not have a spot yet. If one opens, the next player in line moves in automatically."
+      : "A spot is available. Confirm to join the team.";
     confirm.textContent = input.dataset.sessionChoiceSays;
     confirm.removeAttribute("data-session-needs-choice");
     confirm.disabled = busy || !available || !key;
@@ -551,7 +683,7 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
   }
 
   // What there is to know about a session, in a few rows, each with a mark in front of it (drawn by
-  // the stylesheet): when, with when to be there and when it ends beside it; who the game is
+  // the page): date, arrival, kick-off and end; who the game is
   // against; where, with the address under it; the kit, with the fee beside it. A piece is there
   // only for what the session has. Each piece keeps its name: the first of a row is named by the
   // row's mark and the address stands under its place, so their names are not drawn, and are read
@@ -565,30 +697,36 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
     ? html`<a href="${part.href}" rel="noopener noreferrer" translate="no" data-session-link>${part.text}</a>` : part.text));
 
   function facts(session) {
-    const zone = session.timezone;
+    const address = session.address || session.venue?.address;
+    // Never turn arbitrary link-like text into a destination. A pasted map link is already
+    // validated by sessionTextParts; for a street address offer a search only on a tap.
+    const parts = sessionTextParts(address);
+    const pasted = parts.length === 1 && parts[0].href;
+    const search = address?.trim() && !/[:<>]/.test(address) && !parts.some((part) => part.href)
+      ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address.trim())}` : null;
+    const map = pasted || sessionSafeUrl(session.venue?.map_url) || search;
     const place = [session.venue?.name.trim(), session.field_label?.trim()].filter(Boolean).join(", ");
     const piece = (key, name, value) => html`<div class="app-sessions-fact" data-session-fact="${key}"><dt>${name}</dt>${value}</div>`;
-    const kit = session.kit_color ? piece("kit", "Kit", html`<dd data-session-kit translate="no">${session.kit_color}</dd>`)
+    const kit = session.kit_color ? piece("kit", "Kit", html`<dd data-session-kit translate="no">${mark("kit")}${session.kit_color}</dd>`)
       // A game is played in a kit. Until its organiser has said which, the page says that it is
       // open: with no line at all, players took it that the page had left it out (2026-12-12).
       : session.game_type === "friendly" && !session.started && ["published", "reg_closed"].includes(session.status)
-        ? piece("kit", "Kit", html`<dd data-session-kit-open>To be confirmed</dd>`) : null;
+        ? piece("kit", "Kit", html`<dd data-session-kit-open>${mark("kit")}To be confirmed</dd>`) : null;
     const rows = [
       ["when", [
-        piece("when", "When", html`<dd data-session-when>${sessionDayText(session)} · ${sessionClockText(session.start_time, zone, true)}</dd>`),
-        session.gather_time ? piece("gather", "Be there", html`<dd data-session-gather>${sessionClockText(session.gather_time, zone)}</dd>`) : null,
-        session.end_time ? piece("end", "Ends", html`<dd data-session-end>${sessionClockText(session.end_time, zone)}</dd>`) : null]],
+        piece("when", "When", html`<dd data-session-when>${mark("when")}${sessionDayText(session)}</dd>`),
+        session.gather_time ? piece("gather", "Be there", html`<dd data-session-gather translate="no">${clock(session, session.gather_time, false)}</dd>`) : null,
+        piece("start", "Kick-off", html`<dd data-session-start translate="no">${clock(session)}</dd>`),
+        session.end_time ? piece("end", "Ends", html`<dd data-session-end translate="no">${clock(session, session.end_time, false)}</dd>`) : null]],
       ["opponent", [session.opponent
-        ? piece("opponent", "Opponent", html`<dd data-session-opponent translate="no">${session.opponent}</dd>`) : null]],
+        ? piece("opponent", "Opponent", html`<dd data-session-opponent translate="no">${mark("opponent")}${session.opponent}</dd>`) : null]],
       ["where", [
-        piece("where", "Where", html`<dd data-session-place>${place ? html`<span translate="no">${place}</span>` : "Place to be confirmed"}${
-          session.venue?.map_url ? html` (<a href="${session.venue.map_url}" rel="noopener noreferrer">map</a>)` : null}</dd>`),
-        // An address typed for this session stands in the place of the saved venue's.
-        session.address || session.venue?.address
-          ? piece("address", "Address", html`<dd data-session-address translate="no">${typed(session.address || session.venue.address)}</dd>`) : null]],
+        piece("where", "Where", html`<dd data-session-place>${mark("where")}${place ? html`<span translate="no">${place}</span>` : "Place to be confirmed"}${
+          map ? html` <a class="app-button" data-session-map href="${map}" rel="noopener noreferrer">Map</a>` : null}</dd>`),
+        address ? piece("address", "Address", html`<dd data-session-address translate="no">${typed(address)}</dd>`) : null]],
       // The fee stands beside the kit; where a session has no kit to speak of, it has the row to itself.
       [kit ? "kit" : "fee", [kit,
-        session.fee > 0 ? piece("fee", "Fee", html`<dd data-session-fee>${sessionFeeText(session.fee)}</dd>`) : null]],
+        session.fee > 0 ? piece("fee", "Fee", html`<dd data-session-fee>${kit ? null : mark("fee")}${sessionFeeText(session.fee)}</dd>`) : null]],
     ].map(([name, pieces]) => [name, pieces.filter(Boolean)]).filter(([, pieces]) => pieces.length > 0);
     return html`<div class="app-sessions-facts" data-session-facts>${rows.map(([name, pieces]) => html`
       <dl class="app-sessions-fact-row" data-session-fact-row="${name}">${pieces}</dl>`)}</div>`;
@@ -598,7 +736,7 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
   // viewer stands, or what they can do, and opens the sign-up. The viewer is the account's own
   // player, else the one name this phone has added; with neither, the button speaks of the session.
   // (The owner's ask of 2026-12-15, after the club's WeChat mini program: one button at the bottom.)
-  function bar() {
+  function bar(offer) {
     const { session, players, signUps } = data;
     // The one name a phone remembers is spoken of where it may sign up (a list of the club's own takes no typed
     // names, where that rule is on), and where it is on the list already.
@@ -633,7 +771,13 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
       more = choice.action ? change : "";
     } else if (choice.action) {
       state = "open";
-      says = sessionActionLabel(choice.action, who);
+      if (offer && !offer.allowed) says = "Sign in to join";
+      else if (offer && !offer.available) says = "View details";
+      else if (needs && who.is_self) says = needs.id ? "Complete my profile" : "Create my profile";
+      else if (teamsOf(session).length && (choice.action === "sign_up" || teamWaiting)) {
+        const joinable = sessionTeamsFor(session, offer ? guest : who, { accountLists });
+        says = !joinable.some(roomIn) && sessionWaitLines(session, joinable).length ? "Choose a waitlist" : "Choose a team";
+      } else says = sessionActionLabel(choice.action, who);
     } else {
       says = sessionStateText(choice, who, session) || "Sign-up";
     }
@@ -648,9 +792,12 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
   // What the sheet says first: which session this is, when, and where.
   function summary(session) {
     const place = [session.venue?.name.trim(), session.field_label?.trim()].filter(Boolean).join(", ");
-    return html`<p class="app-sessions-sheet-what" data-session-sheet-what><strong>${sessionTitle(session)}</strong> <span
-      data-session-sheet-when>${sessionDayText(session)} · ${sessionClockText(session.start_time, session.timezone, true)}</span> <span
-      data-session-sheet-where>${place ? html`<span translate="no">${place}</span>` : "Place to be confirmed"}</span></p>`;
+    return html`<header class="app-sessions-sheet-head">
+      <div data-session-sheet-what><h2 id="session-sign-up-title" tabindex="-1"><span class="app-visually-hidden">Sign-up</span> <span translate="no">${sessionTitle(session)}</span></h2>
+        <p class="app-sessions-sheet-what"><span data-session-sheet-when><span>${sessionDayText(session)}</span> · <span translate="no">${clock(session)}</span></span> <span
+          data-session-sheet-where>${place ? html`<span translate="no">${place}</span>` : "Place to be confirmed"}</span></p></div>
+      <button type="button" class="app-button" data-session-sheet-close><span class="app-visually-hidden">Close</span></button>
+    </header>`;
   }
 
   // How many have signed up, right under what there is to know: the first thing a phone shows after
@@ -659,12 +806,13 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
   // is. What is drawn is for the eye; the sentence that says it (sessionPlacesText) is kept for a
   // screen reader, and is not drawn. (The owner's feedback of 2026-12-15: "on a phone, see at once
   // how many have signed up".)
-  function count(session) {
+  function count(session, offer) {
     const taken = session.places_taken;
     const capacity = session.capacity;
     const full = capacity !== null && taken >= capacity;
-    const left = capacity === null ? "" : full ? "Full"
-      : !session.sign_up_open ? "" : capacity - taken === 1 ? "1 place left" : `${capacity - taken} places left`;
+    const left = capacity === null ? "" : full ? "Full" : !session.sign_up_open ? ""
+      : offer?.places ? (capacity - taken === 1 ? "1 spot left in total" : `${capacity - taken} spots left in total`)
+      : capacity - taken === 1 ? "1 place left" : `${capacity - taken} places left`;
     return html`<section class="app-sessions-count" data-session-count aria-label="How many have signed up">
       <p class="app-sessions-count-line" aria-hidden="true"><strong
         class="app-sessions-count-number" data-session-count-number>${taken}</strong> <span
@@ -673,9 +821,11 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
         session.waiting > 0 ? html` <span class="app-sessions-count-waiting" data-session-count-waiting>${session.waiting} waiting</span>` : null}</p>
       ${capacity === null ? null
         : html`<progress class="app-sessions-meter" data-session-count-meter value="${Math.min(taken, capacity)}" max="${capacity}" aria-hidden="true"></progress>`}
-      ${teamsOf(session).length ? html`<ul class="app-sessions-count-teams" data-session-count-teams aria-hidden="true">${teamsOf(session).map((team) => html`
-        <li class="${roomIn(team) ? "" : "is-full"}" data-session-count-team="${team.id}"><span class="app-sessions-count-team" translate="no">${team.name}</span> <b>${
-          team.taken}/${team.capacity}${roomIn(team) ? null : html` <span>Full</span>`}</b></li>`)}</ul>` : null}
+      ${offer?.places ? html`<p class="app-sessions-outside" data-session-outside>${offer.places}</p>` : null}
+      ${teamsOf(session).length ? html`<ul class="app-sessions-count-teams" data-session-count-teams>${teamsOf(session).map((team) => html`
+        <li class="${roomIn(team) ? "" : "is-full"}" data-session-count-team="${team.id}"><button type="button" data-session-jump="${team.id}"
+          aria-controls="session-team-${team.id}"><span class="app-sessions-count-team" translate="no">${team.name}</span> <b>${
+          team.taken}/${team.capacity}${roomIn(team) ? null : html` <span class="app-visually-hidden">Full</span>`}</b></button></li>`)}</ul>` : null}
       <p class="app-visually-hidden" data-session-places>${sessionPlacesText(session)}</p>
     </section>`;
   }
@@ -684,26 +834,24 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
   // else the league's photo of them when they linked one, else two characters of the name on a
   // colour. The characters are drawn by the stylesheet, so they are not page text. A shirt number
   // is drawn as a small badge on the avatar; a player's Chinese name stands under the name.
-  // Each team is a low card: its name, how full it is, and its faces, as many to a row as fit, which
-  // is six on a phone, so a team of eleven is two rows. (The owner's feedback of 2026-12-15: three to
-  // a row was too few. The numbers "1." "2." before the names went with it: the count is on the card.)
-  function people() {
-    const { session, attendees, waitlist } = data;
+  // Each team shows six faces per row, so eleven players take two rows. The name unfolds in place.
+  function people(queues) {
+    const { session, attendees } = data;
     const person = (entry) => {
       // No white space between the avatar and the name: an item's text begins with the name. A
       // Chinese name follows it after one space, so that the item reads as two words when copied.
-      return html`<li>${avatarTemplate(entry.display_name, entry.photo_url)}<span
+      return html`<li><button type="button" data-session-face aria-expanded="false">${avatarTemplate(entry.display_name, entry.photo_url)}<span
         class="app-sessions-face-name">${entry.jersey_number == null ? null
           : html`<span class="app-sessions-number">#${entry.jersey_number}</span> `}${
-          entry.display_name.trim() || "Unnamed player"}${entry.participation === "keeper" ? " (keeper)" : ""}</span>${
-        entry.chinese_name ? html` <span class="app-sessions-face-alias" lang="zh-Hans" translate="no" data-session-alias>${entry.chinese_name}</span>` : null}</li>`;
+          entry.display_name.trim() ? html`<span translate="no">${entry.display_name.trim()}</span>` : "Unnamed player"}${entry.participation === "keeper" ? html` <span>(keeper)</span>` : null}</span>${
+        entry.chinese_name ? html` <span class="app-sessions-face-alias" lang="zh-Hans" translate="no" data-session-alias>${entry.chinese_name}</span>` : null}</button></li>`;
     };
     const numbered = (entries) => html`<ol class="app-sessions-people app-sessions-faces">${entries.map(person)}</ol>`;
     const teams = teamsOf(session);
     const loose = attendees.filter((entry) => !teamOf(session, entry.team_id));
     // A team's heading reads "Black (9 of 11)", as it did. Its name is what an organiser typed, and
     // stays as written; the brackets are not drawn, and the count stands at the card's other end.
-    const heading = (team, members) => html`<h3 data-session-team="${team.id}"><span class="app-sessions-team-name" translate="no">${
+    const heading = (team, members) => html`<h3 id="session-team-${team.id}" tabindex="-1" data-session-team="${team.id}"><span class="app-sessions-team-name" translate="no">${
       team.name}</span> <span class="app-sessions-team-count${members.length >= team.capacity ? " is-full" : ""}"><span
       class="app-sessions-bracket">(</span>${members.length} of ${team.capacity}<span class="app-sessions-bracket">)</span></span></h3>`;
     return html`
@@ -717,25 +865,9 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
         })}
       ${teams.length && loose.length ? html`<div class="app-sessions-team" data-session-team-card=""><h3
         data-session-team="">No team yet (${loose.length})</h3>${numbered(loose)}</div>` : null}
-      ${waiting(session, waitlist).map((group) => html`<div class="app-sessions-team app-sessions-team-waiting"><h3 data-session-waiting-head="${group.key}">${
+      ${queues.map((group) => html`<div class="app-sessions-team app-sessions-team-waiting"><h3 data-session-waiting-head="${group.key}">${
           group.label ? `Waiting for ${group.label} (${group.entries.length})` : `Waiting (${group.entries.length})`}</h3>
         <ol class="app-sessions-people app-sessions-faces" data-session-waiting="${group.key}">${group.entries.map(person)}</ol></div>`)}`;
-  }
-
-  // The waiters by the line they stand in (migration 0024), each line in sign-up order: the club's
-  // own teams' one line first, then each other club's team in the session's order, then whoever
-  // waits without a team. A session without teams, and a database from before the migration, have
-  // the last alone: one list, as before.
-  function waiting(session, waitlist) {
-    const groups = new Map();
-    for (const entry of waitlist) {
-      const line = sessionWaitTeams(session, entry.team_id || null);
-      const key = !line.length ? "" : line[0].outside ? line[0].id : "own";
-      if (!groups.has(key)) groups.set(key, { key, label: line.map((team) => team.name.trim() || "Team").join(" / "), entries: [] });
-      groups.get(key).entries.push(entry);
-    }
-    const order = ["own", ...teamsOf(session).filter((team) => team.outside).map((team) => team.id), ""];
-    return order.filter((key) => groups.has(key)).map((key) => groups.get(key));
   }
 
   // A signed-in member whose account has no player profile yet. Their first sign-up asks for a name
@@ -745,7 +877,7 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
 
   // One form, two uses. For a first-time member it makes their profile and signs them up. For
   // everyone else it adds a name without an account: the first name on a phone is the person's own.
-  function nameForm() {
+  function nameForm(queues) {
     const { session, players, signUps } = data;
     const member = firstTime();
     if ((!member && typeof service.signUpByName !== "function") || !session.sign_up_open) return null;
@@ -778,7 +910,9 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
         <input id="session-name" name="name" type="text" maxlength="40" value="${known}"></div>
       ${lines.length || open.length
         // With teams to join or lines to wait in, the team is chosen as on a player's own line, and one button confirms it.
-        ? html`${teamChoices("name", "Choose a team", open, lines, (team) => `Join ${team.name}`, (line) => `Wait for ${line.label}`)}
+        ? html`${teamChoices(session, queues, "name", named ? "Choose an outside team" : "Choose a team", open, lines,
+          (team) => `Confirm spot: ${team.name}`, (line) => `Confirm waitlist: ${line.label}`)}
+          ${!member ? html`<p class="app-muted" data-session-names-note>Use this browser on this device to manage the name. Organisers can also remove it.</p>` : null}
           <button type="button" class="app-button${filled}" data-name-team="" data-session-confirm data-session-needs-choice>Choose a team first</button>`
         : full ? html`<button type="submit" class="app-button${filled}">Join the waitlist</button>`
         : html`<button type="submit" class="app-button${filled}">${member ? "Sign up" : first ? "Add my name" : "Add this name"}</button>`}
@@ -786,7 +920,7 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
       ${member
         ? html`<p class="app-muted" data-session-first-time>You are asked this once. The name is saved with your account, and from then on one tap signs you up. You can change it in <a href="#/identity">My identity</a>.</p>
           ${leagueOn ? html`<div data-session-league></div>` : null}`
-        : named
+        : lines.length || open.length ? null : named
           ? html`<p class="app-muted" data-session-names-note>No account needed for another club's team. This phone remembers the name, so only this phone and the organisers can take it off the list.</p>`
           : html`<p class="app-muted">No account needed. This phone remembers the name, so only this phone and the organisers can take it off the list.</p>`}
     </form>`;
@@ -794,30 +928,22 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
       : html`<details class="app-sessions-more" data-session-another><summary>Add another name</summary>${form}</details>`;
   }
 
-  // Under the sign-up: who this list is for, and the way in for someone who is not signed in.
-  // Where the club's own lists are for registered players, a visitor is told so, with the two
-  // ways to an account; where a session also has other clubs' teams, that a name is enough there.
-  function whoFor() {
+  // Say who can join before the first action or form, including on a returning guest's phone.
+  function whoFor(offer) {
     const { session, viewer } = data;
-    const ways = html`<a href="${signInHref}">Sign in</a>${registerHref ? html` or <a href="${registerHref}" data-session-register>create an account</a>` : null}`;
-    if (!accountLists || !session.sign_up_open) {
-      return viewer.signedIn ? null : html`<p data-session-sign-in>Have an account? <a href="${signInHref}">Sign in</a> to sign up with it.</p>`;
-    }
-    // An account signs up with its own lines above: this is for someone who is not signed in.
     if (viewer.signedIn) return null;
-    const teams = sessionTeamsFor(session, { by_name: true }, { accountLists });
-    // A session whose teams are all other clubs' has no list of the club's own to speak of.
-    if (teams.length && teams.length === teamsOf(session).length) {
-      return html`<p data-session-sign-in>Have an account? <a href="${signInHref}">Sign in</a> to sign up with it.</p>`;
+    // Both paths return to this session.
+    const ways = html`<a href="${signInHref}">Sign in</a>${registerHref ? html` or <a href="${registerHref}" data-session-register>create an account</a>` : null}`;
+    if (!offer) return html`<p data-session-sign-in>Have an account? <a href="${signInHref}">Sign in</a> to sign up with it.</p>`;
+    if (!offer.allowed) {
+      return html`<p class="app-sessions-eligibility" data-session-account-needed>This list is for registered players. ${ways} to sign up.</p>`;
     }
-    const full = session.capacity !== null && session.places_taken >= session.capacity;
-    // Other clubs' teams with no place left, while the session still has room in the club's own.
-    // (Where a full team has its own waitlist, the form above offers its line instead.)
-    const noneFree = teams.length > 0 && !full && !teams.some(roomIn) && !(teamWaiting && sessionWaitLines(session, teams).length)
-      ? html`<p class="app-muted" data-session-names-full>The other clubs' teams are full.</p>` : null;
-    return html`${noneFree}${teams.length
-      ? html`<p data-session-sign-in>CalBlue's own teams are for registered players. ${ways} to join one.</p>`
-      : html`<p data-session-account-needed>This list is for registered players. ${ways} to sign up.</p>`}`;
+    const mixed = accountLists && teamsOf(session).some((team) => !team.outside);
+    return html`<div class="app-sessions-eligibility" data-session-eligibility>
+      <strong>${offer.label}</strong>${offer.places ? html` <span data-session-outside>${offer.places}</span>` : null}
+      ${mixed ? html`<p data-session-sign-in>CalBlue's own teams are for registered players. ${ways} to join one.</p>`
+        : html`<p data-session-sign-in>${ways}</p>`}
+    </div>`;
   }
 
   // Where a full team has its own waitlist, the page says so once a team of another club is full:
@@ -902,9 +1028,12 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
   }
 
   function render() {
+    section.querySelector("[data-session-identity]").hidden = !data?.viewer.signedIn;
     sameName = null;   // the page is drawn again: a question that was open is gone with its form
     if (!data) { mount(body, html`<h1 id="session-title">Session</h1>`); placeSheet(); return; }
     const { session, players, signUps, viewer } = data;
+    const queues = waiting(session, data.waitlist);
+    const offer = !viewer.signedIn && session.sign_up_open ? guestOffer(session, accountLists, teamWaiting) : null;
     // The page in the order people read it: what, then when and where in a few rows, then how many
     // have signed up, then who is coming. The one button is in a bar at the bottom of the screen,
     // beside Share, wherever the page is scrolled to; it opens the sign-up as a sheet. (The owner's
@@ -917,32 +1046,28 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
         ${session.status === "cancelled" ? html`<p class="app-error" data-session-cancelled>This session is cancelled.${
           session.cancellation_reason ? ` Reason: ${session.cancellation_reason}` : ""}</p>` : null}
         ${facts(session)}
-        ${session.notes ? html`<p class="app-sessions-notes">${typed(session.notes)}</p>` : null}
+        ${session.notes ? html`<p class="app-sessions-notes" translate="no">${mark("notes")}${typed(session.notes)}</p>` : null}
         ${viewer.canCheckIn ? html`<p><a href="#/sessions/${session.id}/check-in" data-session-check-in>Run this session: the roster and teams</a></p>` : null}
       </header>
-      ${count(session)}
+      ${count(session, offer)}
       <section class="app-sessions-roster" aria-labelledby="session-people-title">
         <h2 id="session-people-title">Who's coming (${session.places_taken})</h2>
-        ${people()}
+        ${people(queues)}
         ${["published", "reg_closed"].includes(session.status) && !session.started
           ? html`<p class="app-muted" data-session-rule>The list is locked at kick-off: after that nobody can be taken off, and everyone on it counts as having played.</p>` : null}
       </section>
-      ${bar()}
+      ${bar(offer)}
       <div class="app-sessions-sheet-backdrop" data-session-sheet-backdrop hidden></div>
       <section class="app-sessions-sheet app-sessions-act" data-session-sheet role="dialog" aria-modal="true" aria-labelledby="session-sign-up-title" hidden>
-        <header class="app-sessions-sheet-head">
-          <h2 id="session-sign-up-title" tabindex="-1">Sign-up</h2>
-          <button type="button" class="app-button" data-session-sheet-close>Close</button>
-        </header>
         ${summary(session)}
-        ${playerLines(session, players, signUps, { buttons: true, teams: true, blocked: Boolean(needs), accountLists, teamWaiting })}
+        ${whoFor(offer)}
+        ${playerLines(session, players, signUps, { buttons: true, teams: true, blocked: Boolean(needs), accountLists, teamWaiting, queues })}
         ${needs ? (session.sign_up_open && !signUps.some((signUp) => players.some((player) => player.is_self && player.id === signUp.player_id))
             ? profileNotice(needs, profile.href) : null)
           : viewer.signedIn && !firstTime() && !players.some((player) => !player.by_name)
             ? html`<p>To sign up with your account, first add your player profile in <a href="#/identity">My identity</a>.</p>` : null}
-        ${nameForm()}
+        ${nameForm(queues)}
         ${leagueNote ? html`<p class="app-muted" data-session-league-note>${leagueNote}</p>` : null}
-        ${whoFor()}
         ${waitNote()}
       </section>`);
     placePicker();
@@ -994,7 +1119,15 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
     if (event.target.closest?.("[data-session-sheet-backdrop]") && view.current()) { closeSheet(); return; }
     const button = event.target.closest("button");
     if (!button || button.disabled || !section.contains(button) || !view.current()) return;
-    if (button.dataset.sessionsAction === "reload") void load();
+    if (button.hasAttribute("data-session-jump")) {
+      const target = mainEl.ownerDocument.getElementById(button.getAttribute("aria-controls"));
+      if (target && body.contains(target)) {
+        target.focus({ preventScroll: true });
+        target.scrollIntoView({ block: "start", behavior: "instant" });
+      }
+    } else if (button.hasAttribute("data-session-face")) {
+      button.setAttribute("aria-expanded", String(button.getAttribute("aria-expanded") !== "true"));
+    } else if (button.dataset.sessionsAction === "reload") void load();
     else if (button.hasAttribute("data-session-sheet-open")) openSheet();
     else if (button.hasAttribute("data-session-sheet-close")) closeSheet();
     else if (button.dataset.sessionSame === "add" && sameName && data) {
@@ -1011,12 +1144,29 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
       });
     }
   });
+  section.addEventListener("input", (event) => {
+    if (sameName && event.target.id === "session-name") closeSame();
+  });
   section.addEventListener("change", (event) => {
     const input = event.target.closest?.("input[data-session-choice]");
-    if (input && input.checked && section.contains(input) && view.current()) choose(input);
+    if (input && input.checked && section.contains(input) && view.current()) {
+      closeSame();
+      choose(input);
+    }
   });
   section.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && sheetOpen && view.current()) { event.preventDefault(); closeSheet(); }
+    if (!sheetOpen || !view.current()) return;
+    if (event.key === "Escape") { event.preventDefault(); closeSheet(); return; }
+    if (event.key !== "Tab") return;
+    const sheet = body.querySelector("[data-session-sheet]");
+    const targets = [...sheet.querySelectorAll("button:enabled, a[href], input:enabled, select:enabled, summary")]
+      .filter((el) => !el.closest("[inert], [hidden], details:not([open]) > :not(summary)") && el.getClientRects().length);
+    const first = targets[0];
+    const last = targets[targets.length - 1];
+    if (!first) { event.preventDefault(); return; }
+    if (event.shiftKey && (event.target === first || event.target.id === "session-sign-up-title")) {
+      event.preventDefault(); last.focus();
+    } else if (!event.shiftKey && event.target === last) { event.preventDefault(); first.focus(); }
   });
   section.addEventListener("submit", (event) => {
     if (!event.target.matches("[data-session-name-form]")) return;
@@ -1041,6 +1191,8 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
     generation += 1;
     controllers.read?.abort();
     controllers.write?.abort();
+    viewport?.removeEventListener("resize", fitSheet);
+    viewport?.removeEventListener("scroll", fitSheet);
     stopPhotos();
     picker?.dispose();
     sharePart?.dispose();

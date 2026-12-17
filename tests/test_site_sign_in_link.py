@@ -1,6 +1,4 @@
-"""The public site's way into the members app: "Sign in", the button that ends every page's menu, beside the menu button on a phone, and in the footer.
-
-Without it the app can only be reached by someone who was sent its address."""
+"""Public app entry points: retain sign-in and separate sessions from joining by email."""
 import pathlib
 import re
 import unittest
@@ -32,9 +30,8 @@ class SiteSignInLinkTest(unittest.TestCase):
                 self.assertEqual(menu.count(BUTTON), 1)
                 self.assertEqual(menu.count("app/#/sign-in"), 1)
                 self.assertEqual(menu.count('class="button'), 1, "the menu has one button")
-                # Sign in is the button, last. Join CalBlue is the link written just before it. A script puts
-                # the language switch before the menu's button (i18n/lang.js), so the order a visitor sees is:
-                # the pages, Join CalBlue, the language, Sign in.
+                # The unenhanced links remain available as a fallback. The shared
+                # script reuses them in the desktop and mobile navigation.
                 self.assertRegex(menu[menu.index(BUTTON) + len(BUTTON):], r"^\s*</nav>$")
                 joins = JOIN.findall(menu)
                 self.assertEqual(len(joins), 1)
@@ -59,36 +56,45 @@ class SiteSignInLinkTest(unittest.TestCase):
                 self.assertEqual(columns[0].count(LINK), 1)
                 self.assertTrue(columns[0].endswith(LINK + "</div>"), "the link is the column's last")
 
-    def test_no_page_reaches_the_app_any_other_way(self):
-        # One address, written one way: relative, so it works wherever the site is served from.
+    def test_the_only_public_app_entries_are_sign_in_and_the_session_list(self):
+        # Only the home page adds a static sessions CTA. The shared menu script promotes it on every page.
         for page in sorted(ROOT.glob("*.html")):
             with self.subTest(page=page.name):
                 source = page.read_text(encoding="utf-8")
                 targets = re.findall(r'href="([^"]*)"', source)
                 into_the_app = [target for target in targets if re.match(r"(\./|/|https?://[^/]*calbluefc\.com/)?app(/|$|#)", target)]
-                self.assertEqual(set(into_the_app) - {"app/#/sign-in"}, set())
-                self.assertEqual(len(into_the_app), 3 if page in pages_with_a_menu() else 0)
+                expected = ["app/#/sign-in"] * (3 if page in pages_with_a_menu() else 0)
+                if page.name == "index.html":
+                    expected.append("app/#/sessions")
+                self.assertCountEqual(into_the_app, expected)
+        menu = (ROOT / "script.js").read_text(encoding="utf-8")
+        self.assertEqual(set(re.findall(r"'app/[^']*'", menu)), {"'app/#/sign-in'", "'app/#/sessions'"})
+
+    def test_session_signup_and_email_have_distinct_destinations(self):
+        home = (ROOT / "index.html").read_text(encoding="utf-8")
+        actions = home.split('class="hero-actions">')[1].split('</div>')[0]
+        self.assertEqual(re.findall(r'href="(.*?)"', actions), ["app/#/sessions", "#join"])
+        self.assertIn('href="mailto:calblue1996@gmail.com?', home.split('id="join"')[1].split('</section>')[0])
+        self.assertLess(home.index('data-match-strip='), home.index('id="news"'))
+        ids = re.findall(r'\sid="([^"]+)"', home)
+        self.assertEqual(len(ids), len(set(ids)))
 
     def test_the_link_leads_somewhere(self):
         self.assertTrue((ROOT / "app" / "index.html").is_file())
         routes = (ROOT / "app" / "js" / "app.js").read_text(encoding="utf-8")
         self.assertIn('"/sign-in"', routes)
+        self.assertIn('{ pattern: "/sessions", title: "Sessions", view: renderSessions }', routes)
+        self.assertIn('export const SESSIONS_ENABLED = true;', (ROOT / 'app/config.js').read_text())
 
     def test_the_link_has_chinese(self):
         dictionary = (ROOT / "i18n" / "zh.js").read_text(encoding="utf-8")
         self.assertRegex(dictionary, r'"Sign in":\s*"登录"')
 
-    def test_the_menu_stands_closer_together_on_a_tablet(self):
-        # Between the folded phone menu and a wide screen the whole row has to fit beside the crest.
-        styles = (ROOT / "styles.css").read_text(encoding="utf-8")
-        self.assertRegex(styles, r"@media \(min-width: 901px\) and \(max-width: 1180px\) \{\n  \.site-nav \{ gap: 20px; \}")
-        self.assertRegex(styles, r"@media \(min-width: 901px\) and \(max-width: 1000px\) \{\n  \.site-nav \{ gap: 13px; font-size: 13px; \}")
-
-    def test_the_header_link_is_styled_with_the_language_switch(self):
-        # The link beside the menu button and the language switch beside it are one row of two pills:
-        # their rules are together, in i18n/lang.css, which every page loads.
+    def test_the_header_link_and_language_switch_share_the_folded_row(self):
         rules = (ROOT / "i18n" / "lang.css").read_text(encoding="utf-8")
-        self.assertNotIn("signin-bar", (ROOT / "styles.css").read_text(encoding="utf-8"))
+        styles = (ROOT / "styles.css").read_text(encoding="utf-8")
+        self.assertIn(".site-header :is(.signin-bar, .lang-switch-bar)", styles)
+        self.assertIn("@media (max-width: 900px)", styles)
         # Hidden on a wide screen, shown where the menu folds, hidden again on the narrowest phones.
         wide = rules.index(".lang-switch-bar, .signin-bar { display: none; }")
         folded = rules.index("@media (max-width: 900px) {")

@@ -24,6 +24,17 @@ export function sessionLogicTests(sessions, t) {
     waitlist: [{ display_name: "Lee Example" }], roster: null, ...values });
   const in2026 = Date.parse("2026-11-30T12:00:00Z");
 
+  t.test("compact member clocks keep the session zone, including midnight and the DST change", () => {
+    const local = (instant, zone = "America/Los_Angeles") => sessions.sessionClockText(instant, zone, false, true);
+    t.equal(local("2026-12-06T08:00:00Z"), "00:00");
+    t.equal(local("2026-12-06T03:00:00Z"), "19:00");
+    t.equal(local("2026-12-06T03:00:00Z", "Asia/Shanghai"), "11:00");
+    t.equal(local("2026-03-08T09:59:00Z"), "01:59");
+    t.equal(local("2026-03-08T10:00:00Z"), "03:00");
+    t.assert(/^19:00 (PST|GMT-8)$/.test(sessions.sessionClockText(summary().start_time, summary().timezone, true, true)));
+    t.equal(local(null), "");
+  });
+
   t.test("session limits are fixed and match the database page", () => {
     t.assert(Object.isFrozen(sessions.SESSION_LIMITS));
     t.equal(sessions.SESSION_LIMITS.page, 20);
