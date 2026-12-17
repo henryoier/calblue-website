@@ -133,7 +133,7 @@ async function withView(render, setup, run) {
 const withList = (setup, run) => withView(sessionsView, setup, run);
 const withDetail = (setup, run) => withView(sessionDetailView, { session: sessionTestId(1), ...setup }, run);
 
-testAsync("[sessions list] sessions are grouped by day with time, place, places and fee", async (t) => {
+testAsync("[sessions list] sessions are grouped by month with time, place, places and fee", async (t) => {
   const service = sessionTestService({ sessions: [sessionTestSummary(1),
     sessionTestSummary(2, { game_type: "training", title: "Invented training", fee: 0, capacity: null, places_taken: 3,
       venue: null, field_label: null, start_time: "2030-06-16T16:00:00+00:00", game_date: "2030-06-16" })] });
@@ -144,8 +144,10 @@ testAsync("[sessions list] sessions are grouped by day with time, place, places 
     t.equal(view.rows().length, 2);
     const first = view.rows()[0].textContent.replace(/\s+/g, " ");
     t.assert(first.includes("Pickup") && first.includes("Invented pickup 1"), first);
-    t.assert(/7:00 PM (PDT|GMT-7) · Invented Park, Field 2/.test(first), first);
-    t.assert(first.includes("12 of 16 places taken · $5.00"), first);
+    t.equal(view.main.querySelector(".app-sessions-month").textContent, "Jun 2030");
+    t.equal(view.rows()[0].querySelector(".app-sessions-tile b").textContent, "15");
+    t.assert(/19:00 (PDT|GMT-7)/.test(first), first);
+    t.assert(first.includes("Invented Park, Field 2 · $5.00") && first.includes("12 of 16 places taken"), first);
     const second = view.rows()[1].textContent.replace(/\s+/g, " ");
     t.assert(second.includes("Training") && second.includes("Place to be confirmed"), second);
     t.assert(second.includes("3 signed up") && !second.includes("No fee"), second);
@@ -165,17 +167,16 @@ testAsync("[sessions list] the page is its heading and the list: a visitor's row
     // No card of introduction above the list, and no hint: each row says what can be done.
     t.equal(view.main.querySelector(".app-eyebrow"), null);
     t.equal(view.main.querySelector("header.app-state"), null);
-    t.equal(view.main.querySelector("header").textContent.replace(/\s+/g, " ").trim(), "Sessions");
+    t.equal(view.main.querySelector("header").textContent.replace(/\s+/g, " ").trim(), "Sessions Refresh");
     t.equal(view.main.querySelectorAll("[data-session-action]").length, 0);
     const go = view.rows()[0].querySelector("[data-session-go]");
     t.equal(go.textContent, "Sign up");
     t.equal(go.getAttribute("href"), `#/sessions/${sessionTestId(1)}`);
     t.assert(go.classList.contains("app-button") && go.classList.contains("app-sessions-primary"), "the way to sign up is the filled button");
-    // Reload stands after the list, with the buttons for earlier and later sessions.
+    t.equal(view.main.querySelector("header [data-sessions-action=reload]"), view.page("reload"));
     const pages = view.main.querySelector('nav[aria-label="Session pages"]');
-    t.equal([...pages.querySelectorAll("button")].map((button) => button.textContent).join("|"), "Earlier sessions|Later sessions|Reload");
-    t.assert(Boolean(view.main.querySelector("[data-sessions-list]").compareDocumentPosition(pages) & Node.DOCUMENT_POSITION_FOLLOWING),
-      "the page buttons come after the list");
+    t.assert(pages.hidden && view.page("previous").hidden && view.page("next").hidden, "no dead navigation");
+    t.assert(view.main.querySelector("[data-sessions-filter]").hidden, "no filtering one type");
   });
 });
 
@@ -199,7 +200,7 @@ testAsync("[sessions list] an account with no player profile is pointed to My id
   });
 });
 
-testAsync("[sessions list] one tap signs the member up and the row then offers to cancel", async (t) => {
+testAsync("[sessions list] one tap signs the member up and the row then asks before cancelling", async (t) => {
   await withList({}, async (view) => {
     const button = view.action("sign_up");
     t.equal(button.textContent, "Sign up");
@@ -215,6 +216,14 @@ testAsync("[sessions list] one tap signs the member up and the row then offers t
     t.equal(view.action("sign_up"), null);
     t.equal(view.action("cancel").textContent, "Cancel my place");
     view.action("cancel").click();
+    t.equal(view.service.calls.cancel.length, 0, "a tap after signing up cannot cancel");
+    const keep = view.main.querySelector("[data-session-keep]");
+    t.equal(document.activeElement, keep, "the safe action has focus");
+    keep.click();
+    t.equal(view.service.calls.cancel.length, 0);
+    t.equal(document.activeElement, view.action("cancel"));
+    view.action("cancel").click();
+    view.main.querySelector("[data-session-leave]").click();
     await sessionTestSettle();
     t.equal(JSON.stringify(view.service.calls.cancel[0].slice(0, 2)), JSON.stringify([sessionTestId(1), SESSION_TEST_ME.id]));
     t.equal(view.status().textContent, "Your sign-up is cancelled.");
@@ -235,6 +244,8 @@ testAsync("[sessions list] a full session offers the waitlist and reports the po
     t.assert(view.rows()[0].textContent.includes("You're number 2 on the waitlist. If a place opens you move in automatically."));
     t.equal(view.action("leave_waitlist").textContent, "Leave the waitlist");
     view.action("leave_waitlist").click();
+    t.equal(service.calls.cancel.length, 0);
+    view.main.querySelector("[data-session-leave]").click();
     await sessionTestSettle();
     t.equal(view.status().textContent, "Your sign-up is cancelled.");
     t.assert(view.rows()[0].textContent.includes("Full, 1 waiting"));
@@ -298,6 +309,7 @@ testAsync("[sessions list] an unconfirmed change says that trying again is safe"
     view.action("sign_up").click();
     await sessionTestSettle();
     view.action("cancel").click();
+    view.main.querySelector("[data-session-leave]").click();
     await sessionTestSettle();
     t.assert(view.error().textContent.includes("We could not confirm that change.")
       && view.error().textContent.includes("Trying again is safe."), view.error().textContent);
@@ -327,14 +339,14 @@ testAsync("[sessions list] pages move twenty sessions at a time", async (t) => {
   const service = sessionTestService({ sessions: Array.from({ length: 23 }, (_, index) => sessionTestSummary(index + 1)) });
   await withList({ service }, async (view) => {
     t.equal(view.rows().length, 20);
-    t.assert(view.page("previous").disabled);
-    t.assert(!view.page("next").disabled);
+    t.assert(view.page("previous").disabled && view.page("previous").hidden);
+    t.assert(!view.page("next").disabled && !view.page("next").hidden);
     view.page("next").click();
     await sessionTestSettle();
     t.equal(service.calls.list[1][0].offset, 20);
     t.equal(view.rows().length, 3);
-    t.assert(view.page("next").disabled);
-    t.assert(!view.page("previous").disabled);
+    t.assert(view.page("next").disabled && view.page("next").hidden);
+    t.assert(!view.page("previous").disabled && !view.page("previous").hidden);
     view.page("previous").click();
     await sessionTestSettle();
     t.equal(service.calls.list[2][0].offset, 0);
@@ -383,21 +395,26 @@ testAsync("[session page] what there is to know stands in a few rows, each piece
     // Three rows: when, with when to be there and when it ends; where, with the address; the kit, with the fee.
     t.equal([...facts.children].map((row) => `${row.tagName} ${row.dataset.sessionFactRow}: `
       + [...row.querySelectorAll("dt")].map((name) => name.textContent).join(", ")).join(" | "),
-    "DL when: When, Be there, Ends | DL where: Where, Address | DL kit: Kit, Fee");
-    // Each piece is a name, then its value: seven of them.
+    "DL when: When, Be there, Kick-off, Ends | DL where: Where, Address | DL kit: Kit, Fee");
+    // Each piece is a name, then its value: eight of them.
     const pieces = [...facts.querySelectorAll(".app-sessions-fact")];
-    t.equal(pieces.map((piece) => [...piece.children].map((part) => part.tagName).join("")).join(" "), Array(7).fill("DTDD").join(" "));
-    t.equal(pieces.map((piece) => piece.dataset.sessionFact).join(" "), "when gather end where address kit fee");
+    t.equal(pieces.map((piece) => [...piece.children].map((part) => part.tagName).join("")).join(" "), Array(8).fill("DTDD").join(" "));
+    t.equal(pieces.map((piece) => piece.dataset.sessionFact).join(" "), "when gather start end where address kit fee");
     // A row's mark says what its first piece is (a clock, a pin, a shirt), and the address stands under its place:
     // those names are not drawn. The others are.
     const drawn = (name) => getComputedStyle(name).position !== "absolute";
-    t.equal([...facts.querySelectorAll("dt")].filter(drawn).map((name) => name.textContent).join(" | "), "Be there | Ends | Fee");
-    t.equal([...facts.children].map((row) => getComputedStyle(row, "::before").content).join(" "), '"\u23F0" "\u{1F4CD}" "\u{1F455}"');
-    t.equal(getComputedStyle(view.main.querySelector(".app-sessions-notes"), "::before").content, '"\u{1F4DD}"', "the notes have their mark too");
-    t.equal([...facts.querySelectorAll("dt")].map((name) => name.textContent).join(" | "), "When | Be there | Ends | Where | Address | Kit | Fee");
+    t.equal([...facts.querySelectorAll("dt")].filter(drawn).map((name) => name.textContent).join(" | "), "Be there | Kick-off | Ends | Fee");
+    for (const row of [...facts.children, view.main.querySelector(".app-sessions-notes")]) {
+      const icon = row.querySelector("svg");
+      t.equal(icon.getAttribute("aria-hidden"), "true");
+      t.equal(icon.getBoundingClientRect().width, 18);
+    }
+    t.equal([...facts.querySelectorAll("dt")].map((name) => name.textContent).join(" | "), "When | Be there | Kick-off | Ends | Where | Address | Kit | Fee");
     const values = [...facts.querySelectorAll("dd")].map((value) => value.textContent.replace(/\s+/g, " ").trim());
-    t.assert(/^Sat, Jun 15, 2030 · 7:00 PM (PDT|GMT-7)$/.test(values[0]), values[0]);
-    t.equal(values.slice(1).join(" | "), "6:45 PM | 9:00 PM | Invented Park, Field 2 (map) | 1 Invented Road | White and dark | $5.00");
+    t.equal(values[0], "Sat, Jun 15, 2030");
+    t.equal(values[1], "18:45");
+    t.assert(/^19:00 (PDT|GMT-7)$/.test(values[2]), values[2]);
+    t.equal(values.slice(3).join(" | "), "21:00 | Invented Park, Field 2 Map | 1 Invented Road | White and dark | $5.00");
     t.equal(view.main.querySelector("[data-session-when]").textContent, values[0]);
     // What an organiser typed is never translated: the place, the address and the kit.
     t.equal(facts.querySelector('[data-session-place] [translate="no"]').textContent, "Invented Park, Field 2");
@@ -421,7 +438,9 @@ testAsync("[session page] what there is to know stands in a few rows, each piece
     t.equal(view.main.querySelector("[data-session-rule]").textContent,
       "The list is locked at kick-off: after that nobody can be taken off, and everyone on it counts as having played.");
     t.equal(view.main.querySelector("[data-session-places]").textContent, "12 of 16 places taken");
-    const map = [...view.main.querySelectorAll("a")].find((anchor) => anchor.textContent === "map");
+    const map = view.main.querySelector("[data-session-map]");
+    t.equal(map.textContent, "Map");
+    t.assert(map.getBoundingClientRect().height >= 44);
     t.equal(map.getAttribute("href"), "https://maps.example.invalid/park");
     t.equal(map.getAttribute("rel"), "noopener noreferrer");
     t.equal(view.main.querySelector('a[href="#/sessions"]').textContent, "All sessions");
@@ -435,24 +454,26 @@ testAsync("[session page] a free session with no venue says so plainly", async (
     const text = view.text();
     // The list has a line only for what the session has: here, when and where.
     const facts = view.main.querySelector("[data-session-facts]");
-    t.equal([...facts.querySelectorAll("dt")].map((name) => name.textContent).join(" | "), "When | Where");
-    t.assert(/^Sat, Jun 15, 2030 · 7:00 PM (PDT|GMT-7)$/.test(facts.querySelector("[data-session-when]").textContent), text);
+    t.equal([...facts.querySelectorAll("dt")].map((name) => name.textContent).join(" | "), "When | Kick-off | Where");
+    t.equal(facts.querySelector("[data-session-when]").textContent, "Sat, Jun 15, 2030");
+    t.assert(/^19:00 (PDT|GMT-7)$/.test(facts.querySelector("[data-session-start]").textContent), text);
+    t.equal(view.main.querySelector("[data-session-map]"), null);
     // "Place to be confirmed" is the app's own sentence: it is translated, unlike a place that was typed.
     t.equal(facts.querySelector("[data-session-place]").textContent, "Place to be confirmed");
     t.equal(facts.querySelector('[data-session-place] [translate="no"]'), null);
     t.assert(!text.includes("No fee") && !text.includes("Fee") && !text.includes("Kit") && !text.includes("(map)"), text);
     t.equal(view.main.querySelector("[data-session-address]"), null);
     t.equal(view.main.querySelector("[data-session-places]").textContent, "12 signed up");
-    // Two rows, with one piece each.
-    t.equal([...facts.children].map((row) => `${row.dataset.sessionFactRow}:${row.children.length}`).join(" "), "when:1 where:1");
+    // Two rows, with a date, a kick-off and a place.
+    t.equal([...facts.children].map((row) => `${row.dataset.sessionFactRow}:${row.children.length}`).join(" "), "when:2 where:1");
   });
   // A fee with no kit beside it has the row to itself, under its own mark; an opponent has a row.
   const game = sessionTestService({ sessions: [sessionTestSummary(1, { kit_color: null, opponent: "Invented Rovers" })] });
   await withDetail({ service: game }, async (view) => {
     const rows = [...view.main.querySelectorAll("[data-session-fact-row]")];
     t.equal(rows.map((row) => `${row.dataset.sessionFactRow}: ${[...row.querySelectorAll("dt")].map((name) => name.textContent).join(", ")}`).join(" | "),
-      "when: When, Be there, Ends | opponent: Opponent | where: Where, Address | fee: Fee");
-    t.equal(rows.map((row) => getComputedStyle(row, "::before").content).join(" "), '"\u23F0" "\u{1F19A}" "\u{1F4CD}" "\u{1F4B5}"');
+      "when: When, Be there, Kick-off, Ends | opponent: Opponent | where: Where, Address | fee: Fee");
+    t.assert(rows.every((row) => row.querySelectorAll("svg[aria-hidden=true]").length === 1));
   });
 });
 
@@ -507,7 +528,7 @@ testAsync("[session page] how many have signed up stands right under what there 
     t.equal(count.line, "20 · / 22 signed up · 2 places left · null");
     t.equal(count.teams, "Black 9/11 | White 11/11 Full");
     t.assert([...count.card.querySelectorAll(".app-sessions-count-team")].every((name) => name.getAttribute("translate") === "no"));
-    t.equal(count.card.querySelector("[data-session-count-teams]").getAttribute("aria-hidden"), "true");
+    t.equal(count.card.querySelector("[data-session-count-teams]").getAttribute("aria-hidden"), null);
     t.equal([...count.card.querySelectorAll("[data-session-count-team]")].map((team) => team.className).join("|"), "|is-full");
   });
   // After a sign-up the number is the new one.
@@ -524,7 +545,7 @@ testAsync("[session page] a game that has no kit yet says that it is to be confi
   const page = (overrides) => ({ service: sessionTestService({ sessions: [sessionTestSummary(1, { kit_color: null, ...overrides })],
     players: [], signedIn: false }) });
   await withDetail(page({ game_type: "friendly", title: "Invented game" }), async (view) => {
-    t.equal(names(view), "When | Be there | Ends | Where | Address | Kit | Fee");
+    t.equal(names(view), "When | Be there | Kick-off | Ends | Where | Address | Kit | Fee");
     const open = view.main.querySelector("[data-session-kit-open]");
     t.equal(open.textContent, "To be confirmed");
     t.equal(open.getAttribute("translate"), null, "the app's own words are translated, unlike a kit that was typed");
@@ -538,13 +559,13 @@ testAsync("[session page] a game that has no kit yet says that it is to be confi
   // After kick-off nobody waits to hear what to wear, and a cancelled game is not played.
   for (const overrides of [{ started: true, sign_up_open: false }, { status: "cancelled", cancellation_reason: "Field closed", sign_up_open: false }]) {
     await withDetail(page({ game_type: "friendly", title: "Invented game", ...overrides }), async (view) => {
-      t.equal(names(view), "When | Be there | Ends | Where | Address | Fee", JSON.stringify(overrides));
+      t.equal(names(view), "When | Be there | Kick-off | Ends | Where | Address | Fee", JSON.stringify(overrides));
     });
   }
   // A pickup or a training without a kit: no line, as before.
   for (const type of ["pickup", "training"]) {
     await withDetail(page({ game_type: type }), async (view) => {
-      t.equal(names(view), "When | Be there | Ends | Where | Address | Fee", type);
+      t.equal(names(view), "When | Be there | Kick-off | Ends | Where | Address | Fee", type);
     });
   }
 });
@@ -594,7 +615,7 @@ testAsync("[session page] a session with teams offers each team that has room, a
   const service = sessionTestService({ sessions: [withTeams(9, 11)] });
   await withDetail({ service }, async (view) => {
     const offered = [...view.main.querySelectorAll('[data-session-action="join_team"]')].map((button) => button.textContent);
-    t.equal(offered.join("|"), "Join Black", "the full team is not offered");
+    t.equal(offered.join("|"), "Confirm spot: Black", "the full team is not offered");
     t.equal(view.main.querySelector('[data-session-action="sign_up"]'), null);
     await sessionAct(view, `[data-session-action="join_team"][data-team-id="${TEAM_BLACK}"]`);
     t.equal(service.calls.signUp[0][0], sessionTestId(1));
@@ -782,7 +803,7 @@ testAsync("[session page] in a session with teams a name joins the team that was
   const service = sessionTestService({ sessions: [withTeams(9, 11)], players: [], signedIn: false });
   await withDetail({ service }, async (view) => {
     const teams = [...view.main.querySelectorAll("[data-name-team]")].map((button) => button.textContent);
-    t.equal(teams.join("|"), "Join Black");
+    t.equal(teams.join("|"), "Confirm spot: Black");
     view.main.querySelector("#session-name").value = "Guest One";
     await sessionAct(view, `[data-name-team="${TEAM_BLACK}"]`);
     t.equal(service.calls.signUpByName[0][1].team, TEAM_BLACK);
@@ -926,10 +947,12 @@ testAsync("[sessions list] a session with a field but no saved venue shows the f
     sessionTestSummary(2, { venue: null, field_label: "   " }),
     sessionTestSummary(3, { venue: { name: "Invented Park", address: null, map_url: null }, field_label: null })] });
   await withList({ service }, async (view) => {
-    const rows = view.rows().map((row) => row.textContent.replace(/\s+/g, " "));
-    t.assert(rows[0].includes("· Fair Oaks Park Field 2 ") && !rows[0].includes("to be confirmed"), rows[0]);
-    t.assert(rows[1].includes("· Place to be confirmed "), rows[1]);
-    t.assert(rows[2].includes("· Invented Park ") && !rows[2].includes("Invented Park,"), rows[2]);
+    const places = view.rows().map((row) => row.querySelector(".app-sessions-location > span"));
+    t.equal(places[0].textContent, "Fair Oaks Park Field 2");
+    t.equal(places[0].getAttribute("translate"), "no");
+    t.equal(places[1].textContent, "Place to be confirmed");
+    t.equal(places[1].hasAttribute("translate"), false, "the placeholder is translated separately from the fee");
+    t.equal(places[2].textContent, "Invented Park");
   });
   await withDetail({ service }, async (view) => {
     t.assert(view.text().includes("Fair Oaks Park Field 2") && !view.text().includes("to be confirmed"), "the session's page says the same");
@@ -988,7 +1011,7 @@ testAsync("[session page] a first-time member chooses the team in the same form"
   const service = sessionTestService({ sessions: [withTeams(9, 10)], players: [] });
   const createProfile = sessionTestProfiles(service);
   await withDetail({ service, createProfile }, async (view) => {
-    t.equal(nameOffers(view), "Join Black|Join White");
+    t.equal(nameOffers(view), "Confirm spot: Black|Confirm spot: White");
     view.main.querySelector("#session-name").value = "Robin Example";
     sessionChoose(view, TEAM_WHITE, "[data-session-name-form]");
     await sessionAct(view, `[data-name-team="${TEAM_WHITE}"]`);
@@ -1419,7 +1442,7 @@ testAsync("[session page] a list of the club's own is for registered players: a 
   // With the rule off the page is as it was: the form, and the old line about an account.
   await withDetail({ service: training(), signInHref: "#/sign-in?returnTo=here" }, async (view) => {
     t.assert(Boolean(sessionNameForm(view)), "a typed name joins any list");
-    t.equal(words(view.main.querySelector("[data-session-sign-in]")), "Have an account? Sign in to sign up with it.");
+    t.equal(words(view.main.querySelector("[data-session-sign-in]")), "Sign in");
     t.equal(view.main.querySelector("[data-session-account-needed]"), null);
   });
 });
@@ -1428,9 +1451,9 @@ testAsync("[session page] where another club has a team, a name without an accou
   const service = sessionTestService({ sessions: [withVisitors(9, 5)], players: [], signedIn: false });
   await withDetail({ service, ...LISTS }, async (view) => {
     t.equal([...view.main.querySelectorAll("[data-name-team]")].map((button) => `${button.dataset.nameTeam}:${button.textContent}`).join("|"),
-      `${TEAM_VISITORS}:Join Visitors`, "the form offers another club's team only");
+      `${TEAM_VISITORS}:Confirm spot: Visitors`, "the form offers another club's team only");
     t.equal(view.main.querySelector("[data-session-names-note]").textContent,
-      "No account needed for another club's team. This phone remembers the name, so only this phone and the organisers can take it off the list.");
+      "Use this browser on this device to manage the name. Organisers can also remove it.");
     t.equal(words(view.main.querySelector("[data-session-sign-in]")),
       "CalBlue's own teams are for registered players. Sign in or create an account to join one.");
     t.equal([...view.main.querySelectorAll("[data-session-sign-in] a")].map((link) => link.getAttribute("href")).join("|"),
@@ -1451,7 +1474,7 @@ testAsync("[session page] other clubs' teams with no place left: no name form, a
   // Visitors is full; Black, the club's own, has room: nothing to offer a typed name.
   await withDetail({ service: sessionTestService({ sessions: [withVisitors(9, 11)], players: [], signedIn: false }), ...LISTS }, async (view) => {
     t.equal(sessionNameForm(view), null);
-    t.equal(view.main.querySelector("[data-session-names-full]").textContent, "The other clubs' teams are full.");
+    t.equal(view.main.querySelector("[data-session-eligibility] [data-session-outside]").textContent, "Outside teams full");
     t.assert(Boolean(view.main.querySelector("[data-session-sign-in]")), "and the way to the club's own teams");
   });
   // The whole session is full, with a waitlist: a name may wait, for a place in another club's team.
@@ -1477,7 +1500,7 @@ testAsync("[session page] a name this phone remembers: no sign-up on a list of t
     t.equal(view.action("sign_up", GUEST_ONE.id), null);
   });
   await withDetail({ service: remembered(withVisitors(9, 5)), ...LISTS }, async (view) => {
-    t.equal(lineButtons(view, GUEST_ONE.id), "Add Guest One to Visitors");
+    t.equal(lineButtons(view, GUEST_ONE.id), "Confirm spot for Guest One: Visitors");
   });
   // Another club's team is full and the club's own has room: no button for the name.
   await withDetail({ service: remembered(withVisitors(9, 11)), ...LISTS }, async (view) => {
@@ -1500,22 +1523,22 @@ testAsync("[session page] a name this phone remembers: no sign-up on a list of t
   });
   // With the rule off, both teams, as before.
   await withDetail({ service: remembered(withVisitors(9, 5)) }, async (view) => {
-    t.equal(lineButtons(view, GUEST_ONE.id), "Add Guest One to Black|Add Guest One to Visitors");
+    t.equal(lineButtons(view, GUEST_ONE.id), "Confirm spot for Guest One: Black|Confirm spot for Guest One: Visitors");
   });
 });
 
 testAsync("[session page] an account joins any team, and its form for other names offers another club's team only", async (t) => {
   const done = sessionProfile({ id: SESSION_TEST_ME.id, missing: [], leaguePhoto: false, photo: null });
   await withDetail({ service: sessionTestService({ sessions: [withVisitors(9, 5)] }), ...LISTS, profile: done }, async (view) => {
-    t.equal(lineButtons(view, SESSION_TEST_ME.id), "Join Black|Join Visitors", "an account joins the club's own team or another club's");
+    t.equal(lineButtons(view, SESSION_TEST_ME.id), "Confirm spot: Black|Confirm spot: Visitors", "an account joins the club's own team or another club's");
     const fold = view.main.querySelector("details[data-session-another]");
     t.equal(fold.querySelector("summary").textContent, "Add another name");
-    t.equal([...fold.querySelectorAll("[data-name-team]")].map((button) => button.textContent).join("|"), "Join Visitors");
+    t.equal([...fold.querySelectorAll("[data-name-team]")].map((button) => button.textContent).join("|"), "Confirm spot: Visitors");
     t.assert(Boolean(fold.querySelector("[data-session-names-note]")));
   });
   // On a list of the club's own there is nobody to add by name.
   await withDetail({ service: sessionTestService({ sessions: [withTeams(9, 5)] }), ...LISTS, profile: done }, async (view) => {
-    t.equal(lineButtons(view, SESSION_TEST_ME.id), "Join Black|Join White");
+    t.equal(lineButtons(view, SESSION_TEST_ME.id), "Confirm spot: Black|Confirm spot: White");
     t.equal(view.main.querySelector("details[data-session-another]"), null);
     t.equal(sessionNameForm(view), null);
   });
@@ -1531,8 +1554,8 @@ testAsync("[session page] a session that is not open for sign-up keeps its old l
   // A session whose teams are all other clubs' has no list of the club's own to speak of.
   const visiting = sessionTestSummary(1, { capacity: 11, places_taken: 3, teams: [{ id: TEAM_VISITORS, name: "Visitors", capacity: 11, taken: 3, outside: true }] });
   await withDetail({ service: sessionTestService({ sessions: [visiting], players: [], signedIn: false }), ...LISTS }, async (view) => {
-    t.equal([...view.main.querySelectorAll("[data-name-team]")].map((button) => button.textContent).join("|"), "Join Visitors");
-    t.equal(words(view.main.querySelector("[data-session-sign-in]")), "Have an account? Sign in to sign up with it.");
+    t.equal([...view.main.querySelectorAll("[data-name-team]")].map((button) => button.textContent).join("|"), "Confirm spot: Visitors");
+    t.equal(words(view.main.querySelector("[data-session-sign-in]")), "Sign in or create an account");
   });
 });
 
@@ -1572,7 +1595,7 @@ testAsync("[session page] a game's opponent has a line of its own, and an addres
   const names = (view) => [...view.main.querySelectorAll("[data-session-facts] dt")].map((name) => name.textContent).join(" | ");
   const game = sessionTestSummary(1, { game_type: "friendly", title: "Invented game", opponent: "Invented Rovers", address: "12 Invented Road" });
   await withDetail({ service: sessionTestService({ sessions: [game], players: [], signedIn: false }) }, async (view) => {
-    t.equal(names(view), "When | Be there | Ends | Opponent | Where | Address | Kit | Fee");
+    t.equal(names(view), "When | Be there | Kick-off | Ends | Opponent | Where | Address | Kit | Fee");
     const opponent = view.main.querySelector("[data-session-opponent]");
     t.equal(opponent.textContent, "Invented Rovers");
     t.equal(opponent.getAttribute("translate"), "no", "what an organiser typed is never translated");
@@ -1585,10 +1608,13 @@ testAsync("[session page] a game's opponent has a line of its own, and an addres
   const bare = sessionTestSummary(1, { venue: null, address: "7 Invented Road" });
   await withDetail({ service: sessionTestService({ sessions: [bare], players: [], signedIn: false }) }, async (view) => {
     t.equal(view.main.querySelector("[data-session-address]").textContent, "7 Invented Road");
+    const map = view.main.querySelector("[data-session-map]");
+    t.equal(map.getAttribute("href"), "https://www.google.com/maps/search/?api=1&query=7%20Invented%20Road");
+    t.equal(map.getAttribute("rel"), "noopener noreferrer");
     t.equal(view.main.querySelector("[data-session-opponent]"), null, "no opponent, no line");
   });
   await withDetail({ service: sessionTestService({ sessions: [sessionTestSummary(1)], players: [], signedIn: false }) }, async (view) => {
-    t.equal(names(view), "When | Be there | Ends | Where | Address | Kit | Fee");
+    t.equal(names(view), "When | Be there | Kick-off | Ends | Where | Address | Kit | Fee");
     t.equal(view.main.querySelector("[data-session-address]").textContent, "1 Invented Road");
   });
 });
@@ -1650,16 +1676,16 @@ testAsync("[session page] a full team of another club is a line to wait in: a na
   // Visitors is full; Reds has a place, and so have the club's own teams.
   const service = sessionTestService({ sessions: [fourTeams(9, 5, 11, 4)], players: [], signedIn: false }, { signUpByName: waitAnswer(3) });
   await withDetail({ service, ...WAITING }, async (view) => {
-    t.equal(nameOffers(view), "Join Reds|Wait for Visitors (a line)");
+    t.equal(nameOffers(view), "Confirm spot: Reds|Confirm waitlist: Visitors (a line)");
     t.equal([...sessionNameForm(view).querySelectorAll("label.app-sessions-choice")].map(words).join("|"),
-      "Reds 4/11 7 places left|Visitors Full: wait for a place", "a team with a place says how full it is; a full one, that it is a line");
+      "Reds 4/11 7 places left|Visitors 11/11 0 waiting Full: wait for a place", "a team with a place says how full it is; a full one, that it is a line");
     // One button under the rows. It waits for a row to be chosen, and then says what that row is.
     const confirm = sessionNameForm(view).querySelector("[data-session-confirm]");
     t.equal(`${confirm.textContent}|${confirm.disabled}|${confirm.dataset.nameTeam}`, "Choose a team first|true|");
     t.equal(view.main.querySelector("[data-name-wait]"), null);
     sessionChoose(view, TEAM_VISITORS, "[data-session-name-form]");
     t.equal(`${confirm.textContent}|${confirm.disabled}|${confirm.dataset.nameTeam}|${confirm.dataset.nameWait}`,
-      `Wait for Visitors|false|${TEAM_VISITORS}|${TEAM_VISITORS}`);
+      `Confirm waitlist: Visitors|false|${TEAM_VISITORS}|${TEAM_VISITORS}`);
     t.equal(view.main.querySelector("[data-session-wait-note]").textContent, "A team that is full has its own waitlist. CalBlue's own teams share one.");
     sessionNameForm(view).elements.namedItem("name").value = "Guest One";
     await sessionAct(view, "[data-name-wait]");
@@ -1670,7 +1696,7 @@ testAsync("[session page] a full team of another club is a line to wait in: a na
   // Both of the other clubs' teams are full while the club's own have room: the page offers the two lines
   // where it used to say that the teams are full.
   await withDetail({ service: sessionTestService({ sessions: [fourTeams(9, 5, 11, 11)], players: [], signedIn: false }), ...WAITING }, async (view) => {
-    t.equal(nameOffers(view), "Wait for Visitors (a line)|Wait for Reds (a line)");
+    t.equal(nameOffers(view), "Confirm waitlist: Visitors (a line)|Confirm waitlist: Reds (a line)");
     t.equal([...sessionNameForm(view).querySelectorAll("input[data-session-choice]")].map((row) => row.dataset.sessionChoice).join("|"), "wait|wait",
       "with no place for a name anywhere, both rows are lines to wait in");
     t.equal(view.main.querySelector("[data-session-names-full]"), null);
@@ -1678,13 +1704,13 @@ testAsync("[session page] a full team of another club is a line to wait in: a na
   });
   // Every place of the session taken: the same two lines, and no plain "Join the waitlist".
   await withDetail({ service: sessionTestService({ sessions: [fourTeams(11, 11, 11, 11)], players: [], signedIn: false }), ...WAITING }, async (view) => {
-    t.equal(nameOffers(view), "Wait for Visitors (a line)|Wait for Reds (a line)");
+    t.equal(nameOffers(view), "Confirm waitlist: Visitors (a line)|Confirm waitlist: Reds (a line)");
     t.equal(sessionNameForm(view).querySelector('button[type="submit"]'), null);
   });
   // One line on offer: Enter in the field asks for it.
   const single = sessionTestService({ sessions: [withVisitors(9, 11)], players: [], signedIn: false }, { signUpByName: waitAnswer(1) });
   await withDetail({ service: single, ...WAITING }, async (view) => {
-    t.equal(nameOffers(view), "Wait for Visitors (a line)");
+    t.equal(nameOffers(view), "Confirm waitlist: Visitors (a line)");
     t.equal(view.main.querySelector("[data-session-wait-note]").textContent, "A team that is full has its own waitlist.");
     sessionSubmitName(view, "Guest One");
     await sessionTestSettle();
@@ -1694,7 +1720,7 @@ testAsync("[session page] a full team of another club is a line to wait in: a na
   await withDetail({ service: sessionTestService({ sessions: [fourTeams(9, 5, 11, 11, { waitlist_enabled: false })], players: [], signedIn: false }),
     ...WAITING }, async (view) => {
     t.equal(sessionNameForm(view), null);
-    t.equal(view.main.querySelector("[data-session-names-full]").textContent, "The other clubs' teams are full.");
+    t.equal(view.main.querySelector("[data-session-eligibility] [data-session-outside]").textContent, "Outside teams full");
     t.equal(view.main.querySelector("[data-session-wait-note]"), null);
   });
 });
@@ -1702,13 +1728,13 @@ testAsync("[session page] a full team of another club is a line to wait in: a na
 testAsync("[session page] an account waits for the club's own teams as one line, and only when neither has a place", async (t) => {
   // Black is full and White has a place: an account joins White; the full team of another club is a line.
   await withDetail({ service: sessionTestService({ sessions: [fourTeams(11, 5, 11, 4)] }), ...WAITING }, async (view) => {
-    t.equal(lineButtons(view, SESSION_TEST_ME.id), "Join White|Join Reds|Wait for Visitors");
-    t.equal(lineRows(view, SESSION_TEST_ME.id), "White 5/11 6 places left|Reds 4/11 7 places left|Visitors Full: wait for a place");
+    t.equal(lineButtons(view, SESSION_TEST_ME.id), "Confirm spot: White|Confirm spot: Reds|Confirm waitlist: Visitors");
+    t.equal(lineRows(view, SESSION_TEST_ME.id), "White 5/11 6 places left|Reds 4/11 7 places left|Visitors 11/11 0 waiting Full: wait for a place");
   });
   // Both of the club's own are full: one line for the two, named by both, and asked for by the first.
   const service = sessionTestService({ sessions: [fourTeams(11, 11, 11, 4)] }, { signUp: waitAnswer(2) });
   await withDetail({ service, ...WAITING }, async (view) => {
-    t.equal(lineButtons(view, SESSION_TEST_ME.id), "Join Reds|Wait for Black / White|Wait for Visitors");
+    t.equal(lineButtons(view, SESSION_TEST_ME.id), "Confirm spot: Reds|Confirm waitlist: Black / White|Confirm waitlist: Visitors");
     t.equal(view.main.querySelector("[data-session-wait]"), null, "no line is asked for before its row is chosen");
     sessionChoose(view, TEAM_BLACK);
     t.equal(view.main.querySelector(`[data-session-wait="${TEAM_BLACK}"]`).dataset.teamId, TEAM_BLACK);
@@ -1719,14 +1745,14 @@ testAsync("[session page] an account waits for the club's own teams as one line,
   });
   // Every place taken: the three lines, each a filled button, and no plain "Join the waitlist".
   await withDetail({ service: sessionTestService({ sessions: [fourTeams(11, 11, 11, 11)] }), ...WAITING }, async (view) => {
-    t.equal(lineButtons(view, SESSION_TEST_ME.id), "Wait for Black / White|Wait for Visitors|Wait for Reds");
+    t.equal(lineButtons(view, SESSION_TEST_ME.id), "Confirm waitlist: Black / White|Confirm waitlist: Visitors|Confirm waitlist: Reds");
     t.equal(view.action("join_waitlist"), null);
     t.equal([...view.main.querySelectorAll(`[data-player-line="${SESSION_TEST_ME.id}"] input[data-session-choice]`)]
       .map((row) => row.dataset.sessionChoice).join("|"), "wait|wait|wait");
   });
   // A pickup of the club's own teams alone: one line when both are full, and no note about other clubs.
   await withDetail({ service: sessionTestService({ sessions: [withTeams(11, 11)] }), ...WAITING }, async (view) => {
-    t.equal(lineButtons(view, SESSION_TEST_ME.id), "Wait for Black / White");
+    t.equal(lineButtons(view, SESSION_TEST_ME.id), "Confirm waitlist: Black / White");
     t.equal(view.main.querySelector("[data-session-wait-note]"), null);
   });
   // On the list a session with teams sends the player to its page to choose, also when it is full.
@@ -1768,7 +1794,161 @@ testAsync("[session page] a waiter is told which line they stand in, and is offe
   // A name this phone remembers may wait for another club's full team, and for no team of the club's own.
   const named = sessionTestService({ sessions: [fourTeams(11, 11, 11, 4)], players: [GUEST_ONE], signedIn: false });
   await withDetail({ service: named, ...WAITING }, async (view) => {
-    t.equal(lineButtons(view, GUEST_ONE.id), "Add Guest One to Reds|Add Guest One to the waitlist for Visitors");
+    t.equal(lineButtons(view, GUEST_ONE.id), "Confirm spot for Guest One: Reds|Confirm waitlist for Guest One: Visitors");
+  });
+});
+
+testAsync("[sessions list] filtering affects this page only and resets on the next page", async (t) => {
+  const sessions = Array.from({ length: 21 }, (_, i) => sessionTestSummary(i + 1, { game_type: i === 4 ? "training" : "pickup" }));
+  const service = sessionTestService({ sessions });
+  await withList({ service }, async (view) => {
+    const filter = view.main.querySelector("[data-sessions-filter]");
+    const button = (type) => filter.querySelector(`[data-sessions-type="${type}"]`);
+    t.assert(!filter.hidden && filter.textContent.includes("this page only"));
+    t.equal(button("friendly"), null);
+    button("training").click();
+    t.equal(view.rows().length, 1);
+    t.equal(view.rows()[0].dataset.sessionRow, sessions[4].id);
+    t.equal(button("training").getAttribute("aria-pressed"), "true");
+    t.equal(document.activeElement, button("training"));
+    t.equal(service.calls.list.length, 1);
+    view.action("sign_up").click(); await sessionTestSettle();
+    t.equal(service.calls.signUp[0][0], sessions[4].id);
+    t.equal(view.rows().length, 1, "same-page reload retains the filter");
+    button("").click();
+    t.equal(view.rows().length, 20);
+    button("training").click();
+    view.page("next").click(); await sessionTestSettle();
+    t.equal(view.rows()[0].dataset.sessionRow, sessions[20].id);
+    t.assert(filter.hidden && view.page("next").hidden && !view.page("previous").hidden);
+    view.page("previous").click(); await sessionTestSettle();
+    t.equal(button("").getAttribute("aria-pressed"), "true");
+    t.equal(view.rows().length, 20);
+  });
+});
+
+testAsync("[sessions list] the date tile and time cross a year in the venue zone, not UTC", async (t) => {
+  const sessions = [sessionTestSummary(1, { start_time: "2031-01-01T07:30:00Z" }),
+    sessionTestSummary(2, { start_time: "2031-01-01T08:00:00Z" })];
+  await withList({ service: sessionTestService({ sessions }) }, async (view) => {
+    t.equal([...view.main.querySelectorAll(".app-sessions-month")].map(words).join("|"), "Dec 2030|Jan 2031");
+    t.equal(view.rows().map((row) => words(row.querySelector(".app-sessions-tile b"))).join("|"), "31|1");
+    t.equal(view.rows().map((row) => words(row.querySelector(".app-sessions-top time")).slice(0, 5)).join("|"), "23:30|00:00");
+  });
+});
+
+testAsync("[sessions list] visitors see only actionable outside places, independently of total attendance", async (t) => {
+  const sessions = [fourTeams(9, 7, 11, 8), fourTeams(9, 7, 11, 11), fourTeams(9, 7, 11, 11, { waitlist_enabled: false }),
+    sessionTestSummary(4, { game_type: "friendly" }), sessionTestSummary(5, { sign_up_open: false })]
+    .map((session, i) => ({ ...session, id: sessionTestId(i + 1) }));
+  const service = sessionTestService({ sessions, signedIn: false, players: [] });
+  await withList({ service, ...WAITING }, async (view) => {
+    const [mixed, queue, full, club, closed] = view.rows();
+    t.equal(words(mixed.querySelector("[data-session-access]")), "Outside teams: no login needed");
+    t.assert(words(mixed).includes("35 of 44 places taken"));
+    t.equal(words(mixed.querySelector("[data-session-outside]")), "3 outside spots left");
+    t.equal(words(queue.querySelector("[data-session-outside]")), "Outside teams: waitlist only");
+    t.equal(words(full.querySelector("[data-session-outside]")), "Outside teams full");
+    t.equal(words(club.querySelector("[data-session-access]")), "Sign in required");
+    t.equal(club.querySelector("[data-session-outside]"), null);
+    t.equal(closed.querySelector("[data-session-access], [data-session-go]"), null);
+    t.equal([mixed, queue, full, club].map((row) => words(row.querySelector("[data-session-go]"))).join("|"),
+      "Choose a team|Join the waitlist|View details|View details");
+    t.equal(view.main.querySelector("[data-session-action]"), null);
+    view.main.style.width = "320px";
+    t.assert(view.main.scrollWidth <= 320);
+  });
+});
+
+testAsync("[session page] a count moves focus to that team and a tap reveals the full name without a route change", async (t) => {
+  const name = "Invented Player With A Very Long Name";
+  const attendees = [{ display_name: name, chinese_name: "很长很长的名字", team_id: TEAM_WHITE, jersey_number: 12 }];
+  const service = sessionTestService({ sessions: [withTeams(0, 1)], attendees });
+  await withDetail({ service }, async (view) => {
+    view.main.style.width = "320px";
+    const before = location.hash;
+    const jump = view.main.querySelector(`[data-session-jump="${TEAM_WHITE}"]`);
+    t.assert(jump.getBoundingClientRect().height >= 44 && !jump.closest('[aria-hidden="true"]'));
+    jump.click();
+    const heading = view.main.querySelector(`[data-session-team="${TEAM_WHITE}"]`);
+    t.equal(document.activeElement, heading);
+    t.equal(jump.getAttribute("aria-controls"), heading.id);
+    t.equal(location.hash, before);
+    const face = view.main.querySelector("[data-session-face]");
+    const label = face.querySelector(".app-sessions-face-name");
+    const reduced = label.getBoundingClientRect().height;
+    face.click();
+    t.equal(face.getAttribute("aria-expanded"), "true");
+    t.assert(label.textContent.includes(name) && label.getBoundingClientRect().height > reduced);
+    t.assert(label.scrollHeight <= label.clientHeight + 1);
+    t.assert(view.main.scrollWidth <= 320);
+    face.click();
+    t.equal(label.getBoundingClientRect().height, reduced);
+    t.equal(service.calls.signUp.length + service.calls.cancel.length, 0);
+  });
+});
+
+testAsync("[session page] the guest sees both account paths before typing, can change a choice, then explicitly wait", async (t) => {
+  const service = sessionTestService({ sessions: [fourTeams(9, 7, 11, 8, { waiting: 2 })], players: [], signedIn: false,
+    waitlist: [{ display_name: "Guest One", team_id: TEAM_VISITORS }, { display_name: "Guest Two", team_id: TEAM_VISITORS }] },
+    { signUpByName: waitAnswer(3) });
+  await withDetail({ service, ...WAITING }, async (view) => {
+    const { sheet, button } = sessionBar(view);
+    button.click();
+    sheet.style.maxWidth = "320px";
+    sheet.style.maxHeight = "250px";
+    const form = sessionNameForm(view);
+    const input = form.elements.namedItem("name");
+    const info = sheet.querySelector("[data-session-eligibility]");
+    t.assert(words(info).includes("3 outside spots left"));
+    t.assert(info.compareDocumentPosition(input) & Node.DOCUMENT_POSITION_FOLLOWING);
+    t.equal(info.querySelectorAll("a").length, 2);
+    t.equal(info.querySelector("[data-session-register]").getAttribute("href"), LISTS.registerHref);
+    input.focus(); input.value = "Guest Three"; input.dispatchEvent(new Event("input", { bubbles: true }));
+    const pick = (team) => form.querySelector(`input[value="${team}"]`).closest("label").click();
+    const confirm = form.querySelector("[data-session-confirm]");
+    const note = form.querySelector("[data-session-choice-note]");
+    t.equal(words(form.querySelector("[data-session-queue-count]")), "2 waiting");
+    pick(TEAM_VISITORS);
+    t.assert(words(note).includes("do not have a spot"));
+    pick(TEAM_REDS);
+    t.equal(words(confirm), "Confirm spot: Reds");
+    t.assert(!confirm.hasAttribute("data-name-wait") && !words(note).includes("Waitlist"));
+    pick(TEAM_VISITORS);
+    t.equal(words(confirm), "Confirm waitlist: Visitors");
+    t.equal(service.calls.signUpByName.length, 0);
+    t.assert(sheet.scrollHeight > sheet.clientHeight && sheet.scrollWidth <= sheet.clientWidth);
+    confirm.focus();
+    sheet.scrollTop += confirm.getBoundingClientRect().bottom - sheet.getBoundingClientRect().bottom + 8;
+    t.assert(confirm.getBoundingClientRect().bottom <= sheet.getBoundingClientRect().bottom + 1);
+    confirm.click(); await sessionTestSettle();
+    t.equal(service.calls.signUpByName.length, 1);
+    t.equal(service.calls.signUpByName[0][1].team, TEAM_VISITORS);
+    t.assert(view.status().textContent.includes("number 3 on the waitlist"));
+    t.assert(sessionBar(view).sheet.hidden);
+  });
+});
+
+testAsync("[session page] long team names stay inside the sheet and waiting is not a place", async (t) => {
+  const session = fourTeams(9, 7, 11, 11);
+  session.teams[2].name = "Visitors".repeat(7);
+  const service = sessionTestService({ sessions: [session], signedIn: false, players: [] });
+  await withDetail({ service, ...WAITING }, async (view) => {
+    const { button, sheet } = sessionBar(view);
+    t.equal(sessionBar(view).line, "open: Choose a waitlist");
+    t.equal(words(view.main.querySelector("[data-session-count-left]")), "6 spots left in total");
+    t.equal(words(view.main.querySelector("[data-session-count] [data-session-outside]")), "Outside teams: waitlist only");
+    button.click();
+    sheet.style.maxWidth = "320px";
+    const choices = sheet.querySelectorAll("[data-session-choice]");
+    t.equal(choices.length, 2);
+    choices[0].click();
+    const confirm = sheet.querySelector("[data-session-confirm]");
+    t.equal(confirm.textContent, `Confirm waitlist: ${session.teams[2].name}`);
+    t.assert(sheet.scrollWidth <= sheet.clientWidth, "long team and confirmation labels wrap");
+    t.assert(confirm.scrollHeight <= confirm.clientHeight + 1, "no clipping on the button");
+    sheet.querySelector("[data-session-sheet-close]").click();
+    t.equal(service.calls.signUpByName.length + service.calls.cancelByName.length, 0);
   });
 });
 
@@ -1783,6 +1963,22 @@ testAsync("[session page] the waiters are listed by the line they stand in", asy
     t.equal(names(view, "own"), "Kim Example,Pat Example");
     t.equal(names(view, TEAM_VISITORS), "Guest Three,Guest Four");
     t.equal(names(view, ""), "Lee Example");
+    const { button, sheet } = sessionBar(view);
+    button.click();
+    const line = sheet.querySelector(`[data-player-line="${SESSION_TEST_ME.id}"]`);
+    const choices = [...line.querySelectorAll("label.app-sessions-choice")];
+    t.equal(choices.map(words).join("|"), "Black / White 22/22 2 waiting Full: wait for a place|Visitors 11/11 2 waiting Full: wait for a place|Reds 11/11 0 waiting Full: wait for a place");
+    choices[0].click();
+    const confirm = line.querySelector("[data-session-confirm]");
+    t.equal(words(confirm), "Confirm waitlist: Black / White");
+    t.equal(confirm.dataset.teamId, TEAM_BLACK);
+    t.equal(view.service.calls.signUp.length, 0, "even the shared queue requires confirmation");
+    const last = sheet.querySelector("[data-session-another] summary");
+    last.focus();
+    last.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
+    t.equal(document.activeElement, sheet.querySelector("[data-session-sheet-close]"));
+    document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    t.assert(sheet.hidden && document.activeElement === button);
   });
   // Waiters without a team alone: one list under one heading, as before. A session without teams is such a session.
   const plain = [{ display_name: "Kim Example" }, { display_name: "Lee Example" }];
@@ -1797,7 +1993,7 @@ testAsync("[session page] the waiters are listed by the line they stand in", asy
 
 testAsync("[session page] without the switch a full team is no line: the page is as it was", async (t) => {
   await withDetail({ service: sessionTestService({ sessions: [fourTeams(11, 11, 11, 4)] }), ...LISTS }, async (view) => {
-    t.equal(lineButtons(view, SESSION_TEST_ME.id), "Join Reds");
+    t.equal(lineButtons(view, SESSION_TEST_ME.id), "Confirm spot: Reds");
     t.equal(view.main.querySelector("[data-session-wait]"), null);
     t.equal(view.main.querySelector("[data-session-wait-note]"), null);
   });
@@ -1806,7 +2002,7 @@ testAsync("[session page] without the switch a full team is no line: the page is
   });
   await withDetail({ service: sessionTestService({ sessions: [fourTeams(9, 5, 11, 11)], players: [], signedIn: false }), ...LISTS }, async (view) => {
     t.equal(sessionNameForm(view), null);
-    t.equal(view.main.querySelector("[data-session-names-full]").textContent, "The other clubs' teams are full.");
+    t.equal(view.main.querySelector("[data-session-eligibility] [data-session-outside]").textContent, "Outside teams full");
   });
 });
 
@@ -1855,7 +2051,7 @@ testAsync("[session page] one button stands in a bar at the bottom of the screen
     t.equal(parts(), "HEADER:true SECTION:true SECTION:true DIV:true DIV:false SECTION:false");
     // It says first which session this is, then offers what the page used to offer.
     const what = words(sheet.querySelector("[data-session-sheet-what]"));
-    t.assert(/^Invented pickup 1 Sat, Jun 15, 2030 · 7:00 PM (PDT|GMT-7) Invented Park, Field 2$/.test(what), what);
+    t.assert(/^Sign-up Invented pickup 1 Sat, Jun 15, 2030 · 19:00 (PDT|GMT-7) Invented Park, Field 2$/.test(what), what);
     t.equal(sheet.querySelector('[data-session-sheet-where] [translate="no"]').textContent, "Invented Park, Field 2", "the place stays as it was typed");
     t.equal([...sheet.querySelectorAll('[data-session-action="sign_up"]')].map((own) => own.textContent).join("|"), "Sign up|Sign up Lee Example");
     t.equal(bar.querySelector("[data-session-action]"), null, "the bar's button opens, and signs nobody up");
@@ -1907,14 +2103,14 @@ testAsync("[session page] one button stands in a bar at the bottom of the screen
   // a second person to sign up, a form for a typed name, a profile to finish, a sentence about who the list is for.
   const lacking = sessionProfile({ id: SESSION_TEST_ME.id, missing: ["phone"], leaguePhoto: false, photo: null });
   for (const [why, setup, says] of [
-    ["teams", { service: sessionTestService({ sessions: [withTeams(9, 5)] }), ...LISTS }, "Sign up"],
-    ["one team with a place", { service: sessionTestService({ sessions: [withTeams(9, 11)] }), ...LISTS }, "Sign up"],
+    ["teams", { service: sessionTestService({ sessions: [withTeams(9, 5)] }), ...LISTS }, "Choose a team"],
+    ["one team with a place", { service: sessionTestService({ sessions: [withTeams(9, 11)] }), ...LISTS }, "Choose a team"],
     ["two people", { service: sessionTestService({ players: [SESSION_TEST_ME, SESSION_TEST_CHILD] }), ...LISTS }, "Sign up"],
     ["a form for a typed name", { service: sessionTestService() }, "Sign up"],
-    ["a visitor", { service: sessionTestService({ players: [], signedIn: false }), ...LISTS }, "Sign up"],
-    ["a profile to finish", { service: sessionTestService(), ...LISTS, profile: lacking }, "Sign up"],
+    ["a visitor", { service: sessionTestService({ players: [], signedIn: false }), ...LISTS }, "Sign in to join"],
+    ["a profile to finish", { service: sessionTestService(), ...LISTS, profile: lacking }, "Complete my profile"],
     // A name this phone remembers cannot join a list of the club's own: the button does not speak of it.
-    ["a remembered name on the club's own list", { service: sessionTestService({ players: [GUEST_ONE], signedIn: false }), ...LISTS }, "Sign up"]]) {
+    ["a remembered name on the club's own list", { service: sessionTestService({ players: [GUEST_ONE], signedIn: false }), ...LISTS }, "Sign in to join"]]) {
     await withDetail(setup, async (view) => {
       const { button } = sessionBar(view);
       t.equal(`${button.hasAttribute("data-session-sheet-open")}|${button.dataset.sessionAction}|${sessionBar(view).line}`, `true|undefined|open: ${says}`, why);
@@ -1942,7 +2138,7 @@ testAsync("[session page] the bar's button says where the viewer stands, or what
   });
   // In a team: the team is named.
   await withDetail({ service: sessionTestService({ sessions: [withTeams(9, 11)] }) }, async (view) => {
-    t.equal(sessionBar(view).line, "open: Sign up");
+    t.equal(sessionBar(view).line, "open: Choose a team");
     await sessionAct(view, `[data-session-action="join_team"][data-team-id="${TEAM_BLACK}"]`);
     t.equal(sessionBar(view).line, "in: You're in: Black. / Change or cancel");
   });
@@ -2011,14 +2207,14 @@ testAsync("[session page] a team is chosen from rows that say how full each is, 
     t.equal(confirm.classList.contains("app-sessions-primary"), true);
     // A tap on a row signs nobody up; the button then says what the row is.
     sessionChoose(view, TEAM_WHITE);
-    t.equal(`${confirm.textContent}|${confirm.disabled}|${confirm.dataset.teamId}`, `Join White|false|${TEAM_WHITE}`);
+    t.equal(`${confirm.textContent}|${confirm.disabled}|${confirm.dataset.teamId}`, `Confirm spot: White|false|${TEAM_WHITE}`);
     t.equal(service.calls.signUp.length, 0, "choosing is not signing up");
     sessionChoose(view, TEAM_BLACK);
-    t.equal(`${confirm.textContent}|${confirm.dataset.teamId}`, `Join Black|${TEAM_BLACK}`, "the choice can be changed");
+    t.equal(`${confirm.textContent}|${confirm.dataset.teamId}`, `Confirm spot: Black|${TEAM_BLACK}`, "the choice can be changed");
     // Someone else the account signs up has a choice of their own, in their name.
     const other = view.main.querySelector(`[data-player-line="${SESSION_TEST_CHILD.id}"]`);
     t.equal(words(other.querySelector("legend")), "Choose a team for Lee Example");
-    t.equal(lineButtons(view, SESSION_TEST_CHILD.id), "Add Lee Example to Black|Add Lee Example to White");
+    t.equal(lineButtons(view, SESSION_TEST_CHILD.id), "Confirm spot for Lee Example: Black|Confirm spot for Lee Example: White");
     t.equal(other.querySelector("[data-session-confirm]").disabled, true, "each line's button waits for its own rows");
     confirm.click(); await sessionTestSettle();
     t.equal(service.calls.signUp.length, 1);
@@ -2033,7 +2229,7 @@ testAsync("[session page] a team is chosen from rows that say how full each is, 
     t.equal(lineRows(view, SESSION_TEST_ME.id), "Black 9/11 2 places left");
     t.equal(line.querySelector("input[data-session-choice]").checked, true);
     const confirm = line.querySelector("[data-session-confirm]");
-    t.equal(`${confirm.textContent}|${confirm.disabled}|${confirm.dataset.teamId}`, `Join Black|false|${TEAM_BLACK}`);
+    t.equal(`${confirm.textContent}|${confirm.disabled}|${confirm.dataset.teamId}`, `Confirm spot: Black|false|${TEAM_BLACK}`);
   });
   // A session without teams has no rows: one tap in the sheet signs up, as before.
   await withDetail({}, async (view) => {
@@ -2047,7 +2243,7 @@ testAsync("[session page] a typed name chooses its team from the same rows; Ente
   await withDetail({ service }, async (view) => {
     sessionBar(view).button.click();
     const form = sessionNameForm(view);
-    t.equal(nameOffers(view), "Join Black|Join White");
+    t.equal(nameOffers(view), "Confirm spot: Black|Confirm spot: White");
     t.equal([...form.querySelectorAll("label.app-sessions-choice")].map(words).join("|"), "Black 9/11 2 places left|White 5/11 6 places left");
     t.equal(words(form.querySelector("legend")), "Choose a team");
     const confirm = form.querySelector("[data-session-confirm]");
@@ -2060,7 +2256,7 @@ testAsync("[session page] a typed name chooses its team from the same rows; Ente
     t.equal(sessionBar(view).sheet.hidden, false);
     // With a team chosen, Enter adds the name to it, and so does the button.
     sessionChoose(view, TEAM_WHITE, "[data-session-name-form]");
-    t.equal(`${confirm.textContent}|${confirm.disabled}|${confirm.dataset.nameTeam}`, `Join White|false|${TEAM_WHITE}`);
+    t.equal(`${confirm.textContent}|${confirm.disabled}|${confirm.dataset.nameTeam}`, `Confirm spot: White|false|${TEAM_WHITE}`);
     await sessionSubmitName(view, "Guest One");
     t.equal(service.calls.signUpByName.length, 1);
     t.equal(`${service.calls.signUpByName[0][1].name}|${service.calls.signUpByName[0][1].team}`, `Guest One|${TEAM_WHITE}`);

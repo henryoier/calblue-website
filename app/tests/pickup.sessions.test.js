@@ -10,6 +10,7 @@ async function withManage(setup, run) {
   const cleanup = pickupView(main, setup);
   const view = { main, service: setup.service,
     button: (action, id) => main.querySelector(`[data-pickup-action="${action}"]${id ? `[data-pickup-id="${id}"]` : ""}`),
+    group: (key) => main.querySelector(`[data-pickup-group="${key}"]`),
     form: () => main.querySelector("[data-pickup-form]"),
     field: (name) => main.querySelector(`[name="${name}"]`),
     status: () => main.querySelector("[data-pickup-status]") };
@@ -49,7 +50,7 @@ testAsync("[manage sessions] a session members can see links to its own page, wh
   });
 });
 
-testAsync("[manage sessions] the page is its heading, the way to create a session, and the sessions: coming up by date, past ones folded away", async (t) => {
+testAsync("[manage sessions] a card has one primary action by state, with editing and copying under More", async (t) => {
   const later = typed(1, "pickup", { title: "Invented later pickup", start_time: "2030-06-22T20:00:00Z", status: "published" });
   const sooner = typed(2, "training", { title: "Invented sooner training", start_time: "2030-06-15T20:00:00Z" });
   const old = typed(3, "pickup", { title: "Invented old pickup", start_time: "2020-06-15T20:00:00Z", status: "locked" });
@@ -62,39 +63,39 @@ testAsync("[manage sessions] the page is its heading, the way to create a sessio
     t.equal(panel.hidden, true);
     const list = view.main.querySelector("[data-pickup-list]");
     t.assert(Boolean(panel.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING), "the form stands above the list");
-    // What is still to come, the soonest first; then what is past, folded away, the latest first.
-    t.equal(view.main.querySelector("[data-pickup-coming]").textContent, "Coming up");
-    const titles = (root) => [...root.querySelectorAll(".app-pickup-row h3")].map((heading) => heading.textContent).join("|");
-    t.equal(titles(list), "Invented sooner training|Invented later pickup|Invented old pickup|Invented older game");
-    const past = view.main.querySelector("[data-pickup-past]");
-    t.equal(past.open, false);
-    t.equal(past.querySelector("summary").textContent, "Past sessions (2)");
-    t.equal(titles(past), "Invented old pickup|Invented older game");
-    // A row: its type and state, its name, and when and where in words a person reads.
+    // Only the active group has interactive cards. Upcoming sessions open first.
+    const titles = () => [...list.querySelectorAll(".app-pickup-row h3")].map((heading) => heading.textContent).join("|");
     const row = (record) => view.main.querySelector(`[data-pickup-row="${record.id}"]`);
-    t.equal(row(sooner).querySelector("[data-pickup-state]").textContent, "Draft");
-    const when = row(sooner).querySelector("[data-pickup-when]").textContent;
-    t.assert(/^Sat, Jun 15, 2030 · 1:00 PM (PDT|GMT-7) · Practice field$/.test(when), when);
-    t.assert(!row(sooner).textContent.includes("America/Los_Angeles") && !row(sooner).textContent.includes("No saved venue"), row(sooner).textContent);
-    t.assert(row(older).textContent.includes("Cancellation reason: Rain"));
-    // A draft's first button publishes it; a published session's opens its list. The rest is under More.
     const first = (record) => [...row(record).querySelectorAll(":scope > .app-pickup-actions > .app-button")]
       .map((control) => control.textContent.trim()).join("|");
     const more = (record) => [...row(record).querySelectorAll("[data-pickup-more] button")].map((control) => control.textContent.trim()).join("|");
-    t.equal(first(sooner), "Review publication|Edit details");
-    t.assert(view.button("publish", sooner.id).classList.contains("app-pickup-primary"));
-    t.equal(row(sooner).querySelector("[data-pickup-more]").open, false);
-    t.equal(row(sooner).querySelector("[data-pickup-more] summary").textContent, "More");
-    t.equal(more(sooner), "Cancel game|Copy to a new date");
-    t.equal(first(later), "Open the list|Edit details");
+    t.equal(view.group("upcoming").getAttribute("aria-pressed"), "true");
+    t.equal(titles(), "Invented later pickup");
+    t.equal(first(later), "Open the list");
     t.equal(row(later).querySelector("[data-pickup-session-page]").getAttribute("href"), `#/sessions/${later.id}`);
-    t.equal(more(later), "Close registration|Cancel game|Copy to a new date");
+    t.equal(more(later), "Edit details|Close registration|Cancel game|Copy to a new date");
+    view.group("past").click();
+    t.equal(titles(), "Invented old pickup|Invented older game");
+    t.assert(row(older).textContent.includes("Cancellation reason: Rain"));
     t.equal(first(old), "View details");
     t.equal(more(old), "Copy to a new date");
-    // A cancelled session can be deleted; that button is the last one under More, and no other session has it.
     t.equal(first(older), "View details");
     t.equal(more(older), "Copy to a new date|Delete game");
     t.equal(view.main.querySelectorAll('[data-pickup-action="delete"]').length, 1);
+    view.group("drafts").click();
+    t.equal(document.activeElement, view.group("drafts"));
+    t.equal(titles(), "Invented sooner training");
+    t.equal(row(sooner).querySelector("[data-pickup-state]").textContent, "Draft");
+    const when = row(sooner).querySelector("[data-pickup-when]").textContent;
+    t.assert(/^Sat, Jun 15, 2030 · 1:00 PM (PDT|GMT-7)$/.test(when), when);
+    t.assert(row(sooner).textContent.includes("Practice field"));
+    t.assert(!row(sooner).textContent.includes("America/Los_Angeles") && !row(sooner).textContent.includes("No saved venue"));
+    t.equal(first(sooner), "Review publication");
+    t.assert(view.button("publish", sooner.id).classList.contains("app-pickup-primary"));
+    t.equal(row(sooner).querySelector("[data-pickup-more]").open, false);
+    t.equal(more(sooner), "Edit details|Cancel game|Copy to a new date");
+    row(sooner).querySelector("[data-pickup-more] summary").click();
+    t.equal(view.service.calls.list.length, 1, "filtering is local");
     // Reload stands after the list, with the page buttons.
     t.equal([...view.main.querySelectorAll('nav[aria-label="Session pages"] button')].map((control) => control.textContent).join("|"),
       "Previous page|Next page|Reload games");
@@ -109,14 +110,17 @@ testAsync("[manage sessions] the page is its heading, the way to create a sessio
   });
 });
 
-testAsync("[manage sessions] for an admin the page links to Attendance, Fees and Admins, under its heading", async (t) => {
-  await withManage({ service: pickupTestService([typed(1, "pickup")]), sessions: true, admin: true }, async (view) => {
+testAsync("[manage sessions] admin tools follow the cards, and the roster opens directly without losing the share page", async (t) => {
+  const game = typed(1, "pickup", { status: "published" });
+  await withManage({ service: pickupTestService([game]), sessions: true, admin: true }, async (view) => {
     const links = view.main.querySelector("[data-manage-links]");
-    t.equal(links.getAttribute("aria-label"), "More for admins");
+    t.equal(links.querySelector("h2").textContent, "Admin tools");
     t.equal([...links.querySelectorAll("a")].map((link) => `${link.textContent} ${link.getAttribute("href")}`).join("|"),
       "Attendance #/admin/attendance|Fees #/admin/fees|Admins #/admin/admins");
-    t.assert(view.main.querySelector("header").contains(links), "they stand with the heading");
-    t.equal(view.main.querySelector("header").textContent.replace(/\s+/g, " ").trim(), "Manage sessions Attendance Fees Admins");
+    const card = view.main.querySelector("[data-pickup-row]");
+    t.assert(Boolean(card.compareDocumentPosition(links) & Node.DOCUMENT_POSITION_FOLLOWING));
+    t.equal(card.querySelector("[data-pickup-roster]").getAttribute("href"), `#/sessions/${game.id}/check-in`);
+    t.equal(card.querySelector("[data-pickup-more] [data-pickup-session-page]").getAttribute("href"), `#/sessions/${game.id}`);
   });
   // Where the photographers' pages are on, an admin has one more link; nobody else has any.
   await withManage({ service: pickupTestService([typed(1, "pickup")]), sessions: true, admin: true, photographers: true }, async (view) => {
@@ -132,12 +136,30 @@ testAsync("[manage sessions] for an admin the page links to Attendance, Fees and
   });
 });
 
-testAsync("[manage sessions] a page with nothing still to come says so, and an empty page says how to start", async (t) => {
+testAsync("[manage sessions] filters are page-local, and paging never hides all results", async (t) => {
+  const rows = Array.from({ length: 20 }, (_, index) => typed(index + 1, "pickup"));
+  rows.push(typed(21, "training", { status: "published", start_time: "2030-06-25T20:00:00Z" }),
+    typed(22, "training", { status: "reg_closed" }));
+  await withManage({ service: pickupTestService(rows), sessions: true }, async (view) => {
+    t.equal(view.group("drafts").getAttribute("aria-pressed"), "true");
+    t.equal(view.main.querySelectorAll("[data-pickup-row]").length, 20);
+    view.button("next").click(); await pickupTestSettle();
+    t.equal(view.main.querySelector("[data-pickup-page]").textContent, "Page 2 · Filter this page");
+    t.equal(view.group("upcoming").getAttribute("aria-pressed"), "true");
+    t.equal(view.main.querySelector("[data-pickup-row]").dataset.pickupRow, rows[21].id, "soonest first");
+    t.assert(view.button("next").disabled);
+    view.button("previous").click(); await pickupTestSettle();
+    t.equal(view.group("drafts").getAttribute("aria-pressed"), "true");
+    t.equal(view.service.calls.list.map(([request]) => request.offset).join(), "0,20,0");
+  });
+});
+
+testAsync("[manage sessions] a past-only page opens on past sessions; an empty page says how to start", async (t) => {
   const old = typed(3, "pickup", { title: "Invented old pickup", start_time: "2020-06-15T20:00:00Z", status: "locked" });
   await withManage({ service: pickupTestService([old]), sessions: true }, async (view) => {
-    t.equal(view.main.querySelector("[data-pickup-coming]"), null);
-    t.equal(view.main.querySelector("[data-pickup-none-coming]").textContent, "Nothing on this page is still to come.");
-    t.equal(view.main.querySelector("[data-pickup-past] summary").textContent, "Past sessions (1)");
+    t.equal(view.group("upcoming").disabled, true);
+    t.equal(view.group("past").getAttribute("aria-pressed"), "true");
+    t.equal(view.button("open", old.id).textContent, "View details");
   });
   await withManage({ service: pickupTestService([]), sessions: true }, async (view) => {
     t.equal(view.main.querySelector("[data-pickup-list]").textContent.trim(), "No sessions on this page. Create a draft to start.");
@@ -516,8 +538,11 @@ testAsync("[manage sessions] a cancelled session is deleted after a confirmation
   await withManage({ service, sessions: true }, async (view) => {
     const panel = view.main.querySelector("[data-pickup-editor]");
     const titles = () => [...view.main.querySelectorAll(".app-pickup-row h3")].map((heading) => heading.textContent).sort().join("|");
-    t.equal(titles(), "Invented pickup 2|Invented training");
+    t.equal(titles(), "Invented training");
     t.equal(view.button("delete", kept.id), null, "a session that is not cancelled has no Delete button");
+    view.group("past").click();
+    t.equal(titles(), "Invented pickup 2");
+    view.main.querySelector("[data-pickup-more] summary").click();
     const control = view.button("delete", gone.id);
     t.equal(control.textContent, "Delete game");
     t.equal(control.closest("[data-pickup-more]") !== null, true, "under More");

@@ -1,4 +1,5 @@
 import { html, mount } from "../js/dom.js";
+import { sessionId } from "../js/sessions.js";
 
 const REQUEST_FAILED = "We could not request a sign-in link. Check your connection, wait at least one minute, and try again. If it still does not work, contact a CalBlue administrator.";
 const LINK_REQUESTED = "If this email address can receive a sign-in link, it will arrive shortly. Check your inbox and spam folder. Wait at least one minute before requesting another link.";
@@ -253,7 +254,7 @@ export function signInView(mainEl, {
   const canPassword = available === true && typeof signInWithPassword === "function";
   const canCreate = canPassword && typeof createAccount === "function";
   if (!authenticated && twoTabs) {
-    return accountPage(mainEl, { signedOut, callbackError, firstTab, requestLink, verifyCode, signInWithPassword, createAccount,
+    return accountPage(mainEl, { signedOut, callbackError, firstTab, returnTo, requestLink, verifyCode, signInWithPassword, createAccount,
       routeIsCurrent, context, dispose: () => { disposed = true; } });
   }
   // One tab for each way to sign in, so the page shows one form at a time. With the email link
@@ -702,16 +703,23 @@ function accountErrorMessage(error, creating) {
   }
 }
 
-function accountPage(mainEl, { signedOut, callbackError, firstTab, requestLink, verifyCode, signInWithPassword, createAccount,
+function accountPage(mainEl, { signedOut, callbackError, firstTab, returnTo, requestLink, verifyCode, signInWithPassword, createAccount,
   routeIsCurrent, context, dispose }) {
+  // A valid sign-in destination need not be public (e.g. a roster). Only link guests to a session itself.
+  const prefix = "#/sessions/";
+  const session = typeof returnTo === "string" && returnTo.startsWith(prefix) && sessionId(returnTo.slice(prefix.length));
+  const guestHref = session ? `${prefix}${session}` : "#/sessions";
   const emailField = (id, autocomplete) => html`<input id="${id}" name="email" type="email" autocomplete="${autocomplete}"
-    inputmode="email" autocapitalize="none" spellcheck="false" maxlength="254">`;
+    inputmode="email" autocapitalize="none" spellcheck="false" maxlength="254" placeholder="name@example.com">`;
+  const passwordToggle = (id) => html`<button type="button" class="app-sign-in-toggle" aria-controls="${id}"
+    aria-label="Show password">Show</button>`;
   const codeField = (id) => html`<input id="${id}" name="code" type="text" inputmode="numeric" autocomplete="one-time-code"
     maxlength="12" spellcheck="false">`;
   mount(mainEl, html`
-    <section class="app-state app-sign-in app-sign-in-account" aria-labelledby="app-sign-in-title">
-      <p class="app-eyebrow">Account access</p>
-      <h1 id="app-sign-in-title">Sign in</h1>
+    <section class="app-sign-in app-sign-in-account" aria-labelledby="app-sign-in-title">
+      ${session ? html`<a class="app-sign-in-back" data-sign-in-back href="${guestHref}">Back to session</a>` : null}
+      <h1 id="app-sign-in-title"></h1>
+      <p class="app-sign-in-intro">Sign up with your profile so attendance counts under your name.</p>
       ${signedOut ? html`<p class="app-success" role="status">You have been signed out on this device.</p>` : null}
       ${callbackError ? html`<div class="app-error" role="alert"><p>${callbackErrorMessage(callbackError, false)}</p></div>` : null}
       <div class="app-sign-in-tabs" role="tablist" aria-label="Sign in or register">
@@ -719,13 +727,15 @@ function accountPage(mainEl, { signedOut, callbackError, firstTab, requestLink, 
           data-sign-in-tab="${way}" aria-controls="app-sign-in-panel-${way}" aria-selected="false" tabindex="-1">${ACCOUNT_TABS[way]}</button>`)}
       </div>
       <div class="app-sign-in-panel" role="tabpanel" id="app-sign-in-panel-signin" data-sign-in-panel="signin" aria-labelledby="app-sign-in-tab-signin">
-        <form class="app-sign-in-form app-sign-in-password" aria-labelledby="app-sign-in-password-title" aria-busy="false" novalidate>
-          <h2 id="app-sign-in-password-title">Sign in with your password</h2>
+        <form class="app-sign-in-form app-sign-in-password" aria-labelledby="app-sign-in-title" aria-busy="false" novalidate>
           <label for="app-sign-in-password-email">Email address</label>
           ${emailField("app-sign-in-password-email", "username")}
           <label for="app-sign-in-password">Password</label>
-          <input id="app-sign-in-password" name="password" type="password" autocomplete="current-password"
-            autocapitalize="none" spellcheck="false" maxlength="200">
+          <div class="app-sign-in-secret">
+            <input id="app-sign-in-password" name="password" type="password" autocomplete="current-password"
+              autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="200">
+            ${passwordToggle("app-sign-in-password")}
+          </div>
           <div class="app-sign-in-actions">
             <button class="app-button app-sign-in-password-submit" type="submit">Sign in</button>
           </div>
@@ -754,18 +764,22 @@ function accountPage(mainEl, { signedOut, callbackError, firstTab, requestLink, 
         </details>
       </div>
       <div class="app-sign-in-panel" role="tabpanel" id="app-sign-in-panel-register" data-sign-in-panel="register" aria-labelledby="app-sign-in-tab-register">
-        <form class="app-sign-in-form app-sign-in-register" aria-labelledby="app-sign-in-register-title" aria-busy="false" novalidate>
-          <h2 id="app-sign-in-register-title">Create a player account</h2>
-          <p>With an account you sign up with one tap, and your attendance is counted under your name.</p>
+        <form class="app-sign-in-form app-sign-in-register" aria-labelledby="app-sign-in-title" aria-busy="false" novalidate>
           <label for="app-sign-in-register-email">Email address</label>
           ${emailField("app-sign-in-register-email", "username")}
-          <label for="app-sign-in-register-password">Password</label>
-          <input id="app-sign-in-register-password" name="password" type="password" autocomplete="new-password"
-            autocapitalize="none" spellcheck="false" maxlength="200" aria-describedby="app-sign-in-register-help">
-          <p id="app-sign-in-register-help" class="app-muted app-sign-in-help">Use 8 characters or more.</p>
+          <div class="app-sign-in-label">
+            <label for="app-sign-in-register-password">Password</label>
+            <span id="app-sign-in-register-help" class="app-muted app-sign-in-help">At least 8 characters</span>
+          </div>
+          <div class="app-sign-in-secret">
+            <input id="app-sign-in-register-password" name="password" type="password" autocomplete="new-password"
+              autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="200" aria-describedby="app-sign-in-register-help">
+            ${passwordToggle("app-sign-in-register-password")}
+          </div>
           <div class="app-sign-in-actions">
             <button class="app-button app-sign-in-register-submit" type="submit">Create account</button>
           </div>
+          <p class="app-sign-in-next">Next: check your email to confirm your account.</p>
           <p class="app-sign-in-register-status" role="status" aria-live="polite" aria-atomic="true" tabindex="-1"></p>
           <p class="app-error app-sign-in-register-error" role="alert" tabindex="-1" hidden></p>
         </form>
@@ -780,7 +794,13 @@ function accountPage(mainEl, { signedOut, callbackError, firstTab, requestLink, 
           <p class="app-sign-in-register-code-status" role="status" aria-live="polite" aria-atomic="true" tabindex="-1"></p>
           <p class="app-error app-sign-in-register-code-error" role="alert" tabindex="-1" hidden></p>
         </form>
-        <p class="app-muted" data-sign-in-guest>Playing for another team at pickup? You do not need an account: open the session and add your name. <a href="#/sessions">All sessions</a></p>
+      </div>
+      <div class="app-sign-in-guest" data-sign-in-guest>
+        <div>
+          <strong>Playing for an outside team at pickup?</strong>
+          <p>No account needed. Add your name on the session page.</p>
+        </div>
+        <a href="${guestHref}">${session ? "View session" : "All sessions"}</a>
       </div>
     </section>
   `);
@@ -791,8 +811,39 @@ function accountPage(mainEl, { signedOut, callbackError, firstTab, requestLink, 
   const pick = (root, selector) => root.querySelector(selector);
   const tabList = pick(section, ".app-sign-in-tabs");
   const tabs = [...tabList.querySelectorAll('[role="tab"]')];
+  const heading = pick(section, "#app-sign-in-title");
+
+  const passwordForm = pick(section, ".app-sign-in-password");
+  const registerForm = pick(section, ".app-sign-in-register");
+  const passwordFields = (form) => ({
+    email: pick(form, 'input[name="email"]'), password: pick(form, 'input[name="password"]'),
+    toggle: pick(form, ".app-sign-in-toggle"), submit: pick(form, 'button[type="submit"]'),
+    status: pick(form, '[role="status"]'), error: pick(form, '[role="alert"]'),
+  });
+  const sign = passwordFields(passwordForm);
+  const reg = passwordFields(registerForm);
+
+  // Change only the existing field's presentation. Never copy the password into markup or a label.
+  function showPassword(fields, visible) {
+    fields.password.type = visible ? "text" : "password";
+    fields.toggle.textContent = visible ? "Hide" : "Show";
+    fields.toggle.setAttribute("aria-label", visible ? "Hide password" : "Show password");
+  }
+  function togglePassword(event) {
+    if (!isCurrent() || event.currentTarget.disabled) return;
+    const fields = event.currentTarget === sign.toggle ? sign : reg;
+    showPassword(fields, fields.password.type === "password");
+  }
+  function setPasswordBusy(fields, busy) {
+    if (busy) showPassword(fields, false);
+    fields.password.form.setAttribute("aria-busy", String(busy));
+    fields.submit.disabled = busy;
+    fields.toggle.disabled = busy;
+  }
 
   function showWay(way, focus = false) {
+    heading.textContent = way === "register" ? "Create a player account" : "Sign in";
+    showPassword(way === "register" ? sign : reg, false);
     for (const tab of tabs) {
       const chosen = tab.dataset.signInTab === way;
       tab.setAttribute("aria-selected", String(chosen));
@@ -826,10 +877,6 @@ function accountPage(mainEl, { signedOut, callbackError, firstTab, requestLink, 
   };
 
   // ---- Sign in with a password
-  const passwordForm = pick(section, ".app-sign-in-password");
-  const sign = { email: pick(passwordForm, 'input[name="email"]'), password: pick(passwordForm, 'input[name="password"]'),
-    submit: pick(passwordForm, ".app-sign-in-password-submit"), status: pick(passwordForm, ".app-sign-in-password-status"),
-    error: pick(passwordForm, ".app-sign-in-password-error") };
   let signing = false;
 
   async function submitPassword(event) {
@@ -838,8 +885,7 @@ function accountPage(mainEl, { signedOut, callbackError, firstTab, requestLink, 
     sign.email.value = sign.email.value.trim();
     say(sign.status, sign.error, "Signing in...");
     signing = true;
-    passwordForm.setAttribute("aria-busy", "true");
-    sign.submit.disabled = true;
+    setPasswordBusy(sign, true);
     // The password is read once and handed on. It is cleared from the page whatever the answer.
     const typed = sign.password.value;
     try {
@@ -857,7 +903,7 @@ function accountPage(mainEl, { signedOut, callbackError, firstTab, requestLink, 
       say(sign.status, sign.error, accountErrorMessage(error, false), { failed: true, focus: true });
     } finally {
       signing = false;
-      if (isCurrent()) { passwordForm.setAttribute("aria-busy", "false"); sign.submit.disabled = false; }
+      if (isCurrent()) setPasswordBusy(sign, false);
     }
   }
 
@@ -937,10 +983,6 @@ function accountPage(mainEl, { signedOut, callbackError, firstTab, requestLink, 
   }
 
   // ---- Register: a new account, then the code that confirms its address
-  const registerForm = pick(section, ".app-sign-in-register");
-  const reg = { email: pick(registerForm, 'input[name="email"]'), password: pick(registerForm, 'input[name="password"]'),
-    submit: pick(registerForm, ".app-sign-in-register-submit"), status: pick(registerForm, ".app-sign-in-register-status"),
-    error: pick(registerForm, ".app-sign-in-register-error") };
   const confirmForm = pick(section, "[data-sign-in-register-code]");
   const conf = { input: pick(confirmForm, 'input[name="code"]'), submit: pick(confirmForm, ".app-sign-in-register-code-submit"),
     resend: pick(confirmForm, ".app-sign-in-register-resend"), status: pick(confirmForm, ".app-sign-in-register-code-status"),
@@ -958,8 +1000,7 @@ function accountPage(mainEl, { signedOut, callbackError, firstTab, requestLink, 
     reg.email.value = reg.email.value.trim();
     say(reg.status, reg.error, "Creating your account...");
     registering = true;
-    registerForm.setAttribute("aria-busy", "true");
-    reg.submit.disabled = true;
+    setPasswordBusy(reg, true);
     const typed = reg.password.value;
     try {
       const result = await createAccount(reg.email.value, typed);
@@ -983,7 +1024,7 @@ function accountPage(mainEl, { signedOut, callbackError, firstTab, requestLink, 
       say(reg.status, reg.error, accountErrorMessage(error, true), { failed: true, focus: true });
     } finally {
       registering = false;
-      if (isCurrent()) { registerForm.setAttribute("aria-busy", "false"); reg.submit.disabled = false; }
+      if (isCurrent()) setPasswordBusy(reg, false);
     }
   }
 
@@ -1048,11 +1089,15 @@ function accountPage(mainEl, { signedOut, callbackError, firstTab, requestLink, 
     context?.signal?.removeEventListener("abort", cleanup);
     // No password stays on a page that was left, and with their listeners gone the forms must not
     // fall back to a native submit that would carry an address.
-    sign.password.value = "";
-    reg.password.value = "";
+    for (const fields of [sign, reg]) {
+      fields.toggle.removeEventListener("click", togglePassword);
+      fields.password.value = "";
+      showPassword(fields, false);
+    }
     for (const control of controls) control.disabled = true;
   }
 
+  for (const fields of [sign, reg]) fields.toggle.addEventListener("click", togglePassword);
   tabList.addEventListener("click", chooseTab);
   tabList.addEventListener("keydown", moveTab);
   passwordForm.addEventListener("submit", submitPassword);
