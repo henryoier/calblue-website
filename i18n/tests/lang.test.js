@@ -425,3 +425,22 @@ testAsync("[language] the home page in Chinese: menu, sentences with links and h
     squash(doc.querySelector(".schedule-source").textContent));
   t.equal(doc.querySelector(".brand span").textContent, "CALBLUE", "the wordmark stays");
 }));
+
+testAsync("[language] Join and Contact share one captain card and still offer email", (t) => withPages(async () => {
+  const { doc } = await realPage("index.html");
+  const card = doc.querySelector("#join .captain-card");
+  t.equal(doc.querySelectorAll(".captain-card").length, 1);
+  t.equal(card.open, false);
+  t.equal(squash(card.querySelector("summary").textContent), "现任队长的微信");
+  const shortcut = doc.querySelector('#contact a[href="#captain-wechat"]');
+  t.equal(shortcut.textContent, "现任队长的微信");
+  t.equal(doc.querySelector(shortcut.hash), card.querySelector("#captain-wechat"));
+  card.querySelector("summary").click();
+  t.equal(card.open, true);
+  t.equal(card.querySelector("img").alt, "CalBlue 现任队长的微信二维码");
+  t.equal(card.querySelector("a").getAttribute("href"), "assets/captain-contact.png");
+  t.equal(squash(card.querySelector("a").textContent), "打开原图");
+  t.assert(card.querySelector("p").textContent.includes("长按图片"));
+  t.assert(doc.querySelector('#join a[href^="mailto:"]').textContent.includes("给球队发邮件"));
+  t.assert(doc.querySelector('#contact a[href^="mailto:"]'));
+}));

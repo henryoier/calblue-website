@@ -167,6 +167,11 @@ window.CALBLUE_ZH = {
 
     "Join the club": "加入我们",
     "Interested in playing, arranging a friendly, or supporting the club? Send us a note and tell us how you’d like to get involved.": "想来踢球、约一场友谊赛，或者支持球队？给我们留言，说说你想怎样参与。",
+    "Current captain’s WeChat": "现任队长的微信",
+    "WeChat QR code for the current CalBlue captain": "CalBlue 现任队长的微信二维码",
+    "Open full-size QR code": "打开原图",
+    "Scan with WeChat. On your phone, press and hold the image to save it or recognize the code.": "用微信扫一扫。手机上可长按图片保存或识别二维码。",
+    "Email CalBlue": "给球队发邮件",
     "Contact CalBlue": "联系 CalBlue",
     "We’ll get back to you through the official CalBlue mailbox.": "我们会用 CalBlue 官方邮箱回复你。",
 
