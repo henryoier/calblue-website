@@ -281,7 +281,10 @@
     }
     sections.forEach((section) => placeIn(documentRef, section, held.get(section), days, base, pages));
     const made = showFresh(documentRef, sections[0], [...fresh.values()], days, base, pages);
-    return { latest: showLatest(documentRef, made[0] || sections[0], loose, base, pages), placed: added.length - loose.length, added: made.length };
+    const result = { latest: showLatest(documentRef, made[0] || sections[0], loose, base, pages), placed: added.length - loose.length, added: made.length };
+    // Re-index only after the complete set has been reconciled, including removals.
+    documentRef.dispatchEvent(new CustomEvent('calblue:albums', { detail: days }));
+    return result;
   }
 
   /**

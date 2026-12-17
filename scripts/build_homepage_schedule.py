@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render the homepage's initial match center and poster from the schedule snapshots.
+"""Render the homepage's match strip, match center and poster from the schedule snapshots.
 
 Run after schedule syncs: python3 scripts/build_homepage_schedule.py
 The browser can still refresh/expand these sections. HTML-only readers also see
@@ -50,20 +50,29 @@ def load_json(path: Path) -> dict:
     return value
 
 
-def upcoming_fixtures(feeds: dict[str, dict], today: date) -> list[dict]:
+def matches(feeds: dict[str, dict], today: date, *, results: bool) -> list[dict]:
+    """Pacific calendar dates; never infer a result just because a date passed."""
     fixtures = []
     for feed in feeds.values():
-        entries = feed.get("fixtures")
+        entries = feed.get("results", []) if results else feed.get("fixtures")
         if not isinstance(entries, list):
+            if results:
+                continue
             raise ValueError("Schedule snapshot must contain a fixtures list")
         for fixture in entries:
-            if not isinstance(fixture, dict):
+            if (not isinstance(fixture, dict) or not isinstance(fixture.get("date"), str)
+                    or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", fixture["date"])):
                 continue
             try:
-                fixture_date = date.fromisoformat(fixture.get("date", ""))
+                day = date.fromisoformat(fixture["date"])
             except (TypeError, ValueError):
                 continue
-            if fixture_date < today or fixture.get("status") in {"completed", "cancelled"}:
+            if results:
+                score = fixture.get("score")
+                if (day > today or fixture.get("status") != "completed" or not isinstance(score, dict)
+                        or not all(type(score.get(side)) is int and score[side] >= 0 for side in ("home", "away"))):
+                    continue
+            elif day < today or fixture.get("status") in {"completed", "cancelled", "played"}:
                 continue
             if not all(isinstance(fixture.get(side), dict)
                        and isinstance(fixture[side].get("name"), str)
@@ -73,7 +82,7 @@ def upcoming_fixtures(feeds: dict[str, dict], today: date) -> list[dict]:
                 continue
             fixtures.append(fixture)
     # Keep the same ordering as the browser, including end-of-day placement for TBA.
-    fixtures.sort(key=lambda fixture: fixture.get("startsAt") or fixture["date"] + "T23:59:59")
+    fixtures.sort(key=lambda fixture: fixture.get("startsAt") or fixture["date"] + "T23:59:59", reverse=results)
     return fixtures
 
 
@@ -135,20 +144,59 @@ def fixture_row(fixture: dict) -> str:
     return f'''              <li class="is-{kind(fixture)}"><time datetime="{text(fixture.get("startsAt") or fixture["date"])}">{text(format_date(fixture, "%b %-d"))}</time><a class="fixture-row-link" href="{href}" aria-label="{text(summary)} — view {label} schedule">{crest(opponent(fixture))}<div><strong>{text(summary)}</strong><span>{text(metadata)}</span></div></a></li>'''
 
 
-def render_schedule(fixtures: list[dict], today: date) -> str:
-    if fixtures:
-        fixture = fixtures[0]
+def scoreline(fixture: dict) -> str:
+    score = fixture["score"]
+    return f'{score["home"]} – {score["away"]}'
+
+
+def render_strip(fixture: dict | None) -> str:
+    """Keep the hooks in the pending state too: the browser can refresh in either direction."""
+    result = fixture and fixture.get("status") == "completed"
+    state = "result" if result else "next" if fixture else "pending"
+    label = "Latest result" if result else "Next match" if fixture else "Schedule pending"
+    hidden = "" if fixture else " hidden"
+    href, league = destination(fixture) if fixture else ("competitions.html", "")
+    instant = text(fixture.get("startsAt") or fixture["date"]) if fixture else ""
+    when = f' datetime="{instant}"' if instant else ""
+    time = kickoff(fixture) if fixture else ""
+    if result:
+        time = "Full time"
+    elif "tba" in time.lower():
+        time = "Time TBA"
+    return f'''      <a class="match-strip" data-match-strip="{state}" href="{href}">
+        <span class="shell strip-grid">
+          <span class="strip-heading"><strong data-strip-label>{label}</strong><b data-strip-league{hidden}>{league}</b></span>
+          <span class="strip-teams"{hidden}>
+            <img src="{CLUB_CREST}" alt="" width="60" height="60" />
+            <span data-strip-home>{text(fixture["home"]["name"]) if fixture else ""}</span>
+            <b data-strip-score>{scoreline(fixture) if result else "vs" if fixture else ""}</b>
+            <span data-strip-away>{text(fixture["away"]["name"]) if fixture else ""}</span>
+          </span>
+          <span class="strip-meta"{hidden}>
+            <time data-strip-date{when}><b data-strip-digits>{format_date(fixture, "%m.%d") if fixture else ""}</b><span data-strip-month>{format_date(fixture, "%b %-d") if fixture else ""}</span> <span data-strip-day>{format_date(fixture, "%A") if fixture else ""}</span></time>
+            <span data-strip-time>{text(time)}</span>
+            <span data-strip-venue>{text(fixture["venue"]["name"]) if fixture else ""}</span>
+          </span>
+          <span class="match-strip-action">{"View results" if result else "View schedule"}</span>
+        </span>
+      </a>'''
+
+
+def render_schedule(fixtures: list[dict], today: date, featured: dict | None) -> str:
+    if featured:
+        fixture = featured
+        result = fixture.get("status") == "completed"
         href, label = destination(fixture)
         card = f'''          <div class="match-card is-{kind(fixture)}" data-next-match data-schedule-as-of="{today.isoformat()}" aria-live="polite">
             <div class="match-meta">
-              <em class="next-match-countdown" data-match-countdown>{countdown(fixture, today)}</em>
+              <em class="next-match-countdown" data-match-countdown>{"Full time" if result else countdown(fixture, today)}</em>
               <span data-match-competition>{text(fixture.get("competition") or "CalBlue fixture")}</span>
               <strong><time data-match-date datetime="{text(fixture.get("startsAt") or fixture["date"])}">{text(format_date(fixture, "%A, %B %-d"))}</time></strong>
               <small data-match-venue>{text(fixture["venue"]["name"])}</small>
             </div>
             <div class="matchup">
 {team_side(fixture["home"], "home")}
-              <div class="versus"><span>VS</span><small data-match-time>{text(kickoff(fixture))}</small></div>
+              <div class="versus"><span data-match-divider>{scoreline(fixture) if result else "VS"}</span><small data-match-time>{text(kickoff(fixture))}</small></div>
 {team_side(fixture["away"], "away")}
             </div>
             <a class="button button-dark" data-match-link href="{href}">View {label} schedule →</a>
@@ -158,10 +206,10 @@ def render_schedule(fixtures: list[dict], today: date) -> str:
             <div class="match-meta"><em class="next-match-countdown" data-match-countdown>Awaiting fixtures</em><span data-match-competition>CalBlue fixtures</span><strong><time data-match-date>Schedule pending</time></strong><small data-match-venue>No upcoming CalBlue fixture is published yet</small></div>
             <div class="matchup">
 {team_side({"name": "CalBlue FC"}, "home")}
-              <div class="versus"><span>VS</span><small data-match-time>TBA</small></div>
+              <div class="versus"><span data-match-divider>VS</span><small data-match-time>TBA</small></div>
 {team_side({"name": "Opponent TBA"}, "away")}
             </div>
-            <a class="button button-dark" data-match-link href="competition-swpl.html">Check official schedule →</a>
+            <a class="button button-dark" data-match-link href="competitions.html">View schedule →</a>
           </div>'''
     rows = "\n".join(fixture_row(fixture) for fixture in fixtures[1:5])
     return card + f'''
@@ -247,11 +295,17 @@ def replace_region(source: str, name: str, content: str) -> str:
 
 def build(root: Path, today: date) -> str:
     feeds = {name: load_json(root / "data" / f"{name}.json") for name in ("swpl", "nccsf")}
-    fixtures = upcoming_fixtures(feeds, today)
+    fixtures = matches(feeds, today, results=False)
+    candidates = fixtures or matches(feeds, today, results=True)
+    featured = candidates[0] if candidates else None
     source = (root / "index.html").read_text(encoding="utf-8")
+    source = replace_region(source, "homepage-strip", render_strip(featured))
     source = replace_region(source, "homepage-poster", render_poster(
         root, fixtures, load_json(root / "data" / "matchday-posters.json"), today))
-    source = replace_region(source, "homepage-schedule", render_schedule(fixtures, today))
+    source = replace_region(source, "homepage-schedule", render_schedule(fixtures, today, featured))
+    heading = "Next up." if fixtures else "Latest result" if featured else "Schedule pending"
+    source = re.sub(r'(<h2 data-match-heading>)[^<]*(</h2>)',
+                    lambda match: match[1] + heading + match[2], source)
     source = re.sub(r'(<b data-swpl-status-text>)[^<]*(</b>)',
                     lambda match: match[1] + "Official SWPL + NCCSF schedules" + match[2], source)
     checked = []
