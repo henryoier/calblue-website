@@ -650,6 +650,18 @@ def build_site(target, key, sessions_on, passwords_on=False):
                     path.write_text(text.replace(real[1], media_base()), encoding="utf-8", errors="surrogateescape")
                     changed += 1
         print(f"site: {target.name}: the club's bucket is named in {changed} files; each now names this run's own store")
+    if _has('index.html', 'data-hero-photos'):
+        # Use the club's bundled match scenes for real decode and failure recovery;
+        # the proof masks whole images. Only the served test copy changes.
+        home = target / 'index.html'
+        page = home.read_text()
+        hero = re.search(r'<div class="hero-photo"[\s\S]+?</section>', page)[0]
+        scenes = iter(('match-ballwork', 'match-huddle', 'match-penalty', 'match-ballwork', 'match-huddle', 'champions'))
+        def local_scene(match):
+            return 'assets/hero/' + next(scenes) + '.jpg?test=' + match[0].split('/')[-1]
+        local = re.sub(r'[^"\s]+/gallery/[^"\s]+/thumb/\d+.jpg', local_scene, hero)
+        assert local.count('jpg?test=') == 6
+        home.write_text(page.replace(hero, local))
     if FEATURES["album_games"]:
         # A game of the club that the form of a new album offers, a picture can show and the news can link: invented, five days ago.
         # It is written as the schedule's own results are; the two crests are the site's own.
@@ -6756,7 +6768,7 @@ def site(c):
                 r.check(facts['mode'] in ['next','result','pending'] and facts['overflow'] <= 0 and facts['y'] < screen.js('return innerHeight'), 'match strip must be in view')
                 screen.wait("return document.querySelector('.hero-photo img').naturalWidth > 0", 20, 'a loaded photo or its local fallback')
                 # Preserve the real page and measured geometry. Blur the photo only in review images.
-                screen.js("const img=document.querySelector('.hero-photo img');img.parentElement.style.overflow='hidden';img.style.filter='blur(14px)';img.style.transform='scale(1.055)'")
+                screen.js("document.querySelector('.hero-photo').style.overflow='hidden';for(const img of document.querySelectorAll('.hero-photo img')){img.style.filter='blur(18px)';img.style.transform='scale(1.09)'}")
                 screen.shot(r.out / f"front-{facts['width']}-zh.png")
                 if FEATURES["site_menu"] and facts['width'] > 1000:
                     screen.click('.nav-gallery > button')
@@ -6780,6 +6792,52 @@ def site(c):
             z.wait("return Boolean(document.querySelector('#sessions-title'))",25,'guest sessions')
             r.check(z.url().endswith('#/sessions'), 'visitor should land in sessions')
         r.step('Home: find a session without an account, contact the club separately', z, doors)
+    if _has('index.html', 'data-hero-photos'):
+        def slideshow():
+            for screen, lang in ((wide,'en'), (tiny,'zh'), (small,'en'), (z,'zh')):
+                screen.get(SITE + 'index.html?lang=' + lang)
+                screen.wait("return !document.querySelector('.hero-controls').hidden && document.querySelector('.hero-photo img').naturalWidth && document.fonts.status==='loaded'", 18, 'opening photo and controls')
+                screen.js("document.documentElement.style.scrollBehavior='auto';window.scrollTo(0,0);const style=document.createElement('style');style.textContent='.hero-photo{overflow:hidden}.hero-photo img{filter:blur(20px);transform:scale(1.10)}';document.head.append(style)")
+                size = screen.js('return innerWidth')
+                def wait_for(n):
+                    screen.wait("return document.querySelector('.hero-position').textContent.startsWith('0'+arguments[0]) && document.querySelectorAll('.hero-photo img:not([hidden])').length===1 && document.querySelector('.hero-photo img:not([hidden])').naturalWidth>0", 17, f'photo {n}', args=(n,))
+                def layout():
+                    return screen.js("""const rect=s=>document.querySelector(s).getBoundingClientRect();
+                    const buttons=[...document.querySelectorAll('.hero-controls button,.hero-actions a')];
+                    return {targets:buttons.every(el=>{const b=el.getBoundingClientRect();return b.width>=44 && b.height>=44 && el.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2))}),
+                    overflow:document.documentElement.scrollWidth-innerWidth,wordmark:rect('.hero h1').y,signup:rect('.hero-register').y,strip:rect('[data-match-strip]').y};""")
+                first = layout()
+                r.note(f'hero {size} actual controls and geometry: ' + str(first))
+                r.check(first['targets'] and first['overflow']<=0, 'usable buttons on photo and two live calls to action')
+                wait_for(1)
+                screen.shot(r.out / f'hero-{size}-start.png')
+                if screen is wide:
+                    wait_for(2)
+                    r.check(screen.js("return !document.querySelector('[data-rotate]').classList.contains('paused')"), 'automatic transition')
+                    screen.click('[data-rotate]')
+                    screen.wait("return document.querySelector('[data-rotate]').classList.contains('paused')", 5, 'pause')
+                    screen.click('[data-next]')
+                elif screen is z:
+                    def point(kind, x):
+                        screen._call('POST','/goog/cdp/execute',{'cmd':'Input.dispatchTouchEvent','params':{'type':kind,'touchPoints':[] if kind=='touchEnd' else [{'x':x,'y':150}]}})
+                    point('touchStart',280);point('touchMove',210);point('touchMove',75);point('touchEnd',0)
+                    wait_for(2)
+                    screen.click('[data-next]')
+                else:
+                    screen.click('[data-previous]');wait_for(6)
+                    screen.click('[data-next]');wait_for(1)
+                    screen.click('[data-next]');wait_for(2)
+                    screen.click('[data-next]')
+                wait_for(3)
+                screen.js("window.scrollTo({top:0,behavior:'instant'})")
+                r.check(layout()==first and screen.js("return document.querySelector('[data-rotate]').classList.contains('paused') && document.querySelector('.hero-credit').textContent.includes('13 SEP')"), 'fixed links and heading, manual control pauses and changes the caption')
+                screen.shot(r.out / f'hero-{size}-manual.png')
+                screen.click('[data-rotate]')
+                screen.wait("return !document.querySelector('[data-rotate]').classList.contains('paused')", 5, 'resume')
+                screen.click('[data-rotate]')
+                screen.wait("return document.querySelector('[data-rotate]').classList.contains('paused')", 5, 'pause again')
+                screen.get(SITE + 'index.html?lang=en')
+        r.step('Homepage photos: automatic change, phone swipe, wrap, pause, resume and fixed signup', z, slideshow)
     if _has('index.html', 'data-strip-crest'):
         def badges():
             for screen, lang in ((tiny,'en'), (small,'zh'), (z,'zh'), (narrow,'en'), (tablet,'zh'), (wide,'en')):
