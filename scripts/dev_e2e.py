@@ -130,6 +130,9 @@ FEATURES = {
     "due_off": _has("app/views/sessions.js", "finishing !== true"),              # then the list does not say how many sessions wait to be finished
     "share_gap": _has("app/js/share.js", '.join("\\n\\n")'),                     # the text for a chat has an empty line before its "Sign up:" line
     "share_marks": _has("app/js/share.js", "SHARE_TYPE_MARKS"),                  # each line of the text for a chat begins with a mark (an emoji)
+    "player_list": _has("app/views/sessions.js", "data-sessions-filter"),        # 04: calendar and list actions
+    "player_layout": _has("app/views/sessions.js", "data-session-jump"),        # 05: facts, bar, team jumps and faces
+    "player_choices": _has("app/views/sessions.js", "data-session-queue-count"), # 06: sheet eligibility and confirmation
     "compact_page": _has("app/views/sessions.js", "data-session-count"),         # a session's page: a few rows, the count under them, six faces to a row
     "session_bar": _has("app/views/sessions.js", "data-session-sheet-open"),     # a session's page has one button, in a bar at the bottom; the sign-up is a sheet
     "info_list": _has("app/views/sessions.js", "data-session-facts"),            # a session's page lists what there is to know, one thing on a line
@@ -171,7 +174,7 @@ FEATURES = {
                     and _has("supabase/migrations/0024_team_waiting.sql"),              # a full team has its own waitlist (0024), and the pages offer it
 }
 # The words of the list's link for someone with no name yet, in Chinese.
-GO_ZH = "报名" if FEATURES["sessions_first"] else "填上你的名字"
+GO_ZH = "选择队伍" if FEATURES["player_list"] else "报名" if FEATURES["sessions_first"] else "填上你的名字"
 if FEATURES["link_button"]:
     # The two templates as the club's project has them from December 2026 (app/sign-in.md, "The email's link"):
     # the code first, then a link that comes straight to the app with the hash of the email's key, once for each language.
@@ -1781,6 +1784,163 @@ def offers_js(scope):
             "((text) => (window.CalBlueLang && typeof window.CalBlueLang.t === 'function' ? window.CalBlueLang.t(text) : text))")
 
 
+def spot_label(team, zh=False):
+    if FEATURES["player_choices"]:
+        return ("确认报名 · " if zh else "Confirm spot: ") + team
+    return ("加入 " if zh else "Join ") + team
+
+
+def queue_label(team, zh=False):
+    if FEATURES["player_choices"]:
+        return ("确认候补 · " if zh else "Confirm waitlist: ") + team
+    return f"加入 {team} 的候补" if zh else f"Wait for {team}"
+
+
+def player_list(r, phone, *, filter_pickup=False):
+    """Observe real calendar cards. Only exercise filters/paging when those controls apply."""
+    if not FEATURES["player_list"]:
+        return
+    phone.js("window.__e2eStable = null")
+    phone.wait(LIST_SETTLED_JS, 25, "the calendar to settle")
+    read = r"""
+const q = s => document.querySelector(s), visible = e => !!e?.getClientRects().length;
+const rows = [...document.querySelectorAll('[data-session-row]')];
+const pager = (way) => visible(q(`[data-sessions-action="${way}"]`));
+return { ids: rows.map(row => row.dataset.sessionRow),
+  types: rows.map(row => row.querySelector('.app-sessions-type').textContent.trim()),
+  days: rows.every(row => {
+    const day = row.querySelector('.app-sessions-tile'), time = row.querySelector('.app-sessions-top time');
+    return visible(day) && day.dateTime === time.dateTime && !!day.querySelector('.app-sessions-day')?.textContent.trim()
+      && /^\d{1,2}$/.test(day.querySelector('b').textContent) && /^\d{2}:\d{2} \S+/.test(time.textContent.trim());
+  }), reload: visible(q('.app-sessions-heading [data-sessions-action="reload"]')),
+  filters: [...document.querySelectorAll('[data-sessions-type]')].filter(visible).map(e => e.dataset.sessionsType),
+  scope: q('[data-sessions-filter] p')?.textContent.trim(),
+  earlier: pager('previous'), later: pager('next'), nav: visible(q('.app-sessions-index nav')) };
+"""
+    first = phone.js(read)
+    r.check(first["days"] and first["reload"], "each card needs a date, 24-hour time with zone, and Refresh above the list")
+    r.check(not first["earlier"] and first["nav"] == first["later"], "dead pagination on the first page")
+    r.check(bool(first["filters"]) == (len(set(first["types"])) > 1), "a type filter is useful only on a mixed page")
+    if first["later"]:
+        if first["filters"]:
+            r.check(first.get("scope") in ("Filters apply to this page only.", "仅筛选本页活动。"), "a paginated filter does not state its scope")
+        phone.js("window.__e2eStable = null")
+        phone.click('[data-sessions-action="next"]')
+        phone.wait(LIST_SETTLED_JS, 25, "later sessions")
+        later = phone.js(read)
+        r.check(later["earlier"] and later["days"] and not set(first["ids"]).intersection(later["ids"]), "Later did not advance a page")
+        phone.js("window.__e2eStable = null")
+        phone.click('[data-sessions-action="previous"]')
+        phone.wait(LIST_SETTLED_JS, 25, "the earlier page again")
+        r.check(phone.js(read)["ids"] == first["ids"], "Earlier did not restore the same sessions in order")
+    if filter_pickup:
+        r.check(first["filters"] == ["", "pickup", "training", "friendly"], "All/Pickup/Training/Game are missing from the three-session list")
+        phone.click('[data-sessions-type="pickup"]')
+        selected = phone.js(read)
+        r.check(selected["types"] == ["Pickup"] and phone.exists('[data-sessions-type="pickup"][aria-pressed="true"]'),
+                "the pickup filter must leave just Thursday pickup, and stay selected")
+        phone.shot(r.out / "player-04-pickup-filter.png")
+        phone.click('[data-sessions-type=""]')
+        r.check(phone.js(read)["ids"] == first["ids"], "All did not restore the original list")
+        phone.js("window.__e2eStable = null")
+        phone.click('[data-sessions-action="reload"]')
+        phone.wait(LIST_SETTLED_JS, 25, "Refresh to finish")
+        r.check(phone.js(read)["ids"] == first["ids"], "Refresh changes the invented calendar")
+
+
+def player_facts(r, phone, zh=False):
+    """Only the member page changes to a 24-hour clock. The shared text and poster have their own checks."""
+    if not FEATURES["player_layout"]:
+        return
+    actual = phone.js(r"""
+const q = s => document.querySelector(s), text = s => q(s)?.textContent.trim();
+const rows = [...document.querySelectorAll('[data-session-fact-row], .app-sessions-head .app-sessions-notes')];
+return { day: text('[data-session-when]'), gather: text('[data-session-gather]'), start: text('[data-session-start]'),
+  end: text('[data-session-end]'), kick: text('[data-session-fact="start"] dt'),
+  marks: rows.every(e => {
+    const mark = e.querySelector('svg.app-sessions-icon[aria-hidden="true"]');
+    return mark && mark.getBoundingClientRect().width === 18 && mark.querySelector('path');
+  }), map: q('[data-session-map]')?.getAttribute('href') || '',
+  share: !!q('[data-session-bar] [data-share-action="toggle"]'),
+  jumps: [...document.querySelectorAll('[data-session-jump]')].every(button => {
+    const target = document.getElementById(button.getAttribute('aria-controls'));
+    return button.tagName === 'BUTTON' && !button.closest('[aria-hidden="true"]') && button.getBoundingClientRect().height >= 44
+      && target?.dataset.sessionTeam === button.dataset.sessionJump && target.getAttribute('tabindex') === '-1';
+  }) };
+""")
+    r.check(actual["marks"] and actual["jumps"], "a fact needs a decorative line icon or a count has no accessible team destination")
+    r.check(actual["day"] and actual["kick"] == ("开球" if zh else "Kick-off") and actual["gather"] == "19:40"
+            and re.fullmatch(r"19:55 (?:P[SD]T|GMT-[78])", actual["start"] or "") and actual["end"] == "21:30",
+            "the venue day, arrival, kick-off or end differs from the invented session: " + str(actual))
+    if FEATURES["share"]:
+        r.check(actual["share"], "Share is not in the bottom bar")
+
+
+def player_choice(r, phone, scope, team_id, label, *, queued=None, shot=None):
+    """Tap a real radio label without submitting. Check the live explanation and the actual button, not just the dataset."""
+    selector = f'{scope} label.app-sessions-choice:has(input[value="{team_id}"])'
+    phone.click(selector)
+    picked = phone.wait(r"""
+const row = document.querySelector(arguments[0]), radio = row?.querySelector('input');
+const group = row?.closest('[data-player-line], [data-session-name-form]');
+const confirm = group?.querySelector('[data-session-confirm]'), note = group?.querySelector('[data-session-choice-note]');
+const sheet = row?.closest('[data-session-sheet]');
+if (!radio?.checked || !confirm || confirm.disabled || confirm.textContent.trim() !== arguments[1] || !sheet || sheet.hidden) return null;
+return { kind: radio.dataset.sessionChoice, team: confirm.dataset.nameTeam || confirm.dataset.teamId,
+  wait: confirm.dataset.nameWait || confirm.dataset.sessionWait || '',
+  count: row.querySelector('[data-session-queue-count]')?.textContent.trim() || '',
+  note: note?.textContent.trim(), live: note?.getAttribute('role'), width: sheet.scrollWidth - sheet.clientWidth };
+""", 10, f"the selected row to enable {label} without submitting", args=(selector, label))
+    waits = queued is not None
+    r.check(picked["kind"] == ("wait" if waits else "join") and picked["team"] == team_id
+            and picked["wait"] == (team_id if waits else "") and picked["width"] <= 1,
+            "wrong choice, team, queue or sheet width: " + str(picked))
+    zh = label.startswith("确认")
+    explanation = (("这是候补，不占正选名额。" if zh else "Waitlist only. You do not have a spot yet.") if waits
+                   else ("当前有空位" if zh else "A spot is available."))
+    r.check(picked["live"] == "status" and (picked.get("note") or "").startswith(explanation), "wrong live explanation: " + str(picked))
+    if waits:
+        r.check(picked["count"] == (f"{queued} 人候补" if zh else f"{queued} waiting"), "wrong wait count: " + str(picked))
+    if shot:
+        phone.js("document.querySelector(arguments[0]).closest('[data-player-line], [data-session-name-form]')"
+                 ".querySelector('[data-session-confirm]').scrollIntoView({block:'nearest', behavior:'instant'})", selector)
+        phone.shot(r.out / shot)
+
+
+def player_faces(r, phone, team_id):
+    """Follow the count into the invented roster and open a name, without changing routes or joining."""
+    before = phone.url()
+    phone.click(f'[data-session-jump="{team_id}"]')
+    focused = phone.js("const h = document.activeElement; return h.dataset.sessionTeam === arguments[0]"
+                       " && h.getBoundingClientRect().top >= 0 && h.getBoundingClientRect().bottom < document.querySelector('[data-session-bar]').getBoundingClientRect().top", team_id)
+    r.check(focused and phone.url() == before, "the team count must scroll and focus its heading without changing the hash")
+    target = f'[data-session-team-card="{team_id}"] [data-session-face]'
+    phone.click(target)
+    opened = phone.js("const face = document.querySelector(arguments[0]), label = face.querySelector('.app-sessions-face-name');"
+                      " return face.getAttribute('aria-expanded') === 'true' && label.scrollHeight <= label.clientHeight + 1"
+                      " && getComputedStyle(label).maxHeight === 'none' && !document.querySelector('[data-session-sheet]:not([hidden])')", target)
+    r.check(opened, "a tap on a face should expand its name in place, not open sign-up")
+    phone.click(target)
+    r.check(phone.js("return document.querySelector(arguments[0]).getAttribute('aria-expanded') === 'false'", target),
+            "a second tap should collapse the name")
+    palette = phone.js(r"""
+const circles = [...document.querySelectorAll('.app-sessions-faces .app-avatar')].filter(e => !e.querySelector('img'));
+const shades = circles.map(e => getComputedStyle(e).backgroundColor);
+const ratio = color => {
+  const [r,g,b] = color.match(/\d+/g).slice(0,3).map(n => n / 255).map(x => x <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4);
+  return 1.05 / (.05 + .2126 * r + .7152 * g + .0722 * b);
+};
+return { count: circles.length, colors: [...new Set(shades)], minimum: Math.min(...shades.map(ratio)),
+  white: circles.every(e => e.dataset.initials && getComputedStyle(e, '::before').color === 'rgb(255, 255, 255)') };
+""")
+    r.note("invented roster, default avatars: " + json.dumps(palette))
+    r.check(palette["count"] >= 11 and len(palette["colors"]) >= 4 and palette["white"] and palette["minimum"] >= 4.5,
+            "the initials should be white, readable and on varied colours, not a single team shade")
+    phone.js("document.querySelector('#session-people-title').scrollIntoView({block:'start',behavior:'instant'})")
+    scroll_settled(phone)
+    phone.shot(r.out / "player-05-colour-avatars-zh.png")
+
+
 def sheet_for(phone, selector=None):
     """Before a picture: the sign-up's sheet is opened when what the picture is of stands in it, and put away when not."""
     if not FEATURES["session_bar"]:
@@ -2353,7 +2513,7 @@ FACTS_JS = ("const list = document.querySelector('[data-session-facts]'); if (!l
             " const drawn = (name) => getComputedStyle(name).position !== 'absolute';"
             " return { lines: names.map((name, i) => name.textContent.trim() + ': ' + values[i].textContent.replace(/\\s+/g, ' ').trim()),"
             "   height: Math.round(box.height), right: Math.round(box.right), width: window.innerWidth,"
-            "   rows: [...list.querySelectorAll('[data-session-fact-row]')].map((row) => row.dataset.sessionFactRow + ' ' + getComputedStyle(row, '::before').content.replace(/\"/g, '')"
+            "   rows: [...list.querySelectorAll('[data-session-fact-row]')].map((row) => row.dataset.sessionFactRow + ' ' + (row.querySelector('svg.app-sessions-icon') ? 'svg' : getComputedStyle(row, '::before').content.replace(/\"/g, ''))"
             "     + ' ' + Math.round(row.getBoundingClientRect().height) + 'px'),"
             "   hidden: names.filter((name) => !drawn(name)).map((name) => name.textContent.trim()),"
             "   oneLineEach: names.every((name, i) => !drawn(name) || Math.abs(name.getBoundingClientRect().bottom - values[i].getBoundingClientRect().bottom) < 6) };")
@@ -2366,6 +2526,7 @@ def facts_note(r, b):
     facts = b.js(FACTS_JS)
     if not r.check(facts is not None, "the session's page has no list of what there is to know"):
         return
+    player_facts(r, b)
     r.note(f"what the page lists ({facts['height']} px tall): " + " | ".join(facts["lines"]))
     if FEATURES["compact_page"]:
         r.note("in rows, each with its mark: " + "; ".join(facts["rows"]) + "; names that are said and not drawn: " + ", ".join(facts["hidden"]))
@@ -2401,7 +2562,7 @@ def where_note(r, b):
         r.check(where["count"] is not None and where["countEnd"] <= where["screen"], "how many have signed up is not on the first screen")
         r.check(where["count"] < (where["button"] or 10 ** 6) and where["count"] < where["people"], "the count should stand above the sign-up and the names")
         # The sentence begins with the number, unless it begins with "Full" (or its Chinese).
-        leading = re.match(r"\D{0,3}(\d+)", where["said"])
+        leading = None if where["said"].startswith(("Full", "已满")) else re.match(r"\D{0,3}(\d+)", where["said"])
         r.check(bool(where["said"]) and (leading is None or leading[1] == where["countSays"].split(" ")[0]),
                 "the number that is drawn is not the one the sentence says")
         r.check(where["wider"] <= 0, "the page runs past the screen")
@@ -2635,6 +2796,10 @@ def organiser(c):
         key = b.wait("const row = [...document.querySelectorAll('[data-session-row]')].find((x) => x.querySelector('h3')?.textContent.trim() === 'Tuesday training');"
                      " return row ? row.dataset.sessionRow : '';", 20, "the training on the list")
         act(c, b, lambda: b.click(f'[data-session-row="{key}"] [data-session-action="sign_up"]'), "You're in")
+        if FEATURES["player_list"]:
+            row = f'[data-session-row="{key}"]'
+            r.check(b.exists(row + ' [data-session-action="cancel"]') and not b.exists(row + " [data-session-leave]"),
+                    "the one-tap sign-up should not arm cancellation")
     r.step("Sign up for training with one tap on the list", b, one_tap, full=True)
 
 
@@ -2649,6 +2814,7 @@ def member(c):
         for wanted in ("Tuesday training", "Thursday pickup", c.ids.get("game")):
             r.check(wanted in titles, f"“{wanted}” is published but not on the list")
         r.check(len(titles) == 3, f"the list shows {len(titles)} sessions; 3 are published (drafts must stay hidden)")
+        player_list(r, b, filter_pickup=True)
     r.step("Open the list without signing in", b, look, full=True)
 
     def page():
@@ -2676,6 +2842,8 @@ def member(c):
             r.check(not b.exists('[data-session-action="sign_up"]') and not b.exists('[data-session-name-form="member"]'),
                     "the page still has a sign-up button, or makes the profile from a name alone")
             b.js("document.querySelector('[data-session-profile-needed]').scrollIntoView({ block: 'center' })")
+            if FEATURES["player_layout"]:
+                sheet_for(b, "[data-session-profile-needed]")
             b.shot(r.out / "gate-session.png")       # the session's page, asking for a player profile
             b.click("[data-session-profile-go]")
             b.find('[data-identity-action="create-self"]')
@@ -3010,7 +3178,8 @@ def guests(c):
                        " return row ? row.dataset.sessionRow : '';", 30, "the pickup on the list")
         if FEATURES["sessions_first"]:
             link = one.js("return document.querySelector(`[data-session-row=\"${arguments[0]}\"] a[data-session-go]`)", key)
-            r.check(link and one.js("return arguments[0].textContent.trim()", link) == "Sign up", "the list row has no Sign up button for a phone with no name yet")
+            expected = "Choose a team" if FEATURES["player_list"] else "Sign up"
+            r.check(link and one.js("return arguments[0].textContent.trim()", link) == expected, f"the visitor's pickup row should offer {expected}")
             r.note("the top of the list: " + re.sub(r"\s+", " ", one.js("return document.querySelector('#app header')?.innerText || ''")).strip()
                    + " · the list starts " + str(one.js("return Math.round(document.querySelector('[data-sessions-list]').getBoundingClientRect().top + window.scrollY)")) + " px down")
         else:
@@ -3030,7 +3199,7 @@ def guests(c):
         r.note("this phone's own lines: " + (one.js("return [...document.querySelectorAll('[data-player-line]')].map((e) => e.innerText.replace(/\\n/g, ' ')).join(' / ')") or ""))
         buttons = one.js("return " + offers_js('[data-session-name-form]'))
         r.note("buttons for another name: " + ", ".join(buttons))
-        r.check("Join Black" not in buttons, "Black is full (2 of 2) but a typed name is still offered “Join Black”")
+        r.check(spot_label("Black") not in buttons, "Black is full (2 of 2) but a typed name is still offered a place")
         add_name(c, one, "Guest Beta", "White", "Guest Beta is in")
     r.step("The phone remembers its name after a reload, and adds “Guest Beta” to White", one, remembered, full=True)
 
@@ -3045,7 +3214,7 @@ def guests(c):
             two.click(f'[data-name-team="{white}"]')
             asked = two.wait("return document.querySelector('[data-session-same-question]')?.textContent.trim() || ''", 15, "the question about a name that is on the list")
             buttons = two.js("return [...document.querySelectorAll('[data-session-same-name] button')].map((x) => x.textContent.trim())")
-            r.note("typed “  guest   ALPHA ” and tapped Join White; the page asks: " + asked + " · buttons: " + " / ".join(buttons))
+            r.note("typed “  guest   ALPHA ” and tapped " + spot_label("White") + "; the page asks: " + asked + " · buttons: " + " / ".join(buttons))
             r.check(asked == "Guest Alpha is already on this list. Add another person with the same name?" and buttons == ["Add anyway", "Go back"],
                     "the question about a name that is on the list is not as expected")
             two.shot(c.report.out / "same-name.png")
@@ -3063,7 +3232,7 @@ def guests(c):
         r.note("buttons when full: " + ", ".join(buttons))
         if FEATURES["team_waiting"]:
             # A full team has its own waitlist: with every team full, the form offers each team's line.
-            r.check(buttons == ["Wait for Black", "Wait for White"], "with both teams full, a typed name should be offered each team's line")
+            r.check(buttons == [queue_label("Black"), queue_label("White")], "with both teams full, a typed name should be offered each team's line")
             add_name(c, two, "Guest Delta", "White", "waitlist")
         else:
             r.check(buttons == ["Join the waitlist"], "a full session should offer exactly “Join the waitlist”")
@@ -4176,14 +4345,14 @@ def chinese(c):
             names = [line.split(": ", 1)[0] for line in facts["lines"]]
             r.check(names[0] == "时间" and "场地" in names and "周" in facts["lines"][0],
                     "the list of a session's facts is not in Chinese: " + " | ".join(facts["lines"]))
-            r.check(not any(word in names for word in ("When", "Be there", "Ends", "Where", "Address", "Kit", "Fee")),
+            r.check(not any(word in names for word in ("When", "Be there", "Kick-off", "Ends", "Where", "Address", "Kit", "Fee")),
                     "a name of the list is still in English: " + ", ".join(names))
             r.check(any(line.endswith("Fair Oaks Park Field 2") for line in facts["lines"]), "the place that was typed did not stay as written")
         else:
             r.check(any(("前到场" in line or "周" in line) if FEATURES["sessions_first"] else "开球" in line for line in head), "the day and times are not in Chinese")
         buttons = b.js("return " + offers_js('[data-session-name-form]'))
         r.note("buttons for a name: " + ", ".join(buttons))
-        r.check(buttons and all(text.startswith("加入 ") for text in buttons), "the buttons for a typed name are not in Chinese")
+        r.check(buttons and all(text.startswith("确认报名 · " if FEATURES["player_choices"] else "加入 ") for text in buttons), "the buttons for a typed name are not in Chinese")
         team = b.js("const h = [...document.querySelectorAll('h3[data-session-team]')].find((x) => x.dataset.sessionTeam && x.textContent.trim().startsWith('Black')); return h ? h.dataset.sessionTeam : ''")
         b.type("#session-name", "张三")
         fine, text = act(c, b, lambda: b.click(f'[data-name-team="{team}"]'), "已报名")
@@ -4197,11 +4366,26 @@ def chinese(c):
     def remembered():
         b.get(APP + "?preview=sessions#/sessions")
         b.wait("return document.querySelector('#app h1')?.textContent.trim() === '活动'", 30, "the list in Chinese although the address no longer asks for it")
+        player_list(r, b)
         mine = b.js("return [...document.querySelectorAll('[data-player-line]')].map((e) => e.innerText.replace(/\\s+/g, ' ').trim())")
         r.note("this phone's names on the list: " + " / ".join(mine))
         r.check(any("张三 已报名：Black。" in line for line in mine), "the list does not say in Chinese that 张三 is in Black")
         button = b.js("const x = [...document.querySelectorAll('[data-player-line] button')].find((e) => e.textContent.trim() === '取消 张三 的报名'); return x || null")
         r.check(button, "there is no “取消 张三 的报名” button")
+        if FEATURES["player_list"]:
+            # The first press must not remove a registration. Keep it, check the same name still has its spot,
+            # then exercise the real confirmation branch and let the existing status check verify the write.
+            b.click(button)
+            b.wait("return document.querySelector('[data-session-keep]')?.textContent.trim() === '保留报名'"
+                   " && document.querySelector('[data-session-leave]')?.textContent.trim() === '确认取消'", 10, "the two choices before cancelling")
+            r.check(b.js("return document.activeElement.matches('[data-session-keep]') && arguments[0].hidden", button),
+                    "the safe action should receive focus and the old cancellation control should disappear")
+            b.shot(r.out / "player-04-confirm-leave-zh.png")
+            b.click("[data-session-keep]")
+            r.check(b.js("return !arguments[0].hidden && arguments[0].closest('[data-player-line]').textContent.includes('张三 已报名：Black。')", button),
+                    "keeping the sign-up must not remove the name or its team")
+            b.click(button)
+            button = "[data-session-leave]"
         fine, text = act(c, b, lambda: b.click(button), "的报名已取消")
     r.step("The choice of language is remembered; the phone takes its name off again", b, remembered, full=True)
 
@@ -4363,7 +4547,13 @@ def newcomer(c):
                 pass
             go = b.js("return [...document.querySelectorAll('[data-session-row] a[data-session-go]')].map((a) => a.textContent.trim())")
             r.note("the rows' buttons for an account with no name yet: " + ", ".join(go))
-            r.check(go and all(text == "Sign up" for text in go), "the list's rows have no Sign up button for a member with no profile")
+            if FEATURES["player_list"]:
+                pickup_go = b.js("const row = [...document.querySelectorAll('[data-session-row]')].find(row => row.querySelector('h3')?.textContent.trim() === arguments[0]);"
+                                 " return row?.querySelector('[data-session-go]')?.textContent.trim()", NEXT_PICKUP)
+                r.check(pickup_go == "Choose a team" and all(text in ("Sign up", "Choose a team") for text in go),
+                        "the first-time account should choose a team on the pickup and sign up directly on plain lists")
+            else:
+                r.check(go and all(text == "Sign up" for text in go), "the list's rows have no Sign up button for a member with no profile")
             r.check(not (b.text("[data-sessions-hint]") or "").strip(), "the list still has a hint above it")
         else:
             # The list is also the page the app opened on after signing in: wait for the one the menu
@@ -4374,7 +4564,7 @@ def newcomer(c):
                 hint = ""
             r.note("the list says: " + hint)
             r.check("asked once for the name" in hint, "the list does not tell a member with no profile that the name is asked once")
-    r.step("A new account signs in with the code; " + ("each row of the list has a Sign up button" if FEATURES["sessions_first"]
+    r.step("A new account signs in with the code; " + ("each open row offers the next sign-up action" if FEATURES["sessions_first"]
            else "the list says the name is asked once"), b, sign_in, full=True)
 
     def one_field():
@@ -4425,7 +4615,8 @@ def newcomer(c):
         saved = c.sql("select display_name || ' / account: ' || (account_id is not null) from public.players where display_name = 'Robin Newcomer'")
         r.note("in the database: " + saved)
         r.check(saved == "Robin Newcomer / account: true", "the typed name was not saved as one identity with the account")
-    r.step("Cancel, then sign up again with one tap: the name is not asked a second time", b, one_tap, full=True)
+    r.step("Cancel, then choose and confirm White without typing the name again" if FEATURES["player_choices"]
+           else "Cancel, then sign up again with one tap: the name is not asked a second time", b, one_tap, full=True)
 
     def identity():
         nav(c, b, "#/identity")
@@ -4730,7 +4921,8 @@ def league(c):
     league_offered_js = "return Boolean(document.querySelector('[data-identity-league] [data-league-action=\"open\"]'))"
     form_face_js = ("const i = document.querySelector('[data-identity-picture-preview] .app-avatar img');"
                     " return i ? { src: i.getAttribute('src'), loaded: i.complete && i.naturalWidth > 0 } : null")
-    join_js = "return document.querySelectorAll('[data-session-action=\"join_team\"]').length > 0"
+    join_js = ("return !!document.querySelector('[data-player-line] input[data-session-choice=join]')" if FEATURES["player_choices"]
+               else "return document.querySelectorAll('[data-session-action=\"join_team\"]').length > 0")
     own_card = '.app-identity-card [data-identity-action="open"]'
     card_face_js = ("const i = document.querySelector('.app-identity-card .app-avatar img');"
                     " return i ? { src: i.getAttribute('src'), loaded: i.complete && i.naturalWidth > 0 } : null")
@@ -4809,6 +5001,8 @@ def league(c):
             back_to_sign_up(c, one, NEXT_PICKUP)
             one.wait(join_js, 25, "the teams to join")
             white = teams_on_page(one)["White"]
+            if FEATURES["player_choices"]:
+                player_choice(r, one, "[data-player-line]", white, spot_label("White"), shot="player-06-league-spot.png")
             act(c, one, lambda: one.click(f'[data-session-action="join_team"][data-team-id="{white}"]'), "You're in")
             photos_settled(one, people)
             listed = one.js(FACES_JS)
@@ -4866,6 +5060,9 @@ def league(c):
             listed = two.js(FACES_JS)
             r.note("the list: " + json.dumps(listed))
             r.check(sum(1 for face in listed if face["photo"] and face["loaded"]) == 2, "the list should show two league photos")
+            if FEATURES["player_layout"]:
+                clear_bar(c, two)
+                two.shot(r.out / "player-05-league-photos.png", True)
             r.check(any(face["name"] == "Devon Example" and face["photo"] == devon for face in listed), "Devon Example is not on the list with their own league photo")
             return
         two.click('[data-league-player="nccsf:90102"]')
@@ -6304,6 +6501,10 @@ def presets_journey(c):
                     r.note("in this version a web address typed as the address or in the notes is plain text")
                 order = [name for name, _ in pairs]
                 r.check(order.index("Opponent") < order.index("Where") < order.index("Address"), "the opponent, the place and the address are not in that order: " + ", ".join(order))
+                if FEATURES["player_layout"]:
+                    r.check(b.js("const map = document.querySelector('[data-session-map]'); return map?.getAttribute('href') === arguments[0]"
+                                 " && map.rel === 'noopener noreferrer' && map.getBoundingClientRect().height >= 44", map_link),
+                            "the Map action should use the pasted address and be a full touch target")
             b.shot(r.out / "outside-session.png", True)
             key = c.ids[visiting]
             b.get(APP + f"?preview=sessions&lang=zh#/sessions/{key}")
@@ -6734,6 +6935,13 @@ def lists_journey(c):
     def to_page(b, title, lang="en"):
         b.get(APP_LISTS + f"?lang={lang}#/sessions")
         b.wait("return document.querySelector('[data-sessions-list]')?.getAttribute('aria-busy') === 'false'", 30, "the list of sessions")
+        if FEATURES["player_list"] and b is v and lang == "en":
+            player_list(r, b)
+            card = b.js("const row = [...document.querySelectorAll('[data-session-row]')].find(el => el.querySelector('h3')?.textContent.trim() === arguments[0]);"
+                        " return ['[data-session-access]', '[data-session-go]', '[data-session-outside]'].map(sel => row?.querySelector(sel)?.textContent.trim() || '')", title)
+            expected = (["Sign in required", "View details", ""] if title == own
+                        else ["Outside teams: no login needed", "Choose a team", "2 outside spots left"])
+            r.check(card == expected, f"wrong visitor action or outside availability for {title}: {card}")
         return open_session(c, b, title)
 
     def own_list():
@@ -6745,6 +6953,10 @@ def lists_journey(c):
         r.check(seen["needed"] == "This list is for registered players. Sign in or create an account to sign up.",
                 "the page does not say that the list is for registered players, with the two ways to an account")
         r.check(not seen["own"], "the page says who the list is for twice")
+        if FEATURES["player_layout"]:
+            r.check(v.text("[data-session-bar-says]") == "Sign in to join", "a visitor was offered a team before signing in")
+            sheet_for(v, "[data-session-account-needed]")
+            v.shot(r.out / "player-06-account-needed.png")
         v.shot(r.out / "lists-own.png", True)
         # "create an account" opens the sign-in page on its Register tab, which leads back here.
         v.click("[data-session-account-needed] [data-session-register]")
@@ -6761,8 +6973,18 @@ def lists_journey(c):
         to_page(v, visiting)
         seen = v.js(LISTS_JS)
         r.note("a visitor on a pickup with another club's team: " + json.dumps(seen, ensure_ascii=False))
-        r.check(seen["form"] and seen["buttons"] == ["Join Visitors"], "the name form does not offer another club's team alone: " + ", ".join(seen["buttons"]))
-        r.check(seen["note"].startswith("No account needed for another club's team."), "the form does not say a name is enough for another club's team")
+        r.check(seen["form"] and seen["buttons"] == [spot_label("Visitors")], "the name form does not offer another club's team alone: " + ", ".join(seen["buttons"]))
+        if FEATURES["player_choices"]:
+            sheet_for(v, "#session-name")
+            r.check(v.js("const intro = document.querySelector('[data-session-eligibility]'), field = document.querySelector('#session-name');"
+                         " return intro?.querySelector('strong')?.textContent === 'Outside teams: no login needed'"
+                         " && intro.querySelector('[data-session-outside]')?.textContent === '2 outside spots left'"
+                         " && intro.querySelectorAll('a').length === 2 && intro.getBoundingClientRect().bottom <= field.getBoundingClientRect().top"),
+                    "eligibility, two outside places and both account links must come before the guest input")
+            r.check("this browser on this device" in seen["note"], "the guest cannot tell how to manage this name")
+            v.shot(r.out / "player-06-guest-access.png")
+        else:
+            r.check(seen["note"].startswith("No account needed for another club's team."), "the form does not say a name is enough for another club's team")
         r.check(seen["own"] == "CalBlue's own teams are for registered players. Sign in or create an account to join one.",
                 "the page does not say that the club's own teams are for registered players")
         v.shot(r.out / "lists-visitors.png", True)
@@ -6796,8 +7018,8 @@ def lists_journey(c):
         to_page(a, visiting)
         seen = a.js(LISTS_JS)
         r.note("an account on the pickup with another club's team: " + json.dumps(seen, ensure_ascii=False))
-        r.check(sorted(seen["mine"]) == ["Join Blue", "Join Visitors"], "an account is not offered both teams: " + ", ".join(seen["mine"]))
-        r.check(seen["folded"] and seen["buttons"] == ["Join Visitors"], "the account's form for another name does not offer the other club's team alone")
+        r.check(sorted(seen["mine"]) == [spot_label("Blue"), spot_label("Visitors")], "an account is not offered both teams: " + ", ".join(seen["mine"]))
+        r.check(seen["folded"] and seen["buttons"] == [spot_label("Visitors")], "the account's form for another name does not offer the other club's team alone")
         r.check(not seen["needed"] and not seen["own"], "a signed-in account is told to sign in")
         blue = teams_on_page(a).get("Blue")
         act(c, a, lambda: a.click(f'[data-session-action="join_team"][data-team-id="{blue}"]'), "You're in")
@@ -9041,21 +9263,45 @@ def intro_journey(c):
         v.wait("return document.querySelector('[data-sessions-list]')?.getAttribute('aria-busy') === 'false'", 30, "the list of sessions")
         key = v.wait("const row = [...document.querySelectorAll('[data-session-row]')].find((x) => x.querySelector('h3')?.textContent.trim() === arguments[0]);"
                      " return row ? row.dataset.sessionRow : '';", 30, "the pickup on the list", args=(title,))
+        if FEATURES["player_list"]:
+            player_list(r, v)
+            row = f'[data-session-row="{key}"]'
+            r.check(v.text(row + " [data-session-access]") == "外队可免登录" and v.text(row + " [data-session-outside]") == "外队剩 3 席"
+                    and v.text(row + " [data-session-go]") == "选择队伍", "the pickup must distinguish the three outside places from all nine vacancies")
+            v.shot(r.out / "player-04-calendar-zh.png")
         picture(v, "01-list", f'[data-session-row="{key}"]', 12)
         v.click(f'[data-session-row="{key}"] h3 a')
         v.find("#session-name")
         v.wait("return !(document.querySelector('[data-session-body]')?.getAttribute('aria-busy') === 'true')", 20, "the session to load")
         picture(v, "02-session")
+        if FEATURES["player_layout"]:
+            player_facts(r, v, zh=True)
+            r.check(v.text("[data-session-count-number]") == "35" and v.text("[data-session-count-left]") == "共剩 9 席"
+                    and v.text("[data-session-count] [data-session-outside]") == "外队剩 3 席", "the hero must separate total and outside vacancies")
+            r.check(v.js("const map = document.querySelector('[data-session-map]'); return map?.textContent === '地图'"
+                         " && new URL(map.href).searchParams.get('query') === '100 Example Ave, San Jose, CA'"),
+                    "the map button should point at the invented street address")
+            player_faces(r, v, kept["teams"]["友队 B"])
+            v.js("window.scrollTo({top:0,behavior:'instant'})")
         buttons = v.js("return " + offers_js('[data-session-name-form]'))
         said = v.js("return [...document.querySelectorAll('[data-session-names-note], [data-session-sign-in], [data-session-names-full]')].map((x) => x.innerText.replace(/\\s+/g, ' ').trim())")
         r.note("a phone without an account is offered: " + ", ".join(buttons) + " · the page says: " + " | ".join(said))
         if FEATURES["team_waiting"]:
-            r.check(buttons == ["加入 友队 A", "加入 友队 B 的候补"],
+            r.check(buttons == [spot_label("友队 A", True), queue_label("友队 B", True)],
                     "a name without an account should be offered the other club's team that has room, and the line of the one that is full")
         else:
-            r.check(buttons == ["加入 友队 A"], "a name without an account should be offered the one other club's team that has room")
+            r.check(buttons == [spot_label("友队 A", True)], "a name without an account should be offered the one other club's team that has room")
         picture(v, "03-form", "[data-session-name-form]", 70)
+        if FEATURES["player_choices"]:
+            r.check(v.js("const sheet = document.querySelector('[data-session-sheet]');"
+                         " return sheet.getAttribute('role') === 'dialog' && sheet.getAttribute('aria-modal') === 'true'"
+                         " && sheet.querySelector('[data-session-sign-in]').getBoundingClientRect().bottom <= sheet.querySelector('#session-name').getBoundingClientRect().top"
+                         " && sheet.querySelector('[data-session-sign-in] [data-session-register]') !== null"
+                         " && sheet.querySelectorAll('[data-session-choice]').length === 2 && sheet.querySelector('[data-session-confirm]').disabled"),
+                    "both guest choices should start unselected under the account paths")
         v.type("#session-name", "阿凯")
+        if FEATURES["player_choices"]:
+            player_choice(r, v, "[data-session-name-form]", kept["teams"]["友队 A"], spot_label("友队 A", True), shot="player-06-spot-zh.png")
         fine, text = act(c, v, lambda: v.click(f'[data-name-team="{kept["teams"]["友队 A"]}"]'))
         r.check(fine, "the name should be added: " + text)
         clear_bar(c, v)
@@ -9145,7 +9391,7 @@ def intro_journey(c):
         buttons = w.js("return " + offers_js('[data-session-name-form]'))
         said = w.text("[data-session-wait-note]") or ""
         r.note("a second phone is offered: " + ", ".join(buttons) + " · under the sign-up: " + said)
-        r.check(buttons == ["加入 友队 A", "加入 友队 B 的候补"], "a full team should be offered as a line, beside the team that has a place")
+        r.check(buttons == [spot_label("友队 A", True), queue_label("友队 B", True)], "a full team should be offered as a line, beside the team that has a place")
         picture(w, "11-full", "[data-session-name-form]", 70)
         w.type("#session-name", "小冯")
         fine, text = act(c, w, lambda: w.click(f'[data-name-wait="{kept["teams"]["友队 B"]}"]'))
@@ -9156,6 +9402,9 @@ def intro_journey(c):
         if w.exists("details[data-session-another]:not([open])"):
             w.click("details[data-session-another] > summary")
         w.type("#session-name", "小方")
+        if FEATURES["player_choices"]:
+            player_choice(r, w, "[data-session-name-form]", kept["teams"]["友队 B"], queue_label("友队 B", True),
+                          queued=1, shot="player-06-wait-zh.png")
         fine, text = act(c, w, lambda: w.click(f'[data-name-wait="{kept["teams"]["友队 B"]}"]'))
         r.check(fine, "the second name should wait behind the first: " + text)
         clear_bar(c, w)
@@ -9322,6 +9571,7 @@ def kit_journey(c):
         phone.wait("return !(document.querySelector('[data-session-body]')?.getAttribute('aria-busy') === 'true')", 20, "the game to load")
         if lang == "zh":
             phone.wait("return !/When|Where/.test(document.querySelector('[data-session-facts]')?.textContent || 'When')", 20, "the page in Chinese")
+        player_facts(r, phone, zh=lang == "zh")
         return phone.js("return [...document.querySelectorAll('[data-session-facts] dt')].map((dt) => dt.textContent.trim() + ': '"
                         " + dt.nextElementSibling.textContent.replace(/\\s+/g, ' ').trim()).join(' | ')")
 
@@ -9500,11 +9750,21 @@ def waiting_journey(c):
         seen = page(v)
         note = v.text("[data-session-wait-note]") or ""
         r.note("a phone without an account is offered: " + ", ".join(seen["buttons"]) + " · under the sign-up the page says: " + note)
-        r.check(seen["buttons"] == ["Join Rovers", "Wait for Visitors"],
+        r.check(seen["buttons"] == [spot_label("Rovers"), queue_label("Visitors")],
                 "a typed name should be offered the other club's team that has a place, and the line of the one that is full")
+        if FEATURES["player_layout"]:
+            r.check(v.text("[data-session-bar-says]") == "Choose a team", "a pickup with a guest vacancy should offer a team choice")
         r.check(note == "A team that is full has its own waitlist. CalBlue's own teams share one.", "the page should say that a full team has its own waitlist")
         picture(v, "01-offers", "[data-session-name-form]", 70)
         v.type("#session-name", "Guest Wait")
+        if FEATURES["player_choices"]:
+            r.check(v.text("[data-session-eligibility] [data-session-outside]") == "1 outside spot left",
+                    "there are two vacancies but only one on an outside team")
+            player_choice(r, v, "[data-session-name-form]", kept["teams"]["Rovers"], spot_label("Rovers"))
+            player_choice(r, v, "[data-session-name-form]", kept["teams"]["Visitors"], queue_label("Visitors"),
+                          queued=0, shot="player-06-wait.png")
+            r.check(lines() == "nobody" and counts() == "Blue 2/2, White 1/2, Visitors 2/2, Rovers 1/2",
+                    "choosing or changing the radio option submitted a sign-up")
         fine, said = act(c, v, lambda: v.click(f'[data-name-wait="{kept["teams"]["Visitors"]}"]'))
         r.check(fine and said == "No place in Visitors right now. Guest Wait is number 1 on the waitlist, and moves in automatically if a place opens there.",
                 "the page should say that the name waits for Visitors, first in the line")
@@ -9525,6 +9785,8 @@ def waiting_journey(c):
     def second():
         page(w)
         w.type("#session-name", "Guest Second")
+        if FEATURES["player_choices"]:
+            player_choice(r, w, "[data-session-name-form]", kept["teams"]["Visitors"], queue_label("Visitors"), queued=1)
         fine, said = act(c, w, lambda: w.click(f'[data-name-wait="{kept["teams"]["Visitors"]}"]'))
         r.check(fine and said == "No place in Visitors right now. Guest Second is number 2 on the waitlist, and moves in automatically if a place opens there.",
                 "the second name should be second in the line of Visitors")
@@ -9537,14 +9799,19 @@ def waiting_journey(c):
         sign_in_with_code(c, a, MEMBER, APP_LISTS)
         seen = page(a)
         r.note("an account, while White has a place: " + ", ".join(seen["mine"]))
-        r.check(seen["mine"] == ["Join White", "Join Rovers", "Wait for Visitors"],
+        r.check(seen["mine"] == [spot_label("White"), spot_label("Rovers"), queue_label("Visitors")],
                 "while one of the club's own teams has a place, an account should be offered that team and no line for the club's teams")
         fill("White", ["Invented Hal"])
         seen = page(a)
         r.note("the same account once both of the club's teams are full (" + counts() + "): " + ", ".join(seen["mine"]))
-        r.check(seen["mine"] == ["Join Rovers", "Wait for Blue / White", "Wait for Visitors"],
+        r.check(seen["mine"] == [spot_label("Rovers"), queue_label("Blue / White"), queue_label("Visitors")],
                 "with both of the club's teams full, an account should be offered their one line, named by both")
         picture(a, "03-own-line")
+        if FEATURES["player_choices"]:
+            player_choice(r, a, "[data-player-line]", kept["teams"]["Blue"], queue_label("Blue / White"),
+                          queued=0, shot="player-06-shared-line.png")
+            r.check(a.js("return [...document.querySelectorAll('[data-player-line] [data-session-queue-count]')].map(e => e.textContent.trim())")
+                    == ["0 waiting", "2 waiting"], "the two CalBlue teams must share one count; the outside line must stay separate")
         fine, said = act(c, a, lambda: a.click(f'[data-session-wait="{kept["teams"]["Blue"]}"]'))
         r.check(fine and said == "No place in Blue / White right now. You're number 1 on the waitlist, and you move in automatically if a place opens there.",
                 "the page should say that the account waits for the club's teams, first in that line")
@@ -9559,6 +9826,11 @@ def waiting_journey(c):
         r.check(list(heads) == ["Waiting for Blue / White (1)", "Waiting for Visitors (2)"] and heads["Waiting for Visitors (2)"] == ["Guest Wait", "Guest Second"],
                 "the page should list the club's line first, then the line of Visitors")
         picture(a, "04-lines", "[data-session-waiting-head]", 60)
+        if FEATURES["player_choices"]:
+            # Observe independently through the second form, not by summing the two team headings.
+            seen_again = page(v)
+            r.check(seen_again["form"] and v.js("return [...document.querySelectorAll('[data-session-name-form] [data-session-queue-count]')].map(e => e.textContent.trim())")
+                    == ["2 waiting"], "the shared club waiter must not enter the outside count")
     r.step("Waiting: an account is offered a line for the club's own teams only when both are full; it waits there, first in its line", a, account, full=True)
 
     def on_roster():
@@ -9642,12 +9914,15 @@ def waiting_journey(c):
         seen = page(w, "zh")
         note = w.text("[data-session-wait-note]") or ""
         r.note("every team is full now. In Chinese the form for another name offers: " + ", ".join(seen["buttons"]) + " · under the sign-up: " + note)
-        r.check(seen["buttons"] == ["加入 Visitors 的候补", "加入 Rovers 的候补"], "in Chinese, a typed name should be offered the two lines")
+        r.check(seen["buttons"] == [queue_label("Visitors", True), queue_label("Rovers", True)], "in Chinese, a typed name should be offered the two lines")
         r.check(note.replace(" ", "") == "满了的队有自己的候补名单。CalBlue自己的队共用一个候补名单。", "the sentence about a full team's waitlist is not in Chinese")
         # One more name waits, so that the page lists a line in Chinese too.
         if w.exists("details[data-session-another]:not([open])"):
             w.click("details[data-session-another] > summary")
         w.type("#session-name", "Guest Third")
+        if FEATURES["player_choices"]:
+            r.check(w.text("[data-session-eligibility] [data-session-outside]") == "外队仅可候补", "full teams were advertised as available places")
+            player_choice(r, w, "[data-session-name-form]", kept["teams"]["Rovers"], queue_label("Rovers", True), queued=0)
         fine, said = act(c, w, lambda: w.click(f'[data-name-wait="{kept["teams"]["Rovers"]}"]'))
         r.check(fine and said.replace(" ", "") == "Rovers暂时没有空位。GuestThird在候补第1位，有空位时会自动补上。", "what the page says about the wait is not in Chinese: " + said)
         clear_bar(c, w)
