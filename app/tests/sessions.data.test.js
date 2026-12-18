@@ -137,11 +137,60 @@ export function sessionDataTests(sessions, t) {
 
   t.testAsync("[sessions data] cancelling reports a late cancellation", async (a) => {
     const client = database(result(seat({ status: "cancelled", late_cancel: true })));
-    const cancelled = await service(client).cancel(one, player);
-    a.equal(client.calls[0].name, "cancel_session_sign_up");
-    a.equal(JSON.stringify(client.calls[0].parameters), JSON.stringify({ p_session: one, p_player: player }));
+    const cancelled = await service(client, { device: { get: () => phone } }).cancel(one, player, { reason: "　个人原因 \n" });
+    a.equal(client.calls[0].name, "leave_session");
+    a.equal(JSON.stringify(client.calls[0].parameters),
+      JSON.stringify({ p_session: one, p_player: player, p_reason: "个人原因", p_device: null }));
     a.equal(cancelled.status, "cancelled");
     a.equal(cancelled.lateCancel, true);
+  });
+
+  t.testAsync("[sessions data] personal leave needs a reason; staff removal has its own checked RPC", async (a) => {
+    const client = database(result(seat({ status: "cancelled" })), result(seat({ status: "cancelled" })),
+      refused("22023", "session_invalid_reason"));
+    const api = service(client, { device: { get: () => phone } });
+    for (const reason of [null, undefined, 22, "", "\u00a0\u3000\u0085\u200b\u200c\u200d\u2060", "⚽".repeat(121)]) {
+      await rejects(api.cancel(one, player, { reason }), "invalid_reason", a);
+      await rejects(api.cancelByName(one, player, { reason }), "invalid_reason", a);
+    }
+    a.equal(client.calls.length, 0);
+    const reason = "🏃".repeat(120);
+    await api.cancel(one, player, { reason });
+    a.equal(client.calls[0].parameters.p_reason, reason);
+    await api.removePlayer(one, player);
+    a.equal(client.calls[1].name, "cancel_session_sign_up");
+    a.equal(JSON.stringify(client.calls[1].parameters), JSON.stringify({ p_session: one, p_player: player }));
+    await rejects(api.cancel(one, player, { reason: "Travel" }), "invalid_reason", a);
+    a.equal(sessions.sessionProblemText("invalid_reason"), "Enter a reason of 1 to 120 characters.");
+  });
+
+  t.testAsync("[sessions data] leave text and metadata never fall through to a visitor or another player", async (a) => {
+    const row = { display_name: "Sun", photo_url: "bad", chinese_name: "小孙", player_id: player, team_name: "Red",
+      reason: "<b>Family</b>", cancelled_at: "2026-12-05T21:00:00Z", private_note: "SECRET" };
+    const current = { leaves: [row], can_view_leave_reasons: true };
+    const client = database(result(detail()), result(detail({ ...current, can_view_leave_reasons: false })),
+      result(detail(current)), result(detail({ ...current, players: [{ id: player, is_self: true, by_name: false,
+        can_sign_up: true, display_name: "Sun" }] })), result(detail({ ...current, can_view_leave_reasons: "true" })),
+      result(detail({ ...current, leaves: [{ ...row, reason: " " }] })));
+    const api = service(client);
+    const old = await api.detail(one);
+    a.equal(old.canViewLeaveReasons, false);
+    a.equal(old.leaves.length, 0);
+    const visitor = await api.detail(one);
+    a.equal(visitor.canViewLeaveReasons, false);
+    a.equal(visitor.leaves[0].chinese_name, "小孙");
+    for (const key of ["reason", "cancelled_at", "player_id", "team_name"]) a.equal(visitor.leaves[0][key], null);
+    const peer = (await api.detail(one)).leaves[0];
+    a.equal(peer.reason, row.reason);
+    a.equal(peer.player_id, null);
+    a.equal(peer.team_name, null);
+    a.equal(peer.photo_url, undefined);
+    a.equal(peer.private_note, undefined);
+    const own = (await api.detail(one)).leaves[0];
+    a.equal(own.player_id, player);
+    a.equal(own.team_name, "Red");
+    await rejects(api.detail(one), "load_failed", a);
+    await rejects(api.detail(one), "load_failed", a);
   });
 
   t.testAsync("[sessions data] the database's refusals of a change keep their meaning", async (a) => {
@@ -155,7 +204,7 @@ export function sessionDataTests(sessions, t) {
     ];
     for (const [response, code] of cases) {
       await rejects(service(database(response)).signUp(one, player), code, a);
-      await rejects(service(database(response)).cancel(one, player), code, a);
+      await rejects(service(database(response)).cancel(one, player, { reason: "Travel" }), code, a);
     }
   });
 
@@ -164,7 +213,7 @@ export function sessionDataTests(sessions, t) {
       result(null), result(seat({ player_id: one })), result(seat({ status: "cancelled" })),
       result(seat({ status: "waitlisted" })), result(seat({ waitlist_position: 2 })), result(seat({ late_cancel: "no" }))];
     for (const response of unclear) await rejects(service(database(response)).signUp(one, player), "unconfirmed", a);
-    await rejects(service(database(result(seat()))).cancel(one, player), "unconfirmed", a);
+    await rejects(service(database(result(seat()))).cancel(one, player, { reason: "Travel" }), "unconfirmed", a);
     let current = true;
     const client = database(() => { current = false; return result(seat()); });
     await rejects(service(client, { isCurrent: () => current }).signUp(one, player), "unconfirmed", a);
@@ -312,9 +361,10 @@ export function sessionDataTests(sessions, t) {
     await service.signUpByName(one, { player });
     a.equal(JSON.stringify(client.calls[0].parameters),
       JSON.stringify({ p_session: one, p_device: phone, p_player: player, p_name: "", p_team: null }));
-    const cancelled = await service.cancelByName(one, player);
-    a.equal(client.calls[1].name, "cancel_sign_up_by_name");
-    a.equal(JSON.stringify(client.calls[1].parameters), JSON.stringify({ p_session: one, p_device: phone, p_player: player }));
+    const cancelled = await service.cancelByName(one, player, { reason: " Family " });
+    a.equal(client.calls[1].name, "leave_session");
+    a.equal(JSON.stringify(client.calls[1].parameters),
+      JSON.stringify({ p_session: one, p_player: player, p_reason: "Family", p_device: phone }));
     a.equal(cancelled.status, "cancelled");
   });
 
@@ -502,10 +552,10 @@ export function sessionDataTests(sessions, t) {
     const client = database(() => pending.promise, result(seat({ status: "cancelled" })));
     const members = service(client);
     const first = members.signUp(one, player);
-    await rejects(members.cancel(one, player), "busy", a);
+    await rejects(members.cancel(one, player, { reason: "Travel" }), "busy", a);
     a.equal(client.calls.length, 1);
     pending.resolve(result(seat()));
     a.equal((await first).status, "registered");
-    a.equal((await members.cancel(one, player)).status, "cancelled");
+    a.equal((await members.cancel(one, player, { reason: "Travel" })).status, "cancelled");
   });
 }

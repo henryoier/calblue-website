@@ -141,6 +141,10 @@ Apply migrations in order, once each:
     only as the caller last saw it, from a session's details checked by a session's own
     parsers. Needs 0012. One function for signed-in accounts; no table, no column, and no
     released function is replaced.
+27. [0027_session_leave.sql](migrations/0027_session_leave.sql): require a reason to leave a
+    session or its waitlist. Only participants and session staff see reasons and times. Read the
+    [session leave migration and test guide](0027-session-leave.md). Install before the new app:
+    personal cancellation from old clients is deliberately refused.
 
 Migrations 0001–0004 have owner-reported scratch verification; PR #107 recorded the results and
 remaining manual coverage. Migration 0005 still needs its own owner-run execution checks. On a
@@ -200,8 +204,8 @@ python3 scripts/check_sql.py
 python3 -m unittest discover -s tests -v
 ```
 
-Default generation/checking now requires **0001 through 0026**. Sections 11 to 33 append
-forward-only verification, pickup, session, league-link, preset, date-of-birth, player-details, outside-team, opponent-and-address, names, report, league-template, delete, archive, photographer, gallery-album, gallery-upload, gallery-removal, gallery-import, import-trigger, team-waiting, site-build and preset-edit changes without rewriting released sections. Future files require explicit repeatable
+Default generation/checking now requires **0001 through 0027**. Sections 11 to 34 append
+forward-only verification, pickup, session, league-link, preset, date-of-birth, player-details, outside-team, opponent-and-address, names, report, league-template, delete, archive, photographer, gallery-album, gallery-upload, gallery-removal, gallery-import, import-trigger, team-waiting, site-build, preset-edit and session-leave changes without rewriting released sections. Future files require explicit repeatable
 `--target` selections; they are not silently created as part of this issue. `--check` never writes
 files or creates directories and fails if a required file is missing or different.
 

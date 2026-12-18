@@ -933,6 +933,7 @@ body {
 .app-sessions-bar-main[data-session-bar-state="in"] { border-color: #15803d; color: #15803d; font-size: 0.95rem; }
 .app-sessions-bar-main[data-session-bar-state="in"] .app-sessions-bar-says::before { content: "\2713\00a0"; }
 .app-sessions-bar-main[data-session-bar-state="waiting"] { border-color: #b45309; color: #b45309; font-size: 0.95rem; }
+.app-sessions-bar-main.app-sessions-primary .app-sessions-bar-more { color: #ffc727; }
 .app-sessions-bar-main[data-session-bar-state="none"] { font-size: 0.9rem; font-weight: 600; }
 .app-sessions-bar-more { font-size: 0.72rem; font-weight: 600; color: var(--app-muted); }
 /* Share stands in the bar; what it opens is a sheet over the bar. */
@@ -997,8 +998,51 @@ body:has([data-session-bar]) .app-footer { padding-bottom: calc(5.5rem + env(saf
 .app-sessions-sheet [data-session-wait-note] { margin-top: 0.65rem; }
 .app-sessions-player > [data-session-confirm], .app-sessions-fields > [data-session-confirm] {
   flex: 1 1 100%; min-height: 52px; border-radius: 0.65rem; line-height: 1.35; overflow-wrap: anywhere; }
-/* Who is coming: under a small heading, each team a low card with its name at one end and how full it is at the other. */
+/* A withdrawal opens a native modal over either member screen. Keep the warning next
+   to the field, including when the keyboard shortens the visible sheet. */
+.app-sessions-leave-dialog { top: auto; margin-block: 0; width: 100%; border: none; color: inherit; font: inherit; }
+.app-sessions-leave-dialog::backdrop { background: rgba(7, 27, 63, 0.5); touch-action: none; }
+.app-sessions-detail:has([data-session-leave-dialog][open]) :is([data-session-sheet], [data-session-sheet-backdrop]) { visibility: hidden; }
+.app-sessions-leave-dialog p { margin-block: 0.55rem; font-size: 0.88rem; }
+.app-sessions-leave-dialog [data-session-leave-close] { flex: none; padding: 0; width: 44px; height: 44px; border-radius: 50%; background: #eff3f8; border: 0; }
+.app-sessions-leave-dialog [data-session-leave-close]::before { content: "×"; font-size: 1.65rem; line-height: 1; }
+.app-sessions-leave-dialog #session-leave-who { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.65rem;
+  border-radius: 0.6rem; background: #eff3f8; padding: 0.6rem; margin-bottom: 1rem; }
+#session-leave-who .app-sessions-badge { color: var(--app-muted); background: white; }
+.app-sessions-leave-dialog label { font-weight: 700; }
+.app-sessions-leave-dialog label span { font-size: 0.78rem; color: #a62b43; background: #fff0f3; padding: 0.15rem 0.4rem; border-radius: 0.3rem; }
+#session-leave-scope { display: grid; gap: 0.15rem; padding: 0.6rem 0.75rem; background: #fff3d6; border-radius: 0.6rem; }
+#session-leave-scope strong { color: #92400e; }
+.app-sessions-leave-dialog textarea { display: block; width: 100%; padding: 0.6rem; border: 1px solid #819bc4;
+  border-radius: 0.6rem; resize: vertical; font: inherit; font-size: max(1rem, 16px); color: inherit; }
+.app-sessions-leave-dialog textarea:focus { outline: 2px solid #154fb7; }
+.app-sessions-leave-dialog textarea[aria-invalid="true"] { outline: 2px solid #a62b43; }
+.app-sessions-leave-dialog #session-leave-length { color: var(--app-muted); margin-top: 0.2rem; text-align: end; font-size: 0.8rem; }
+.app-sessions-leave-effect { font-weight: 600; }
+.app-sessions-leave-actions { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 0.55rem;
+  margin-top: 1rem; border-top: 1px solid #d6deea; padding-top: 0.8rem; }
+.app-sessions-leave-actions .app-button { padding-inline: 0.4rem; border-radius: 0.6rem; }
+.app-sessions-leave-actions [data-session-leave]:disabled { color: #475569; background: #e2e8f0; border-color: transparent; cursor: default; }
 .app-sessions-roster { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.55rem; min-width: 0; container-type: inline-size; }
+.app-sessions-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 0.15rem; gap: 0.12rem;
+  margin-top: 0.25rem; border: 1px solid #d6deea; border-radius: 0.65rem; background: #fff; }
+.app-sessions-tabs button { position: relative; min-height: 44px; padding: 0.25rem 0.1rem; border: none; border-radius: 0.5rem;
+  color: var(--app-muted); font: inherit; font-size: clamp(0.8rem, 3.6vw, 0.95rem); font-weight: 700; background: transparent; cursor: pointer; overflow-wrap: anywhere; }
+.app-sessions-tabs [aria-selected="true"] { background: #e6efff; color: #154fb7; }
+.app-sessions-tabs [aria-selected="true"]::after { content: ""; position: absolute; bottom: 0; inset-inline: 33%; height: 3px; background: currentColor; border-radius: 2px; }
+.app-sessions-roster > [role="tabpanel"]:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.55rem; }
+.app-sessions-team.app-sessions-leaves .app-sessions-team-name { border-color: #7144b4; }
+.app-sessions-leaves .app-sessions-leave-scope { color: var(--app-muted); font-size: 0.82rem; }
+[data-checkin-leaves] li { overflow-wrap: anywhere; }
+[data-checkin-leave-reason] { white-space: pre-wrap; }
+.app-sessions-leave-rows { list-style: none; padding: 0 0.3rem; }
+.app-sessions-leave-rows li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0.6rem;
+  padding-block: 0.7rem; border-top: 1px solid #d6deea; font-size: 0.9rem; }
+:is(.app-sessions-leave-rows, #session-leave-who) .app-avatar { width: 2.25rem; height: 2.25rem; font-size: 0.85rem; }
+.app-sessions-leave-rows p { margin: 0; display: flex; align-items: baseline; gap: 0.25rem 0.6rem; flex-wrap: wrap; }
+.app-sessions-leave-rows time { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--app-muted); font-size: 0.82rem; }
+.app-sessions-leave-rows [data-leave-reason] { margin-top: 0.28rem; display: block; white-space: pre-wrap; }
+.app-sessions-leave-rows [data-session-leave-mine] { color: #06644c; font-size: 0.82rem; font-weight: 700; }
 .app-main .app-sessions-roster > h2 { margin: 0; font-size: 1rem; letter-spacing: 0; color: var(--app-muted); }
 .app-sessions-roster > p { margin: 0; font-size: 0.8rem; }
 .app-sessions-team { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 0.5rem 0.4rem;

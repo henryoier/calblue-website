@@ -57,7 +57,8 @@ started, not marked counts as having played (rule 8).
 
 ## 4. Rules
 
-The database enforces every rule. Each has a case in `supabase/tests/0006_sessions_smoke.sql`.
+The database enforces these rules. See `supabase/tests/0006_sessions_smoke.sql` for the original
+rules and `supabase/tests/0027_session_leave_smoke.sql` for personal withdrawals.
 
 1. A session never holds more players than it has places, and a team never more than its limit,
    unless an admin decides so (rule 6). When several people go for the last place at the same
@@ -65,13 +66,14 @@ The database enforces every rule. Each has a case in `supabase/tests/0006_sessio
 2. With teams, the session's limit is the sum of the team limits.
 3. When a player with a place leaves, the person who has waited longest moves in, into the team
    that was left. The same happens when an organiser adds places.
-4. Anyone can sign up for any session, with an account or by name. An account signs up only the
-   players it owns. A name added without an account can be changed only from the phone that
-   added it, and by admins.
+4. Accounts sign up players they manage. A name added without an account may join an outside
+   team; the original device proves ownership.
 5. Sign-up opens at the session's opening time, if one is set, and closes at the closing time, or
-   at kick-off when none is set. Cancelling works until kick-off. Cancelling a place after the
-   closing time is recorded as late.
-6. Admins add and remove anyone and move players between teams. The session's captains can move
+   at kick-off when none is set. Leaving works until kick-off. Giving up a place after the
+   deadline is recorded as late. A personal withdrawal, even from the waitlist, requires a reason
+   (1–120 characters after trimming). Rejoining either list clears it. Cancelling the event or
+   removing somebody else as an admin does not create a personal leave.
+6. Admins add players, remove other people's registrations and move players between teams. The session's captains can move
    players. Adding or moving someone into a full team or a full session is the organiser's
    decision: that limit goes up by one, and nobody who has a place loses it. The place a moved
    player left goes to the longest waiter.
@@ -86,8 +88,11 @@ The database enforces every rule. Each has a case in `supabase/tests/0006_sessio
 10. Finishing a session twice changes nothing. A cancelled session never produces a charge.
 11. A charge goes to the player's account. A name added without an account has no account: its
     fee is recorded under the name, reaches nobody's bill, and is collected in person.
-12. The list of names is open: anyone who can open the session sees who is coming and who is
-    waiting, as in the group chat. The check-in roster is for admins and captains.
+12. Anyone opening the session sees who is coming, waiting or on personal leave. Only players
+    on those lists (including through a guardian or matching guest device) and that session's
+    staff see leave reasons and times. Only owners and staff see player IDs and previous team
+    labels on leave entries. See the [0027 contract](../../supabase/0027-session-leave.md).
+    The check-in roster is for admins and captains.
 
 ## 5. Who can do what
 

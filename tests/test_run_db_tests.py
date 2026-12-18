@@ -385,11 +385,11 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(code, 0, text)
         self.assertEqual(scratch.log[:5], ["apply 0001_core.sql", "apply 0002_money.sql", "apply 0003_rls.sql",
                                            "apply 0004_player_verification.sql", "contract fixtures"])
-        self.assertEqual(scratch.log[5:], ["contract call"] * 99)
-        self.assertIn("ok    99 calls answered by the database, as signed out, a member, a parent and an admin", text)
-        self.assertIn("ok    98 answers accepted and read correctly by the code the screens use, "
+        self.assertEqual(scratch.log[5:], ["contract call"] * 105)
+        self.assertIn("ok    105 calls answered by the database, as signed out, a member, a parent and an admin", text)
+        self.assertIn("ok    104 answers accepted and read correctly by the code the screens use, "
                       "each call sent with the parameter names the database function has", text)
-        self.assertIn("run_db_tests: ok — contract: 4 migrations applied; 99 database answers, "
+        self.assertIn("run_db_tests: ok — contract: 4 migrations applied; 105 database answers, "
                       "each accepted by the screens' own code", text)
 
     def test_contract_can_save_the_answers_it_was_given(self):
@@ -400,7 +400,7 @@ class RunnerTests(unittest.TestCase):
                      "--node", str(scratch.node), "--save", str(saved)], out=out)
         self.assertEqual(code, 0, out.getvalue())
         written = json.loads(saved.read_text(encoding="utf-8"))
-        self.assertEqual(len(written["samples"]), 99)
+        self.assertEqual(len(written["samples"]), 105)
         self.assertEqual(written["samples"]["list.signed_out"], {"answered": True})
         self.assertEqual(written["facts"]["today"], "2026-12-01")
         self.assertEqual(written["facts"]["open"], race_id(3001))
@@ -422,7 +422,7 @@ class RunnerTests(unittest.TestCase):
     def test_contract_fails_when_the_screens_refuse_or_misread_an_answer(self):
         code, text = self.scratch("contract screen refuses", "contract misread").run("contract")
         self.assertEqual(code, 1)
-        self.assertIn("2 of 98 database answers are not what the screens accept", text)
+        self.assertIn("2 of 104 database answers are not what the screens accept", text)
         self.assertIn("    list.signed_out: the screen code refused the answer (load_failed)", text)
         self.assertIn("    detail.signed_out: read wrongly: no names for a signed-out visitor", text)
 
@@ -469,8 +469,8 @@ class RunnerTests(unittest.TestCase):
         for call in (signed_out, admin):
             self.assertTrue(call.startswith("begin; ") and call.endswith(" commit;"), call)
         calls = contract_calls(datetime.date(2026, 12, 1))
-        self.assertEqual(len(calls), 99)
-        self.assertEqual(len({name for name, *_ in calls}), 99)
+        self.assertEqual(len(calls), 105)
+        self.assertEqual(len({name for name, *_ in calls}), 105)
         for name, account, roles, statement in calls:
             self.assertEqual(statement.count(f"'{CONTRACT_MARK}' ||"), 1, name)
             # One line per answer: raw line breaks are removed from the JSON text.
@@ -486,7 +486,7 @@ class RunnerTests(unittest.TestCase):
         sessions = (ROOT / "app/js/sessions.js").read_text(encoding="utf-8")
         called = set(re.findall(r'(?:call|staffChange|change)\("([a-z_]+)"', sessions))
         self.assertEqual(called, {"list_sessions", "session_detail", "sign_up_for_session", "cancel_session_sign_up",
-                                  "sign_up_by_name", "cancel_sign_up_by_name", "list_sessions_to_finish",
+                                  "sign_up_by_name", "leave_session", "list_sessions_to_finish",
                                   "attendance_report", "mark_session_attendance", "add_session_player",
                                   "move_session_player", "preview_session_charges", "finalise_session"})
         managing = {"list_managed_sessions", "pickup_game_options", "save_pickup_game"}

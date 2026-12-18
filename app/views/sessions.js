@@ -9,9 +9,10 @@ import { leaguePicker } from "./league-picker.js";
 import { sessionShare } from "./session-share.js";
 import { shareHost, shareText, shareTitle } from "../js/share.js";
 import { SESSION_LIMITS, sessionId, sessionActionLabel, sessionCalendar, sessionChoice, sessionClockText, sessionDayText,
-  sessionFeeText, sessionListName, sessionNameOnList, sessionNamesAllowed, sessionPlacesText, sessionProblemText, sessionResultText, sessionSafeUrl,
+  sessionFeeText, sessionListName, sessionNameOnList, sessionNamesAllowed, sessionPlacesText, sessionProblemText, sessionReasonText,
+  sessionResultText, sessionSafeUrl,
   sessionWaitLabel, sessionWaitLines, sessionWaitTeams, sessionWaitText,
-  sessionStateText, sessionTeamsFor, sessionTextParts, sessionTypeLabel } from "../js/sessions.js";
+  sessionStateText, sessionTeamsFor, sessionTextParts, sessionTypeLabel } from "../js/sessions.js?v=20261218a";
 
 const sessionTitle = (session) => session.title.trim() || "Untitled session";
 const sessionHref = (session) => `#/sessions/${session.id}`;
@@ -200,28 +201,162 @@ function screen(mainEl, section, context) {
   };
 }
 
-// Runs one sign-up or cancellation, then reloads, and reports what the database answered.
-// `sessionOf(id)` gives the session as the screen holds it, for the name of a line that is waited in.
+const withdrawal = (action) => action === "cancel" || action === "leave_waitlist";
+const REASON_LIMIT = 120;
+
+// The only member cancellation path, shared by the list and the session. The native modal
+// keeps the rest of the document inert, including the sign-up sheet and any team choices.
+function openLeave(section, button, session, players, signUps, service, view, controllers, reload) {
+  const player = players.find((candidate) => candidate.id === button.dataset.playerId);
+  const action = button.dataset.sessionAction;
+  if (!session || !player || session.id !== button.dataset.sessionId || !withdrawal(action)
+      || sessionChoice(session, player, signUps).action !== action) return;
+  const wait = action === "leave_waitlist";
+  const entry = signUps.find((item) => item.player_id === player.id);
+  const team = wait ? sessionWaitLabel(session, entry.waiting_team_id) : teamOf(session, entry.team_id)?.name;
+  const dialog = section.ownerDocument.createElement("dialog");
+  dialog.className = "app-sessions-sheet app-sessions-leave-dialog";
+  dialog.setAttribute("data-session-leave-dialog", "");
+  dialog.setAttribute("aria-labelledby", "session-leave-title");
+  dialog.setAttribute("aria-describedby", "session-leave-who session-leave-scope");
+  mount(dialog, html`<header class="app-sessions-sheet-head">
+    <div><h2 id="session-leave-title" tabindex="-1" autofocus>${wait ? "Leave the waitlist" : "Withdraw from this session"}</h2>
+      <p class="app-sessions-sheet-what"><span translate="no">${sessionTitle(session)}</span> · <span>${sessionDayText(session)}</span> · <span translate="no">${clock(session)}</span></p></div>
+    <button type="button" class="app-button" data-session-leave-close><span class="app-visually-hidden">Close</span></button></header>
+    <p id="session-leave-who">${avatarTemplate(player.display_name)} <strong translate="no">${player.display_name}</strong>
+      ${team ? html`<span translate="no">${team}</span>` : null}<span>${wait ? "On the waitlist" : "Registered"}</span>
+      ${player.is_self ? html`<span class="app-sessions-badge">My sign-up</span>` : null}</p>
+    <label for="session-leave-reason">Reason for leaving <span>Required</span></label>
+    <p id="session-leave-scope"><strong>All registered, waitlisted and withdrawn players in this session and its organisers can see your reason.</strong>
+      <span>You can write “Personal reasons” instead of sharing details.</span></p>
+    <textarea id="session-leave-reason" data-session-reason rows="3" required autocomplete="off"
+      aria-describedby="session-leave-scope session-leave-length session-leave-error"></textarea>
+    <p id="session-leave-length" translate="no">0 / ${REASON_LIMIT}</p>
+    <p id="session-leave-error" class="app-error" role="alert" tabindex="-1" hidden></p>
+    <p class="app-sessions-leave-effect">${wait ? "You will lose your position in the queue."
+      : session.waitlist_enabled ? "The spot will be released immediately. Waiting players move up in order."
+      : "The spot will be released immediately."}</p>
+    ${!wait && session.registration_closes_at ? html`<p class="app-muted">Leaving after the sign-up deadline counts as a late cancellation.</p>` : null}
+    <div class="app-sessions-leave-actions">
+      <button type="button" class="app-button" data-session-keep>${wait ? "Stay on the waitlist" : "Keep my sign-up"}</button>
+      <button type="button" class="app-button app-sessions-primary" data-session-leave disabled>${wait ? "Confirm leaving the waitlist" : "Confirm withdrawal"}</button>
+    </div>`);
+  const field = dialog.querySelector("[data-session-reason]");
+  const confirm = dialog.querySelector("[data-session-leave]");
+  const error = dialog.querySelector("#session-leave-error");
+  const length = dialog.querySelector("#session-leave-length");
+  const viewport = section.ownerDocument.defaultView?.visualViewport;
+  const fit = () => fitViewport(dialog, viewport);
+  const finish = (restore = true) => {
+    viewport?.removeEventListener("resize", fit);
+    viewport?.removeEventListener("scroll", fit);
+    controllers.leave = null;
+    dialog.close();
+    dialog.remove();
+    if (restore && view.current()) button.focus({ preventScroll: true });
+  };
+  function dismiss() { if (!controllers.write) finish(); }
+  // Count Unicode characters, not UTF-16 units. Native maxlength also counts the outer
+  // whitespace and can silently truncate a pasted reason before the person checks it.
+  function validate() {
+    const reason = sessionReasonText(field.value);
+    const size = [...reason].length;
+    length.textContent = `${size} / ${REASON_LIMIT}`;
+    confirm.disabled = !size || size > REASON_LIMIT || Boolean(controllers.write);
+    field.setAttribute("aria-invalid", String(size > REASON_LIMIT));
+    error.hidden = size <= REASON_LIMIT;
+    error.textContent = error.hidden ? "" : "Enter a reason of 1 to 120 characters.";
+    return confirm.disabled ? "" : reason;
+  }
+  async function submit() {
+    if (!view.current() || !dialog.open || controllers.write) return;
+    const reason = validate();
+    if (!reason) return;
+    const controller = new AbortController();
+    controllers.write = controller;
+    field.readOnly = true;
+    for (const control of dialog.querySelectorAll("button")) control.disabled = true;
+    confirm.textContent = "Cancelling…";
+    let result;
+    try {
+      const options = { signal: controller.signal, reason };
+      result = await (player.by_name ? service.cancelByName(session.id, player.id, options)
+        : service.cancel(session.id, player.id, options));
+    } catch (problem) {
+      if (!view.current() || !dialog.open) return;
+      // Keep the draft local to this player and this dialog. A retry still requires confirmation.
+      field.readOnly = false;
+      for (const control of dialog.querySelectorAll("button")) control.disabled = false;
+      confirm.textContent = wait ? "Confirm leaving the waitlist" : "Confirm withdrawal";
+      error.textContent = sessionProblemText(problem?.code);
+      error.hidden = false;
+      error.focus();
+      return;
+    } finally { controllers.write = null; }
+    if (!view.current()) return;
+    finish(false);
+    await reload();
+    if (view.current() && !section.querySelector("[data-sessions-error]").textContent) {
+      view.say(sessionResultText(result, player, session), false, true);
+    }
+  }
+  field.addEventListener("input", validate);
+  confirm.addEventListener("click", submit);
+  dialog.querySelector("[data-session-keep]").addEventListener("click", dismiss);
+  dialog.querySelector("[data-session-leave-close]").addEventListener("click", dismiss);
+  dialog.addEventListener("cancel", (event) => { event.preventDefault(); dismiss(); });
+  dialog.addEventListener("keydown", (event) => {
+    event.stopPropagation(); // Escape must not also close the sign-up sheet underneath.
+    if (event.key === "Escape") { event.preventDefault(); dismiss(); }
+  });
+  dialog.addEventListener("click", (event) => {
+    event.stopPropagation();
+    if (event.target !== dialog) return;
+    const box = dialog.getBoundingClientRect();
+    if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) dismiss();
+  });
+  view.say("");
+  controllers.leave = finish;
+  section.append(dialog);
+  dialog.showModal();
+  dialog.querySelector("#session-leave-title").focus({ preventScroll: true });
+  viewport?.addEventListener("resize", fit);
+  viewport?.addEventListener("scroll", fit);
+  fit();
+}
+
+// Phones can shrink and pan the visual viewport without resizing the layout viewport
+// when the keyboard appears. Keep both sheets scrollable above that lower edge.
+function fitViewport(sheet, viewport) {
+  if (!viewport || !sheet) return;
+  const doc = sheet.ownerDocument;
+  const bottom = Math.max(0, doc.defaultView.innerHeight - viewport.height - viewport.offsetTop);
+  sheet.style.bottom = `${bottom}px`;
+  sheet.style.setProperty("--sheet-height", `${viewport.height}px`);
+  const active = doc.activeElement;
+  if (!sheet.contains(active)) return;
+  const bounds = sheet.getBoundingClientRect();
+  const field = active.getBoundingClientRect();
+  if (field.bottom > bounds.bottom || field.top < bounds.top) active.scrollIntoView({ block: "nearest", behavior: "instant" });
+}
+
+// Only joins and team changes are allowed here. An old cancellation button can never
+// dispatch a reason-free write through this handler.
 async function change(service, button, players, reload, view, controllers, sessionOf = () => null) {
   const action = button.dataset.sessionAction;
   const player = players.find((candidate) => candidate.id === button.dataset.playerId);
   const session = sessionId(button.dataset.sessionId);
-  if (!player || !session
-      || !["sign_up", "join_waitlist", "cancel", "leave_waitlist", "join_team"].includes(action)) return false;
+  if (!player || !session || !["sign_up", "join_waitlist", "join_team"].includes(action)) return false;
   const team = sessionId(button.dataset.teamId);
-  const leaving = ["cancel", "leave_waitlist"].includes(action);
   const controller = new AbortController();
   controllers.write = controller;
-  view.say(leaving ? "Cancelling…" : "Signing up…");
+  view.say("Signing up…");
   let message = "";
   let failed = false;
+  let result;
   try {
-    // A name added from this phone is changed with the phone's secret, an account's player with the account.
-    const result = await (leaving
-      ? (player.by_name ? service.cancelByName(session, player.id, { signal: controller.signal })
-        : service.cancel(session, player.id, { signal: controller.signal }))
-      : (player.by_name ? service.signUpByName(session, { player: player.id, team, signal: controller.signal })
-        : service.signUp(session, player.id, { team, signal: controller.signal })));
+    result = await (player.by_name ? service.signUpByName(session, { player: player.id, team, signal: controller.signal })
+      : service.signUp(session, player.id, { team, signal: controller.signal }));
     message = sessionResultText(result, player, sessionOf(session));
   } catch (error) {
     message = sessionProblemText(error?.code);
@@ -230,7 +365,7 @@ async function change(service, button, players, reload, view, controllers, sessi
   if (controllers.write === controller) controllers.write = null;
   if (!view.current()) return true;
   // Reload either way: after a refusal the screen must show where things really stand.
-  await reload();
+  await reload(failed ? null : result.status);
   if (view.current() && message) view.say(message, failed, true);
   return true;
 }
@@ -401,31 +536,17 @@ export function sessionsView(mainEl, { service, context = {}, signInHref = "#/si
   }
 
   section.addEventListener("click", (event) => {
-    let button = event.target.closest("button");
-    if (!button || busy || button.disabled || button.hidden || !section.contains(button) || !view.current()) return;
+    const button = event.target.closest("button");
+    if (!button || busy || controllers.leave || button.disabled || button.hidden || !section.contains(button) || !view.current()) return;
     if (button.hasAttribute("data-sessions-type")) {
       type = button.dataset.sessionsType;
       render();
       filter.querySelector('[aria-pressed="true"]').focus({ preventScroll: true });
       return;
     }
-    // A second tap in the same spot after a one-tap join must never undo it. Leave only
-    // through the distinct confirmation; filtering, paging or refreshing drops the prompt.
-    if (button.hasAttribute("data-session-keep") || button.hasAttribute("data-session-leave")) {
-      const prompt = button.parentElement;
-      const original = prompt.previousElementSibling;
-      prompt.remove();
-      original.hidden = false;
-      if (button.hasAttribute("data-session-keep")) { original.focus(); return; }
-      button = original;
-    } else if (["cancel", "leave_waitlist"].includes(button.dataset.sessionAction)) {
-      const prompt = mainEl.ownerDocument.createElement("div");
-      prompt.className = "app-sessions-actions";
-      mount(prompt, html`<button type="button" class="app-button" data-session-keep>Keep my sign-up</button>
-        <button type="button" class="app-button" data-session-leave>${button.dataset.sessionAction === "cancel" ? "Confirm cancellation" : "Confirm leaving the waitlist"}</button>`);
-      button.hidden = true;
-      button.after(prompt);
-      prompt.querySelector("button").focus();
+    if (withdrawal(button.dataset.sessionAction) && data) {
+      const session = data.sessions.find((listed) => listed.id === button.dataset.sessionId);
+      openLeave(section, button, session, data.players, session?.my_sign_ups, service, view, controllers, () => load(offset));
       return;
     }
     const page = button.dataset.sessionsAction;
@@ -448,6 +569,7 @@ export function sessionsView(mainEl, { service, context = {}, signInHref = "#/si
     generation += 1;
     controllers.read?.abort();
     controllers.write?.abort();
+    controllers.leave?.(false);
   };
 }
 
@@ -560,22 +682,9 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
     body.setAttribute("aria-busy", busy ? "true" : "false");
   }
 
-  // Phones can shrink and pan the *visual* viewport without resizing the layout viewport
-  // when the keyboard appears. Keep the whole sheet scrollable above that lower edge.
-  const win = mainEl.ownerDocument.defaultView;
-  const viewport = win?.visualViewport;
+  const viewport = mainEl.ownerDocument.defaultView?.visualViewport;
   function fitSheet() {
-    if (!sheetOpen || !viewport) return;
-    const sheet = body.querySelector("[data-session-sheet]");
-    if (!sheet) return;
-    const bottom = Math.max(0, win.innerHeight - viewport.height - viewport.offsetTop);
-    sheet.style.bottom = `${bottom}px`;
-    sheet.style.setProperty("--sheet-height", `${viewport.height}px`);
-    const active = mainEl.ownerDocument.activeElement;
-    if (!sheet.contains(active)) return;
-    const bounds = sheet.getBoundingClientRect();
-    const field = active.getBoundingClientRect();
-    if (field.bottom > bounds.bottom || field.top < bounds.top) active.scrollIntoView({ block: "nearest", behavior: "instant" });
+    if (sheetOpen && !controllers.leave) fitViewport(body.querySelector("[data-session-sheet]"), viewport);
   }
   viewport?.addEventListener("resize", fitSheet);
   viewport?.addEventListener("scroll", fitSheet);
@@ -732,6 +841,53 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
       <dl class="app-sessions-fact-row" data-session-fact-row="${name}">${pieces}</dl>`)}</div>`;
   }
 
+  // Only an explicit grant permits rendering withdrawal details, even in a hidden panel.
+  // Staff can receive other players' ids. A name or an id alone is not evidence of ownership.
+  const leaves = () => Array.isArray(data.leaves) ? data.leaves : [];
+  const managed = (entry) => data.players.find((player) => player.id === entry.player_id
+    && !data.signUps.some((active) => active.player_id === player.id));
+  const hasLeft = (player) => player && data.canViewLeaveReasons === true
+    && leaves().some((entry) => entry.player_id === player.id && managed(entry));
+  let selected = "registered";
+  function selectRoster(name, focus = false) {
+    const tabs = [...body.querySelectorAll("[data-session-tab]")];
+    if (!tabs.some((tab) => tab.dataset.sessionTab === name)) return;
+    selected = name;
+    for (const tab of tabs) {
+      const active = tab.dataset.sessionTab === selected;
+      tab.setAttribute("aria-selected", String(active));
+      tab.tabIndex = active ? 0 : -1;
+      body.querySelector(`#${tab.getAttribute("aria-controls")}`).hidden = !active;
+      if (active && focus) tab.focus({ preventScroll: true });
+    }
+    const jumps = body.querySelector("[data-session-count-teams]");
+    if (jumps) jumps.hidden = selected !== "registered";
+  }
+
+  function leaveList(numbered) {
+    const allowed = data.canViewLeaveReasons === true;
+    const entries = leaves();
+    const row = (entry) => {
+      const player = managed(entry);
+      const time = entry.cancelled_at && clock(data.session, entry.cancelled_at, false);
+      return html`<li>${avatarTemplate(entry.display_name, entry.photo_url)}<div>
+        <p><strong translate="no">${entry.display_name}</strong>
+          ${entry.chinese_name ? html`<span lang="zh-Hans" translate="no">${entry.chinese_name}</span>` : null}
+          ${player ? html`<span data-session-leave-mine>${player.is_self ? "You've withdrawn." : "Managed by you"}</span>` : null}
+          ${time ? html`<time datetime="${entry.cancelled_at}" translate="no">${time}</time>` : null}</p>
+        ${entry.reason ? html`<p data-leave-reason dir="auto" translate="no">${entry.reason}</p>` : null}
+      </div></li>`;
+    };
+    return html`<div class="app-sessions-team app-sessions-leaves">
+      <h3><span class="app-sessions-team-name">Leave notices</span></h3>
+      <p class="app-sessions-leave-scope">${allowed ? "Players in this session can see these reasons."
+        : "Only registered, waitlisted and withdrawn players in this session and its organisers can see the reasons."}</p>
+      ${!entries.length ? html`<p class="app-muted">Nobody has withdrawn.</p>` : !allowed ? numbered(entries)
+        : html`<ul class="app-sessions-leave-rows">${entries.map(row)}</ul>`}
+      ${allowed && entries.some(managed) ? html`<p class="app-muted">Your previous spot or waitlist position is not reserved.</p>` : null}
+    </div>`;
+  }
+
   // The bar at the bottom of the screen: Share, and the page's one button. The button says where the
   // viewer stands, or what they can do, and opens the sign-up. The viewer is the account's own
   // player, else the one name this phone has added; with neither, the button speaks of the session.
@@ -777,7 +933,9 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
       else if (teamsOf(session).length && (choice.action === "sign_up" || teamWaiting)) {
         const joinable = sessionTeamsFor(session, offer ? guest : who, { accountLists });
         says = !joinable.some(roomIn) && sessionWaitLines(session, joinable).length ? "Choose a waitlist" : "Choose a team";
-      } else says = sessionActionLabel(choice.action, who);
+      } else if (choice.action === "sign_up" && hasLeft(me)) says = "Sign up again";
+      else says = sessionActionLabel(choice.action, who);
+      if (hasLeft(me) && me.is_self) more = "You've withdrawn.";
     } else {
       says = sessionStateText(choice, who, session) || "Sign-up";
     }
@@ -822,6 +980,10 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
       ${capacity === null ? null
         : html`<progress class="app-sessions-meter" data-session-count-meter value="${Math.min(taken, capacity)}" max="${capacity}" aria-hidden="true"></progress>`}
       ${offer?.places ? html`<p class="app-sessions-outside" data-session-outside>${offer.places}</p>` : null}
+      <div class="app-sessions-tabs" role="tablist" aria-label="Player lists">
+        ${[["registered", `Registered ${taken}`], ["waiting", `Waitlist ${session.waiting}`], ["leave", `Withdrawn ${leaves().length}`]].map(([name, label]) => html`
+          <button type="button" role="tab" id="session-tab-${name}" data-session-tab="${name}" aria-controls="session-panel-${name}">${label}</button>`)}
+      </div>
       ${teamsOf(session).length ? html`<ul class="app-sessions-count-teams" data-session-count-teams>${teamsOf(session).map((team) => html`
         <li class="${roomIn(team) ? "" : "is-full"}" data-session-count-team="${team.id}"><button type="button" data-session-jump="${team.id}"
           aria-controls="session-team-${team.id}"><span class="app-sessions-count-team" translate="no">${team.name}</span> <b>${
@@ -854,7 +1016,8 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
     const heading = (team, members) => html`<h3 id="session-team-${team.id}" tabindex="-1" data-session-team="${team.id}"><span class="app-sessions-team-name" translate="no">${
       team.name}</span> <span class="app-sessions-team-count${members.length >= team.capacity ? " is-full" : ""}"><span
       class="app-sessions-bracket">(</span>${members.length} of ${team.capacity}<span class="app-sessions-bracket">)</span></span></h3>`;
-    return html`
+    return html`<div role="tabpanel" id="session-panel-registered" aria-labelledby="session-tab-registered" tabindex="0">
+      <h3 class="app-visually-hidden">Who's coming (${session.places_taken})</h3>
       ${!teams.length ? html`<div class="app-sessions-team" data-session-list>${
           attendees.length ? numbered(attendees) : html`<p>Nobody has signed up yet.</p>`}</div>`
         : teams.map((team) => {
@@ -865,9 +1028,13 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
         })}
       ${teams.length && loose.length ? html`<div class="app-sessions-team" data-session-team-card=""><h3
         data-session-team="">No team yet (${loose.length})</h3>${numbered(loose)}</div>` : null}
-      ${queues.map((group) => html`<div class="app-sessions-team app-sessions-team-waiting"><h3 data-session-waiting-head="${group.key}">${
+    </div>
+    <div role="tabpanel" id="session-panel-waiting" aria-labelledby="session-tab-waiting" tabindex="0" hidden>
+      ${!queues.length ? html`<p class="app-muted">Nobody is waiting.</p>` : queues.map((group) => html`<div class="app-sessions-team app-sessions-team-waiting"><h3 data-session-waiting-head="${group.key}">${
           group.label ? `Waiting for ${group.label} (${group.entries.length})` : `Waiting (${group.entries.length})`}</h3>
-        <ol class="app-sessions-people app-sessions-faces" data-session-waiting="${group.key}">${group.entries.map(person)}</ol></div>`)}`;
+        <ol class="app-sessions-people app-sessions-faces" data-session-waiting="${group.key}">${group.entries.map(person)}</ol></div>`)}
+    </div>
+    <div role="tabpanel" id="session-panel-leave" aria-labelledby="session-tab-leave" tabindex="0" data-session-leaves hidden>${leaveList(numbered)}</div>`;
   }
 
   // A signed-in member whose account has no player profile yet. Their first sign-up asks for a name
@@ -981,7 +1148,7 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
   }
 
   async function addName(name, team, sure = false) {
-    if (busy || !data) return;
+    if (busy || controllers.leave || !data) return;
     const shown = sessionListName(name);
     if (!shown) { closeSame(); view.say(sessionProblemText("invalid_name"), true, true); return; }
     const member = firstTime();
@@ -1051,7 +1218,7 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
       </header>
       ${count(session, offer)}
       <section class="app-sessions-roster" aria-labelledby="session-people-title">
-        <h2 id="session-people-title">Who's coming (${session.places_taken})</h2>
+        <h2 class="app-visually-hidden" id="session-people-title">Player lists</h2>
         ${people(queues)}
         ${["published", "reg_closed"].includes(session.status) && !session.started
           ? html`<p class="app-muted" data-session-rule>The list is locked at kick-off: after that nobody can be taken off, and everyone on it counts as having played.</p>` : null}
@@ -1070,6 +1237,7 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
         ${leagueNote ? html`<p class="app-muted" data-session-league-note>${leagueNote}</p>` : null}
         ${waitNote()}
       </section>`);
+    selectRoster(selected);
     placePicker();
     placeShare();
     placeChoices();
@@ -1115,11 +1283,15 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
   }
 
   section.addEventListener("click", (event) => {
+    if (controllers.leave || busy) return;
     // A tap beside the sheet, on the dimmed page, puts it away.
     if (event.target.closest?.("[data-session-sheet-backdrop]") && view.current()) { closeSheet(); return; }
     const button = event.target.closest("button");
     if (!button || button.disabled || !section.contains(button) || !view.current()) return;
-    if (button.hasAttribute("data-session-jump")) {
+    if (button.hasAttribute("data-session-tab")) {
+      selectRoster(button.dataset.sessionTab, true);
+    } else if (button.hasAttribute("data-session-jump")) {
+      selectRoster("registered");
       const target = mainEl.ownerDocument.getElementById(button.getAttribute("aria-controls"));
       if (target && body.contains(target)) {
         target.focus({ preventScroll: true });
@@ -1137,9 +1309,20 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
       section.querySelector("#session-name")?.focus();
     } else if (button.dataset.nameTeam && data) {
       void addName(section.querySelector("#session-name")?.value || "", sessionId(button.dataset.nameTeam));
+    } else if (withdrawal(button.dataset.sessionAction) && data) {
+      openLeave(section, button, data.session, data.players, data.signUps, service, view, controllers, async () => {
+        closeSheet(false);
+        selected = "leave";
+        await load();
+        if (view.current()) body.querySelector('[data-session-tab="leave"]')?.scrollIntoView({ block: "nearest" });
+      });
     } else if (button.dataset.sessionAction && data) {
       busy = true; controls();
-      void change(service, button, data.players, load, view, controllers, () => data.session).then((started) => {
+      const refresh = (status) => {
+        if (status && selected === "leave") selected = status === "waitlisted" ? "waiting" : "registered";
+        return load();
+      };
+      void change(service, button, data.players, refresh, view, controllers, () => data.session).then((started) => {
         if (!started && view.current()) { busy = false; controls(); }
       });
     }
@@ -1155,7 +1338,16 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
     }
   });
   section.addEventListener("keydown", (event) => {
-    if (!sheetOpen || !view.current()) return;
+    if (!view.current() || controllers.leave) return;
+    if (event.target.matches("[data-session-tab]") && !busy) {
+      const tabs = [...body.querySelectorAll("[data-session-tab]")];
+      const index = tabs.indexOf(event.target);
+      const next = { ArrowLeft: (index + tabs.length - 1) % tabs.length, ArrowRight: (index + 1) % tabs.length,
+        Home: 0, End: tabs.length - 1 }[event.key];
+      if (tabs[next]) { event.preventDefault(); selectRoster(tabs[next].dataset.sessionTab, true); }
+      return;
+    }
+    if (!sheetOpen) return;
     if (event.key === "Escape") { event.preventDefault(); closeSheet(); return; }
     if (event.key !== "Tab") return;
     const sheet = body.querySelector("[data-session-sheet]");
@@ -1191,6 +1383,7 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
     generation += 1;
     controllers.read?.abort();
     controllers.write?.abort();
+    controllers.leave?.(false);
     viewport?.removeEventListener("resize", fitSheet);
     viewport?.removeEventListener("scroll", fitSheet);
     stopPhotos();

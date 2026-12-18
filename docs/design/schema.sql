@@ -8699,3 +8699,197 @@ end $$;
 
 revoke all on function public.update_session_preset(uuid, timestamptz, text, jsonb) from public, anon, authenticated;
 grant execute on function public.update_session_preset(uuid, timestamptz, text, jsonb) to authenticated;
+
+-- =====================================================================
+-- 34. PERSONAL LEAVE FROM A SESSION  (additive after 0026)
+-- =====================================================================
+
+-- Current leave only, never backfilled. A registration is unique per game
+-- and player. Keep the reason off the registration, views and audit rows.
+-- The snapshot survives team changes; nobody can fetch this table via the API.
+create table public.session_leaves (
+  registration_id uuid primary key references public.game_registrations(id) on delete cascade,
+  reason          text not null check (char_length(reason) between 1 and 120),
+  cancelled_at    timestamptz not null default clock_timestamp(),
+  team_name       text
+);
+alter table public.session_leaves enable row level security;
+revoke all on table public.session_leaves from public, anon, authenticated, service_role;
+
+-- 0003 also allows direct registration DML. Require checked RPCs for session
+-- membership, including an admin changing a player to a non-playing role.
+-- Fail closed if RLS hides the game. Other fixtures still use 0003's rules.
+create function public.guard_session_membership() returns trigger
+language plpgsql security invoker set search_path = '' as $$
+begin
+  if current_user is distinct from pg_catalog.pg_get_userbyid(
+      (select relowner from pg_catalog.pg_class where oid = tg_relid))
+     and not exists (select 1 from public.games g where g.id = new.game_id
+                       and g.game_type in ('league','tournament','cup')) then
+    raise exception 'session_forbidden' using errcode = '42501';
+  end if;
+  return new;
+end $$;
+create trigger greg_session_membership before insert or update of status, participation, cancelled_at, late_cancel
+  on public.game_registrations for each row execute function public.guard_session_membership();
+revoke all on function public.guard_session_membership() from public, anon, authenticated;
+
+-- All routes back onto a list (including admin additions) forget the leave.
+-- Also reject an unrecorded personal withdrawal at the transition itself,
+-- even from a definer call that was already in flight during the upgrade.
+create function public.sync_session_leave() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  if old.status = 'cancelled' then
+    delete from public.session_leaves where registration_id = old.id;
+  elsif new.status = 'cancelled'
+      and exists (select 1 from public.games g where g.id = new.game_id
+                    and g.game_type in ('pickup','training','friendly'))
+      and not exists (select 1 from public.session_leaves l where l.registration_id = new.id)
+      and (public.is_admin() is not true or public.owns_player(new.player_id)) then
+    raise exception 'session_invalid_reason' using errcode = '22023';
+  end if;
+  return null;
+end $$;
+create trigger greg_session_leave after update of status on public.game_registrations
+  for each row when (old.status is distinct from new.status) execute function public.sync_session_leave();
+revoke all on function public.sync_session_leave() from public, anon, authenticated;
+
+-- Close both old personal paths in the very same transaction. Keep the
+-- signed-in RPC only for administrative removal of someone else's player.
+drop function public.cancel_sign_up_by_name(uuid, text, uuid);
+create or replace function public.cancel_session_sign_up(p_session uuid, p_player uuid) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+begin
+  if auth.uid() is null or public.is_admin() is not true then
+    raise exception 'session_forbidden' using errcode = '42501';
+  end if;
+  if p_session is null or p_player is null then
+    raise exception 'session_invalid' using errcode = '22023';
+  end if;
+  perform public.lock_billing();
+  if not exists (select 1 from public.profiles p where p.id = auth.uid())
+     or public.owns_player(p_player) then
+    raise exception 'session_forbidden' using errcode = '42501';
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended(p_session::text, 0));
+  return public.session_unseat(p_session, p_player);
+end $$;
+
+-- Null device selects account authority, never a fallback for bad phone
+-- proof. Trim Unicode White_Space plus BOM and zero-width space explicitly:
+-- the database locale's space class need not even recognise a full-width space.
+create function public.leave_session(p_session uuid, p_player uuid, p_reason text, p_device text default null)
+returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare existing public.game_registrations; phone_hash text := public.session_device_hash(p_device);
+  spaces constant text := U&'\0009\000A\000B\000C\000D\0020\0085\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\200B\2028\2029\202F\205F\3000\FEFF';
+  cleaned text := btrim(p_reason, spaces);
+begin
+  if cleaned is null or char_length(cleaned) not between 1 and 120
+     or translate(cleaned, spaces || U&'\200C\200D\2060', '') = '' then
+    raise exception 'session_invalid_reason' using errcode = '22023';
+  end if;
+  if p_session is null or p_player is null or (p_device is not null and phone_hash is null) then
+    raise exception 'session_invalid' using errcode = '22023';
+  end if;
+  perform public.lock_billing();
+  if auth.uid() is not null and not exists (select 1 from public.profiles p where p.id = auth.uid()) then
+    raise exception 'session_forbidden' using errcode = '42501';
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended(p_session::text, 0));
+  perform public.session_game(p_session);
+  if p_device is null then
+    if public.can_register_player(p_player) is not true then
+      raise exception 'session_forbidden' using errcode = '42501';
+    end if;
+  elsif not exists (select 1 from public.session_guests sg
+      where sg.player_id = p_player and sg.device_hash = phone_hash) then
+    raise exception 'session_forbidden' using errcode = '42501';
+  end if;
+  select r.* into existing from public.game_registrations r
+   where r.game_id = p_session and r.player_id = p_player for update;
+  if not found or existing.participation not in ('player','keeper') then
+    raise exception 'session_conflict' using errcode = 'P0001';
+  end if;
+  if existing.status = 'cancelled' then
+    -- Retry only an actual personal leave, never a legacy or staff cancellation.
+    if not exists (select 1 from public.session_leaves l where l.registration_id = existing.id) then
+      raise exception 'session_conflict' using errcode = 'P0001';
+    end if;
+  else
+    -- Capture either the seat or the requested team before unseat clears it.
+    -- Any attendance, window or billing refusal rolls back this insert too.
+    insert into public.session_leaves(registration_id, reason, team_name)
+    values (existing.id, cleaned, (select t.name from public.session_teams t
+                                   where t.id = existing.session_team_id and t.game_id = p_session));
+  end if;
+  return public.session_unseat(p_session, p_player);
+end $$;
+revoke all on function public.leave_session(uuid, uuid, text, text) from public, anon, authenticated;
+grant execute on function public.leave_session(uuid, uuid, text, text) to anon, authenticated;
+
+-- The page of 0024 with one more list. Compute ownership once, using the
+-- same account, guardian and device proof that supplies the viewer's players.
+create or replace function public.session_detail(p_session uuid, p_device text default null) returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare game public.games; staff boolean; attendees jsonb; waitlist jsonb; roster jsonb;
+  phone_hash text := public.session_device_hash(p_device);
+  players jsonb; mine uuid[]; can_view boolean; leaves jsonb;
+begin
+  if p_session is null or (p_device is not null and phone_hash is null) then
+    raise exception 'session_invalid' using errcode = '22023';
+  end if;
+  game := public.session_game(p_session);
+  staff := auth.uid() is not null and (public.is_admin() or public.manages_game(p_session));
+  players := public.session_my_players(phone_hash);
+  mine := array(select (p.value ->> 'id')::uuid from jsonb_array_elements(players) p);
+  can_view := staff or exists (
+    select 1 from public.game_registrations r
+     where r.game_id = p_session and r.player_id = any(mine) and r.participation in ('player','keeper')
+       and (r.status in ('registered','waitlisted') or (r.status = 'cancelled' and exists (
+         select 1 from public.session_leaves l where l.registration_id = r.id))));
+  select coalesce(jsonb_agg(jsonb_build_object('display_name', pl.display_name,
+      'chinese_name', pl.chinese_name, 'photo_url', public.list_player_photo(pl.avatar, pl.photo_url),
+      'player_id', case when staff or r.player_id = any(mine) then r.player_id end,
+      'team_name', case when staff or r.player_id = any(mine) then l.team_name end,
+      'reason', case when can_view then l.reason end,
+      'cancelled_at', case when can_view then l.cancelled_at end)
+      order by l.cancelled_at desc, r.id), '[]'::jsonb) into leaves
+    from public.game_registrations r join public.session_leaves l on l.registration_id = r.id
+    join public.players pl on pl.id = r.player_id
+   where r.game_id = p_session and r.status = 'cancelled' and r.participation in ('player','keeper');
+  select coalesce(jsonb_agg(jsonb_build_object('display_name', pl.display_name,
+      'jersey_number', r.jersey_number, 'participation', r.participation,
+      'team_id', r.session_team_id, 'photo_url', public.list_player_photo(pl.avatar, pl.photo_url),
+      'chinese_name', pl.chinese_name)
+      order by r.registered_at, r.id), '[]'::jsonb) into attendees
+    from public.game_registrations r join public.players pl on pl.id = r.player_id
+   where r.game_id = p_session and r.status = 'registered'
+     and r.participation in ('player','keeper');
+  select coalesce(jsonb_agg(jsonb_build_object('display_name', pl.display_name, 'photo_url', public.list_player_photo(pl.avatar, pl.photo_url),
+      'chinese_name', pl.chinese_name, 'team_id', r.session_team_id)
+      order by r.registered_at, r.id), '[]'::jsonb) into waitlist
+    from public.game_registrations r join public.players pl on pl.id = r.player_id
+   where r.game_id = p_session and r.status = 'waitlisted'
+     and r.participation in ('player','keeper');
+  if staff then
+    select coalesce(jsonb_agg(jsonb_build_object('player_id', r.player_id,
+        'display_name', pl.display_name, 'jersey_number', r.jersey_number,
+        'positions', r.positions, 'participation', r.participation, 'status', r.status,
+        'attendance', r.attendance, 'late_cancel', r.late_cancel,
+        'registered_at', r.registered_at, 'billable', pl.payer_account_id is not null,
+        'team_id', case when r.status = 'registered' then r.session_team_id end,
+        'waiting_team_id', case when r.status = 'waitlisted' then r.session_team_id end,
+        'photo_url', public.list_photo_url(pl.photo_url))
+        order by r.registered_at, r.id), '[]'::jsonb) into roster
+      from public.game_registrations r join public.players pl on pl.id = r.player_id
+     where r.game_id = p_session;
+  end if;
+  return jsonb_build_object('session', public.session_summary(p_session),
+    'viewer', jsonb_build_object('signed_in', auth.uid() is not null, 'can_check_in', staff,
+      'is_admin', auth.uid() is not null and public.is_admin()),
+    'my_sign_ups', public.session_my_sign_ups(p_session, phone_hash),
+    'players', players, 'leaves', leaves, 'can_view_leave_reasons', can_view,
+    'attendees', attendees, 'waitlist', waitlist, 'roster', roster);
+end $$;

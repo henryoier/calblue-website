@@ -45,9 +45,10 @@ TRIGGER = "0023_gallery_import_trigger.sql"
 WAITING = "0024_team_waiting.sql"
 SITE_BUILD = "0025_gallery_site_build.sql"
 PRESET_EDIT = "0026_preset_edit.sql"
+LEAVE = "0027_session_leave.sql"
 LANDED_TARGETS = (CORE, MONEY, POLICIES, VERIFICATION, PICKUP, SESSIONS, LEAGUE, PRESETS, BIRTH, DETAILS, OUTSIDE, OPPONENT, NAMES,
                   REPORT, TEMPLATE, DELETED, ARCHIVED, PHOTOGRAPHERS, GALLERY, UPLOADS, REMOVAL, IMPORTS, TRIGGER, WAITING, SITE_BUILD,
-                  PRESET_EDIT)
+                  PRESET_EDIT, LEAVE)
 CORE_TABLES = {
     "profiles", "players", "venues", "clubs", "teams", "competitions",
     "games", "role_grants", "competition_registrations", "game_registrations",
@@ -2431,6 +2432,86 @@ def preset_edit_checks(scan, problems):
         problems.append(f"{PRESET_EDIT}: {signature} must run as its owner with an empty search path")
 
 
+# 0027: a private record of current leave; the only new public call takes a reason.
+LEAVE_CONTRACT = {
+    "helpers": {"guard_session_membership()", "sync_session_leave()"},
+    "invoker": {"guard_session_membership()"},
+    "calls": set(),
+    "open": {"leave_session(uuid,uuid,text,text)"},
+    "replaced": {"cancel_session_sign_up(uuid,uuid)": "definer", "session_detail(uuid,text)": "definer"},
+    "ddl": (
+        r"create table public\.session_leaves \( registration_id uuid primary key references public\.game_registrations\(id\) "
+        r"on delete cascade, reason text not null check \(char_length\(reason\) between 1 and 120\), "
+        r"cancelled_at timestamptz not null default clock_timestamp\(\), team_name text \)",
+        r"alter table public\.session_leaves enable row level security",
+        r"revoke all on table public\.session_leaves from public, anon, authenticated, service_role",
+        r"create trigger greg_session_membership before insert or update of status, participation, cancelled_at, late_cancel "
+        r"on public\.game_registrations for each row execute function public\.guard_session_membership\(\)",
+        r"create trigger greg_session_leave after update of status on public\.game_registrations "
+        r"for each row when \(old\.status is distinct from new\.status\) execute function public\.sync_session_leave\(\)",
+        r"drop function public\.cancel_sign_up_by_name\(uuid, text, uuid\)",
+    ),
+}
+
+
+def leave_checks(scan, problems):
+    """Keep the checks, writes and redaction in order. Exercise them as real roles in the SQL smoke."""
+    bodies = {}
+    for start, end, statement in statements(scan):
+        function = matches(FUNCTION, statement)
+        if function:
+            source = next((body for pos, _, body in scan.bodies if start <= pos < end), "")
+            bodies[function[1]] = re.sub(r"\s+", " ", scan_sql(source).comments_removed)
+    lock = "perform pg_advisory_xact_lock(hashtextextended(p_session::text, 0));"
+    unseat = "return public.session_unseat(p_session, p_player);"
+    required = {
+        "guard_session_membership": ["current_user is distinct from pg_catalog.pg_get_userbyid(",
+                                     "from pg_catalog.pg_class where oid = tg_relid",
+                                     "and not exists (select 1 from public.games g where g.id = new.game_id",
+                                     "g.game_type in ('league','tournament','cup')", "raise exception 'session_forbidden'"],
+        "sync_session_leave": ["if old.status = 'cancelled' then delete from public.session_leaves where registration_id = old.id;",
+                               "elsif new.status = 'cancelled'", "g.game_type in ('pickup','training','friendly')",
+                               "and not exists (select 1 from public.session_leaves l where l.registration_id = new.id)",
+                               "public.is_admin() is not true or public.owns_player(new.player_id)",
+                               "raise exception 'session_invalid_reason'"],
+        "cancel_session_sign_up": ["if auth.uid() is null or public.is_admin() is not true then", "perform public.lock_billing();",
+                                   "or public.owns_player(p_player) then raise exception 'session_forbidden'", lock, unseat],
+        "leave_session": ["public.session_device_hash(p_device)", "btrim(p_reason, spaces)",
+                          "if cleaned is null or char_length(cleaned) not between 1 and 120", "raise exception 'session_invalid_reason'",
+                          "perform public.lock_billing();", "if auth.uid() is not null and not exists", lock,
+                          "perform public.session_game(p_session);", "if p_device is null then if public.can_register_player(p_player) is not true",
+                          "elsif not exists (select 1 from public.session_guests sg where sg.player_id = p_player and sg.device_hash = phone_hash)",
+                          "where r.game_id = p_session and r.player_id = p_player for update;", "if not found or existing.participation not in",
+                          "if existing.status = 'cancelled' then if not exists (select 1 from public.session_leaves l where l.registration_id = existing.id)",
+                          "else insert into public.session_leaves(registration_id, reason, team_name) values (existing.id, cleaned,",
+                          "t.id = existing.session_team_id and t.game_id = p_session", unseat],
+        "session_detail": ["public.session_device_hash(p_device)", "game := public.session_game(p_session);",
+                           "staff := auth.uid() is not null and (public.is_admin() or public.manages_game(p_session));",
+                           "players := public.session_my_players(phone_hash);", "can_view := staff or exists (",
+                           "r.game_id = p_session and r.player_id = any(mine) and r.participation in ('player','keeper')",
+                           "r.status in ('registered','waitlisted') or (r.status = 'cancelled' and exists ( select 1 from public.session_leaves l where l.registration_id = r.id)",
+                           "'player_id', case when staff or r.player_id = any(mine) then r.player_id end",
+                           "'team_name', case when staff or r.player_id = any(mine) then l.team_name end",
+                           "'reason', case when can_view then l.reason end", "'cancelled_at', case when can_view then l.cancelled_at end",
+                           "order by l.cancelled_at desc, r.id", "join public.session_leaves l on l.registration_id = r.id",
+                           "where r.game_id = p_session and r.status = 'cancelled'", "'leaves', leaves, 'can_view_leave_reasons', can_view"],
+    }
+    for name, fragments in required.items():
+        body = bodies.get(name, "")
+        offset = 0
+        for fragment in fragments:
+            pos = body.find(fragment, offset)
+            if pos == -1:
+                problems.append(f"{LEAVE}: {name} missing or out of order: {fragment}")
+                break
+            offset = pos + len(fragment)
+        writes = re.findall(r"\b(?:insert into|update|delete from) public\.\w+", body, re.I)
+        allowed = {"leave_session": ["insert into public.session_leaves"],
+                   "sync_session_leave": ["delete from public.session_leaves"]}
+        if writes != allowed.get(name, []) or re.search(r"\b(?:execute|audit_log|raise notice)\b", body, re.I):
+            problems.append(f"{LEAVE}: {name} must not publish or write anything else")
+
+
 def additive_checks(name, scan, problems, contract):
     """Bounded checks for a migration that adds functions for signed-in accounts to released tables.
 
@@ -2796,7 +2877,8 @@ def check_migrations(migrations, required_targets=LANDED_TARGETS):
                      else "gallery import trigger" if target == TRIGGER
                      else "team waiting" if target == WAITING
                      else "gallery site build" if target == SITE_BUILD
-                     else "preset edit" if target == PRESET_EDIT else target)
+                     else "preset edit" if target == PRESET_EDIT
+                     else "session leave" if target == LEAVE else target)
             problems.append(f"{target}: required {stage} migration is missing")
     seen, all_rls = set(), set()
     for name, sql in sorted(migrations.items()):
@@ -2899,6 +2981,9 @@ def check_migrations(migrations, required_targets=LANDED_TARGETS):
         if name == PRESET_EDIT:
             additive_checks(name, scan, problems, PRESET_EDIT_CONTRACT)
             preset_edit_checks(scan, problems)
+        if name == LEAVE:
+            additive_checks(name, scan, problems, LEAVE_CONTRACT)
+            leave_checks(scan, problems)
     if POLICIES in migrations:
         for table in sorted(seen - all_rls):
             problems.append(f"{POLICIES}: public.{table} never has row-level security enabled")
