@@ -11,14 +11,14 @@ from scripts import build_migrations as migrations
 RULER = "-- " + "=" * 69
 
 
-def fixture(section_numbers=range(34), preamble="create extension if not exists pgcrypto;"):
+def fixture(section_numbers=range(35), preamble="create extension if not exists pgcrypto;"):
     sections = [f"{RULER}\n-- {number}. Section {number}\n{RULER}\nSELECT {number};"
                 for number in section_numbers]
     return "-- Fixture source\n" + preamble + "\n\n" + "\n\n".join(sections) + "\n"
 
 
 class SectionParserTest(unittest.TestCase):
-    def test_default_build_emits_twenty_six_landed_migrations_and_excludes_future_sections(self):
+    def test_default_build_emits_twenty_seven_landed_migrations_and_excludes_future_sections(self):
         generated = migrations.build(source_text=fixture())
         self.assertEqual(list(generated), ["0001_core.sql", "0002_money.sql", "0003_rls.sql", "0004_player_verification.sql", "0005_pickup_games.sql",
                                            "0006_sessions.sql", "0007_league_link.sql", "0008_session_presets.sql",
@@ -29,7 +29,11 @@ class SectionParserTest(unittest.TestCase):
                                            "0019_gallery_albums.sql", "0020_gallery_uploads.sql", "0021_gallery_removal.sql",
                                            "0022_gallery_imports.sql", "0023_gallery_import_trigger.sql",
                                            "0024_team_waiting.sql", "0025_gallery_site_build.sql",
-                                           "0026_preset_edit.sql"])
+                                           "0026_preset_edit.sql", "0027_session_leave.sql"])
+        self.assertIn("SELECT 34;", generated["0027_session_leave.sql"])
+        self.assertNotIn("SELECT 33;", generated["0027_session_leave.sql"])
+        self.assertNotIn("create extension", generated["0027_session_leave.sql"])
+        self.assertNotIn("SELECT 34;", generated["0026_preset_edit.sql"])
         self.assertIn("SELECT 33;", generated["0026_preset_edit.sql"])
         self.assertNotIn("SELECT 32;", generated["0026_preset_edit.sql"])
         self.assertNotIn("SELECT 15;", generated["0026_preset_edit.sql"])
@@ -227,7 +231,7 @@ class SectionParserTest(unittest.TestCase):
 
     def test_decimal_subsections_are_not_top_level_banners(self):
         text = fixture().replace("SELECT 5;", "-- 5.1 A subsection\nSELECT 5;")
-        self.assertEqual(set(migrations.parse_sections(text)), set(range(34)) | {"_preamble"})
+        self.assertEqual(set(migrations.parse_sections(text)), set(range(35)) | {"_preamble"})
 
     def test_multiline_uppercase_extension_and_header_are_preserved(self):
         preamble = "-- extension note\nCREATE EXTENSION\n  IF NOT EXISTS citext;"
@@ -280,7 +284,7 @@ class GenerationCommandTest(unittest.TestCase):
         self.assertIn("required migration is missing", output)
         self.assertFalse(self.output.parent.exists())
 
-    def test_default_generation_writes_twenty_six_landed_migrations_and_is_reproducible(self):
+    def test_default_generation_writes_twenty_seven_landed_migrations_and_is_reproducible(self):
         self.assertEqual(self.run_command([])[0], 0)
         self.assertEqual({path.name for path in self.output.iterdir()},
                          {"0001_core.sql", "0002_money.sql", "0003_rls.sql", "0004_player_verification.sql", "0005_pickup_games.sql",
@@ -290,7 +294,7 @@ class GenerationCommandTest(unittest.TestCase):
                           "0016_delete_cancelled.sql", "0017_archived_sessions.sql", "0018_photographers.sql",
                           "0019_gallery_albums.sql", "0020_gallery_uploads.sql", "0021_gallery_removal.sql",
                           "0022_gallery_imports.sql", "0023_gallery_import_trigger.sql", "0024_team_waiting.sql",
-                          "0025_gallery_site_build.sql", "0026_preset_edit.sql"})
+                          "0025_gallery_site_build.sql", "0026_preset_edit.sql", "0027_session_leave.sql"})
         previous = {path.name: (path.read_bytes(), path.stat().st_mtime_ns)
                     for path in self.output.iterdir()}
         self.assertEqual(self.run_command([])[0], 0)

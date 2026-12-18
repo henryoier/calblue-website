@@ -132,6 +132,13 @@ async function withView(render, setup, run) {
 }
 const withList = (setup, run) => withView(sessionsView, setup, run);
 const withDetail = (setup, run) => withView(sessionDetailView, { session: sessionTestId(1), ...setup }, run);
+const rosterTab = (view, name) => view.main.querySelector(`[data-session-tab="${name}"]`);
+function typeReason(view, reason = "Personal reasons") {
+  const field = view.main.querySelector("[data-session-reason]");
+  field.value = reason;
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+  return view.main.querySelector("[data-session-leave]");
+}
 
 testAsync("[sessions list] sessions are grouped by month with time, place, places and fee", async (t) => {
   const service = sessionTestService({ sessions: [sessionTestSummary(1),
@@ -218,12 +225,13 @@ testAsync("[sessions list] one tap signs the member up and the row then asks bef
     view.action("cancel").click();
     t.equal(view.service.calls.cancel.length, 0, "a tap after signing up cannot cancel");
     const keep = view.main.querySelector("[data-session-keep]");
-    t.equal(document.activeElement, keep, "the safe action has focus");
+    t.equal(document.activeElement, view.main.querySelector("#session-leave-title"), "the heading has focus before any input");
+    t.assert(view.main.querySelector("[data-session-leave]").disabled);
     keep.click();
     t.equal(view.service.calls.cancel.length, 0);
     t.equal(document.activeElement, view.action("cancel"));
     view.action("cancel").click();
-    view.main.querySelector("[data-session-leave]").click();
+    typeReason(view).click();
     await sessionTestSettle();
     t.equal(JSON.stringify(view.service.calls.cancel[0].slice(0, 2)), JSON.stringify([sessionTestId(1), SESSION_TEST_ME.id]));
     t.equal(view.status().textContent, "Your sign-up is cancelled.");
@@ -245,8 +253,10 @@ testAsync("[sessions list] a full session offers the waitlist and reports the po
     t.equal(view.action("leave_waitlist").textContent, "Leave the waitlist");
     view.action("leave_waitlist").click();
     t.equal(service.calls.cancel.length, 0);
-    view.main.querySelector("[data-session-leave]").click();
+    t.assert(view.main.querySelector("[data-session-leave]").disabled);
+    typeReason(view).click();
     await sessionTestSettle();
+    t.equal(service.calls.cancel[0][2].reason, "Personal reasons");
     t.equal(view.status().textContent, "Your sign-up is cancelled.");
     t.assert(view.rows()[0].textContent.includes("Full, 1 waiting"));
   });
@@ -309,10 +319,14 @@ testAsync("[sessions list] an unconfirmed change says that trying again is safe"
     view.action("sign_up").click();
     await sessionTestSettle();
     view.action("cancel").click();
-    view.main.querySelector("[data-session-leave]").click();
+    typeReason(view).click();
     await sessionTestSettle();
-    t.assert(view.error().textContent.includes("We could not confirm that change.")
-      && view.error().textContent.includes("Trying again is safe."), view.error().textContent);
+    const problem = view.main.querySelector("#session-leave-error");
+    t.assert(problem.textContent.includes("We could not confirm that change.")
+      && problem.textContent.includes("Trying again is safe."), problem.textContent);
+    t.equal(view.main.querySelector("[data-session-reason]").value, "Personal reasons");
+    t.equal(document.activeElement, problem);
+    view.main.querySelector("[data-session-keep]").click();
     t.equal(view.action("cancel").textContent, "Cancel my place");
   });
 });
@@ -585,6 +599,9 @@ testAsync("[session page] the list of names is open to everyone and numbered in 
     t.equal(lists[0].tagName, "OL");
     t.equal([...lists[0].children].map((item) => item.textContent.replace(/\s+/g, " ").trim()).join("|"),
       "#7 Sam Example|Kim Example (keeper)");
+    t.assert(lists[1].closest("[role=tabpanel]").hidden);
+    rosterTab(view, "waiting").click();
+    t.assert(!lists[1].closest("[role=tabpanel]").hidden);
     t.equal(lists[1].children[0].textContent, "Lee Example");
     t.assert(view.text().includes("Who's coming (12)") && view.text().includes("Waiting (1)"), view.text());
   });
@@ -663,7 +680,8 @@ testAsync("[session page] with teams, the names are grouped by team", async (t) 
     t.equal(headings.join("|"), "Black (2 of 11)|White (1 of 11)|No team yet (1)");
     // Each team is a card of its own: its heading, then its names. The team's name stays as it was typed, how
     // full it is stands at the heading's other end, and the brackets around it are in the text and are not drawn.
-    const cards = [...view.main.querySelectorAll(".app-sessions-team")];
+    const cards = [...view.main.querySelectorAll(".app-sessions-team[data-session-team-card]")];
+    t.equal(view.main.querySelectorAll("[data-session-leaves] [data-session-team-card]").length, 0);
     t.equal(cards.map((card) => [...card.children].map((part) => part.tagName).join("")).join("|"), "H3OL|H3OL|H3OL");
     t.equal(cards.map((card) => card.dataset.sessionTeamCard).join("|"), `${TEAM_BLACK}|${TEAM_WHITE}|`);
     const black = view.main.querySelector(`[data-session-team="${TEAM_BLACK}"]`);
@@ -723,8 +741,11 @@ testAsync("[session page] a visitor adds a name without an account, and can take
     t.equal(form().elements.namedItem("name").value, "", "the field is empty again");
     const cancel = view.main.querySelector('[data-session-action="cancel"]');
     t.equal(cancel.textContent, "Cancel Guest One's place");
-    cancel.click(); await sessionTestSettle();
+    cancel.click();
+    t.equal(service.calls.cancelByName.length, 0);
+    typeReason(view, "  Out of town  ").click(); await sessionTestSettle();
     t.equal(service.calls.cancelByName[0][1], guest);
+    t.equal(service.calls.cancelByName[0][2].reason, "Out of town");
     t.equal(service.calls.cancel.length, 0, "a name is cancelled with the phone, not with an account");
     t.equal(service.calls.signUp.length, 0);
   });
@@ -1136,6 +1157,7 @@ testAsync("[session page] each name on the list has a round avatar with two char
     const avatars = faces.map((face) => face.querySelector(".app-avatar"));
     t.equal(avatars.map((avatar) => avatar.dataset.initials).join("|"), "SE|LE|KE|PE", "by team: Black, then White, then the waitlist");
     for (const avatar of avatars) {
+      if (avatar === avatars[3]) rosterTab(view, "waiting").click();
       t.equal(avatar.getAttribute("aria-hidden"), "true", "the avatar repeats the name, so a screen reader skips it");
       t.equal(avatar.textContent, "", "the characters are drawn by the stylesheet, not written into the page");
       t.assert(/^app-avatar app-avatar-[0-7]$/.test(avatar.className), avatar.className);
@@ -1342,7 +1364,9 @@ testAsync("[session page] someone already on the list keeps their place and can 
     t.equal(sessionProfileNotice(view), null, "they are on the list: nothing is asked of them here");
     t.assert(sessionLine(view, SESSION_TEST_ME.id).includes("You're in"), sessionLine(view, SESSION_TEST_ME.id));
     t.assert(Boolean(view.action("cancel", SESSION_TEST_ME.id)), "leaving the list is still offered");
+    sessionBar(view).button.click();
     view.action("cancel", SESSION_TEST_ME.id).click();
+    typeReason(view).click();
     await sessionTestSettle();
     t.equal(service.calls.cancel.length, 1);
     t.assert(Boolean(sessionProfileNotice(view)), "off the list again, signing up asks for the profile");
@@ -1958,6 +1982,8 @@ testAsync("[session page] the waiters are listed by the line they stand in", asy
   const heads = (view) => [...view.main.querySelectorAll("[data-session-waiting-head]")].map((head) => head.textContent).join("|");
   const names = (view, key) => [...view.main.querySelectorAll(`[data-session-waiting="${key}"] li`)].map(words).join(",");
   await withDetail({ service: sessionTestService({ sessions: [fourTeams(11, 11, 11, 11, { waiting: 5 })], waitlist }), ...WAITING }, async (view) => {
+    rosterTab(view, "waiting").click();
+    t.assert(view.main.querySelector("[data-session-waiting]").getBoundingClientRect().height > 0);
     // The club's own line first, then each other club's team that has waiters, then whoever waits for no team.
     t.equal(heads(view), "Waiting for Black / White (2)|Waiting for Visitors (2)|Waiting (1)");
     t.equal(names(view, "own"), "Kim Example,Pat Example");
@@ -1984,6 +2010,7 @@ testAsync("[session page] the waiters are listed by the line they stand in", asy
   const plain = [{ display_name: "Kim Example" }, { display_name: "Lee Example" }];
   for (const session of [fourTeams(11, 11, 11, 11, { waiting: 2 }), sessionTestSummary(1, { capacity: 12, waiting: 2 })]) {
     await withDetail({ service: sessionTestService({ sessions: [session], waitlist: plain }), ...WAITING }, async (view) => {
+      rosterTab(view, "waiting").click();
       t.equal(heads(view), "Waiting (2)");
       t.equal(view.main.querySelectorAll("[data-session-waiting]").length, 1);
       t.equal(names(view, ""), "Kim Example,Lee Example");
@@ -2016,6 +2043,193 @@ const sessionBar = (view) => {
 };
 const signedUp = (service, player, values = {}) => service.signUps.get(sessionTestId(1)).push({ player_id: player.id, display_name: player.display_name,
   attendance: "unknown", team_id: null, status: "registered", waitlist_position: null, ...values });
+
+testAsync("[sessions list] all session types require a trimmed reason and a separate confirmation", async (t) => {
+  for (const game_type of ["training", "friendly", "pickup"]) {
+    const service = sessionTestService({ sessions: [sessionTestSummary(1, { game_type })] });
+    signedUp(service, SESSION_TEST_ME);
+    await withList({ service }, async (view) => {
+      view.action("cancel").click();
+      const dialog = view.main.querySelector("[data-session-leave-dialog]");
+      const field = dialog.querySelector("[data-session-reason]");
+      const scope = dialog.querySelector("#session-leave-scope");
+      t.assert(dialog.open && field.required && field.getAttribute("aria-describedby").includes(scope.id));
+      t.assert(scope.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING);
+      t.assert(words(scope).includes("registered, waitlisted and withdrawn players in this session and its organisers"));
+      t.assert(words(scope).includes("Personal reasons"));
+      t.assert(typeReason(view, " \t\n　").disabled && typeReason(view, "a".repeat(121)).disabled);
+      t.equal(field.getAttribute("aria-invalid"), "true");
+      t.assert(typeReason(view, " \u200b\u0085\u200c\u200d\u2060 ").disabled, "invisible characters are not a reason");
+      const confirm = typeReason(view, "a");
+      t.assert(!confirm.disabled);
+      field.value = " "; // Re-check at submission, not just after an input event.
+      confirm.click();
+      t.equal(service.calls.cancel.length, 0);
+      const reason = "🙂".repeat(120);
+      t.assert(!typeReason(view, ` ${reason}\n`).disabled);
+      t.equal(words(dialog.querySelector("#session-leave-length")), "120 / 120");
+      confirm.click(); confirm.click();
+      await sessionTestSettle();
+      t.equal(service.calls.cancel.length, 1);
+      t.equal(service.calls.cancel[0][2].reason, reason);
+      t.assert(service.calls.cancel[0][2].signal instanceof AbortSignal);
+      t.assert(!dialog.isConnected && view.action("sign_up"));
+    });
+  }
+});
+
+testAsync("[session page] a guardian can keep the place, move teams, or confirm a withdrawal for the right player", async (t) => {
+  const service = sessionTestService({ sessions: [withTeams(9, 7)], players: [SESSION_TEST_ME, SESSION_TEST_CHILD] });
+  signedUp(service, SESSION_TEST_CHILD, { team_id: TEAM_BLACK });
+  await withDetail({ service, ...LISTS }, async (view) => {
+    const { button, sheet } = sessionBar(view);
+    button.click();
+    const trigger = view.action("cancel", SESSION_TEST_CHILD.id);
+    trigger.click();
+    const dialog = view.main.querySelector("[data-session-leave-dialog]");
+    t.assert(words(dialog).includes("Lee Example Black") && !words(dialog).includes("My sign-up"));
+    dialog.style.maxWidth = "320px";
+    t.assert(dialog.scrollWidth <= dialog.clientWidth, "the dialog fits on a phone");
+    typeReason(view);
+    dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    t.equal(document.activeElement, trigger);
+    t.assert(!sheet.hidden && !dialog.isConnected);
+    trigger.click();
+    t.equal(view.main.querySelector("[data-session-reason]").value, "", "a dismissed draft is gone");
+    view.main.querySelector("[data-session-leave-close]").click();
+    t.equal(service.calls.cancel.length, 0);
+    sheet.querySelector(`[data-player-line="${SESSION_TEST_CHILD.id}"] [data-team-id="${TEAM_WHITE}"]`).click();
+    await sessionTestSettle();
+    t.equal(service.calls.signUp[0][2].team, TEAM_WHITE);
+    t.equal(service.calls.cancel.length, 0, "a team change is not a withdrawal");
+    sessionBar(view).button.click();
+    view.action("cancel", SESSION_TEST_CHILD.id).click();
+    typeReason(view, " Schedule conflict ").click();
+    await sessionTestSettle();
+    t.equal(service.calls.cancel[0][1], SESSION_TEST_CHILD.id);
+    t.equal(service.calls.cancel[0][2].reason, "Schedule conflict");
+    t.equal(rosterTab(view, "leave").getAttribute("aria-selected"), "true");
+    t.assert(sessionBar(view).sheet.hidden);
+  });
+});
+
+testAsync("[session page] an outside name needs a reason even to leave its queue, then can wait again", async (t) => {
+  const session = fourTeams(11, 11, 11, 11, { waiting: 1, registration_closes_at: "2030-06-16T01:00:00Z" });
+  const service = sessionTestService({ sessions: [session], signedIn: false, players: [GUEST_ONE] });
+  signedUp(service, GUEST_ONE, { status: "waitlisted", waitlist_position: 1, waiting_team_id: TEAM_VISITORS });
+  await withDetail({ service, ...WAITING }, async (view) => {
+    sessionBar(view).button.click();
+    view.action("leave_waitlist", GUEST_ONE.id).click();
+    t.assert(words(view.main.querySelector("#session-leave-who")).includes("Guest One Visitors"));
+    t.assert(!words(view.main.querySelector("[data-session-leave-dialog]")).includes("late cancellation"));
+    t.assert(typeReason(view, " ").disabled);
+    t.equal(service.calls.cancelByName.length, 0);
+    typeReason(view).click(); await sessionTestSettle();
+    t.equal(service.calls.cancelByName[0][1], GUEST_ONE.id);
+    t.equal(service.calls.cancelByName[0][2].reason, "Personal reasons");
+    t.equal(service.calls.cancel.length, 0);
+    t.equal(sessionBar(view).line, "open: Choose a waitlist");
+    t.equal(lineButtons(view, GUEST_ONE.id), "Confirm waitlist for Guest One: Visitors|Confirm waitlist for Guest One: Reds");
+  });
+});
+
+testAsync("[session page] a link alone never puts reasons, times or teams in the DOM, even with unexpected data", async (t) => {
+  const entry = { display_name: "Sam Example", chinese_name: "山姆", player_id: SESSION_TEST_ME.id,
+    reason: "Hidden reason", team_name: "Hidden team", cancelled_at: "2030-06-16T01:32:00Z", photo_url: TEST_PICTURES.A };
+  for (const grant of [false, undefined, "true"]) {
+    const service = sessionTestService({ signedIn: false, players: [] });
+    const detail = service.detail;
+    service.detail = async (...args) => ({ ...await detail(...args), leaves: [entry], canViewLeaveReasons: grant });
+    await withDetail({ service }, async (view) => {
+      t.assert(!view.main.outerHTML.includes(entry.reason) && !view.main.outerHTML.includes(entry.cancelled_at));
+      const panel = view.main.querySelector("[data-session-leaves]");
+      t.assert(panel.hidden);
+      rosterTab(view, "leave").click();
+      t.assert(!panel.hidden && words(panel).includes("Sam Example 山姆"));
+      t.assert(words(panel).includes("Only registered, waitlisted and withdrawn players"));
+      t.equal(panel.querySelector(".app-avatar img").getAttribute("src"), TEST_PICTURES.A);
+      t.equal(panel.querySelector("[data-leave-reason], time, [data-session-leave-mine]"), null);
+      t.assert(!view.main.outerHTML.includes(entry.team_name) && !view.main.outerHTML.includes(entry.player_id));
+    });
+  }
+});
+
+testAsync("[session page] the leave tab shows escaped reasons with local times, never claiming an unrelated staff-visible id", async (t) => {
+  const service = sessionTestService({ sessions: [withTeams(2, 1)], viewer: { canCheckIn: true }, players: [SESSION_TEST_ME, SESSION_TEST_CHILD] });
+  const detail = service.detail;
+  const hostile = '<img src=x onerror=alert(1)>\n<script>not code</script>';
+  const leaves = [
+    { player_id: sessionTestId(999), display_name: "Sam Example", reason: hostile, cancelled_at: "2030-06-16T01:32:00Z" },
+    { player_id: null, display_name: "Sam Example", reason: null, cancelled_at: null },
+    { player_id: SESSION_TEST_CHILD.id, display_name: "Lee Example", reason: "Sign up", cancelled_at: null },
+  ];
+  service.detail = async (...args) => ({ ...await detail(...args), leaves, canViewLeaveReasons: true });
+  await withDetail({ service }, async (view) => {
+    view.main.style.width = "320px";
+    const registered = rosterTab(view, "registered");
+    const leave = rosterTab(view, "leave");
+    const panel = view.main.querySelector("[data-session-leaves]");
+    const jumps = view.main.querySelector("[data-session-count-teams]");
+    t.equal([...view.main.querySelectorAll("[data-session-tab]")].map(words).join("|"), "Registered 3|Waitlist 0|Withdrawn 3");
+    t.equal(registered.getAttribute("aria-selected"), "true");
+    registered.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true, cancelable: true }));
+    t.assert(panel.hidden === false && jumps.hidden && document.activeElement === leave && leave.tabIndex === 0);
+    t.equal(leave.getAttribute("aria-controls"), panel.id);
+    const rows = panel.querySelectorAll("li");
+    t.equal(rows.length, 3);
+    t.equal(rows[0].querySelector("time").textContent, "18:32");
+    t.equal(rows[0].querySelector("[data-leave-reason]").textContent, hostile);
+    t.equal(rows[1].querySelector("time, [data-leave-reason]"), null);
+    t.equal(rows[2].querySelector("[data-leave-reason]").getAttribute("translate"), "no");
+    t.equal(panel.querySelectorAll("[data-session-leave-mine]").length, 1);
+    t.equal(words(rows[2].querySelector("[data-session-leave-mine]")), "Managed by you");
+    t.equal(panel.querySelector("img, script"), null);
+    t.assert(!words(panel).includes("You've withdrawn.") && view.main.scrollWidth <= 320);
+    leave.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true, cancelable: true }));
+    t.assert(!jumps.hidden && panel.hidden);
+    jumps.querySelector("button").click();
+    t.equal(document.activeElement, view.main.querySelector("[data-session-team]"));
+  });
+});
+
+testAsync("[session page] only a successful withdrawal selects leave; rejoining follows the current waitlist", async (t) => {
+  const service = sessionTestService({ sessions: [sessionTestSummary(1, { places_taken: 16, registration_closes_at: "2030-06-16T01:00:00Z" })] });
+  signedUp(service, SESSION_TEST_ME);
+  const detail = service.detail;
+  const cancel = service.cancel;
+  let failed = true;
+  service.cancel = async (...args) => {
+    if (failed) { failed = false; throw sessionTestError("busy"); }
+    const result = await cancel(...args);
+    service.records[0].places_taken = 16; // Another player took the released spot.
+    return { ...result, lateCancel: true };
+  };
+  service.detail = async (...args) => {
+    const answer = await detail(...args);
+    return { ...answer, canViewLeaveReasons: true, leaves: answer.signUps.length ? []
+      : [{ display_name: SESSION_TEST_ME.display_name, player_id: SESSION_TEST_ME.id, reason: "Personal reasons", cancelled_at: null }] };
+  };
+  await withDetail({ service, ...LISTS }, async (view) => {
+    sessionBar(view).button.click();
+    view.action("cancel").click();
+    t.assert(words(view.main.querySelector("[data-session-leave-dialog]")).includes("late cancellation"));
+    const confirm = typeReason(view);
+    confirm.click(); await sessionTestSettle();
+    t.assert(!confirm.disabled && view.main.querySelector("[data-session-reason]").value === "Personal reasons");
+    t.equal(rosterTab(view, "registered").getAttribute("aria-selected"), "true");
+    t.equal(service.signUps.get(sessionTestId(1)).length, 1);
+    confirm.click(); await sessionTestSettle();
+    t.equal(rosterTab(view, "leave").getAttribute("aria-selected"), "true");
+    t.equal(words(view.main.querySelector("[data-session-leave-mine]")), "You've withdrawn.");
+    t.assert(view.status().textContent.includes("recorded as a late cancellation."));
+    t.equal(sessionBar(view).line, "open: Join the waitlist / You've withdrawn.");
+    sessionBar(view).button.click(); await sessionTestSettle();
+    t.equal(service.calls.signUp.length, 1);
+    t.equal(service.signUps.get(sessionTestId(1))[0].status, "waitlisted");
+    t.equal(view.main.querySelector("[data-session-leave-mine]"), null);
+    t.equal(rosterTab(view, "waiting").getAttribute("aria-selected"), "true");
+  });
+});
 
 testAsync("[session page] one button stands in a bar at the bottom of the screen, and opens the sign-up as a sheet", async (t) => {
   // An account that signs up two people: there is something to choose, so the button opens the sheet.
@@ -2132,7 +2346,9 @@ testAsync("[session page] the bar's button says where the viewer stands, or what
     await sessionTestSettle();
     t.equal(sessionBar(view).line, "in: You're in. / Open to cancel");
     t.equal(sessionBar(view).button.classList.contains("app-sessions-primary"), false, "no longer the filled button");
+    sessionBar(view).button.click();
     view.action("cancel", SESSION_TEST_ME.id).click();
+    typeReason(view).click();
     await sessionTestSettle();
     t.equal(sessionBar(view).line, "open: Sign up");
   });

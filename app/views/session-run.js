@@ -5,7 +5,7 @@ import { html, mount, raw } from "../js/dom.js";
 import { createNotice } from "../js/notice.js";
 import { sessionId, sessionAvatar, sessionAttendanceLabel, sessionClockText, sessionCountsText, sessionDayText, sessionFeeText, sessionWaitLabel,
   sessionGuestName, sessionNamePattern, sessionNotPlayedText, sessionPlayedText, sessionPreviewGroups, sessionProblemText,
-  sessionTypeLabel } from "../js/sessions.js";
+  sessionTypeLabel } from "../js/sessions.js?v=20261218a";
 import { typedSearch } from "./typed-search.js";
 
 const runTitle = (session) => session.title.trim() || "Untitled session";
@@ -108,7 +108,10 @@ export function sessionCheckInView(mainEl, { service, people = null, context = {
   const available = ["detail", "addPlayer", ...(withFinish ? ["preview", "finish"] : [])].every((name) => typeof service?.[name] === "function");
   const canFind = typeof people?.find === "function" && typeof people?.addGuest === "function";
   const canMove = typeof service?.move === "function";
-  const canRemove = typeof service?.cancel === "function";
+  // The staff correction is never a shortcut for the organiser's own players or phone names.
+  const canRemove = (row) => typeof service?.removePlayer === "function" && data.viewer.isAdmin && open()
+    && !data.session.started && row?.attendance === "unknown" && row.status === "registered"
+    && !data.players.some((player) => player.id === row.player_id);
   const controllers = new Set();
   let data = null;
   let preview = null;      // shown after "Finish session", or for a finished session
@@ -180,7 +183,7 @@ export function sessionCheckInView(mainEl, { service, people = null, context = {
    */
   function playerRow(row) {
     const move = teams().length > 0 && open() && canMove;
-    const remove = open() && !data.session.started && data.viewer.isAdmin && canRemove && row.attendance === "unknown";
+    const remove = canRemove(row);
     const line = html`<span class="app-checkin-initials" aria-hidden="true" data-initials="${sessionAvatar(runName(row)).text}"></span><span class="app-checkin-name">${
       row.jersey_number === null ? null : html`<span class="app-sessions-number">#${row.jersey_number}</span> `}<span translate="no">${runName(row)}</span>${
       row.positions.length ? html` <span class="app-muted">${row.positions.join(", ")}</span>` : null}${
@@ -206,6 +209,21 @@ export function sessionCheckInView(mainEl, { service, people = null, context = {
           </div>
         </details>` : html`<p class="app-checkin-line" data-checkin-line>${line}</p>`}
       </li>`;
+  }
+
+  function leaveSection() {
+    if (!data.viewer.canCheckIn || !data.canViewLeaveReasons || !data.leaves?.length) return null;
+    return html`<details class="app-checkin-queue" data-checkin-leaves>
+      <summary><strong><span>Leave notices</span> · ${data.leaves.length}</strong><span aria-hidden="true">⌄</span></summary>
+      <p class="app-muted">Players in this session can see these reasons.</p>
+      <ol>${data.leaves.map((row) => html`<li>
+        <strong translate="no">${runName(row)}</strong>
+        ${row.team_name ? html` · <span>Previous team</span>: <span translate="no">${row.team_name}</span>` : null}
+        ${row.cancelled_at ? html` · <time datetime="${row.cancelled_at}">${sessionDayText({ start_time: row.cancelled_at,
+          timezone: data.session.timezone })}, ${sessionClockText(row.cancelled_at, data.session.timezone)}</time>` : null}
+        <div translate="no" data-checkin-leave-reason>${row.reason}</div>
+      </li>`)}</ol>
+    </details>`;
   }
 
   function waitingSection() {
@@ -376,6 +394,7 @@ export function sessionCheckInView(mainEl, { service, people = null, context = {
     if (!data) { mount(body, html`<h1 id="checkin-title">Roster</h1>`); return; }
     const { session } = data;
     const queueOpen = body.querySelector("[data-checkin-queue]")?.open;
+    const leavesOpen = body.querySelector("[data-checkin-leaves]")?.open;
     const addOpen = body.querySelector("[data-walkin-fold]")?.open;
     mount(body, html`
       <header class="app-sessions-head">
@@ -383,7 +402,8 @@ export function sessionCheckInView(mainEl, { service, people = null, context = {
         <p class="app-muted" data-checkin-counts>${sessionCountsText(counts(), counted())}</p>
         <p class="app-muted"><span>${sessionTypeLabel(session.game_type)}</span> · <span>${sessionDayText(session)}, kick-off ${sessionClockText(session.start_time, session.timezone, true)}</span></p>
       </header>
-      ${waitingSection()}${rosterSection()}${walkInSection()}${rosterFooter()}${withFinish ? finishSection() : null}`);
+      ${waitingSection()}${leaveSection()}${rosterSection()}${walkInSection()}${rosterFooter()}${withFinish ? finishSection() : null}`);
+    if (leavesOpen) body.querySelector("[data-checkin-leaves]")?.setAttribute("open", "");
     if (queueOpen) body.querySelector("[data-checkin-queue]")?.setAttribute("open", "");
     if (addOpen) body.querySelector("[data-walkin-fold]")?.setAttribute("open", "");
     filterRoster(); updateWalkInImpact(); controls();
@@ -555,7 +575,8 @@ export function sessionCheckInView(mainEl, { service, people = null, context = {
     } else if (button.dataset.checkinRemove && sessionId(button.dataset.checkinRemove)) {
       const removedId = sessionId(button.dataset.checkinRemove);
       const row = data.roster.find((candidate) => candidate.player_id === removedId);
-      void act(() => service.cancel(key, removedId, { signal: signal() }),
+      if (!canRemove(row)) return;
+      void act(() => service.removePlayer(key, removedId, { signal: signal() }),
         () => `${row ? runName(row) : "The player"} is off the list.`);
     } else if (button.dataset.checkinAction === "reload") { if (!finished()) preview = null; void load(); }
     else if (button.dataset.checkinAction === "preview") void showPreview();

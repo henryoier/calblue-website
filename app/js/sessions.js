@@ -324,6 +324,44 @@ function sessionCleanNames(source, withNumber) {
   return clean;
 }
 
+// PostgreSQL counts Unicode code points, not UTF-16 code units. Match leave_session's trim.
+export function sessionReasonText(value) {
+  const text = typeof value === "string" ? value.replace(/^[\s\u0085\u200b]+|[\s\u0085\u200b]+$/gu, "") : "";
+  return /[^\s\u0085\u200b-\u200d\u2060]/u.test(text) && !text.includes("\0") ? text : "";
+}
+
+function sessionReason(value) {
+  const text = sessionReasonText(value);
+  if (!text || Array.from(text).length > 120) throw sessionError("invalid_reason");
+  return text;
+}
+
+// Never copy extra fields from a row. Even on the participant list only the player's own
+// account or phone and the session's staff get an id and the previous team.
+function sessionCleanLeaves(source, visible, players, staff) {
+  if (!Array.isArray(source) || source.length > SESSION_LIMITS.people) return null;
+  const mine = new Set(players.map((player) => player.id));
+  const clean = [];
+  for (const item of source) {
+    if (!sessionObject(item) || !sessionText(item.display_name, { maximum: 400 }).ok) return null;
+    const photo = sessionPhoto(item.photo_url);
+    const chinese = sessionChineseName(item.chinese_name);
+    const id = visible ? sessionId(item.player_id) : null;
+    const identified = id && (staff || mine.has(id));
+    const team = identified ? sessionText(item.team_name ?? null, { nullable: true }) : { ok: true, value: null };
+    const when = sessionInstant(visible ? item.cancelled_at : null, !visible);
+    if (!team.ok || !when.ok) return null;
+    let reason = null;
+    if (visible) {
+      try { reason = sessionReason(item.reason); } catch { return null; }
+    }
+    clean.push({ display_name: item.display_name, ...(photo ? { photo_url: photo } : {}),
+      ...(chinese ? { chinese_name: chinese } : {}), player_id: identified ? id : null,
+      team_name: team.value, reason, cancelled_at: when.value });
+  }
+  return clean;
+}
+
 // The check-in roster: every sign-up of the session, for the people who may mark attendance.
 function sessionCleanRoster(source) {
   if (source === null) return null;
@@ -395,7 +433,12 @@ export function sessionCleanDetail(source) {
   if (!session || !signUps || !players || attendees === undefined || waitlist === undefined || roster === undefined
       || !["signed_in", "can_check_in", "is_admin"].every((key) => sessionBoolean(viewer[key]))
       || (roster !== null) !== viewer.can_check_in) return null;
-  return { session, signUps, players, attendees, waitlist, roster,
+  // A pre-0027 detail has neither key. Missing permission always means a public list.
+  const canViewLeaveReasons = sessionOwn(source, "can_view_leave_reasons") ? source.can_view_leave_reasons : false;
+  if (!sessionBoolean(canViewLeaveReasons)) return null;
+  const leaves = sessionCleanLeaves(sessionOwn(source, "leaves") ? source.leaves : [], canViewLeaveReasons, players, viewer.can_check_in);
+  if (!leaves) return null;
+  return { session, signUps, players, attendees, waitlist, roster, leaves, canViewLeaveReasons,
     viewer: { signedIn: viewer.signed_in, canCheckIn: viewer.can_check_in, isAdmin: viewer.is_admin } };
 }
 
@@ -803,6 +846,7 @@ export function sessionProblemText(code, reading = false) {
     case "account_required": return "This list is for registered players. Sign in to sign up.";
     case "names_busy": return "Too many names were added in a short time. Sign in to sign up, or ask an organiser to add you.";
     case "no_device": return "This browser cannot remember a name. Sign in to sign up.";
+    case "invalid_reason": return "Enter a reason of 1 to 120 characters.";
     case "invalid_name": return "Type a name of 1 to 40 characters.";
     case "invalid_range": return "Choose a start date and an end date, at most a year apart.";
     case "invalid_session": return "That did not work. Reload and try again.";
@@ -894,6 +938,7 @@ export function createSessionService({ client, isCurrent = () => true, device = 
     // A name without an account on a list that is for registered players. Migration 0013 raises
     // it; the pages do not offer the button, so it is met only by a page that was open while a
     // session's teams changed.
+    if (error.message === "session_invalid_reason") return "invalid_reason";
     if (error.message === "session_account_required") return "account_required";
     if (error.code === "42501") return "access_denied";
     if (error.code === "22023") return "invalid_session";
@@ -1002,8 +1047,14 @@ export function createSessionService({ client, isCurrent = () => true, device = 
         (p_session, p_player, p_team) => ({ p_session, p_player, p_team }));
     },
 
-    /** Give the place back. Repeating it changes nothing. */
-    cancel(session, player, { signal } = {}) {
+    /** Give a place or a place in line back, with a reason visible to the session. */
+    cancel(session, player, { reason, signal } = {}) {
+      return change("leave_session", session, player, null, signal, ["cancelled"],
+        (p_session, p_player) => ({ p_session, p_player, p_reason: sessionReason(reason), p_device: null }));
+    },
+
+    /** Administrative correction only, not personal leave. The database checks both parties. */
+    removePlayer(session, player, { signal } = {}) {
       return change("cancel_session_sign_up", session, player, null, signal, ["cancelled"],
         (p_session, p_player) => ({ p_session, p_player }));
     },
@@ -1032,11 +1083,11 @@ export function createSessionService({ client, isCurrent = () => true, device = 
     },
 
     /** Take a name this phone added off the list. Repeating it changes nothing. */
-    async cancelByName(session, player, { signal } = {}) {
+    async cancelByName(session, player, { reason, signal } = {}) {
       const phone = secret();
       if (!phone) throw sessionError("access_denied");
-      return change("cancel_sign_up_by_name", session, player, null, signal, ["cancelled"],
-        (p_session, p_player) => ({ p_session, p_device: phone, p_player }));
+      return change("leave_session", session, player, null, signal, ["cancelled"],
+        (p_session, p_player) => ({ p_session, p_player, p_reason: sessionReason(reason), p_device: phone }));
     },
 
     /** Sessions past kick-off that this account may finish. Empty for everyone else. */

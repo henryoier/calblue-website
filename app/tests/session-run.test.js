@@ -25,7 +25,7 @@ export function sessionRunTestService({ session = {}, admin = false, canCheckIn 
       runRow(RUN_PAT, "Pat Example", { status: "waitlisted" })],
   };
   const guardians = new Map([[RUN_LEE, "Pat Example"]]);
-  const calls = { detail: [], mark: [], addPlayer: [], move: [], cancel: [], preview: [], finish: [], toFinish: [] };
+  const calls = { detail: [], mark: [], addPlayer: [], move: [], removePlayer: [], preview: [], finish: [], toFinish: [] };
   const playing = () => state.roster.filter((row) => row.status === "registered");
   const counts = () => {
     const of = (attendance) => playing().filter((row) => row.attendance === attendance).length;
@@ -66,7 +66,7 @@ export function sessionRunTestService({ session = {}, admin = false, canCheckIn 
       Object.assign(state.roster.find((candidate) => candidate.player_id === player), { status: "registered", team_id: team });
       return { ...counts(), capacity: state.session.capacity, teams: state.session.teams || [] };
     },
-    cancel: async (_id, player) => {
+    removePlayer: async (_id, player) => {
       state.roster.find((candidate) => candidate.player_id === player).status = "cancelled";
       return { playerId: player, status: "cancelled", waitlistPosition: null, teamId: null, lateCancel: false };
     },
@@ -128,6 +128,32 @@ async function withRun(render, setup, run) {
 }
 const withCheckIn = (setup, run) => withRun(sessionCheckInView, setup, run);
 function submit(form) { form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); }
+
+testAsync("[check-in] leave notices stay separate from seats and use plain text for the reason", async (t) => {
+  const service = sessionRunTestService({ admin: true, session: { started: false } });
+  const detail = service.detail;
+  let visible = true;
+  const reason = "<em>Personal</em> & travel";
+  service.detail = async (...args) => ({ ...await detail(...args), players: [{ id: RUN_SAM }], canViewLeaveReasons: visible,
+    leaves: [{ display_name: "Alex", reason, team_name: "Navy", cancelled_at: "2030-06-10T18:00:00Z" }] });
+  await withCheckIn({ service }, async (view) => {
+    const fold = view.main.querySelector("[data-checkin-leaves]");
+    t.equal(fold.open, false);
+    view.openFold("[data-checkin-leaves]");
+    t.equal(fold.querySelector("[data-checkin-leave-reason]").textContent, reason);
+    t.equal(fold.querySelector("em"), null);
+    t.equal(fold.querySelector("time").dateTime, "2030-06-10T18:00:00Z");
+    t.equal(fold.textContent.includes("Navy"), true);
+    t.equal(fold.querySelector("[data-checkin-row]"), null);
+    t.equal(view.row(RUN_SAM).querySelector("[data-checkin-remove]"), null);
+    t.equal(!!view.row(RUN_LEE).querySelector("[data-checkin-remove]"), true);
+  });
+  visible = false;
+  await withCheckIn({ service }, async (view) => {
+    t.equal(view.main.querySelector("[data-checkin-leaves]"), null);
+    t.equal(view.text().includes(reason), false);
+  });
+});
 
 testAsync("[check-in] the roster shows who is signed up, their marks and who is waiting", async (t) => {
   await withCheckIn({}, async (view) => {
@@ -875,7 +901,7 @@ testAsync("[check-in] before kick-off an admin adds a name to a team without mar
     t.equal(view.status().textContent, "New Example is added to the list.");
     view.main.querySelector(`[data-checkin-remove="${RUN_LEE}"]`).click();
     await sessionTestSettle();
-    t.equal(JSON.stringify(service.calls.cancel[0].slice(0, 2)), JSON.stringify([sessionTestId(1), RUN_LEE]));
+    t.equal(JSON.stringify(service.calls.removePlayer[0].slice(0, 2)), JSON.stringify([sessionTestId(1), RUN_LEE]));
     t.equal(view.status().textContent, "Lee Example is off the list.");
     t.equal(view.row(RUN_LEE), null);
   });

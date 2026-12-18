@@ -105,9 +105,23 @@ const { open, played, cancelled, sam, pat, lee, guest, from, to, teams, black, w
   await accepted("detail.no_names", (data) => sessions("session_detail", data).detail(open), {
     "the names for a member who is not verified": (detail) => detail.attendees.length === 2 && detail.roster === null,
   });
-  await accepted("cancel", (data) => sessions("cancel_session_sign_up", data).cancel(open, sam), {
+  await accepted("cancel", (data) => sessions("leave_session", data).cancel(open, sam, { reason: "Travel" }), {
     "cancelled in time": (result) => result.status === "cancelled" && result.lateCancel === false,
   });
+  await accepted("leave.self", (data) => sessions("session_detail", data).detail(open), {
+    "my current leave": (d) => d.canViewLeaveReasons && d.leaves.length === 1 && d.leaves[0].player_id === sam
+      && d.leaves[0].reason === "Travel" && d.signUps.length === 0,
+  });
+  await accepted("leave.member", (data) => sessions("session_detail", data).detail(open), {
+    "the promoted player and a readable reason without an id": (d) => d.canViewLeaveReasons && d.leaves[0].player_id === null
+      && d.leaves[0].reason === "Travel" && d.attendees.length === 2 && d.waitlist.length === 0,
+  });
+  for (const sample of ["leave.outsider", "leave.public"]) {
+    await accepted(sample, (data) => sessions("session_detail", data).detail(open), {
+      "no reason or metadata even before decoding": (d) => !d.canViewLeaveReasons && d.leaves.length === 1
+        && ["reason", "cancelled_at", "player_id", "team_name"].every((key) => SAMPLES[sample].leaves[0][key] === null),
+    });
+  }
   await accepted("detail.cancelled", (data) => sessions("session_detail", data).detail(cancelled), {
     "a cancelled session": (detail) => detail.session.status === "cancelled",
   });
@@ -237,8 +251,12 @@ const { open, played, cancelled, sam, pat, lee, guest, from, to, teams, black, w
     "the game with its teams": (list) => list.sessions.some((session) => session.id === teams && session.teams.length === 2
       && session.my_sign_ups.length === 2),
   });
-  await accepted("name.cancel", (data) => onPhone("cancel_sign_up_by_name", data).cancelByName(teams, name_2), {
+  await accepted("name.cancel", (data) => onPhone("leave_session", data).cancelByName(teams, name_2, { reason: "Family" }), {
     "the name is off the list": (result) => result.status === "cancelled" && result.teamId === null,
+  });
+  await accepted("leave.phone", (data) => onPhone("session_detail", data).detail(teams), {
+    "the original phone sees the text and previous team": (d) => d.canViewLeaveReasons && !d.viewer.signedIn
+      && d.leaves[0].player_id === name_2 && d.leaves[0].reason === "Family" && !!d.leaves[0].team_name,
   });
   await accepted("team.move", (data) => sessions("move_session_player", data).move(teams, sam, white), {
     "the player is in the other team": (counts) => counts.teams[0].taken === 0 && counts.teams[1].taken === 2 && counts.capacity === 4,
@@ -248,6 +266,8 @@ const { open, played, cancelled, sam, pat, lee, guest, from, to, teams, black, w
       && counts.teams[1].taken === 2,
   });
   await accepted("team.roster", (data) => sessions("session_detail", data).detail(teams), {
+    "staff can read current leave and the previous team": (d) => d.canViewLeaveReasons && d.viewer.canCheckIn
+      && d.leaves[0].player_id === name_2 && d.leaves[0].reason === "Family" && !!d.leaves[0].team_name,
     "the roster with each player's team": (detail) => detail.roster.filter((row) => row.status === "registered").length === 3
       && detail.roster.filter((row) => row.team_id === white).length === 2,
     "the name with no account cannot be billed": (detail) => detail.roster.some((row) => row.player_id === name_1 && !row.billable),
@@ -316,6 +336,9 @@ const { open, played, cancelled, sam, pat, lee, guest, from, to, teams, black, w
   });
   // Presets (migration 0008): the app's preset service reads each answer, and makes a draft from the preset.
   const presetsFor = (name, data) => createPresetService({ client: answering({ [name]: data }) });
+  await accepted("team.remove", (data) => sessions("cancel_session_sign_up", data).removePlayer(teams, kim), {
+    "an admin removed a different player's place": (result) => result.playerId === kim && result.status === "cancelled",
+  });
   await accepted("preset.none", (data) => presetsFor("list_session_presets", data).list(), {
     "no preset to begin with": (list) => list.length === 0,
   });
