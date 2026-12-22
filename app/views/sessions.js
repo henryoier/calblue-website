@@ -996,7 +996,7 @@ export function sessionDetailView(mainEl, { service, context = {}, session: requ
   // else the league's photo of them when they linked one, else two characters of the name on a
   // colour. The characters are drawn by the stylesheet, so they are not page text. A shirt number
   // is drawn as a small badge on the avatar; a player's Chinese name stands under the name.
-  // Each team shows six faces per row, so eleven players take two rows. The name unfolds in place.
+  // Phones fit eleven players in two rows; wider cards fit more per row. Names unfold in place.
   function people(queues) {
     const { session, attendees } = data;
     const person = (entry) => {
