@@ -1062,9 +1062,14 @@ body:has([data-session-bar]) .app-footer { padding-bottom: calc(5.5rem + env(saf
   color: var(--app-muted); font-size: 0.68rem; font-weight: 600; white-space: nowrap; }
 .app-sessions-team > :not(h3):not(.app-sessions-team-note) { grid-column: 1 / -1; margin: 0; }
 .app-sessions-team > p:not(.app-sessions-team-note) { padding-inline: 0.3rem; }
-/* Six on a phone and on each team card. A wide, ungrouped list can use more columns. */
+/* Keep six on phones. On wider cards, auto-fill reserves the empty tracks so short
+   teams line up with full ones instead of stretching across the whole roster. */
 .app-sessions-faces { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 0.55rem 0.15rem; line-height: 1.25; }
+@container (min-width: 35rem) {
+  .app-sessions-faces { grid-template-columns: repeat(auto-fill, minmax(5.5rem, 1fr)); }
+}
+/* Ungrouped lists keep their denser layout. */
 @container (min-width: 31rem) { [data-session-list] .app-sessions-faces { grid-template-columns: repeat(auto-fill, minmax(3.5rem, 1fr)); } }
 .app-sessions-faces li { min-width: 0; text-align: center; font-size: 0.75rem; }
 .app-sessions-faces [data-session-face] { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; align-content: start;

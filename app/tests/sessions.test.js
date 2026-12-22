@@ -1263,6 +1263,32 @@ testAsync("[session page] the faces stand six to a row on a phone, so a team of 
   });
 });
 
+testAsync("[session page] wide teams fit more players and keep a short row aligned when resized", async (t) => {
+  const names = (team_id, count) => Array.from({ length: count }, (_, i) => ({
+    display_name: `Invented Player ${i + 1}`, jersey_number: i + 1, participation: "player", team_id }));
+  const attendees = [...names(TEAM_BLACK, 11), ...names(TEAM_WHITE, 3)];
+  const service = sessionTestService({ sessions: [withTeams(11, 3)], players: [], signedIn: false, attendees });
+  await withDetail({ service }, async ({ main }) => {
+    const cells = (id) => [...main.querySelectorAll(`[data-session-team-card="${id}"] [data-session-face]`)]
+      .map((face) => face.getBoundingClientRect());
+    // Resize the same roster, not the viewport: a narrow panel on a desktop must work too.
+    for (const width of [1120, 768, 390, 1120]) {
+      main.style.width = `${width}px`;
+      const full = cells(TEAM_BLACK);
+      const short = cells(TEAM_WHITE);
+      const across = full.filter((cell) => cell.top === full[0].top).length;
+      if (width === 768) t.assert(across > 6 && across < 11, `tablet fits ${across} players`);
+      else t.equal(across, width === 390 ? 6 : 11, `players across at ${width}px`);
+      t.equal(short.length, 3);
+      short.forEach((cell, i) => {
+        t.equal(cell.left, full[i].left, `aligned column ${i + 1} at ${width}px`);
+        t.equal(cell.width, full[i].width, "a short team does not stretch to fill the row");
+      });
+      t.assert(main.scrollWidth <= width, `no horizontal scroll at ${width}px`);
+    }
+  });
+});
+
 // ---- Signing up asks for a finished player profile (the club's rule of 2026-12-09) ----------------
 
 // What the app hands the pages: where My identity is, and what the account's profile lacks.
